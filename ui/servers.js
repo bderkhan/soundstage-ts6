@@ -1,5 +1,9 @@
 const $=id=>document.getElementById(id)
 const storageKey='soundstage.servers.v1'
+// Optional per-server fields, saved only with "Remember" (never a password):
+// label, a friendly alias shown instead of the address; defaultChannel, a
+// channel name joined once after connecting when it exists and is open.
+const LABEL_MAX=40, CHANNEL_MAX=40
 
 // Compare destinations, not server names. Keep the original spelling for the SDK
 // (notably, an omitted port and a raw IPv6 literal). Never parse URL credentials.
@@ -15,9 +19,20 @@ function endpoint(address){
   else host=host.toLowerCase().replace(/\.$/,'')
   if(host) return `${host}:${port}`
 }
+// An optional text field: trimmed, bounded, no control or direction characters.
+// undefined = invalid; '' = not set.
+function optional(value,max){
+  if(value===undefined || value===null) return ''
+  if(typeof value!=='string') return
+  const text=value.trim()
+  if(text.length>max || /[\p{Cc}\p{Bidi_Control}]/u.test(text)) return
+  return text
+}
+export const serverName=record=>record?.label || record?.key || ''
 
 function store(list){
-  if(list.length) localStorage.setItem(storageKey,JSON.stringify(list.map(({address,nickname})=>({address,nickname}))))
+  if(list.length) localStorage.setItem(storageKey,JSON.stringify(list.map(({address,nickname,label,defaultChannel})=>({address,nickname,
+    ...(label?{label}:{}),...(defaultChannel?{defaultChannel}:{})}))))
   else localStorage.removeItem(storageKey)
   for(const key of ['address','nickname','remember']) localStorage.removeItem(key)
 }
@@ -30,24 +45,31 @@ function load(){
   for(const row of records){
     if(typeof row?.address!=='string' || typeof row.nickname!=='string') continue
     const address=row.address.trim(), nickname=row.nickname.trim(), key=endpoint(address)
-    if(key && nickname && nickname.length<=30 && !saved.has(key)) saved.set(key,{address,nickname,key})
+    // Older bookmarks have neither field; a damaged field is dropped, not the server.
+    const label=optional(row.label,LABEL_MAX)??'', defaultChannel=optional(row.defaultChannel,CHANNEL_MAX)??''
+    if(key && nickname && nickname.length<=30 && !saved.has(key)) saved.set(key,{address,nickname,key,label,defaultChannel})
   }
   const list=[...saved.values()]
   if(data || ['address','nickname','remember'].some(k=>localStorage.getItem(k)!==null)) store(list)
   return list
 }
 
-function mark(node,key){
+// A disc for a destination: alias initials when one is set, otherwise the
+// host's first letters (or the port of a numeric address).
+function mark(node,key,label=''){
   const host=key.slice(0,key.lastIndexOf(':')), port=key.slice(host.length+1)
   const numeric=host.startsWith('[') || /^[\d.]+$/.test(host)
-  node.textContent=numeric?port:Array.from(host.toUpperCase()).slice(0,2).join('')
+  const words=label.split(/\s+/).filter(Boolean)
+  node.textContent=label?(words.length>1?words.slice(0,2).map(w=>Array.from(w)[0]).join(''):Array.from(label).slice(0,2).join('')).toUpperCase()
+    :numeric?port:Array.from(host.toUpperCase()).slice(0,2).join('')
   node.className='serverMark tint'+(Array.from(key).reduce((n,c)=>n*31+c.codePointAt(0)>>>0,0)%5)
 }
 
 export function createServers({el,disconnect,warn}){
   const address=$('address'), nick=$('nick'), password=$('password'), remember=$('remember')
+  const alias=$('alias'), channel=$('defaultChannel'), more=$('moreOptions')
   const rail=$('serverRail'), nav=rail.closest('nav'), list=$('savedServers'), dialog=$('serverConfirm'), tip=$('serverTip')
-  let saved=[], selected, current, unavailable=false
+  let saved=[], selected, current, unavailable=false, editing=null
   try {saved=load()} catch {unavailable=true}
 
   function update(next){
@@ -60,26 +82,36 @@ export function createServers({el,disconnect,warn}){
     saved=next
     return true
   }
-  function choose(record){
-    selected=record
+  function fill(record){
     password.value=''
     address.value=record?.address??''
     nick.value=record?.nickname??''
+    alias.value=record?.label??''
+    channel.value=record?.defaultChannel??''
+    // The extra fields stay folded away unless this server uses them.
+    more.open=!!(record?.label || record?.defaultChannel)
+  }
+  function pressed(){
+    for(const row of list.children) row.querySelector('.savedPick')?.setAttribute('aria-pressed',String(row.record===selected))
+  }
+  function choose(record){
+    selected=record
+    fill(record)
     remember.checked=!!record
     remember.disabled=unavailable
     $('loginError').textContent=unavailable?'Saved servers unavailable. You can still connect without saving.':''
-    for(const row of list.children){
-      row.firstChild.setAttribute('aria-pressed',String(row.record===record))
-      if(row.record===record) row.scrollIntoView({block:'nearest'})
-    }
+    pressed()
+    for(const row of list.children) if(row.record===record) row.scrollIntoView({block:'nearest'})
     if(!$('welcome').inert) (record?password:address).focus()
   }
   function changeAddress(){
     password.value=''
     if(selected){
       if(nick.value===selected.nickname) nick.value=''
+      if(alias.value===selected.label) alias.value=''
+      if(channel.value===selected.defaultChannel) channel.value=''
       selected=null
-      list.querySelector('[aria-pressed=true]')?.setAttribute('aria-pressed','false')
+      pressed()
     }
     remember.checked=false
   }
@@ -102,8 +134,9 @@ export function createServers({el,disconnect,warn}){
     dialog.showModal()
   }
   $('cancelServer').onclick=()=>dialog.close()
+  const described=record=>record.label?`${record.label} (${record.key})`:record.key
   function forget(record){
-    confirm('Forget this server?',record.key,'Remove its address and nickname from this device.','Forget',()=>{
+    confirm('Forget this server?',described(record),'Remove its address, nickname, alias and default channel from this device.','Forget',()=>{
       if(!update(saved.filter(s=>s!==record))) return
       bookmarks()
       choose(record===selected?null:selected)
@@ -112,26 +145,94 @@ export function createServers({el,disconnect,warn}){
   remember.onchange=()=>{
     if(selected && !remember.checked){remember.checked=true;forget(selected)}
   }
+
+  // Inline editor in the saved list: alias, address, nickname and default
+  // channel, changed on this device without connecting.
+  function field(labelText,value,attrs){
+    const label=el('label',labelText,'savedEditField'), input=el('input')
+    Object.assign(input,{value,autocomplete:'off',spellcheck:false,...attrs})
+    label.append(input)
+    return [label,input]
+  }
+  function edit(record){
+    if(editing) bookmarks()
+    const row=[...list.children].find(r=>r.record===record)
+    if(!row) return
+    editing=record
+    const form=el('form','','savedEdit'); form.noValidate=true
+    form.setAttribute('aria-label',`Edit ${serverName(record)}`)
+    const [aliasLabel,aliasInput]=field('Server alias',record.label,{maxLength:LABEL_MAX,placeholder:'Optional, e.g. Squad TS',id:'editAlias'})
+    const [addressLabel,addressInput]=field('Server address',record.address,{maxLength:256,required:true,id:'editAddress'})
+    const [nickLabel,nickInput]=field('Nickname',record.nickname,{maxLength:30,minLength:3,required:true,id:'editNick'})
+    const [channelLabel,channelInput]=field('Default channel',record.defaultChannel,{maxLength:CHANNEL_MAX,placeholder:'Optional, joined after connecting',id:'editChannel'})
+    const error=el('p','','savedEditError'); error.setAttribute('role','alert')
+    const actions=el('div','','savedEditActions'), cancel=el('button','Cancel'), save=el('button','Save','primary')
+    cancel.type='button'; save.type='submit'; save.id='editSave'
+    actions.append(cancel,save)
+    form.append(aliasLabel,addressLabel,nickLabel,channelLabel,error,actions)
+    row.replaceChildren(form)
+    row.classList.add('editing')
+    const close=focusRecord=>{
+      editing=null
+      bookmarks()
+      const target=[...list.children].find(r=>r.record===focusRecord)
+      target?.querySelector('.savedEditButton')?.focus()
+    }
+    cancel.onclick=()=>close(record)
+    form.onkeydown=e=>{ if(e.key==='Escape'){ e.preventDefault(); e.stopPropagation(); close(record) } }
+    form.oninput=()=>{ error.textContent='' }
+    form.onsubmit=e=>{
+      e.preventDefault()
+      const nextAddress=addressInput.value.trim(), key=endpoint(nextAddress), nickname=nickInput.value.trim()
+      const label=optional(aliasInput.value,LABEL_MAX), defaultChannel=optional(channelInput.value,CHANNEL_MAX)
+      const problem=!key?[addressInput,'Enter a host or IP with an optional port (1–65535).']
+        :nickname.length<3 || nickname.length>30?[nickInput,'Use 3 to 30 characters for your nickname.']
+        :label===undefined?[aliasInput,'Use up to 40 plain characters for the alias.']
+        :defaultChannel===undefined?[channelInput,'Use up to 40 plain characters for the channel name.']
+        :saved.some(s=>s!==record && s.key===key)?[addressInput,'Another saved server already uses this address.']:null
+      if(problem){ error.textContent=problem[1]; problem[0].focus(); return }
+      const next={address:nextAddress,nickname,key,label,defaultChannel}
+      if(!update(saved.map(s=>s===record?next:s))){ error.textContent='Could not save. Check local storage and try again.'; return }
+      if(selected===record){
+        selected=next
+        // Keep a password being typed for this same destination.
+        const keep=record.key===key?password.value:''
+        fill(next); password.value=keep
+      }
+      close(next)
+    }
+    aliasInput.focus()
+  }
   function bookmarks(){
+    editing=null
     $('intro').hidden=!!saved.length
     $('bookmarks').hidden=!saved.length
     list.replaceChildren()
     for(const record of saved){
-      const row=el('div','','savedRow'), pick=el('button'), badge=el('span'), label=el('span')
+      const row=el('div','','savedRow'), pick=el('button','','savedPick'), badge=el('span'), label=el('span')
       row.record=record
-      mark(badge,record.key);badge.setAttribute('aria-hidden','true')
-      label.append(el('bdi',record.key),el('bdi',record.nickname))
+      mark(badge,record.key,record.label);badge.setAttribute('aria-hidden','true')
+      // Alias first when set; the address always stays visible beneath it.
+      const detail=[record.label?record.key:'',record.nickname,record.defaultChannel?'#'+record.defaultChannel:''].filter(Boolean).join(' · ')
+      label.append(el('bdi',serverName(record)),el('bdi',detail))
       pick.append(badge,label)
+      pick.title=described(record)+(record.defaultChannel?` · joins #${record.defaultChannel} after connecting`:'')
+      pick.setAttribute('aria-pressed',String(record===selected))
       pick.onclick=()=>choose(record)
-      const remove=el('button','Forget')
-      remove.setAttribute('aria-label','Forget '+record.key)
+      const change=el('button','Edit','savedEditButton')
+      change.type='button'
+      change.setAttribute('aria-label','Edit '+serverName(record))
+      change.onclick=()=>edit(record)
+      const remove=el('button','Forget','savedForget')
+      remove.type='button'
+      remove.setAttribute('aria-label','Forget '+serverName(record))
       remove.setAttribute('aria-haspopup','dialog')
       remove.onclick=()=>forget(record)
-      row.append(pick,remove);list.append(row)
+      row.append(pick,change,remove);list.append(row)
     }
   }
   function switchTo(record){
-    confirm('Leave this server?',`Disconnect from ${current.key}${record?' and open the form for '+record.key:' to choose another server'}?`,
+    confirm('Leave this server?',`Disconnect from ${serverName(current)}${record?' and open the form for '+serverName(record):' to choose another server'}?`,
       'This ends the call, stops sharing and transfers, and discards unsent drafts. Press Connect when you’re ready to join.',
       'Disconnect',()=>disconnect(record))
   }
@@ -168,14 +269,14 @@ export function createServers({el,disconnect,warn}){
     current=record
     nav.inert=false
     if(save) update([record,...saved.filter(s=>s.key!==record.key)])
-    mark($('badge'),record.key)
-    tooltip($('badge'),`Connected to ${record.key} · Show channel chat`)
+    mark($('badge'),record.key,record.label)
+    tooltip($('badge'),`Connected to ${described(record)} · Show channel chat`)
     rail.replaceChildren()
     for(const other of saved){
       if(other.key===record.key) continue
       const button=el('button')
-      mark(button,other.key)
-      tooltip(button,`Switch to ${other.key}`)
+      mark(button,other.key,other.label)
+      tooltip(button,`Switch to ${described(other)}`)
       button.setAttribute('aria-haspopup','dialog')
       button.onclick=()=>switchTo(other)
       rail.append(button)
@@ -191,14 +292,19 @@ export function createServers({el,disconnect,warn}){
     choose(record)
   }
   show()
-  return {show,connected,read(){
+  return {show,connected,get current(){return current},read(){
     const key=endpoint(address.value.trim()), nickname=nick.value.trim()
-    if(!key || nickname.length<3){
-      $('loginError').textContent=!key?'Enter a host or IP with an optional port (1–65535).':'Use at least three characters for your nickname.'
-      const field=!key?address:nick
-      field.focus()
+    const label=optional(alias.value,LABEL_MAX), defaultChannel=optional(channel.value,CHANNEL_MAX)
+    const problem=!key?[address,'Enter a host or IP with an optional port (1–65535).']
+      :nickname.length<3?[nick,'Use at least three characters for your nickname.']
+      :label===undefined?[alias,'Use up to 40 plain characters for the server alias.']
+      :defaultChannel===undefined?[channel,'Use up to 40 plain characters for the default channel.']:null
+    if(problem){
+      $('loginError').textContent=problem[1]
+      if(problem[0]===alias || problem[0]===channel) more.open=true
+      problem[0].focus()
       return
     }
-    return {address:address.value.trim(),nickname,key}
+    return {address:address.value.trim(),nickname,key,label,defaultChannel}
   }}
 }

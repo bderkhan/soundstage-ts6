@@ -1,8 +1,13 @@
 // Server tools for one live Session: the ban list, server and channel groups,
-// and privilege key redemption. Every request goes to the server when the
-// user asks for it; the server decides each permission and refusals come back
-// in plain words. Nothing here stores or assumes admin rights.
-import {addBan, deleteBan, ErrorCode, floodWaitMs, getServerGroupsByClient, GroupType, listBans, listChannelGroups, listServerGroups, usePrivilegeKey} from '@honeybbq/teamspeak'
+// privilege key redemption, privilege keys and temporary (invite) passwords,
+// and the server's information and welcome message. Every request goes to the
+// server when the user asks for it; the server decides each permission and
+// refusals come back in plain words. Nothing here stores or assumes admin
+// rights. Privilege keys and passwords pass through in memory only: they are
+// never logged, written to disk or kept after the request.
+import {addBan, addPrivilegeKey, addTempPassword, deleteBan, deletePrivilegeKey, deleteTempPassword, editServer, ErrorCode, floodWaitMs, getServerGroupsByClient, getServerInfo, GroupType, listBans, listChannelGroups, listPrivilegeKeys, listServerGroups, listTempPasswords, PrivilegeKeyType, usePrivilegeKey} from '@honeybbq/teamspeak'
+import {getServerVariables} from '@honeybbq/teamspeak/client'
+import {randomBytes} from 'node:crypto'
 import {explain} from './moderation.mjs'
 
 class Refused extends Error {}
@@ -14,6 +19,19 @@ const UID=/^(?:[A-Za-z0-9+/]{27}|[A-Za-z0-9+/]{43})=$/
 // requests in flight (one of each kind at a time, never repeated by itself).
 const seen=new WeakMap()
 const busy=new WeakMap()
+// Per session, like bans: the groups offered for a new key, and the keys and
+// passwords last listed, so Delete names exactly one the user saw.
+const targets=new WeakMap()
+const keysSeen=new WeakMap()
+const passwordsSeen=new WeakMap()
+const TEMP_SECONDS=[3600,86400,604800]
+const time=d=>{const t=d?.getTime?.();return Number.isFinite(t)?t:null}
+const idText=id=>typeof id==='string' && /^\d{1,20}$/.test(id)
+// Server facts shown in Server info: [property, field]. Only these leave here.
+const FACTS=[['virtualserver_name','name'],['virtualserver_version','version'],['virtualserver_platform','platform'],['virtualserver_uptime','uptime'],
+  ['virtualserver_clientsonline','clients'],['virtualserver_queryclientsonline','queryClients'],['virtualserver_maxclients','maxClients'],['virtualserver_reserved_slots','reserved'],
+  ['virtualserver_channelsonline','channels'],['virtualserver_created','created'],['virtualserver_welcomemessage','welcome'],['virtualserver_hostmessage','hostMessage']]
+const NUMBERS=new Set(['uptime','clients','queryClients','maxClients','reserved','channels','created'])
 const options=session=>({signal:session.abort.signal,timeoutMs:8000})
 const typeName=type=>type===GroupType.Template?'template':type===GroupType.Regular?'regular':type===GroupType.Query?'query':'other'
 const text=(value,max)=>typeof value==='string' ? value.slice(0,max) : ''
@@ -113,13 +131,180 @@ const operations={
     if (self?.databaseID) groups=await getServerGroupsByClient(c,self.databaseID,options(session)).then(list=>list.map(g=>text(g.name,64)),()=>null)
     return {groups}
   },
+
+  // ---- Privilege keys (admin): what a new key can grant, the keys, create, delete.
+  async keyTargets(session) {
+    const c=session.client, out={serverGroups:null, channelGroups:null, channels:[], errors:{}}
+    let sg, cg
+    try { sg=await listServerGroups(c,options(session)) } catch (err) { if (floodWaitMs(err)!==undefined) throw err; out.errors.serverGroups=denied(err,'Listing server groups','b_virtualserver_servergroup_list') }
+    try { cg=await listChannelGroups(c,options(session)) } catch (err) { if (floodWaitMs(err)!==undefined) throw err; out.errors.channelGroups=denied(err,'Listing channel groups','b_virtualserver_channelgroup_list') }
+    // Regular groups only: templates and ServerQuery groups cannot be granted to a voice client.
+    const regular=list=>list?.filter(g=>g.type===GroupType.Regular).map(g=>({id:String(g.id), name:text(g.name,64)}))
+    out.serverGroups=regular(sg) ?? null
+    out.channelGroups=regular(cg) ?? null
+    out.channels=channelList(session)
+    targets.set(session,{server:new Map((out.serverGroups ?? []).map(g=>[g.id,g.name])),channel:new Map((out.channelGroups ?? []).map(g=>[g.id,g.name]))})
+    return out
+  },
+  async privilegeKeys(session) {
+    let list
+    try { list=await listPrivilegeKeys(session.client,options(session)) }
+    catch (err) {
+      // An empty key list is answered as "no result" by some servers.
+      if (err?.code===ErrorCode.DatabaseEmptyResult) list=[]
+      else throw new Refused(denied(err,'Viewing privilege keys','b_virtualserver_token_list'))
+    }
+    const v=session.client.view, names=targets.get(session)
+    const keys=list.slice(0,200).map(k=>{
+      const server=k.type===PrivilegeKeyType.ServerGroup, sgid=k.serverGroupID!==undefined?String(k.serverGroupID):null, cgid=k.channelGroupID!==undefined?String(k.channelGroupID):null
+      const group=server ? names?.server.get(sgid) ?? v.serverGroups.get(k.serverGroupID)?.name : names?.channel.get(cgid) ?? v.channelGroups.get(k.channelGroupID)?.name
+      return {token:text(k.token,128), kind:server?'server':k.type===PrivilegeKeyType.ChannelGroup?'channel':'other', group:text(group ?? `Group ${sgid ?? cgid ?? '?'}`,64),
+        channel:!server && k.channelID!==undefined ? text(v.channel(k.channelID)?.name ?? `Channel ${k.channelID}`,64) : null,
+        description:text(k.description,200), created:time(k.createdAt)}
+    })
+    keysSeen.set(session,new Set(keys.map(k=>k.token)))
+    return {keys, total:list.length, at:Date.now()}
+  },
+  async addPrivilegeKey(session,{kind,group,channel,description}) {
+    const known=targets.get(session)
+    if (description!==undefined && (typeof description!=='string' || [...description].length>200)) throw new Refused('The description is longer than 200 characters.')
+    let key
+    if (kind==='server') {
+      if (!idText(group) || !known?.server.has(group)) throw new Refused('Choose a server group from the list.')
+      key={serverGroupID:BigInt(group), description:description?.trim() || undefined}
+    } else if (kind==='channel') {
+      if (!idText(group) || !known?.channel.has(group)) throw new Refused('Choose a channel group from the list.')
+      if (!idText(channel) || !session.client.view.channel(BigInt(channel))) throw new Refused('Choose the channel this key grants the group in.')
+      key={channelGroupID:BigInt(group), channelID:BigInt(channel), description:description?.trim() || undefined}
+    } else throw new Refused('Choose a server group or a channel group.')
+    let token
+    try { token=await addPrivilegeKey(session.client,key,options(session)) }
+    catch (err) { throw new Refused(denied(err,'Creating a privilege key','b_virtualserver_token_add')) }
+    if (typeof token!=='string' || !token) throw new Refused('The server created no key. Refresh the list to check.')
+    keysSeen.get(session)?.add(token)
+    return {token}
+  },
+  async deletePrivilegeKey(session,{token}) {
+    if (typeof token!=='string' || !keysSeen.get(session)?.has(token)) throw new Refused('This key changed since the list loaded. Refresh and try again.')
+    try { await deletePrivilegeKey(session.client,token,options(session)) }
+    catch (err) {
+      if (err?.code===ErrorCode.PrivilegeKeyInvalid || err?.code===ErrorCode.DatabaseEmptyResult) throw new Refused('This key no longer exists. Refresh the list.')
+      throw new Refused(denied(err,'Deleting a privilege key','b_virtualserver_token_delete'))
+    }
+    keysSeen.get(session)?.delete(token)
+    return {}
+  },
+
+  // ---- Temporary server passwords (invites).
+  async tempPasswords(session) {
+    let list
+    try { list=await listTempPasswords(session.client,options(session)) }
+    catch (err) {
+      if (err?.code===ErrorCode.DatabaseEmptyResult) list=[]
+      else throw new Refused(denied(err,'Viewing temporary passwords','b_virtualserver_modify_password'))
+    }
+    const v=session.client.view
+    // The target channel's own password (tcpw) never leaves the main process.
+    const passwords=list.slice(0,200).map(p=>({password:text(p.password,128), description:text(p.description,200), creator:text(p.creatorNickname,64),
+      starts:time(p.startsAt), ends:time(p.endsAt), channel:p.targetChannelID ? text(v.channel(p.targetChannelID)?.name ?? `Channel ${p.targetChannelID}`,64) : null}))
+    passwordsSeen.set(session,new Set(passwords.map(p=>p.password)))
+    return {passwords, channels:channelList(session), total:list.length, at:Date.now()}
+  },
+  async addTempPassword(session,{password,seconds,description,channel}) {
+    if (!TEMP_SECONDS.includes(seconds)) throw new Refused('Choose how long the password works.')
+    if (typeof description!=='string' || !description.trim()) throw new Refused('Describe who this password is for.')
+    if ([...description].length>200) throw new Refused('The description is longer than 200 characters.')
+    let chosen=typeof password==='string' ? password.trim() : ''
+    if (chosen && (chosen.length<6 || chosen.length>64 || /[\s\x00-\x1f\x7f]/.test(chosen))) throw new Refused('A chosen password needs 6 to 64 characters and no spaces.')
+    // Unless one is chosen: 96 random bits, URL-safe, easy to paste.
+    chosen ||= randomBytes(12).toString('base64url')
+    let target
+    if (channel!==undefined && channel!=='' && channel!=='0') {
+      const ch=idText(channel) && session.client.view.channel(BigInt(channel))
+      if (!ch) throw new Refused('That channel no longer exists.')
+      if (ch.hasPassword) throw new Refused('Invite passwords cannot carry a channel password. Choose an unprotected channel or the default channel.')
+      target=ch.id
+    }
+    try { await addTempPassword(session.client,{password:chosen,description:description.trim(),durationMs:seconds*1000,targetChannelID:target},options(session)) }
+    catch (err) { throw new Refused(denied(err,'Creating a temporary password','b_virtualserver_modify_password')) }
+    passwordsSeen.get(session)?.add(chosen)
+    return {password:chosen, ends:Date.now()+seconds*1000}
+  },
+  async deleteTempPassword(session,{password}) {
+    if (typeof password!=='string' || !passwordsSeen.get(session)?.has(password)) throw new Refused('This password changed since the list loaded. Refresh and try again.')
+    try { await deleteTempPassword(session.client,password,options(session)) }
+    catch (err) {
+      if (err?.code===ErrorCode.DatabaseEmptyResult || err?.code===ErrorCode.ParameterInvalid) throw new Refused('This password no longer exists. Refresh the list.')
+      throw new Refused(denied(err,'Deleting a temporary password','b_virtualserver_modify_password'))
+    }
+    passwordsSeen.get(session)?.delete(password)
+    return {}
+  },
+
+  // ---- Server information, and the name and welcome message.
+  async serverInfo(session) {
+    const c=session.client, out={source:null, notes:[]}
+    let raw
+    try { raw=await getServerInfo(c,options(session)); out.source='serverinfo' }
+    catch (err) {
+      if (floodWaitMs(err)!==undefined) throw err
+      out.notes.push(`Full server info refused (${denied(err,'Viewing server info','b_virtualserver_info_view')}).`)
+    }
+    // Counters (uptime, people online) come with the server variables.
+    if (!raw?.virtualserver_uptime) {
+      try { raw={...await getServerVariables(c,options(session)),...raw}; out.source??='servervariables' }
+      catch (err) { if (floodWaitMs(err)!==undefined && !raw) throw err }
+    }
+    const s=c.view.server
+    raw??={virtualserver_name:s.name, virtualserver_welcomemessage:s.welcomeMessage, virtualserver_maxclients:s.maxClients}
+    for (const [prop,field] of FACTS) {
+      const value=raw[prop]
+      if (value===undefined || value===null || value==='') continue
+      out[field]=NUMBERS.has(field) ? (Number.isFinite(Number(value)) ? Number(value) : null) : text(String(value),field==='welcome' || field==='hostMessage' ? 2048 : 128)
+    }
+    out.name??=text(s.name,128)
+    out.welcome??=text(s.welcomeMessage,2048)
+    out.version??=text(c.serverCapabilities.version,128)
+    out.source??='announced'
+    out.at=Date.now()
+    return out
+  },
+  async editServer(session,{name,welcome}) {
+    const s=session.client.view.server, settings={}
+    if (name!==undefined) {
+      if (typeof name!=='string' || !name.trim()) throw new Refused('Enter a server name.')
+      if ([...name.trim()].length>64) throw new Refused('The server name is longer than 64 characters.')
+      if (name.trim()!==s.name) settings.virtualserver_name=name.trim()
+    }
+    if (welcome!==undefined) {
+      if (typeof welcome!=='string') throw new Refused('Invalid welcome message.')
+      if (Buffer.byteLength(welcome)>1024) throw new Refused('The welcome message is longer than 1,024 bytes.')
+      if (welcome!==s.welcomeMessage) settings.virtualserver_welcomemessage=welcome
+    }
+    if (!Object.keys(settings).length) throw new Refused('Nothing changed.')
+    try { await editServer(session.client,settings,options(session)) }
+    catch (err) {
+      const need=[settings.virtualserver_name!==undefined && 'b_virtualserver_modify_name',settings.virtualserver_welcomemessage!==undefined && 'b_virtualserver_modify_welcomemessage'].filter(Boolean).join(' and ')
+      throw new Refused(denied(err,'Changing server settings',need))
+    }
+    return {changed:Object.keys(settings).map(k=>k==='virtualserver_name'?'name':'welcome')}
+  },
 }
+
+// Channels as the page may name them for keys and invites.
+function channelList(session) {
+  const v=session.client.view, out=[]
+  const visit=(list,depth)=>{ for (const ch of list) { if (out.length>=500) return; out.push({id:String(ch.id), name:text(ch.name,64), depth, locked:!!ch.hasPassword}); if (depth<16) visit(v.children(ch.id),depth+1) } }
+  visit(v.children(),0)
+  return out
+}
+const CHANGES={unban:'change',banUID:'change',addPrivilegeKey:'keyChange',deletePrivilegeKey:'keyChange',addTempPassword:'tempChange',deleteTempPassword:'tempChange'}
 
 export async function administer(session,arg) {
   if (!session?.live) return {error:'Not connected.'}
   const op=arg?.op, run=Object.hasOwn(operations,op) && operations[op]
   if (!run) return {error:'Invalid request.'}
-  const key=op==='unban' || op==='banUID' ? 'change' : op
+  const key=CHANGES[op] ?? op
   const mine=busy.get(session) ?? new Set()
   busy.set(session,mine)
   if (mine.has(key)) return {error:'Still working on the previous request.'}

@@ -21,6 +21,9 @@ export class Session {
     this.deaf = false
     this.abort = new AbortController()
     this.recipients = new Map()
+    // Client IDs this session asked the server to stop sending voice from
+    // (moderation.mjs localMute). The server forgets it when either leaves.
+    this.localMuted = new Set()
   }
   async start() {
     const c = this.client
@@ -47,7 +50,7 @@ export class Session {
       this.live = false
       clearInterval(this.refresh)
     })
-    c.on('clientLeave', ({clientID}) => { this.recipients.delete(clientID); this.composed?.delete(clientID) })
+    c.on('clientLeave', ({clientID}) => { this.recipients.delete(clientID); this.composed?.delete(clientID); this.localMuted.delete(clientID) })
     c.on('viewChanged', () => { if (this.live) this.snapshot() })
     c.on('voiceData', ({clientID, codec, data, seq, whisper}) => {
       if (this.live && !this.deaf && (codec === 4 || codec === 5)) this.emit('voice', {clientID, data, seq, whisper: !!whisper})
@@ -55,7 +58,7 @@ export class Session {
     c.on('textMessage', m => {
       const own = m.invokerID === c.clientID
       const room = m.targetMode === 1 ? `dm:${own ? m.targetID : m.invokerID}` : m.targetMode === 2 ? String(c.channelID) : 'server'
-      this.emit('chat', {room, author:m.invokerName, text:m.message, own})
+      this.emit('chat', {room, author:m.invokerName, text:m.message, own, from:m.invokerID})
     })
     // Typing in (or closing) a private chat with us: only for the bound roster entry.
     const typing = closed => ({clientID, uid}) => {
@@ -67,6 +70,9 @@ export class Session {
     watchModeration(this)
     await c.connect({signal})
     await c.view.whenReady({signal})
+    // Always join muted: nothing is sent before the renderer has a working
+    // microphone. It then unmutes (voice activity) unless the user chose
+    // "Join servers muted" (ui/app.js joinLive).
     await paced(() => updateClient(c, {isInputMuted:true, isOutputMuted:false, hasOutputHardware:true}, {signal}))
     // Some servers allow the current room only; a flood refusal is not that.
     await paced(() => subscribeAllChannels(c,{signal})).catch(error => { if (floodWaitMs(error) !== undefined) throw error })
@@ -90,17 +96,27 @@ export class Session {
     }
     visit(v.children(), 0)
     visit(v.channels.values(), 0)
+    // Like the official client, list voice clients only: ServerQuery
+    // connections (client_type 1, e.g. serveradmin) are neither shown nor DM
+    // or whisper targets. Our own entry always stays.
+    const voice = p => p.type === 0 || p.id === c.clientID
     // Numeric client IDs can be reused. Bind each DM to this particular roster entry.
-    for (const id of this.recipients.keys()) if (!v.client(id)) this.recipients.delete(id)
-    const people = Array.from(v.clients.values(), p => {
+    for (const id of this.recipients.keys()) { const p = v.client(id); if (!p || !voice(p)) this.recipients.delete(id) }
+    const people = Array.from(v.clients.values()).filter(voice).map(p => {
       let recipient=this.recipients.get(p.id)
       if (!recipient || recipient.uid!==p.uid || recipient.name!==p.nickname) {
         recipient={uid:p.uid, name:p.nickname, ref:randomUUID()}
         this.recipients.set(p.id,recipient)
       }
-      return {id:p.id, ref:recipient.ref, name:p.nickname, channel:String(p.channelID), muted:p.isInputMuted, deaf:p.isOutputMuted,
+      // uid: the member's public TeamSpeak identity (never a key); the
+      // renderer keys per-user volume to it, not to the reusable numeric id.
+      return {id:p.id, ref:recipient.ref, uid:typeof p.uid==='string' ? p.uid.slice(0,64) : '', name:p.nickname, channel:String(p.channelID), muted:p.isInputMuted, deaf:p.isOutputMuted,
         isAway:!!p.isAway, awayMessage:p.isAway ? String(p.awayMessage ?? '').slice(0,160) : '', isPrioritySpeaker:!!p.isPrioritySpeaker,
-        isChannelCommander:!!p.isChannelCommander, isTalker:!!p.isTalker, isRecording:!!p.isRecording}
+        isChannelCommander:!!p.isChannelCommander, isTalker:!!p.isTalker, isRecording:!!p.isRecording,
+        // client_flag_avatar: the announced avatar hash ('' for none). The image
+        // itself is fetched only on request (avatars.mjs).
+        avatar:typeof p.avatar === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(p.avatar) ? p.avatar : '',
+        localMuted:this.localMuted.has(p.id)}
     })
     this.emit('state', {server:v.server.name, version:c.serverCapabilities.version, self:c.clientID, channel:String(c.channelID), channels, people, ping:c.roundTrip?.meanMs})
   }
@@ -147,6 +163,37 @@ export class Session {
     if (kind === 'away' && typeof arg?.away === 'boolean') {
       const message = arg.away && typeof arg.message === 'string' ? arg.message.trim().slice(0, 80) : ''
       await updateClient(c, {isAway:arg.away, awayMessage:message})
+      return
+    }
+    // Local recording: the native TeamSpeak flag, so every client (official
+    // TeamSpeak included) shows this client as recording. Audio is written
+    // (recording.mjs) only after the server accepted it; a stop blocks
+    // writes before the clear is even sent.
+    if (kind === 'recording' && typeof arg?.active === 'boolean') {
+      const turn = this.recordTurn = (this.recordTurn ?? 0) + 1
+      if (!arg.active) this.recording = false
+      this.flagged = this.flagged || arg.active
+      await updateClient(c, {isRecording:arg.active})
+      if (turn !== this.recordTurn) return
+      this.recording = arg.active
+      this.flagged = arg.active
+      return
+    }
+    // Live rename. The server's answer is the renderer's: 513 (taken), 2568
+    // (not allowed here) and 524 (anti-flood, with its wait) map to plain
+    // messages in main.mjs. One short anti-flood wait is honoured in place.
+    if (kind === 'nickname' && typeof arg?.nickname === 'string') {
+      const nickname = arg.nickname.trim()
+      if (nickname.length < 3 || nickname.length > 30 || /[\p{Cc}\p{Bidi_Control}]/u.test(nickname)) throw Error('Invalid request')
+      if (nickname === c.view.client(c.clientID)?.nickname) return
+      const signal = this.abort.signal
+      try { await updateClient(c, {nickname}, {signal}) } catch (error) {
+        const wait = floodWaitMs(error)
+        if (wait === undefined || wait > 3000) throw error
+        await delay(wait + FLOOD_MARGIN, undefined, {signal})
+        if (!this.live) throw Error('Offline')
+        await updateClient(c, {nickname}, {signal})
+      }
       return
     }
     // On demand only: the renderer asks while its Connection Info popover is open.
@@ -231,6 +278,12 @@ export class Session {
     c.sendWhisper(bytes, targets, codec===5 ? 5 : 4)
   }
   async close() {
+    // Leaving while recording: clear the flag before the connection goes.
+    if (this.live && this.flagged) {
+      this.recording = this.flagged = false
+      this.recordTurn = (this.recordTurn ?? 0) + 1
+      await updateClient(this.client, {isRecording:false}, {signal:AbortSignal.timeout(1500)}).catch(() => {})
+    }
     this.live = false
     this.streams?.dispose()
     this.abort.abort()

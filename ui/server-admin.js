@@ -1,5 +1,7 @@
-// Server tools: ban list, server and channel groups, and privilege keys, in
-// one dialog opened from the button beside the server name. Each list is
+// Server tools: ban list, server and channel groups, privilege keys (create,
+// copy, delete), invite (temporary) passwords, server info with the name and
+// welcome message, and redeeming a privilege key, in one dialog opened from
+// the button beside the server name. Each list is
 // asked for when its tab is first shown in an open dialog or on Refresh, never
 // on roster updates. Every tab is always offered: the server decides what you
 // may see or change, and its refusal is shown as it comes.
@@ -52,7 +54,7 @@ export function createServerAdmin({api}){
   const request=arg=>api.request('serverAdmin',arg).then(r=>r && typeof r==='object' ? r : {error:typeof r==='string'?r:'Request failed.'},()=>({error:'Request failed.'}))
 
   // ---- Opener beside the server name
-  const opener=el('button',{id:'serverTools',type:'button',title:'Server tools · bans, groups and privilege keys','aria-label':'Server tools','aria-haspopup':'dialog'},
+  const opener=el('button',{id:'serverTools',type:'button',title:'Server tools · bans, groups, privilege keys, invites and server info','aria-label':'Server tools','aria-haspopup':'dialog'},
     svg('M12 3l7 3v5c0 4.5-3 8.4-7 10-4-1.6-7-5.5-7-10V6l7-3zM9 12l2 2 4-4'))
   $('server').after(opener)
   opener.onclick=()=>show()
@@ -64,7 +66,7 @@ export function createServerAdmin({api}){
   close.onclick=()=>dialog.close()
   const tabs={}, panels={}
   const tablist=el('div',{role:'tablist','aria-label':'Server tools'})
-  for(const [id,label] of [['bans','Bans'],['groups','Server & channel groups'],['key','Use privilege key']]){
+  for(const [id,label] of [['bans','Bans'],['groups','Groups'],['keys','Privilege keys'],['invites','Invite passwords'],['info','Server info'],['key','Redeem key']]){
     tabs[id]=el('button',{type:'button',role:'tab',id:'adminTab-'+id,'aria-controls':'adminPanel-'+id,text:label})
     panels[id]=el('section',{role:'tabpanel',id:'adminPanel-'+id,'aria-labelledby':'adminTab-'+id,tabindex:'0',class:'adminPanel'})
     tabs[id].onclick=()=>select(id,true)
@@ -90,17 +92,20 @@ export function createServerAdmin({api}){
     // Refresh stays disabled while a list is loading: never ask twice.
     if(id==='bans' && !data.bans && !banRefresh.disabled) loadBans()
     if(id==='groups' && !data.groups && !groupRefresh.disabled) loadGroups()
+    if(id==='keys' && !data.keys && !keys.refresh.disabled) loadKeys()
+    if(id==='invites' && !data.invites && !invites.refresh.disabled) loadInvites()
+    if(id==='info' && !data.info && !info.refresh.disabled) loadInfo()
   }
   function show(){
     if(main.hidden || dialog.open) return
     gen++
-    data.bans=null;data.groups=null
+    data.bans=null;data.groups=null;data.keys=null;data.invites=null;data.info=null
     // Answers to an earlier opening are dropped; start from a clean state.
     banRefresh.disabled=groupRefresh.disabled=addSend.disabled=false;addSend.textContent='Add ban'
-    panels.bans.removeAttribute('aria-busy');panels.groups.removeAttribute('aria-busy')
+    for(const p of Object.values(panels)) p.removeAttribute('aria-busy')
     addForm.hidden=true;addToggle.setAttribute('aria-expanded','false');addError.textContent=''
     where.textContent=server
-    renderBans();renderGroups();resetKey()
+    renderBans();renderGroups();resetKey();resetPro()
     dialog.showModal()
     select(tab,true)
     clearInterval(timer)
@@ -110,7 +115,8 @@ export function createServerAdmin({api}){
   dialog.onclose=()=>{
     gen++;clearInterval(timer)
     if(confirm.open) confirm.close()
-    resetKey()
+    // Keys and passwords shown in this dialog are dropped with it.
+    resetKey();resetPro()
     if(!main.hidden && opener.isConnected) opener.focus()
   }
 
@@ -188,7 +194,7 @@ export function createServerAdmin({api}){
   // ---- Unban confirmation
   const confirm=el('dialog',{id:'adminConfirm',role:'alertdialog','aria-labelledby':'adminConfirmTitle','aria-describedby':'adminConfirmBody'})
   let pending=null
-  confirm.onclose=()=>{const p=pending;pending=null;confirm.replaceChildren();if(dialog.open) (p?.from?.isConnected?p.from:banRefresh).focus()}
+  confirm.onclose=()=>{const p=pending;pending=null;confirm.replaceChildren();if(dialog.open) (p?.from?.isConnected && !p.from.closest('[hidden]')?p.from:tabs[tab]).focus()}
   function ask(b,from){
     const error=el('p',{class:'adminError',role:'alert'})
     const cancel=el('button',{type:'button',text:'Cancel'}), go=el('button',{type:'button',class:'danger',text:'Unban'})
@@ -282,8 +288,257 @@ export function createServerAdmin({api}){
     keyDone.textContent='Key accepted.'+(r.value.groups?.length?` Your server groups: ${r.value.groups.join(', ')}.`:'')
   }
 
+  // ---- Shared by the Server Tools Pro tabs
+  const checked=at=>` · checked ${new Date(at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'})}`
+  const masked=secret=>secret.length>10?`${secret.slice(0,6)}…${secret.slice(-2)}`:'••••••'
+  const copyLive=el('p',{class:'adminSrOnly',role:'status'})
+  // One click copies the full secret; it is never shown in a notice.
+  function copyButton(value,label){
+    const b=el('button',{type:'button',class:'adminCopy',text:'Copy','aria-label':label})
+    b.onclick=()=>{
+      let done=false
+      const put=e=>{e.clipboardData.setData('text/plain',value);e.preventDefault();e.stopImmediatePropagation();done=true}
+      document.addEventListener('copy',put,true)
+      try{document.execCommand('copy')}catch{/* fall through */}
+      document.removeEventListener('copy',put,true)
+      const show=ok=>{clearTimeout(b.reset);b.textContent=ok?'Copied':'Copy failed';b.dataset.state=ok?'copied':'failed';copyLive.textContent=ok?'Copied to the clipboard.':'Copy failed. Select the text and press Ctrl+C.'
+        b.reset=setTimeout(()=>{b.textContent='Copy';delete b.dataset.state},1600)}
+      if(done) return show(true)
+      navigator.clipboard?.writeText(value).then(()=>show(true),()=>show(false)) ?? show(false)
+    }
+    return b
+  }
+  // A created secret, shown once with its Copy button until the tab reloads or the dialog closes.
+  function secretBox(label,value,note){
+    return el('div',{class:'adminSecret',role:'status'},el('span',{class:'adminKey',text:label}),el('code',{class:'adminSecretValue',text:value}),copyButton(value,`Copy ${label.toLowerCase()}`),note && el('span',{class:'adminMeta',text:note}))
+  }
+  // Delete confirmation for a key or password, in the same alert dialog as Unban.
+  function askDelete({title,detail,effect,label,run,from,after}){
+    const error=el('p',{class:'adminError',role:'alert'})
+    const cancel=el('button',{type:'button',text:'Cancel'}), go=el('button',{type:'button',class:'danger',text:label})
+    pending={from}
+    cancel.onclick=()=>confirm.close()
+    go.onclick=async()=>{
+      if(go.disabled) return
+      const mine=gen, mineAsk=pending
+      go.disabled=true;go.textContent='Deleting…';error.textContent=''
+      const r=await run()
+      if(mine!==gen || pending!==mineAsk || !confirm.open) return
+      if(r.error){go.disabled=false;go.textContent=label;error.textContent=r.error;return}
+      pending={from:null};confirm.close()
+      await after()
+    }
+    confirm.replaceChildren(el('h2',{id:'adminConfirmTitle',text:title}),el('div',{id:'adminConfirmBody'},el('p',{},...detail),el('p',{text:effect})),error,el('div',{class:'adminButtons'},cancel,go))
+    confirm.showModal()
+    cancel.focus()
+  }
+  function proTab(id,{refresh='Refresh',create,createLabel}={}){
+    const t={status:el('p',{class:'adminStatus',role:'status'}),error:el('p',{class:'adminError',role:'alert'}),done:el('div',{class:'adminCreated'}),body:el('div',{class:'adminProBody'}),
+      refresh:el('button',{type:'button',text:refresh})}
+    if(create){
+      t.toggle=el('button',{type:'button',text:createLabel,'aria-expanded':'false','aria-controls':create.id})
+      t.form=create
+      t.open=(open,focus=true)=>{create.hidden=!open;t.toggle.setAttribute('aria-expanded',String(open));if(!focus) return;if(open) create.querySelector('select,input')?.focus();else t.toggle.focus()}
+      t.toggle.onclick=()=>t.open(create.hidden)
+      create.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();t.open(false)}}
+    }
+    panels[id].append(...[el('div',{class:'adminTools'},t.refresh,t.toggle,t.status),t.form,t.error,t.done,t.body].filter(Boolean))
+    return t
+  }
+  async function load(id,t,op,render,label){
+    const mine=gen
+    t.refresh.disabled=true;t.error.textContent='';t.status.textContent=label
+    panels[id].setAttribute('aria-busy','true')
+    const r=await request({op})
+    if(mine!==gen) return
+    t.refresh.disabled=false;panels[id].removeAttribute('aria-busy')
+    data[id]=r.error?{error:r.error}:r.value
+    if(r.error){t.status.textContent='';t.body.replaceChildren();t.error.textContent=r.error;return}
+    render()
+  }
+
+  // ---- Privilege keys (admin): list, create for a server or channel group, copy, delete.
+  const keyKind=el('select',{id:'adminNewKeyKind'},new Option('Server group','server'),new Option('Channel group in a channel','channel'))
+  const keyGroup=el('select',{id:'adminNewKeyGroup',required:true})
+  const keyChannel=el('select',{id:'adminNewKeyChannel'})
+  const keyChannelRow=el('label',{hidden:true},'Channel',keyChannel)
+  const keyDescription=el('input',{id:'adminNewKeyDescription',maxLength:200,autocomplete:'off'})
+  const keyCreate=el('button',{class:'primary',id:'adminNewKeyCreate',text:'Create key'})
+  const keyFormError=el('p',{class:'adminError',role:'alert'})
+  const newKeyForm=el('form',{id:'adminNewKeyForm',class:'adminForm',hidden:true,autocomplete:'off'},
+    el('div',{class:'adminRow'},el('label',{},'Grants',keyKind),el('label',{},'Group',keyGroup)),keyChannelRow,
+    el('label',{},'Description (optional)',keyDescription),
+    el('p',{class:'adminHint',text:'Whoever redeems the key joins this group. The key works once. Soundstage never saves keys; copy it now and share it privately.'}),
+    keyFormError,el('div',{class:'adminButtons'},keyCreate))
+  const keys=proTab('keys',{create:newKeyForm,createLabel:'Create key…'})
+  let keyTargets=null
+  function fillKeyGroups(){
+    const list=keyTargets?.[keyKind.value==='server'?'serverGroups':'channelGroups'] ?? []
+    keyGroup.replaceChildren(...list.map(g=>new Option(g.name,g.id)))
+    keyChannelRow.hidden=keyKind.value!=='channel'
+    keyGroup.disabled=!list.length
+    const missing=keyTargets?.errors?.[keyKind.value==='server'?'serverGroups':'channelGroups']
+    keyFormError.textContent=missing ?? (keyTargets && !list.length?'No regular groups of this kind are available.':'')
+  }
+  keyKind.onchange=fillKeyGroups
+  keys.toggle.addEventListener('click',async()=>{
+    if(newKeyForm.hidden || keyTargets) return
+    const mine=gen
+    keyCreate.disabled=true;keyFormError.textContent='Loading groups…'
+    const r=await request({op:'keyTargets'})
+    if(mine!==gen) return
+    keyCreate.disabled=false
+    if(r.error){keyFormError.textContent=r.error;return}
+    keyTargets=r.value
+    keyChannel.replaceChildren(...r.value.channels.map(c=>new Option('\u2003'.repeat(Math.min(c.depth,6))+c.name,c.id)))
+    fillKeyGroups()
+  })
+  newKeyForm.onsubmit=async e=>{
+    e.preventDefault()
+    if(keyCreate.disabled) return
+    const arg={op:'addPrivilegeKey',kind:keyKind.value,group:keyGroup.value,description:keyDescription.value}
+    if(arg.kind==='channel') arg.channel=keyChannel.value
+    keyDescription.value=''
+    const mine=gen
+    keyFormError.textContent='';keyCreate.disabled=true;keyCreate.textContent='Creating…'
+    const r=await request(arg)
+    if(mine!==gen) return
+    keyCreate.disabled=false;keyCreate.textContent='Create key'
+    if(r.error){keyFormError.textContent=r.error;return}
+    keys.open(false)
+    keys.done.replaceChildren(secretBox('New privilege key',r.value.token,'Shown until you close Server tools.'))
+    await loadKeys()
+  }
+  const loadKeys=()=>load('keys',keys,'privilegeKeys',renderKeys,'Loading privilege keys…')
+  keys.refresh.onclick=()=>{keys.done.replaceChildren();void loadKeys()}
+  function renderKeys(){
+    const d=data.keys
+    keys.body.replaceChildren()
+    if(!d || d.error) return
+    keys.status.textContent=(d.keys.length?`${d.keys.length} privilege key${d.keys.length>1?'s':''}`:'No privilege keys')+checked(d.at)
+    if(!d.keys.length) return keys.body.append(el('p',{class:'adminEmpty',text:'There are no unused privilege keys on this server.'}))
+    keys.body.append(el('ul',{class:'adminRows','aria-label':'Privilege keys'},...d.keys.map(k=>{
+      const remove=el('button',{type:'button',class:'adminDelete',text:'Delete','aria-label':`Delete privilege key for ${k.group}`})
+      remove.onclick=()=>askDelete({title:'Delete this privilege key?',detail:[`Grants ${k.group}`,k.channel?` in ${k.channel}`:'',`. Key ${masked(k.token)}.`],effect:'Nobody can redeem it afterwards. This cannot be undone.',label:'Delete key',from:remove,
+        run:()=>request({op:'deletePrivilegeKey',token:k.token}),after:async()=>{keys.done.replaceChildren();await loadKeys();keys.status.textContent='Key deleted. '+keys.status.textContent;keys.refresh.focus()}})
+      return el('li',{class:'adminRowItem'},
+        el('div',{class:'adminRowMain'},el('div',{},el('span',{class:'adminChip',text:k.kind==='server'?'Server group':'Channel group'}),' ',el('bdi',{class:'adminGroupName',text:k.group}),k.channel && el('span',{class:'adminMeta'},' in ',el('bdi',{text:k.channel}))),
+          el('div',{class:'adminMeta'},el('code',{class:'adminMasked',text:masked(k.token)}),k.description?' · ':'',k.description && el('bdi',{text:k.description}),k.created!==null?' · created '+clock(k.created):'')),
+        el('div',{class:'adminRowActions'},copyButton(k.token,`Copy privilege key for ${k.group}`),remove))
+    })))
+  }
+
+  // ---- Invite passwords: temporary server passwords with a lifetime.
+  const TEMP=[[3600,'1 hour'],[86400,'24 hours'],[604800,'7 days']]
+  const inviteLength=el('select',{id:'adminInviteLength'},...TEMP.map(([v,t])=>new Option(t,String(v))))
+  inviteLength.value='86400'
+  const inviteDescription=el('input',{id:'adminInviteDescription',maxLength:200,autocomplete:'off',required:true,placeholder:'Who it is for'})
+  const inviteChannel=el('select',{id:'adminInviteChannel'})
+  const invitePassword=el('input',{id:'adminInvitePassword',type:'password',maxLength:64,autocomplete:'new-password',spellcheck:false,placeholder:'Leave empty for a strong random one'})
+  const inviteCreate=el('button',{class:'primary',id:'adminInviteCreate',text:'Create password'})
+  const inviteFormError=el('p',{class:'adminError',role:'alert'})
+  const inviteForm=el('form',{id:'adminInviteForm',class:'adminForm',hidden:true,autocomplete:'off'},
+    el('div',{class:'adminRow'},el('label',{},'Works for',inviteLength),el('label',{},'Description',inviteDescription)),
+    el('label',{},'Lands in',inviteChannel),el('label',{},'Password (optional)',invitePassword),
+    el('p',{class:'adminHint',text:'Anyone with this password can join while it lasts, even if the server has its own password. Soundstage never saves it.'}),
+    inviteFormError,el('div',{class:'adminButtons'},inviteCreate))
+  const invites=proTab('invites',{create:inviteForm,createLabel:'Create password…'})
+  function fillInviteChannels(){
+    const keep=inviteChannel.value
+    inviteChannel.replaceChildren(new Option('Default channel',''),...(data.invites?.channels ?? []).filter(c=>!c.locked).map(c=>new Option('\u2003'.repeat(Math.min(c.depth,6))+c.name,c.id)))
+    inviteChannel.value=[...inviteChannel.options].some(o=>o.value===keep)?keep:''
+  }
+  inviteForm.onsubmit=async e=>{
+    e.preventDefault()
+    if(inviteCreate.disabled) return
+    const arg={op:'addTempPassword',seconds:Number(inviteLength.value),description:inviteDescription.value,channel:inviteChannel.value,password:invitePassword.value}
+    // Cleared as soon as the request is made, whatever the answer.
+    invitePassword.value='';inviteDescription.value=''
+    const mine=gen
+    inviteFormError.textContent='';inviteCreate.disabled=true;inviteCreate.textContent='Creating…'
+    const r=await request(arg)
+    if(mine!==gen) return
+    inviteCreate.disabled=false;inviteCreate.textContent='Create password'
+    if(r.error){inviteFormError.textContent=r.error;return}
+    invites.open(false)
+    invites.done.replaceChildren(secretBox('New invite password',r.value.password,`Works until ${clock(r.value.ends)}. Shown until you close Server tools.`))
+    await loadInvites()
+  }
+  const loadInvites=()=>load('invites',invites,'tempPasswords',renderInvites,'Loading invite passwords…')
+  invites.refresh.onclick=()=>{invites.done.replaceChildren();void loadInvites()}
+  function renderInvites(){
+    const d=data.invites
+    invites.body.replaceChildren()
+    if(!d || d.error) return
+    fillInviteChannels()
+    invites.status.textContent=(d.passwords.length?`${d.passwords.length} active password${d.passwords.length>1?'s':''}`:'No invite passwords')+checked(d.at)
+    if(!d.passwords.length) return invites.body.append(el('p',{class:'adminEmpty',text:'No temporary passwords are active on this server.'}))
+    invites.body.append(el('ul',{class:'adminRows','aria-label':'Invite passwords'},...d.passwords.map(p=>{
+      const name=p.description || 'Unnamed invite'
+      const remove=el('button',{type:'button',class:'adminDelete',text:'Delete','aria-label':`Delete invite password ${name}`})
+      remove.onclick=()=>askDelete({title:'Delete this invite password?',detail:[name,` · ${masked(p.password)}`],effect:'It stops working at once. People already connected stay connected.',label:'Delete password',from:remove,
+        run:()=>request({op:'deleteTempPassword',password:p.password}),after:async()=>{invites.done.replaceChildren();await loadInvites();invites.status.textContent='Password deleted. '+invites.status.textContent;invites.refresh.focus()}})
+      const left=p.ends!==null?remaining({permanent:false,ends:p.ends}):'No end reported'
+      return el('li',{class:'adminRowItem'},
+        el('div',{class:'adminRowMain'},el('bdi',{class:'adminGroupName',text:name}),
+          el('div',{class:'adminMeta'},el('code',{class:'adminMasked',text:masked(p.password)}),` · ${left}`,p.channel?' · lands in ':'',p.channel && el('bdi',{text:p.channel}),p.creator?' · by ':'',p.creator && el('bdi',{text:p.creator}))),
+        el('div',{class:'adminRowActions'},copyButton(p.password,`Copy invite password ${name}`),remove))
+    })))
+  }
+  invites.toggle.addEventListener('click',fillInviteChannels)
+
+  // ---- Server info, with the name and welcome message for those allowed to change them.
+  const info=proTab('info')
+  const infoName=el('input',{id:'adminServerName',maxLength:64,autocomplete:'off',required:true})
+  const infoWelcome=el('textarea',{id:'adminServerWelcome',rows:4,maxLength:1024})
+  const infoSave=el('button',{class:'primary',id:'adminServerSave',text:'Save changes'})
+  const infoError=el('p',{class:'adminError',role:'alert'}), infoDone=el('p',{class:'adminDone',role:'status'})
+  const infoForm=el('form',{id:'adminServerForm',class:'adminForm',autocomplete:'off'},el('h3',{text:'Edit server'}),
+    el('label',{},'Server name',infoName),el('label',{},'Welcome message',infoWelcome),
+    el('p',{class:'adminHint',text:'Needs server admin permissions; the server refuses anyone else.'}),infoError,infoDone,el('div',{class:'adminButtons'},infoSave))
+  const span=s=>{const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return d?`${d} d ${h} h`:h?`${h} h ${m} min`:`${m} min`}
+  function renderInfo(){
+    const d=data.info
+    info.body.replaceChildren()
+    if(!d || d.error) return
+    info.status.textContent=`Server info`+checked(d.at)
+    const facts=[['Name',d.name],['Version',d.version],['Platform',d.platform],['Uptime',d.uptime!=null?span(d.uptime):null],
+      ['Slots',d.clients!=null && d.maxClients!=null?`${d.clients} of ${d.maxClients} used`+(d.reserved?` · ${d.reserved} reserved`:''):d.maxClients!=null?`${d.maxClients} slots`:null],
+      ['Channels',d.channels!=null?String(d.channels):null],['Created',d.created?clock(d.created*1000):null]].filter(([,v])=>v!=null && v!=='')
+    info.body.append(el('dl',{class:'adminFactsList'},...facts.flatMap(([k,v])=>[el('dt',{text:k}),el('dd',{},el('bdi',{text:v}))])),
+      ...d.notes.map(n=>el('p',{class:'adminHint',text:n})),
+      el('h3',{text:'Welcome message'}),el('p',{class:'adminWelcome',text:d.welcome||'No welcome message.'}),infoForm)
+    infoName.value=d.name ?? '';infoWelcome.value=d.welcome ?? ''
+  }
+  const loadInfo=()=>load('info',info,'serverInfo',renderInfo,'Loading server info…')
+  info.refresh.onclick=()=>{infoDone.textContent='';infoError.textContent='';void loadInfo()}
+  infoForm.onsubmit=async e=>{
+    e.preventDefault()
+    if(infoSave.disabled) return
+    const d=data.info, arg={op:'editServer'}
+    if(infoName.value!==(d?.name ?? '')) arg.name=infoName.value
+    if(infoWelcome.value!==(d?.welcome ?? '')) arg.welcome=infoWelcome.value
+    infoError.textContent='';infoDone.textContent=''
+    if(arg.name===undefined && arg.welcome===undefined){infoError.textContent='Nothing changed.';return}
+    const mine=gen
+    infoSave.disabled=true;infoSave.textContent='Saving…'
+    const r=await request(arg)
+    if(mine!==gen) return
+    infoSave.disabled=false;infoSave.textContent='Save changes'
+    if(r.error){infoError.textContent=r.error;return}
+    await loadInfo()
+    infoDone.textContent=`Saved: ${r.value.changed.map(c=>c==='name'?'server name':'welcome message').join(' and ')}.`
+  }
+
+  function resetPro(){
+    for(const t of [keys,invites,info]){t.status.textContent='';t.error.textContent='';t.done.replaceChildren();t.body.replaceChildren();t.refresh.disabled=false;t.open?.(false,false)}
+    keyTargets=null;keyDescription.value='';keyFormError.textContent='';keyCreate.disabled=false;keyCreate.textContent='Create key'
+    invitePassword.value='';inviteDescription.value='';inviteFormError.textContent='';inviteCreate.disabled=false;inviteCreate.textContent='Create password'
+    infoName.value='';infoWelcome.value='';infoError.textContent='';infoDone.textContent='';infoSave.disabled=false;infoSave.textContent='Save changes'
+  }
+
   // ---- Session
-  document.body.append(dialog,confirm)
+  document.body.append(dialog,confirm,copyLive)
   new MutationObserver(()=>{if(main.hidden){if(confirm.open) confirm.close();if(dialog.open) dialog.close()}}).observe(main,{attributes:true,attributeFilter:['hidden']})
   api.listen((kind,value)=>{
     if(kind==='state'){server=value.server;if(dialog.open) where.textContent=server}

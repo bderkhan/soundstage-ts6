@@ -1,5 +1,32 @@
-#composeScope{flex:none;margin:6px 16px 0;padding:6px 10px 10px;border-radius:9px 9px 0 0;background:#4a3a1f;color:#ffd99a;font-size:13px;font-weight:600}
-#composeScope::before{content:'';display:inline-block;inline-size:8px;block-size:8px;margin-inline-end:8px;border-radius:50%;background:#f0b232;vertical-align:1px}
+#composeScope{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;flex:none;margin:6px 16px 0;padding:6px 6px 10px 12px;border-radius:8px 8px 0 0;background:#4a3a1f;color:#ffd99a;font-size:13px;font-weight:600}
+#composeScope::before{content:'';flex:none;inline-size:8px;block-size:8px;border-radius:50%;background:#f0b232}
+#composeScopeText{flex:1 1 220px;min-width:0}
+main #scopeSwitch{flex:none;margin-inline-start:auto;padding:4px 10px;border-radius:5px;background:#ffffff1f;color:white;font-size:12px;font-weight:600}
+main #scopeSwitch:hover{background:#ffffff33}
+/* Broadcast refused (2568): what happened, and the one-click way out. */
+#broadcastDenied{display:flex;align-items:center;gap:10px;flex:none;margin:8px 16px 0;padding:10px 8px 10px 14px;border:1px solid #f23f4366;border-radius:8px;background:#3a2427;box-shadow:inset 3px 0 #f23f43}
+.deniedText{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;font-size:13px;line-height:1.35}
+.deniedText b{color:white;font-weight:650}
+.deniedText span{color:#e3d3d5}
+main #deniedSwitch{flex:none;padding:7px 12px;border-radius:5px;background:#5865f2;color:white;font-size:13px;font-weight:600}
+main #deniedSwitch:hover{background:#4752c4}
+main #deniedDismiss{flex:none;width:28px;height:28px;padding:5px;color:#dbdee1}
+main #deniedDismiss .icon{width:16px;height:16px}
+#broadcastDenied:not([hidden])+#composeScope{margin-top:6px}
+/* One way out at a time: the notice's Switch replaces the banner's Open. */
+#broadcastDenied:not([hidden])+#composeScope #scopeSwitch{display:none}
+/* Message hover chip: icon buttons only, never part of a text selection. */
+.msgActions{position:absolute;inset-block-start:-14px;inset-inline-end:16px;z-index:1;display:flex;gap:2px;padding:2px;border:1px solid #26272b;border-radius:8px;background:#313338;box-shadow:0 4px 10px #00000040;opacity:0;pointer-events:none;user-select:none}
+.message:is(:hover,:focus-within) .msgActions{opacity:1;pointer-events:auto}
+#messages .date+.message .msgActions{inset-block-start:2px}
+main .msgAction{width:30px;height:28px;padding:5px;border-radius:5px;color:#b5bac1}
+main .msgAction .icon{width:18px;height:18px}
+main .msgAction:hover{background:#ffffff14;color:white}
+main .msgAction[data-state=copied]{color:var(--green)}
+main .msgAction[data-state=failed]{color:#ff757c}
+#conversation:has(#text:disabled) .msgAction.quote{display:none}
+.withChat .msgActions{inset-inline-end:8px}
+.srOnly{position:fixed;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 #composeScope:not([hidden])+#composer{margin-top:-4px;box-shadow:0 0 0 1px #f0b23299}
 #composeScope:not([hidden])+#composer:focus-within{box-shadow:0 0 0 1px #f0b232}
 #typing{flex:none;block-size:18px;margin:-20px 16px 2px;padding-inline:10px;font-size:12px;line-height:18px;color:#b5bac1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -17,6 +44,7 @@
 #linkConfirm .linkActions{display:flex;justify-content:flex-end;gap:8px;margin-top:20px}
 #notifyPrefs{border:0;padding:0;margin:18px 0 0}
 #notifyPrefs legend{font-size:12px;font-weight:650;color:#c9cedd;padding:0;margin-bottom:4px}
-#notifyPrefs label{display:grid;grid-template-columns:auto 1fr;gap:2px 9px;align-items:center;margin:10px 0 0;font-weight:500;cursor:pointer}
-#notifyPrefs input{inline-size:17px;block-size:17px;margin:0;padding:0;accent-color:#5865f2;cursor:pointer}
-#notifyPrefs small{grid-column:2;text-align:start;color:#a7adbf;font-weight:400}
+#notifyPrefs label,#settings label.joinMuted{display:grid;grid-template-columns:auto 1fr;gap:2px 9px;align-items:center;margin:10px 0 0;font-weight:500;cursor:pointer}
+#notifyPrefs input,#settings .joinMuted input{inline-size:17px;block-size:17px;margin:0;padding:0;accent-color:#5865f2;cursor:pointer}
+#notifyPrefs small,#settings .joinMuted small{grid-column:2;text-align:start;color:#a7adbf;font-weight:400}
+#settings label.joinMuted{margin-top:16px}

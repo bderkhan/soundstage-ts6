@@ -426,3 +426,41 @@
 @media (prefers-reduced-motion: reduce) {
   .ss-wall.ss-arranging > .ss-tile, .ss-grip::before { transition: none; }
 }
+
+/* Snapshot: a short shutter flash over the picture when a frame is taken, and
+   a neutral note saying where it went. Nothing animates between snapshots. */
+.ss-shutter {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: #fff;
+  opacity: 0;
+  pointer-events: none;
+}
+.ss-tile.ss-flash .ss-shutter { animation: ss-shutter 240ms ease-out; }
+@keyframes ss-shutter { 0% { opacity: .85; } 100% { opacity: 0; } }
+.ss-snap-note {
+  position: absolute;
+  z-index: 3;
+  inset-block-end: 10px;
+  inset-inline: 10px;
+  inline-size: fit-content;
+  max-inline-size: calc(100% - 20px);
+  margin-inline: auto;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ss-screen) 86%, transparent);
+  color: var(--ss-text);
+  font-size: .8125rem;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: center;
+  pointer-events: none;
+}
+.ss-hud .ss-snapshot[aria-busy='true'] { color: var(--ss-live); }
+@media (prefers-reduced-motion: reduce) {
+  .ss-tile.ss-flash .ss-shutter { animation-duration: 1ms; }
+}
+@media (forced-colors: active) {
+  .ss-snap-note { border: 1px solid CanvasText; }
+}

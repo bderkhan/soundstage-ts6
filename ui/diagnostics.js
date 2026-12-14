@@ -121,7 +121,9 @@ const rate=n=>n<1024?`${Math.round(n)} B/s`:`${(n/1024).toFixed(1)} KiB/s`
 const pct=f=>Number.isFinite(f)?`${(f*100).toFixed(f>0 && f<0.001?2:1)}%`:'—'
 const span=ms=>{const s=Math.floor(ms/1000),h=Math.floor(s/3600),m=Math.floor(s/60)%60;return (h?h+' h ':'')+(h||m?m+' min ':'')+(s%60)+' s'}
 
-export function createDiagnostics({request,warn,state,openSettings,whisperKey}){
+// closeOthers: closes the bottom-left user card (ui/user-pop.js), so only one
+// dock popover is open at a time.
+export function createDiagnostics({request,state,whisperKey,closeOthers}){
   if(typeof whisperKey==='function') whisperCode=whisperKey
   // ---------- Connection Info ----------
   const info=popover('connectionPanel','Connection info')
@@ -156,7 +158,7 @@ export function createDiagnostics({request,warn,state,openSettings,whisperKey}){
   }
   function openInfo(){
     if(!state() || timer) return
-    closeProfile()
+    closeOthers?.()
     for(const dd of Object.values(fields)) dd.textContent='…'
     status.textContent='Measuring…'
     info.showPopover(); place(info,$('connection')||trigger)
@@ -189,73 +191,8 @@ export function createDiagnostics({request,warn,state,openSettings,whisperKey}){
     place(info,$('connection')||trigger)
   }
 
-  // ---------- profile & away ----------
-  const profile=popover('profilePanel','Your status')
-  const who=el('header','','ssPopHead'), whoName=el('h3',''), whoClose=el('button','×','ssClose')
-  whoClose.type='button'; whoClose.setAttribute('aria-label','Close status menu'); who.append(whoName,whoClose)
-  const now=el('p','','ssPresence'); now.id='presenceNow'
-  const form=el('form','','ssAway'); form.autocomplete='off'
-  const msgLabel=el('label','Away message (optional)'), msg=el('input'); msg.id='awayMessage'; msg.maxLength=80; msg.placeholder='e.g. Stepped away'
-  msgLabel.append(msg)
-  const setAway=el('button','Set Away','primary'); setAway.id='setAway'
-  const clearAway=el('button','Clear Away'); clearAway.type='button'; clearAway.id='clearAway'
-  const actions=el('div','','ssRow'); actions.append(setAway,clearAway)
-  form.append(msgLabel,actions)
-  const awayNote=el('p','While you are Away, TeamSpeak does not relay your voice. You still hear others.','ssNote')
-  const links=el('div','','ssLinks')
-  const sheet=el('button','Keyboard shortcuts'); sheet.type='button'
-  const voice=el('button','Voice settings'); voice.type='button'
-  links.append(sheet,voice)
-  profile.append(who,now,form,awayNote,links)
-  let pendingAway=false
-  const me=$('me')
-  if(me){
-    me.setAttribute('role','button'); me.tabIndex=0; me.setAttribute('aria-haspopup','dialog'); me.setAttribute('aria-expanded','false')
-    me.onclick=()=>profile.matches(':popover-open')?closeProfile(true):openProfile()
-    me.onkeydown=e=>{if((e.key==='Enter' || e.key===' ') && !e.repeat){e.preventDefault();me.click()}}
-  }
-  whoClose.onclick=()=>closeProfile(true)
-  sheet.onclick=()=>{closeProfile();openSheet()}
-  voice.onclick=()=>{closeProfile();openSettings()}
-  const self=()=>{const s=state();return s?.people.find(p=>p.id===s.self)}
-  function showProfile(){
-    const p=self()
-    if(!p) return
-    whoName.textContent=p.name
-    now.replaceChildren()
-    const dot=el('span','','ssDot'+(p.isAway?' away':''))
-    now.append(dot,el('span',p.isAway?('Away'+(p.awayMessage?` — ${p.awayMessage}`:'')):'Online'))
-    clearAway.hidden=!p.isAway
-    setAway.textContent=p.isAway?'Update Away':'Set Away'
-    setAway.disabled=clearAway.disabled=pendingAway
-  }
-  function openProfile(){
-    if(!state()) return
-    closeInfo()
-    const p=self()
-    msg.value=p?.isAway?p.awayMessage:''
-    showProfile()
-    profile.showPopover(); place(profile,me)
-    me?.setAttribute('aria-expanded','true')
-    msg.focus()
-  }
-  function closeProfile(focus=false){
-    if(profile.matches(':popover-open')) profile.hidePopover()
-    me?.setAttribute('aria-expanded','false')
-    if(focus) me?.focus()
-  }
-  async function away(on){
-    if(pendingAway) return
-    pendingAway=true; showProfile()
-    try{
-      const error=await request('away',{away:on,message:on?msg.value:''})
-      if(error) warn(error)
-      else if(!on) msg.value=''
-    }catch{warn('Could not change your status.')}
-    finally{pendingAway=false;showProfile()}
-  }
-  form.onsubmit=e=>{e.preventDefault();void away(true)}
-  clearAway.onclick=()=>void away(false)
+  // Your status (Online / Away) lives in the bottom-left user card,
+  // ui/user-pop.js, which uses the same `away` action.
 
   // ---------- keyboard shortcuts sheet ----------
   const dialog=el('dialog','','ssShortcuts'); dialog.id='shortcuts'; dialog.setAttribute('aria-labelledby','shortcutsTitle')
@@ -273,7 +210,9 @@ export function createDiagnostics({request,warn,state,openSettings,whisperKey}){
   row(['Esc'],'Close the nearest menu, panel or dialog, one layer at a time. Never disconnects.','In app')
   row(['Ctrl','/','|','?'],'Show keyboard shortcuts','In app')
   row(['Enter','|','Shift','Enter'],'Send message · new line','Chat')
+  row(['Ctrl','F'],'Search this conversation; Enter / Shift+Enter for next / previous match, Esc to close','Chat')
   row(['↑','↓','|','Enter'],'Move through and open channel finder results','Channel finder')
+  row(['Shift','F10'],'Open the actions menu (volume, mute for me, message, info…) for the focused person, call tile or channel, same as right-click','Members and channels')
   row(['F11','|','Esc'],'Enter or leave full screen','Pop-out window')
   row(['Ctrl','Shift','T'],'Keep pop-out on top (X11 and Windows; not on Wayland)','Pop-out window')
   row(['Ctrl','W'],'Reattach pop-out to Soundstage','Pop-out window')
@@ -283,7 +222,7 @@ export function createDiagnostics({request,warn,state,openSettings,whisperKey}){
   const pttLabel=el('span','Push-to-talk key'), pttButton=el('button','','pttKey'); pttButton.type='button'; pttButton.id='shortcutsPtt'
   const pttStatus=el('p','','ssStatus'); pttStatus.setAttribute('role','status')
   pttLine.append(pttLabel,pttButton)
-  const scope=el('p','All shortcuts work only while a Soundstage window is focused. System-wide (OS-level) push-to-talk is not available yet; on Wayland it would also need desktop portal (GlobalShortcuts) support.','ssNote')
+  const scope=el('p','These shortcuts work only while a Soundstage window is focused; optional global Mute, Deafen and Away hotkeys are in Settings → Account & App. System-wide (OS-level) push-to-talk is not available yet; on Wayland it would also need desktop portal (GlobalShortcuts) support.','ssNote')
   const done=el('button','Close','primary'); done.type='button'; done.id='shortcutsClose'
   dialog.append(title,list,pttLine,pttStatus,scope,done)
   document.body.append(dialog)
@@ -301,7 +240,7 @@ export function createDiagnostics({request,warn,state,openSettings,whisperKey}){
   }
   function openSheet(){
     if(dialog.open) return
-    closeInfo(); closeProfile()
+    closeInfo(); closeOthers?.()
     dialog.showModal()
     const first=list.querySelector('li[tabindex="0"]')||list.firstElementChild
     first.focus()
@@ -328,10 +267,9 @@ export function createDiagnostics({request,warn,state,openSettings,whisperKey}){
       return
     }
     if(menuKey(e)) e.preventDefault()
-    const openPop=[info,profile].find(p=>p.matches(':popover-open'))
-    if(e.code==='Escape' && openPop && !document.querySelector('dialog[open]')){
+    if(e.code==='Escape' && info.matches(':popover-open') && !document.querySelector('dialog[open]')){
       e.preventDefault(); e.stopImmediatePropagation()
-      return openPop===info?closeInfo(true):closeProfile(true)
+      return closeInfo(true)
     }
     const dialogs=[...document.querySelectorAll('dialog[open]')]
     const wantSheet=(e.ctrlKey && !e.altKey && !e.metaKey && (e.code==='Slash' || e.key==='/')) || (e.key==='?' && !e.ctrlKey && !e.altKey && !e.metaKey && !editable(e.target))
@@ -345,29 +283,18 @@ export function createDiagnostics({request,warn,state,openSettings,whisperKey}){
     else if(menuKey(e)) e.preventDefault()
   },true)
   document.addEventListener('pointerdown',e=>{
-    for(const [pop,anchor,hide] of [[info,trigger,closeInfo],[profile,me,closeProfile]]){
-      if(pop.matches(':popover-open') && !pop.contains(e.target) && !anchor?.contains(e.target)) hide()
-    }
+    if(info.matches(':popover-open') && !info.contains(e.target) && !trigger?.contains(e.target)) closeInfo()
   },true)
   addEventListener('resize',()=>{
     if(info.matches(':popover-open')) place(info,$('connection')||trigger)
-    if(profile.matches(':popover-open')) place(profile,me)
   })
 
   return {
     receive,
     get polling(){return !!timer},
     get requests(){return ticks},
-    update(){ if(profile.matches(':popover-open')) showProfile() },
-    me(p){
-      if(!me) return
-      me.classList.toggle('isAway',!!p.isAway)
-      const small=me.querySelector('small')
-      if(small && p.isAway) small.textContent='Away'+(p.awayMessage?` · ${p.awayMessage}`:'')
-      me.title=`${p.name} · ${p.isAway?'Away':'Online'} · Set status`
-      me.setAttribute('aria-label',`${p.name}, ${p.isAway?'Away'+(p.awayMessage?': '+p.awayMessage:''):'Online'}. Set status`)
-    },
-    reset(){ closeInfo(); closeProfile(); if(rebinding) stopRebind(''); if(dialog.open) dialog.close() },
+    closeInfo,
+    reset(){ closeInfo(); if(rebinding) stopRebind(''); if(dialog.open) dialog.close() },
     openSheet,
   }
 }

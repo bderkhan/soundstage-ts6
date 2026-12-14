@@ -1,0 +1,9 @@
+fastenhancer-web 0.1.1 (MIT), copied unmodified by scripts/vendor-fastenhancer.mjs
+6f9e876d14d3943953a6d359be6ecf000b1c9a3f94f5ab3d9a3fc01b561c0f64  processor.js  <- dist/worklet/processor.js
+0362615fb7ad2c8ed4e4c4864c71f0de8d591d8dede3b7e47f88dfeb5eef03ad  wasm-tiny-simd.js  <- dist/embedded/wasm-tiny-simd.js
+2a9789dbea4cf5120808f09aea0aea48061347a6c6207eccd9655e49db716740  exports-tiny-simd.js  <- dist/embedded/exports-tiny-simd.js
+2e8f3ee7051a92436d67ff80a9ae20dc9f1c3c18fe44e8b5b355d75bb5f63fc4  weights-tiny.js  <- dist/embedded/weights-tiny.js
+b696a480ff2849bce0364afa356ee6d0448e247a0a83fae777b272a79bf680fb  wasm-base-simd.js  <- dist/embedded/wasm-base-simd.js
+7f31de5c5d87d7bbdb6ca385132fdfff75880ed3b8ec0254aab7885cf8e0ae33  exports-base-simd.js  <- dist/embedded/exports-base-simd.js
+f28c84428e4015bae4b2ddbbba9c4d8f9cfc1be1aa4d3c326776be4fa1da5ad0  weights-base.js  <- dist/embedded/weights-base.js
+e6aeac98728b5b812e4af27aded99a848ef6b364cefe5afb588aed779ab39081  LICENSE  <- LICENSE

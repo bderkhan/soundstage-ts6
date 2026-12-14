@@ -1,0 +1,63 @@
+/* Bottom-left user card. #me is a real button in the voice dock with a subtle
+   hover pill; the card opens right above the dock. */
+.controls button#me{flex:1 1 auto;width:auto;height:auto;min-width:0;justify-content:flex-start;gap:8px;margin-inline-end:2px;padding:2px 4px 2px 2px;border-radius:999px 8px 8px 999px;color:#f2f3f5;font:inherit;font-size:14px;font-weight:650;text-align:start;background:transparent;cursor:pointer}
+.controls button#me:hover,.controls button#me[aria-expanded=true]{background:#ffffff12;color:white}
+.controls button#me:focus-visible{outline:2px solid var(--blurple,#5865f2);outline-offset:1px}
+/* Block, not flex: a bare name text node only gets an ellipsis in a block box. */
+#me>.meName{display:block;flex:1 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;line-height:1.25}
+#me>.meName small{display:block;overflow:hidden;text-overflow:ellipsis}
+#me .avatar{pointer-events:none}
+
+.upPop{position:fixed;inset:auto;margin:0;width:min(300px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:auto;padding:0;background:#111214;color:#dbdee1;border:1px solid #2b2d31;border-radius:12px;box-shadow:0 12px 36px #000b;scrollbar-width:thin;scrollbar-color:#2b2d31 transparent;overscroll-behavior:contain}
+.upBanner{position:relative;height:46px;background:linear-gradient(120deg,#5865f2,#3b8f8a)}
+.upClose{position:absolute;top:7px;right:7px;width:26px;height:26px;padding:0;border-radius:50%;background:#0006;color:white;font-size:17px;line-height:1}
+.upClose:hover{background:#000a}
+.upFace{position:relative;width:max-content;margin:-28px 0 0 14px}
+.upFace .avatar{width:60px;height:60px;font-size:20px;outline:5px solid #111214;outline-offset:0}
+.upFace .avatar:after{display:none}
+.upDot{position:absolute;right:-2px;bottom:-2px;width:14px;height:14px;border-radius:50%;background:var(--green,#23a55a);border:4px solid #111214}
+.upDot.away{background:#f0b232}
+.upCard{margin:6px 10px 10px;padding:10px 12px;background:#1e1f22;border-radius:8px}
+.upName{margin:0;font-size:18px;font-weight:700;color:#f2f3f5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.upPresence{margin:1px 0 8px;font-size:13px;color:#b5bac1;overflow-wrap:anywhere}
+.upPresence.away{color:#f0c674}
+.upFacts{display:grid;grid-template-columns:auto minmax(0,1fr);gap:3px 10px;margin:0;padding:8px 0;border-block:1px solid #2e3035;font-size:12.5px}
+.upFacts dt{color:#949ba4;font-weight:600;text-transform:uppercase;font-size:10.5px;letter-spacing:.3px;align-self:center}
+.upFacts dd{margin:0;color:#dbdee1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
+.upSection{padding-top:8px}
+.upSection+.upSection{margin-top:8px;border-top:1px solid #2e3035}
+.upSection h4{margin:0 0 6px;padding:0;font-size:11px;color:#949ba4}
+.upSeg{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:3px;border-radius:8px;background:#111214}
+.upPop .upSeg button{display:flex;align-items:center;justify-content:center;gap:6px;padding:6px 8px;border-radius:6px;background:none;color:#b5bac1;font-size:13px;font-weight:600}
+.upPop .upSeg button:hover{background:#ffffff0d;color:#f2f3f5}
+.upPop .upSeg button[aria-pressed=true]{background:#2e3035;color:white;box-shadow:inset 0 0 0 1px #3f4147}
+.upSegDot{width:9px;height:9px;border-radius:50%;background:var(--green,#23a55a);flex:none}
+#upAway .upIcon{color:#f0b232}
+.upAwayForm{display:flex;gap:6px;margin-top:8px}
+.upPop input{flex:1;min-width:0;width:auto;margin:0;padding:7px 9px;border:1px solid #2e3035;border-radius:6px;background:#111214;color:#f2f3f5;font:inherit;font-size:13px}
+.upPop input:focus{outline:none;border-color:#8b91ff}
+.upPop input[aria-invalid=true]{border-color:#f23f43}
+.upPop button{font:inherit;font-size:13px;border:0;cursor:pointer}
+.upPop button:disabled{opacity:.55;cursor:default}
+.upPop button.primary{padding:7px 12px;border-radius:6px;background:#5865f2;color:white;font-weight:600;flex:none}
+.upPop button.primary:hover:not(:disabled){background:#4752c4}
+.upPop .upAction{display:flex;align-items:center;gap:9px;width:100%;padding:7px 8px;border-radius:6px;background:none;color:#dbdee1;text-align:start}
+.upPop .upAction:hover{background:#5865f2;color:white}
+.upPop .upAction.copied{color:#57f287}
+.upIcon{flex:none;width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.upNickForm label{display:block;margin:0;font-size:12px;font-weight:600;color:#b5bac1}
+.upNickForm input{display:block;width:100%;margin-top:5px;box-sizing:border-box}
+.upRow{display:flex;justify-content:flex-end;gap:6px;margin-top:8px}
+.upRow button:not(.primary){padding:7px 12px;border-radius:6px;background:#2e3035;color:#dbdee1}
+.upRow button:not(.primary):hover{background:#3f4147}
+.upError{margin:6px 0 0;font-size:12.5px;color:#ff9da1;overflow-wrap:anywhere}
+.upError:empty{display:none}
+/* Copy UID and Identity full width; shortcuts and Voice settings share a row. */
+.upTools{display:grid;grid-template-columns:1fr 1fr;gap:2px}
+.upTools #upCopyUid,.upTools #upIdentity{grid-column:1/-1}
+.upTools #upShortcuts,.upTools #upVoice{font-size:12px;gap:6px;padding:6px}
+.upStatus{margin:8px 0 0;font-size:12px;color:#b5bac1;min-height:0}
+.upStatus:empty{display:none}
+.upPop :focus-visible{outline:2px solid #8b91ff;outline-offset:1px}
+@media(prefers-reduced-motion:no-preference){.upPop:popover-open{animation:upIn .12s ease-out}}
+@keyframes upIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}

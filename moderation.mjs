@@ -1,8 +1,8 @@
 // Channel management and member moderation for one live Session. The server
 // decides every permission: requests go out as typed and refusals come back
 // in plain words. Nothing here grants, assumes or caches admin rights.
-import {banClient, CommandTimeoutError, createChannel, deleteChannel, editChannel, ErrorCode, floodWaitMs, kickClient, moveChannel, moveClient, NotConnectedError, pokeClient, Reason} from '@honeybbq/teamspeak'
-import {getChannelDescription, subscribeChannel} from '@honeybbq/teamspeak/client'
+import {addClientToServerGroup, banClient, CommandTimeoutError, createChannel, deleteChannel, editChannel, ErrorCode, floodWaitMs, getClientProperties, getServerGroupsByClient, GroupType, kickClient, listChannelGroups, listServerGroups, moveChannel, moveClient, NotConnectedError, pokeClient, Reason, removeClientFromServerGroup, setClientChannelGroup} from '@honeybbq/teamspeak'
+import {getChannelDescription, muteClients, subscribeChannel, unmuteClients} from '@honeybbq/teamspeak/client'
 
 const LIFETIMES=['temporary','semi','permanent']
 const BAN_SECONDS=[60,600,3600,86400,604800,0]
@@ -41,6 +41,32 @@ function memberOf(session,{client,ref}) {
   return current
 }
 const occupants=(session,id)=>[...session.client.view.clients.values()].filter(p=>p.channelID===id).length
+
+// ---- User menu helpers. Only plain strings and numbers go to the renderer.
+const short=(value,max)=>String(value ?? '').slice(0,max)
+const number=value=>{ const n=Number(value); return Number.isFinite(n) && n>=0 ? n : null }
+const regular=list=>list.filter(g=>g.type===GroupType.Regular).map(g=>({id:String(g.id),name:short(g.name,60)}))
+// The group lists the view already holds (sent by the server after the
+// welcome and again after any change); asked for only when not yet loaded.
+async function groupLists(c,options) {
+  if (c.view.groupsLoaded && c.view.serverGroups.size) return {server:[...c.view.serverGroups.values()],channel:[...c.view.channelGroups.values()]}
+  return {server:await listServerGroups(c,options),channel:await listChannelGroups(c,options)}
+}
+// A group ID the renderer named, still listed by the server as a regular group.
+function groupOf(list,id,label) {
+  if (typeof id!=='string' || !/^\d{1,20}$/.test(id)) throw new Refused(`Invalid ${label}.`)
+  const group=list.find(g=>g.id===BigInt(id))
+  if (!group) throw new Refused(`This ${label} no longer exists.`)
+  if (group.type!==GroupType.Regular) throw new Refused(`This ${label} cannot be assigned to people.`)
+  return group
+}
+// Re-check after a slow request: the answer must still be about this person.
+function stillSame(session,arg,p) {
+  const now=memberOf(session,arg)
+  if (now.uid!==p.uid || now.databaseID!==p.databaseID) throw new Refused('That person left or changed identity.')
+  return now
+}
+const COMMAND={timeoutMs:6000}
 
 const operations={
   async inspect(session,{channel:id}) {
@@ -111,6 +137,64 @@ const operations={
     if (!BAN_SECONDS.includes(arg.seconds)) throw new Refused('Choose a ban length.')
     await banClient(session.client,p.id,{durationMs:arg.seconds*1000,reason:text(arg.reason,'reason',80) || undefined})
   },
+  // "Mute for me": the server stops forwarding this person's voice to us
+  // (clientmute / clientunmute). Only this connection hears the difference.
+  async localMute(session,arg) {
+    const p=memberOf(session,arg)
+    if (typeof arg.muted!=='boolean') throw new Refused('Invalid request.')
+    await (arg.muted ? muteClients : unmuteClients)(session.client,[p.id],COMMAND)
+    if (arg.muted) session.localMuted.add(p.id); else session.localMuted.delete(p.id)
+    if (session.live) session.snapshot()
+    return {muted:arg.muted}
+  },
+  // Live details for the User Info card and Manage Groups.
+  async userInfo(session,arg) {
+    const c=session.client, p=memberOf(session,arg)
+    const props=await getClientProperties(c,p.id,COMMAND)
+    let groups=null, groupsError=null
+    try { groups=await getServerGroupsByClient(c,p.databaseID,COMMAND) }
+    catch (err) { if (floodWaitMs(err)!==undefined) throw err; groupsError=explain(err) }
+    const lists=await groupLists(c,COMMAND)
+    const now=stillSame(session,arg,p), ch=c.view.channel(now.channelID)
+    const name=id=>lists.server.find(g=>g.id===id)?.name
+    // Without the live list, fall back to the IDs the view was told about.
+    const mine=groups ? groups.map(g=>({id:String(g.id),name:short(g.name,60)})) : (now.serverGroups ?? []).map(id=>({id:String(id),name:short(name(id) ?? `Group ${id}`,60)}))
+    const cgid=props.client_channel_group_id ?? (now.channelGroupID===undefined ? '' : String(now.channelGroupID))
+    const cg=lists.channel.find(g=>String(g.id)===cgid)
+    return {
+      name:short(now.nickname,60), uid:short(now.uid,64),
+      version:short(props.client_version,120), platform:short(props.client_platform,40),
+      connectedMs:number(props.connection_connected_time), idleMs:number(props.client_idle_time ?? now.idleTimeMs),
+      away:props.client_away==='1' || !!now.isAway, awayMessage:short(props.client_away_message ?? now.awayMessage,160),
+      description:short(props.client_description,200), country:short(props.client_country,4),
+      serverGroups:mine, groupsError,
+      channelGroup:cg ? {id:String(cg.id),name:short(cg.name,60)} : cgid ? {id:cgid,name:`Group ${cgid}`.slice(0,30)} : null,
+      channel:{id:String(now.channelID),name:short(ch?.name ?? '',60)},
+      allServerGroups:regular(lists.server), allChannelGroups:regular(lists.channel),
+    }
+  },
+  async setServerGroup(session,arg) {
+    const c=session.client, p=memberOf(session,arg)
+    if (typeof arg.member!=='boolean') throw new Refused('Invalid request.')
+    const group=groupOf((await groupLists(c,COMMAND)).server,arg.group,'server group')
+    stillSame(session,arg,p)
+    try { await (arg.member ? addClientToServerGroup : removeClientFromServerGroup)(c,group.id,p.databaseID,COMMAND) }
+    catch (err) {
+      if (arg.member && err?.code===ErrorCode.PermissionDuplicateEntry) throw new Refused(`${p.nickname} is already in ${group.name}.`)
+      if (!arg.member && err?.code===ErrorCode.DatabaseEmptyResult) throw new Refused(`${p.nickname} is not in ${group.name}.`)
+      throw err
+    }
+    return {group:String(group.id),name:short(group.name,60),member:arg.member}
+  },
+  // The channel group of this person in the channel they are in now.
+  async setChannelGroup(session,arg) {
+    const c=session.client, p=memberOf(session,arg)
+    const group=groupOf((await groupLists(c,COMMAND)).channel,arg.group,'channel group')
+    const now=stillSame(session,arg,p)
+    if (typeof arg.channel==='string' && arg.channel!==String(now.channelID)) throw new Refused(`${now.nickname} moved to another channel. Review and try again.`)
+    await setClientChannelGroup(c,group.id,now.channelID,now.databaseID,COMMAND)
+    return {group:String(group.id),name:short(group.name,60)}
+  },
 }
 
 const plain={
@@ -126,6 +210,8 @@ const plain={
   [ErrorCode.ChannelMaxClientsReached]:'That channel is full.',
   [ErrorCode.ChannelMaxFamilyReached]:'That channel group is full.',
   [ErrorCode.ChannelInvalidPassword]:'Incorrect channel password.',
+  [ErrorCode.PermissionInvalidGroupID]:'That group no longer exists.',
+  [ErrorCode.PermissionDefaultGroupForbidden]:'The server default group cannot be added or removed by hand.',
 }
 export function explain(err) {
   if (err instanceof Refused) return err.message
@@ -145,8 +231,16 @@ export async function moderate(session,arg) {
   if (!session?.live) return {error:'Not connected.'}
   const run=Object.hasOwn(operations,arg?.op) && operations[arg.op]
   if (!run) return {error:'Invalid request.'}
+  // Honour TeamSpeak's named anti-flood wait (524): beta15 lengthens it for
+  // every command refused meanwhile, so nothing is sent until it has passed.
+  const wait=(session.floodUntil ?? 0)-Date.now()
+  if (wait>0) return {error:`TeamSpeak is limiting requests. Try again in ${Math.max(1,Math.ceil(wait/1000))} s.`}
   try { return {value:await run(session,arg) ?? null} }
-  catch (err) { return {error:explain(err)} }
+  catch (err) {
+    const named=floodWaitMs(err)
+    if (named!==undefined) session.floodUntil=Math.max(session.floodUntil ?? 0,Date.now()+named+250)
+    return {error:explain(err)}
+  }
 }
 
 // Incoming moderation events for this session only. Names and texts are the

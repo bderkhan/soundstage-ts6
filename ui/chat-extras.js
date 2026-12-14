@@ -1,4 +1,5 @@
 import {chimes} from './chimes.js'
+import {icon} from './icons.js'
 import {mentions,webAddress} from './rich-message.js'
 // Server chat scope, private typing indicator, link confirmation, mention
 // highlight and notification tones. current() returns the app's live
@@ -9,13 +10,78 @@ export function createChatExtras({api,$,warn,current,rerender}){
   let links=localStorage.getItem(LINKS)!=='0', pendingLink=null
   const self=state=>state?.people.find(p=>p.id===state.self)
 
-  // Server chat is a broadcast: label it on the composer itself.
+  // The server broadcast is not a chat room: label it on the composer itself,
+  // with a way back to the channel chat (the button's handler is the app's).
   function scope(){
     const {state,room}=current(), server=room==='server'
     $('composeScope').hidden=!server
     $('composer').classList.toggle('serverWide',server)
-    if(server && state) $('text').placeholder=`Message everyone on ${state.server}`
+    if(server && state) $('text').placeholder=`Broadcast to everyone on ${state.server}`
     showTyping()
+  }
+
+  // Hover / focus actions on a message. Icon-only buttons with no text node,
+  // so selecting and copying messages still yields exactly what was sent.
+  const live=document.createElement('div')
+  live.className='srOnly'; live.setAttribute('role','status')
+  document.body.append(live)
+  function actionButton(name,label){
+    const b=document.createElement('button')
+    b.type='button'; b.className='msgAction '+name
+    b.title=label; b.setAttribute('aria-label',label)
+    b.append(icon(name))
+    return b
+  }
+  function copyText(value,button){
+    let done=false
+    const put=e=>{ e.clipboardData.setData('text/plain',value); e.preventDefault(); e.stopImmediatePropagation(); done=true }
+    document.addEventListener('copy',put,true)
+    try { document.execCommand('copy') } catch { /* fall through */ }
+    document.removeEventListener('copy',put,true)
+    const show=ok=>{
+      clearTimeout(button.reset)
+      button.dataset.state=ok?'copied':'failed'
+      const label=ok?'Copied':'Copy failed. Select the text and press Ctrl+C.'
+      button.title=label; button.setAttribute('aria-label',label); live.textContent=ok?'Message copied':label
+      button.reset=setTimeout(()=>{ delete button.dataset.state; button.title='Copy text'; button.setAttribute('aria-label','Copy text') },1600)
+    }
+    if(done) return show(true)
+    if(!navigator.clipboard) return show(false)
+    navigator.clipboard.writeText(value).then(()=>show(true),()=>show(false))
+  }
+  // Quote reply: "> " before every line, then a fresh line for the reply,
+  // appended at the end of the current draft. Never sends anything.
+  function quote(m){
+    const text=$('text')
+    if(text.disabled) return
+    // Quote the author's own words; lines they quoted themselves stay out.
+    const all=m.text.replace(/\n+$/,'').split('\n'), own=all.filter(l=>!/^>\s/.test(l))
+    const lines=(own.some(l=>l.trim())?own:all).map(l=>'> '+l).join('\n')+'\n'
+    const value=text.value, glue=value && !value.endsWith('\n') ? '\n' : ''
+    const next=value+glue+lines
+    if((text.maxLength>0 && next.length>text.maxLength) || new TextEncoder().encode(next).length>1024)
+      return warn('No room to quote: messages are limited to 1,024 bytes.')
+    text.focus({preventScroll:true})
+    text.setSelectionRange(value.length,value.length)
+    let inserted=false
+    // insertText keeps native undo; fall back if the editor refused it.
+    try { inserted=document.execCommand('insertText',false,glue+lines) } catch { /* unsupported */ }
+    if(!inserted || text.value!==next){
+      text.value=value
+      text.setRangeText(glue+lines,value.length,value.length,'end')
+      text.dispatchEvent(new Event('input',{bubbles:true}))
+    }
+    live.textContent=`Quoting ${m.author}`
+  }
+  function actions(m){
+    const bar=document.createElement('div')
+    bar.className='msgActions'
+    bar.setAttribute('role','toolbar'); bar.setAttribute('aria-label',`Message from ${m.author}`)
+    const copy=actionButton('copy','Copy text'), reply=actionButton('quote','Quote reply')
+    copy.onclick=()=>copyText(m.text,copy)
+    reply.onclick=()=>quote(m)
+    bar.append(copy,reply)
+    return bar
   }
 
   function showTyping(){
@@ -132,5 +198,5 @@ export function createChatExtras({api,$,warn,current,rerender}){
     $('composeScope').hidden=true
     $('composer').classList.remove('serverWide')
   }
-  return {scope,composing,roster,received,rich,reset}
+  return {scope,composing,roster,received,rich,actions,reset}
 }

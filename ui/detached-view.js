@@ -11,6 +11,14 @@ function start() {
       if (reason !== 'ended') return
       sources.delete(id)
       if (!sources.size) window.close()
+    },
+    // Snapshots are encoded here at the stream's native size and saved or
+    // copied through the main window, which owns the only bridge; the main
+    // process accepts them only after a genuine press on this Snapshot button.
+    onSnapshot(op, png, streamer) {
+      const save = host.closed ? undefined : host.stage?.snapshot
+      if (typeof save !== 'function') return op === 'arm' ? undefined : Promise.resolve({ error: 'Soundstage is not available.' })
+      return save(op, png, streamer)
     }
   })
   // Keep on top and full screen are window states the main process applies on

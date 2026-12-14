@@ -22,42 +22,110 @@ export async function captureStream(source, { audio = false, deviceId, frameRate
   return media
 }
 
+// Video sender ceiling (4K High is 20 Mbps). Stream audio is Opus stereo.
+const MAX_VIDEO_BITRATE = 22000000
+const audioRate = bps => Number.isInteger(bps) && bps >= 6000 && bps <= 510000 ? bps : undefined
+
 // beta.33 limits escaped commands to 9150 bytes. Offer a compact codec set
-// instead of munging SDP, and keep an audio m-line even for silent video (TS6).
+// (VP8 for every viewer, plus one H.264 packetization-mode=1 entry per
+// profile for hardware encoders up to 4K60) instead of the full list, and
+// keep an audio m-line even for silent video (TS6).
 function addSource(pc, { media, tracks, bitrate, encoding }) {
   const sound = tracks.find(track => track.kind === 'audio')
-  const audio = pc.addTransceiver(sound ?? 'audio', { direction: sound ? 'sendonly' : 'inactive', streams: [media] })
+  const audioMaxBitrate = sound && audioRate(encoding?.audioMaxBitrate)
+  const audio = pc.addTransceiver(sound ?? 'audio', {
+    direction: sound ? 'sendonly' : 'inactive', streams: [media],
+    ...(audioMaxBitrate && { sendEncodings: [{ maxBitrate: audioMaxBitrate }] })
+  })
   const track = tracks.find(track => track.kind === 'video')
   const video = pc.addTransceiver(track, {
-    direction: 'sendonly', streams: [media], sendEncodings: [{ maxBitrate: encoding?.bitrate(track.getSettings()) ?? bitrate }]
+    direction: 'sendonly', streams: [media],
+    sendEncodings: [{ maxBitrate: Math.min(MAX_VIDEO_BITRATE, encoding?.bitrate(track.getSettings()) ?? bitrate) }]
   })
   const codecs = kind => RTCRtpSender.getCapabilities(kind).codecs
   audio.setCodecPreferences(codecs('audio').filter(c => c.mimeType === 'audio/opus'))
-  video.setCodecPreferences(codecs('video').filter(c =>
-    ['video/VP8', 'video/rtx'].includes(c.mimeType) ||
-    (c.mimeType === 'video/H264' && /packetization-mode=1/.test(c.sdpFmtpLine) && /profile-level-id=42/i.test(c.sdpFmtpLine))))
-  return video.sender
+  // Constrained baseline (42e0) is what hardware encoders offer most; High
+  // (6400) compresses 4K best. Other H.264 variants add SDP size, not reach.
+  const profiles = new Set()
+  video.setCodecPreferences(codecs('video').filter(c => {
+    if (['video/VP8', 'video/rtx'].includes(c.mimeType)) return true
+    const profile = c.mimeType === 'video/H264' && /packetization-mode=1/.test(c.sdpFmtpLine) &&
+      /profile-level-id=(42e0|6400)/i.exec(c.sdpFmtpLine)?.[1].toLowerCase()
+    if (!profile || profiles.has(profile)) return false
+    profiles.add(profile)
+    return true
+  }))
+  return { video: video.sender, audio: sound ? audio.sender : null, audioMaxBitrate }
+}
+
+// High quality Opus for stream audio: stereo both ways, a bitrate the
+// receiver accepts, in-band FEC. Edits the opus fmtp line only, adding a few
+// dozen bytes, so SDP stays well inside the command limit; on any surprise
+// the description is returned unchanged.
+export function opusStereo(sdp, bitrate) {
+  const payload = /^a=rtpmap:(\d+) opus\/48000\/2\r?$/mi.exec(sdp)?.[1]
+  if (!payload || !audioRate(bitrate)) return sdp
+  const wanted = { stereo: '1', 'sprop-stereo': '1', maxaveragebitrate: String(bitrate), useinbandfec: '1' }
+  const line = new RegExp(`^a=fmtp:${payload} ([^\\r\\n]*)$`, 'm')
+  const edit = params => {
+    const map = new Map(params.split(';').filter(Boolean).map(p => p.trim().split('=')))
+    for (const [key, value] of Object.entries(wanted)) map.set(key, value)
+    return [...map].map(([key, value]) => value === undefined ? key : `${key}=${value}`).join(';')
+  }
+  if (line.test(sdp)) return sdp.replace(line, (_, params) => `a=fmtp:${payload} ${edit(params)}`)
+  return sdp.replace(new RegExp(`^(a=rtpmap:${payload} opus/48000/2)(\\r?\\n)`, 'm'), `$1$2a=fmtp:${payload} ${edit('')}$2`)
+}
+
+// The stereo Opus bitrate an offer announces (see opusStereo), if any.
+function offeredStereo(sdp) {
+  const payload = /^a=rtpmap:(\d+) opus\/48000\/2\r?$/mi.exec(sdp)?.[1]
+  const params = payload && new RegExp(`^a=fmtp:${payload} ([^\\r\\n]*)$`, 'm').exec(sdp)?.[1].split(';').map(p => p.trim())
+  if (!params?.includes('sprop-stereo=1')) return undefined
+  return audioRate(Number(params.find(p => p.startsWith('maxaveragebitrate='))?.slice(18)))
+}
+
+// Set a local description with Opus stereo parameters; if the browser
+// refuses the edited description, use the original one unchanged.
+async function describeLocally(pc, description, bitrate) {
+  const sdp = bitrate ? opusStereo(description.sdp, bitrate) : description.sdp
+  if (sdp !== description.sdp) {
+    try {
+      await pc.setLocalDescription({ type: description.type, sdp })
+      return sdp
+    } catch { /* fall back to the unedited description */ }
+  }
+  await pc.setLocalDescription(description)
+  return description.sdp
 }
 
 // Quality preset hints on a negotiated video sender: bitrate ceiling (from
 // the size the track delivers now), frame rate cap and what to give up under
 // load. Optional fields a browser or codec rejects are dropped one at a time;
 // the stream keeps sending either way. Unsupported members are ignored by
-// WebIDL, so read back to know.
-async function tune(sender, { bitrate, maxFramerate, degradationPreference }) {
-  const maxBitrate = bitrate(sender.track?.getSettings() ?? {})
+// WebIDL, so read back to know. The stream audio sender, if any, gets the
+// tier's audio bitrate.
+async function tune({ video, audio, audioMaxBitrate }, { bitrate, maxFramerate, degradationPreference }) {
+  const maxBitrate = Math.min(MAX_VIDEO_BITRATE, bitrate(video.track?.getSettings() ?? {}))
   for (const [rate, preference] of [[true, true], [true, false], [false, true], [false, false]]) {
     try {
-      const parameters = sender.getParameters()
+      const parameters = video.getParameters()
       const [first] = parameters.encodings ?? []
-      if (!first) return
+      if (!first) break
       first.maxBitrate = maxBitrate
       if (rate) first.maxFramerate = maxFramerate
       if (preference) parameters.degradationPreference = degradationPreference
-      await sender.setParameters(parameters)
-      return
+      await video.setParameters(parameters)
+      break
     } catch { /* try without the optional field */ }
   }
+  if (!audio || !audioMaxBitrate) return
+  try {
+    const parameters = audio.getParameters()
+    const [first] = parameters.encodings ?? []
+    if (!first) return
+    first.maxBitrate = audioMaxBitrate
+    await audio.setParameters(parameters)
+  } catch { /* audio keeps its negotiated bitrate */ }
 }
 
 // api: { invoke(request): Promise, subscribe(listener): unsubscribe }.
@@ -150,9 +218,8 @@ export async function createStreamEngine(api, { onEvent = () => {}, approveViewe
     if (approved !== true || !active(job.owner)) return close(job)
     const pc = connect(job)
     job.sender = addSource(pc, job.owner)
-    const offer = await pc.createOffer()
-    await pc.setLocalDescription(offer)
-    if (active(job)) await command(job, 'accept', { value: offer.sdp })
+    const sdp = await describeLocally(pc, await pc.createOffer(), job.sender.audioMaxBitrate)
+    if (active(job)) await command(job, 'accept', { value: sdp })
   }
 
   async function receive(job, { type, value }) {
@@ -162,13 +229,16 @@ export async function createStreamEngine(api, { onEvent = () => {}, approveViewe
       else if (job.early.length < 128) job.early.push(value)
       return
     }
-    await pc.setRemoteDescription({ type, sdp: value })
+    // Publisher: the encoder follows the answer's Opus parameters. Ask for
+    // stereo at the tier bitrate even if the viewer's answer did not.
+    const rate = type === 'answer' ? job.sender?.audioMaxBitrate : undefined
+    await pc.setRemoteDescription({ type, sdp: rate ? opusStereo(value, rate) : value })
     for (const candidate of job.early.splice(0)) await pc.addIceCandidate(candidate)
     if (type === 'answer' && job.sender && job.owner.encoding) await tune(job.sender, job.owner.encoding)
     if (type === 'offer') {
-      const answer = await pc.createAnswer()
-      await pc.setLocalDescription(answer)
-      if (active(job)) await command(job, 'answer', { value: answer.sdp })
+      // Viewer: receive stereo when the publisher offers it.
+      const sdp = await describeLocally(pc, await pc.createAnswer(), offeredStereo(value))
+      if (active(job)) await command(job, 'answer', { value: sdp })
     }
   }
 

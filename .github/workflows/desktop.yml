@@ -24,6 +24,10 @@ jobs:
           node-version: 24
       - run: npm ci --ignore-scripts
       - run: node node_modules/electron/install.js
+      # Linux only: a Windows checkout may convert line endings.
+      - name: Bundled noise filter matches fastenhancer-web
+        if: runner.os == 'Linux'
+        run: node scripts/vendor-fastenhancer.mjs --check
       - name: Launch Windows UI
         if: runner.os == 'Windows'
         run: npx --no-install electron scripts/smoke.cjs

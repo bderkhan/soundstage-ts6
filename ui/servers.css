@@ -32,14 +32,36 @@
 #savedServers,#serverRail{overflow-y:auto;overscroll-behavior:contain}
 #savedServers{height:0;flex:1;min-height:112px;contain:size;padding:4px;scroll-padding:4px;margin-inline:-4px;scrollbar-width:thin;scrollbar-color:#626570 transparent}
 .savedRow{display:flex;align-items:center;gap:4px;margin-bottom:6px}
-.savedRow button,#newServer{background:none}
-.savedRow button:first-child,#newServer{display:flex;align-items:center;gap:12px;text-align:start;padding:10px 8px;min-width:0;flex:1;overflow-wrap:anywhere}
+.savedRow>button,#newServer{background:none}
+.savedRow>button:first-child,#newServer{display:flex;align-items:center;gap:12px;text-align:start;padding:10px 8px;min-width:0;flex:1;overflow-wrap:anywhere}
 .savedRow bdi{display:block;font-variant-numeric:tabular-nums}
 .savedRow bdi+bdi{font-size:13px;font-weight:400;color:#c9cdd7;margin-top:2px}
-.savedRow button:last-child{color:#ced1da;padding:9px 7px;font-size:12px;font-weight:500}
-.savedRow button:hover,#newServer:hover{background:#36393f}
-.savedRow button[aria-pressed=true]{background:#424665;box-shadow:inset 0 0 0 1px #8992ff}
-.savedRow button:last-child:hover{color:#ffb1b6;background:#53363c}
+.savedRow>button:last-child{color:#ced1da;padding:9px 7px;font-size:12px;font-weight:500}
+.savedRow>button:hover,#newServer:hover{background:#36393f}
+.savedRow>button[aria-pressed=true]{background:#424665;box-shadow:inset 0 0 0 1px #8992ff}
+.savedRow>button:last-child:hover{color:#ffb1b6;background:#53363c}
+/* Edit sits between the server and Forget; neutral, not destructive. */
+.savedRow .savedEditButton{flex:none;color:#ced1da;padding:9px 7px;font-size:12px;font-weight:500}
+.savedRow .savedEditButton:hover{color:white;background:#3a3e5c}
+.savedRow.editing{display:block;margin-bottom:10px}
+.savedEdit{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px;padding:12px;border-radius:8px;background:#313338;box-shadow:inset 0 0 0 1px #4e5162}
+.savedEdit label{margin:0;font-size:12px;font-weight:600;color:#c9cdd7;min-width:0}
+.savedEdit input{display:block;width:100%;box-sizing:border-box;margin-top:4px;padding:7px 9px;border-radius:6px;border:1px solid #4e5162;background:#1e1f22;color:white;font:inherit;font-size:13px;font-weight:400}
+.savedEdit input:focus{outline:none;border-color:#8b91ff}
+.savedEditError{grid-column:1/-1;margin:0;color:#ffabb0;font-size:12.5px}
+.savedEditError:empty{display:none}
+.savedEditActions{grid-column:1/-1;display:flex;justify-content:flex-end;gap:8px}
+.savedEditActions button{padding:7px 14px;border-radius:6px;background:#484c56;color:#f2f3f5;font-size:13px}
+.savedEditActions button:hover{background:#575c67}
+.savedEditActions .primary{background:#505cdb;color:white}
+.savedEditActions .primary:hover{background:#4550c6}
+@media(max-width:900px){.savedEdit{grid-template-columns:1fr}}
+/* Login form: alias and default channel stay folded away on first run. */
+#moreOptions{margin-top:14px;border-radius:6px}
+#moreOptions summary{width:max-content;max-width:100%;cursor:pointer;color:#c9cdd7;font-size:13px;font-weight:600;padding:2px 0;list-style-position:inside}
+#moreOptions summary:hover{color:white}
+#moreOptions[open] summary{margin-bottom:2px}
+#moreOptions label{margin-top:10px}
 #newServer{margin-top:12px;flex:none;color:var(--mint);gap:22px;padding:12px 18px}
 .plus{display:grid;place-items:center;width:20px;height:20px;flex:none}
 .plus:before,.plus:after{content:'';grid-area:1/1;width:18px;height:2px;background:currentColor;border-radius:2px}

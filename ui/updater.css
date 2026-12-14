@@ -1,0 +1,69 @@
+/* Updates: start-screen and Voice settings chips, a quiet dot on the rail and
+   settings buttons when a newer release exists, and the Updates dialog. */
+.updatesChip{display:flex;align-items:center;gap:7px;padding:7px 12px;border-radius:999px;background:#2b2d31;color:#dbdee1;font-size:12px;font-weight:600}
+.updatesChip:hover{background:#393c43}
+.updatesChip .icon{flex:none;width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.updatesChip.hasUpdate{color:#e8f8ee;box-shadow:inset 0 0 0 1px #3ba55d}
+.updatesChip.hasUpdate .icon{color:#3ba55d}
+.settingsChips{display:flex;flex-wrap:wrap;gap:8px}
+.settingsHead .updatesChip{margin:0}
+#prefs{position:relative}
+:is(#home,#prefs).hasUpdate::after{content:'';position:absolute;width:9px;height:9px;border-radius:50%;background:#3ba55d;pointer-events:none}
+#home.hasUpdate::after{top:3px;right:3px;box-shadow:0 0 0 3px var(--rail,#0f1117)}
+#prefs.hasUpdate::after{top:3px;right:3px;width:7px;height:7px;box-shadow:0 0 0 2px #232428}
+
+#updateDialog{width:min(520px,94vw);max-height:calc(100vh - 24px);overflow:auto;overscroll-behavior:contain;padding:22px 24px;background:#313338;border:0;border-radius:12px;color:#f2f3f5}
+#updateDialog :focus-visible{outline:2px solid #aab4ff;outline-offset:2px}
+.upHead{display:flex;align-items:center;justify-content:space-between;gap:12px}
+#updateDialog h2{font-size:21px;letter-spacing:-.3px}
+#updateClose{background:none;font-size:22px;line-height:1;padding:4px 10px;color:#b5bac1}
+#updateClose:hover{background:#3f4248;color:white}
+.upFacts{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;margin:14px 0 0;font-size:13px}
+.upFacts dt{color:#b5bac1}
+.upFacts dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.upStatus{margin:12px 0 0;color:#dbdee1;font-size:13px}
+.upError{margin:8px 0 0;color:#ffabb0;font-size:13px}
+.upRelease{margin-top:14px;padding:12px 14px;border-radius:8px;background:#2b2d31}
+.upReleaseHead{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:4px 12px}
+.upReleaseHead h3{margin:0;font-size:15px;overflow-wrap:anywhere}
+.upReleaseHead span{font-size:12px;color:#b5bac1;font-variant-numeric:tabular-nums}
+.upSkipped{margin:8px 0 0;padding:6px 10px;border-radius:6px;background:#47381a;color:#fff1d6;font-size:12px}
+.upNotes{margin-top:8px;max-height:clamp(84px,26vh,260px);overflow:auto;overscroll-behavior:contain;padding-right:6px;font-size:13px;color:#dbdee1;overflow-wrap:anywhere;scrollbar-width:thin;scrollbar-color:#626570 transparent}
+.upNotes h3{margin:10px 0 4px;font-size:13px;color:#f2f3f5}
+.upNotes h3:first-child{margin-top:0}
+.upNotes p{margin:4px 0;color:#dbdee1;line-height:1.45}
+.upNotes ul{margin:4px 0 6px;padding-left:20px}
+.upNotes li{margin:2px 0;line-height:1.45}
+.upProgress{display:grid;grid-template-columns:1fr auto;align-items:center;gap:8px 10px;margin-top:14px}
+.upProgress progress{grid-column:1/-1;width:100%;height:10px;accent-color:#5865f2}
+.upProgress span{font-size:12px;color:#dbdee1;font-variant-numeric:tabular-nums}
+.upReady{margin-top:14px;padding:12px 14px;border-radius:8px;background:#1f3d2c;box-shadow:inset 0 0 0 1px #3ba55d}
+.upVerified{margin:0;color:#e8f8ee;font-size:13px;font-weight:600;overflow-wrap:anywhere}
+.upVerified::before{content:'✓ ';color:#3ba55d}
+.upCommand{display:flex;gap:8px;align-items:stretch;margin-top:10px}
+.upCommand code{flex:1;min-width:0;padding:8px 10px;border-radius:6px;background:#1e1f22;font:12px ui-monospace,'Cascadia Mono',Consolas,monospace;overflow-wrap:anywhere;user-select:all}
+.upCommand button{flex:none;background:#4e5058;font-size:12px}
+.upSub{margin:8px 0 0;font-size:12px;color:#b5bac1;overflow-wrap:anywhere}
+.upConfirm{margin-top:14px;padding:14px;border-radius:8px;background:#2b2d31;box-shadow:inset 0 0 0 1px #f0b232}
+.upConfirm h3{margin:0;font-size:15px}
+.upConfirm p{margin:8px 0;color:#dbdee1;font-size:13px}
+.upConfirm>div{display:flex;justify-content:end;flex-wrap:wrap;gap:8px;margin-top:10px}
+.upConfirm button{background:#4e5058}
+#updateDialog .upDanger{background:#a12d2f;color:white}
+#updateDialog .upDanger:hover{background:#8f2528}
+.upActions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:16px}
+.upActions button{background:#4e5058;padding:8px 12px;font-size:13px}
+.upActions button:hover{background:#6d6f78}
+#updateDialog .upActions .primary{background:#5865f2;color:white}
+#updateDialog .upActions .primary:hover{background:#4752c4}
+#updateCheck{margin-inline-end:auto}
+#updateDialog [inert]{opacity:.45}
+#updateDialog .upAuto{display:flex;align-items:flex-start;gap:10px;margin:16px 0 0;font-size:13px;font-weight:600;color:#e1e4ea;cursor:pointer}
+#updateDialog .upAuto input{flex:none;display:inline-block;width:17px;height:17px;margin:1px 0 0;padding:0;accent-color:#5865f2;cursor:pointer}
+#updateDialog .upAuto small{display:block;text-align:start;margin-top:2px;font-size:12px;font-weight:400;color:#b5bac1}
+.upSource{border-top:1px solid #3f4248;padding-top:10px;margin-top:14px}
+@media (max-width:620px),(max-height:600px){
+  #updateDialog{padding:16px 18px}
+  .upNotes{max-height:clamp(64px,20vh,180px)}
+  .upFacts{margin-top:10px}
+}

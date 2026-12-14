@@ -8,11 +8,31 @@
 #channels .branchToggle[aria-expanded=false] .icon{transform:rotate(-90deg)}
 #channels .voicePeer{margin-inline-start:28px}
 #channels .watchLink{margin-inline-start:12px}
-#channels .participant{padding-inline:5px;gap:6px}
+#channels .participant{padding-inline:6px;gap:8px}
 #sidebar :is(.item[aria-current=true]>.icon,.hasCurrent>.icon){color:var(--green)}
 #channels .item[aria-current=true]{color:white}
 #sidebar :is(.channelGroup>.item.unread,.hasUnread):after{content:'';flex:none;width:7px;height:7px;border-radius:50%;background:white}
+/* Your channel's unread count lives on its # row above, not twice. */
+#sidebar #channels .channelGroup>.item[aria-current=true].unread:after{content:none}
 #channels .branchToggle.hasUnread:after{position:absolute;top:0;right:0}
+#channels .branchToggle{border-radius:5px;color:#949ba4}
+#channels .branchToggle:hover{color:#dbdee1}
+#channels .voicePeer:first-of-type{margin-top:1px}
+#channels .voicePeer{margin-bottom:1px}
+#channels .participant.talking{color:white}
+#channels .onAir{padding:2px 6px;border-radius:4px;background:#da373c;font-size:10px;line-height:12px;letter-spacing:.4px}
+#channels .watchLink{border-radius:6px}
+
+/* Drag a member onto a channel (channel-tree.js): every channel shows it can
+   take the drop, the one under the pointer is highlighted, the member's own
+   channel is not a target. */
+body.treeDragging,body.treeDragging *{cursor:grabbing!important;user-select:none}
+#channels.treeDropping .channelGroup>.item:not(.treeDragHome){box-shadow:inset 0 0 0 1px #5865f259}
+#channels.treeDropping .channelGroup>.item.treeDropTarget{background:#5865f2;color:white;box-shadow:inset 0 0 0 2px #c9cdfb}
+#channels .channelGroup>.item.treeDropTarget .icon{color:white}
+#channels .participant.treeDragSource{opacity:.5}
+.treeDragGhost{position:fixed;top:0;left:0;z-index:1000;pointer-events:none;max-width:320px;padding:5px 10px;border:1px solid #5865f2;border-radius:6px;background:#111214;color:#f2f3f5;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 4px 14px #0008}
+.treeDragGhost.invalid{border-color:#4e5058;color:#b5bac1}
 
 #sidebar .search:focus-within{position:sticky;top:0;z-index:2;background:var(--sidebar);box-shadow:0 0 0 8px var(--sidebar)}
 .channelResults{position:absolute;inset:calc(100% + 6px) 0 auto;max-height:min(40vh,320px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;background:var(--rail);box-shadow:0 8px 18px #0006;border:1px solid #484b51;border-radius:8px;padding:4px}

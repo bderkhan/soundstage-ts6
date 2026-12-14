@@ -1,6 +1,7 @@
 ; Per-user, fixed destination. No app data lives in the installation directory.
 !include "x64.nsh"
 !include "Win\COM.nsh"
+!include "FileFunc.nsh"
 !define STAGE_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}"
 !define HOME_DIR "$LOCALAPPDATA\Programs\Soundstage"
 !ifdef APP_BUILD_DIR
@@ -24,6 +25,21 @@ Var registered
 Var priorVersion
 Var priorPublisher
 Var priorSize
+Var tries
+; /LAUNCH (from Soundstage's in-app update): close the progress window and
+; open Soundstage after a successful install. /S alone never launches it.
+Var launch
+
+Function .onInit
+  StrCpy $launch 0
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/LAUNCH" $1
+  ${IfNot} ${Errors}
+  ${AndIf} $1 == ""
+    StrCpy $launch 1
+  ${EndIf}
+FunctionEnd
 
 !macro Fail code text
   MessageBox MB_OK|MB_ICONEXCLAMATION "${text}" /SD IDOK
@@ -41,7 +57,10 @@ Var priorSize
 
 ; Opening the installed image for writing (without truncation) fails while it
 ; is mapped. Never kill unrelated processes, including a running portable copy.
+; An in-app update starts Setup just before Soundstage quits, so wait up to
+; 15 seconds (60 tries, 250 ms apart) for the image to be released before asking.
 !macro CheckClosed
+  StrCpy $tries 0
   ${Do}
     ${IfNot} ${FileExists} "$INSTDIR\Soundstage.exe"
       ${ExitDo}
@@ -50,6 +69,11 @@ Var priorSize
     ${If} $0 P<> -1
       System::Call 'kernel32::CloseHandle(p r0)'
       ${ExitDo}
+    ${EndIf}
+    ${If} $tries < 60
+      IntOp $tries $tries + 1
+      Sleep 250
+      ${Continue}
     ${EndIf}
     MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Close Soundstage, then choose Retry. No running application will be stopped." /SD IDCANCEL IDRETRY +2
     Goto busy
@@ -204,6 +228,11 @@ Section "Install"
     !insertmacro UndoFile "Uninstall.exe"
   !insertmacro FailurePaths
   done:
+  ; Reached only after a complete install (every failure path quits above).
+  ${If} $launch == 1
+    SetAutoClose true
+    Exec '"$INSTDIR\Soundstage.exe"'
+  ${EndIf}
 SectionEnd
 
 ; Leave shortcuts alone if another app owns the name or the user retargeted it.

@@ -1,13 +1,68 @@
-#modMenu{position:fixed;z-index:50;min-width:200px;max-width:min(280px,calc(100vw - 8px));padding:6px;background:#111214;border:1px solid #2b2d31;border-radius:8px;box-shadow:0 8px 24px #000a;display:flex;flex-direction:column}
+#modMenu{position:fixed;z-index:50;min-width:200px;max-width:min(280px,calc(100vw - 8px));max-height:calc(100vh - 8px);overflow-y:auto;overscroll-behavior:contain;padding:6px;background:#111214;border:1px solid #2b2d31;border-radius:8px;box-shadow:0 8px 24px #000a;display:flex;flex-direction:column}
 #modMenu [role=menuitem]{background:transparent;color:#dbdee1;text-align:left;font-size:14px;font-weight:500;padding:7px 9px;border-radius:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #modMenu [role=menuitem]:is(:hover,:focus){background:#5865f2;color:white;outline:none}
 #modMenu [role=menuitem].danger{color:#f87b7f}
 #modMenu [role=menuitem].danger:is(:hover,:focus){background:#da373c;color:white}
-#modMenu [role=separator]{height:1px;background:#2e3035;margin:4px 6px}
+#modMenu [role=separator]{height:1px;background:#2e3035;margin:4px 6px;flex:none}
 
-:is(#modDialog,#modInfo,#modAlert){width:min(460px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;background:#313338;color:#f2f3f5;padding:22px 24px;border:0;border-radius:12px;overscroll-behavior:contain}
-:is(#modDialog,#modInfo,#modAlert) h2{font-size:20px;letter-spacing:-.3px;overflow-wrap:anywhere}
-:is(#modDialog,#modInfo,#modAlert) p{margin:8px 0;color:#cad0d9;overflow-wrap:anywhere}
+/* User menu: header, inline volume, Mute for me, checkable items */
+/* 248 px leaves a slider track over 200 px: every whole percent is one pixel or more. */
+#modMenu.userMenu{width:248px;scrollbar-width:thin;scrollbar-color:#2e3035 transparent}
+#modMenu.userMenu>*{flex:none}
+.umHead{display:flex;align-items:center;gap:10px;padding:6px 8px 8px}
+.umHead .umAvatar{width:36px;height:36px;font-size:13px}
+.umWho{display:flex;flex-direction:column;gap:4px;min-width:0}
+.umName{font-size:15px;font-weight:700;color:#f2f3f5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.umPills{display:flex;flex-wrap:wrap;gap:4px}
+.umPill{font-size:10.5px;font-weight:700;letter-spacing:.3px;text-transform:uppercase;line-height:1;padding:3px 6px;border-radius:9px;background:#2b2d31;color:#b5bac1}
+.umPill.live{background:#da373c;color:white}
+.umPill.muted,.umPill.deaf{background:#3a2b30;color:#ffa1a9}
+.umPill.away{background:#3d3420;color:#f0b232}
+.umPill.local{background:#2c2f45;color:#c9cdfb}
+.umPill.online{background:#1f3a31;color:#6edfc2}
+.umVolume{padding:6px 8px 4px}
+.umVolumeHead{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:650;color:#b5bac1;text-transform:uppercase;letter-spacing:.4px}
+.umVolumeHead .umLabel{flex:1}
+.umPercent{font-variant-numeric:tabular-nums;color:#f2f3f5;font-size:12.5px;letter-spacing:0;text-transform:none;min-width:36px;text-align:right}
+.umReset{padding:1px 6px;font-size:11px;font-weight:600;border-radius:4px;background:#2b2d31;color:#dbdee1;text-transform:none;letter-spacing:0}
+.umReset:is(:hover,:focus-visible){background:#5865f2;color:white;outline:none}
+/* Track filled to the value (--fill: 0-100 %), with a mark at 100 %. */
+.umSlider{--fill:50%;-webkit-appearance:none;appearance:none;display:block;width:100%;height:18px;margin:6px 0 2px;padding:0;border:0;border-radius:0;cursor:pointer;
+  background:linear-gradient(90deg,transparent calc(50% - 1px),#80848e calc(50% - 1px),#80848e calc(50% + 1px),transparent calc(50% + 1px)) center/100% 10px no-repeat,
+             linear-gradient(90deg,#5865f2 var(--fill),#4e5058 var(--fill)) center/100% 4px no-repeat}
+.umSlider::-webkit-slider-thumb{-webkit-appearance:none;width:12px;height:18px;border-radius:3px;background:white;box-shadow:0 1px 3px #0009;transition:transform .1s}
+.umSlider:active::-webkit-slider-thumb{transform:scaleX(1.15)}
+.umSlider:focus{outline:none}
+.umSlider:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 2px #aab4ff}
+.umSlider:disabled{opacity:.45;cursor:not-allowed}
+#modMenu .umCheck{display:flex;align-items:center;justify-content:space-between;gap:10px;background:transparent;color:#dbdee1;text-align:left;font-size:14px;font-weight:500;padding:7px 9px;border-radius:4px}
+#modMenu .umCheck:is(:hover,:focus){background:#5865f2;color:white;outline:none}
+#modMenu .umCheck:disabled{opacity:.5}
+.umBox{flex:none;width:16px;height:16px;border:2px solid #80848e;border-radius:4px;display:grid;place-items:center}
+.umCheck[aria-checked=true] .umBox{background:#5865f2;border-color:#5865f2}
+.umCheck[aria-checked=true] .umBox::after{content:'';width:5px;height:9px;border:solid white;border-width:0 2px 2px 0;transform:translateY(-1px) rotate(45deg)}
+.umCheck:is(:hover,:focus)[aria-checked=true] .umBox{border-color:white}
+.umNote{margin:0;padding:0 9px;font-size:12px;line-height:1.4;color:#ffa4af}
+.umNote:empty{display:none}
+/* Short windows (840x570): tighter rows so the whole menu fits. */
+@media (max-height:700px){
+  #modMenu.userMenu [role=menuitem],#modMenu .umCheck{padding:5px 9px;font-size:13.5px}
+  #modMenu.userMenu [role=separator]{margin:3px 6px}
+  .umHead{padding:4px 8px 6px}
+  .umVolume{padding:4px 8px 2px}
+}
+
+/* "Muted for you" mark on member rows, tree participants and call tiles */
+.localMute{display:inline-grid;place-items:center;flex:none;width:16px;height:16px;color:#f2a1a8;font-style:normal;margin-left:auto}
+.localMute .icon{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.tile b .localMute{margin-left:4px;vertical-align:middle}
+.localMuted .avatar{opacity:.6}
+#stage .tile:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+
+:is(#modDialog,#modInfo,#modUser,#modAlert){width:min(460px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;background:#313338;color:#f2f3f5;padding:22px 24px;border:0;border-radius:12px;overscroll-behavior:contain}
+:is(#modDialog,#modInfo,#modUser,#modAlert) h2{font-size:20px;letter-spacing:-.3px;overflow-wrap:anywhere}
+:is(#modDialog,#modInfo,#modUser,#modAlert) p{margin:8px 0;color:#cad0d9;overflow-wrap:anywhere}
+:is(#modUser) :focus-visible{outline:2px solid #aab4ff;outline-offset:1px}
 #modDialog label{margin:12px 0 0;font-size:12px;color:#c4c9d4;text-transform:uppercase;letter-spacing:.4px}
 #modDialog :is(input:not([type=checkbox],[type=radio]),select,textarea){display:block;width:100%;margin-top:6px;padding:9px 10px;font:inherit;font-size:14px;font-weight:400;text-transform:none;letter-spacing:0;color:#f2f3f5;background:#1e1f22;border:1px solid #1e1f22;border-radius:6px}
 #modDialog textarea{resize:vertical;min-height:72px;max-height:30vh}
@@ -31,9 +86,22 @@
 .modButtons button:disabled{cursor:not-allowed}
 #modDialog[aria-busy=true] .modButtons button[value=submit]{cursor:progress}
 
-#modInfo dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 14px;margin:14px 0;font-size:14px}
-#modInfo dt{color:#a7adb8;font-weight:600}
-#modInfo dd{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
+:is(#modInfo,#modUser) dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 14px;margin:14px 0;font-size:14px}
+:is(#modInfo,#modUser) dt{color:#a7adb8;font-weight:600}
+:is(#modInfo,#modUser) dd{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
+#modUser{width:min(500px,calc(100vw - 24px))}
+#modUser .umCard{display:flex;align-items:center;gap:14px;padding-bottom:14px;border-bottom:1px solid #3f4147}
+#modUser .umCardAvatar{width:56px;height:56px;font-size:20px}
+#modUser .umCardWho{min-width:0}
+#modUser .umCardSub{margin:2px 0 0;font-size:13px;color:#a7adb8}
+#modUser dd{white-space:normal;display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+#modUser .umUid{font:12.5px ui-monospace,monospace;background:#1e1f22;border-radius:4px;padding:3px 6px;overflow-wrap:anywhere;min-width:0}
+#modUser .umCopy{padding:3px 10px;font-size:12px;border-radius:4px;background:#4e5058;color:white}
+#modUser .umCopy:hover{background:#5865f2}
+#modUser .umGroup{font-size:12px;font-weight:600;padding:2px 8px;border-radius:10px;background:#2b2d31;color:#dbdee1}
+#modUser .modError:empty{display:none}
+#modDialog .modGroups{max-height:min(34vh,260px);overflow:auto;padding-right:4px}
+#modDialog .modGroups .modCheck{margin-top:8px}
 #modInfo h3{font-size:12px;text-transform:uppercase;letter-spacing:.4px;color:#c4c9d4;margin:16px 0 6px}
 #modInfo .modDescription{white-space:pre-wrap;overflow-wrap:anywhere;max-height:min(40vh,320px);overflow:auto;background:#2b2d31;border-radius:6px;padding:10px 12px;font-size:14px;line-height:1.5}
 

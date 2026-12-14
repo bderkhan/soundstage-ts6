@@ -5,6 +5,7 @@
 // held, and the main process drops channel voice meanwhile. Playback of
 // received whispers goes through Voice.receive, so deafen and the chosen or
 // paused speakers apply exactly as for channel voice.
+import {chimes} from './chimes.js'
 const $=id=>document.getElementById(id)
 const STORE='soundstage.whisperKey.v1', DEFAULT_KEY='AltRight'
 const MAX_CLIENTS=32, MAX_CHANNELS=255
@@ -172,10 +173,12 @@ export function createWhisper({api,warn,activity,voice,state,pttCode=()=>'Contro
     try { result=await api.whisper('start',targets) } catch { result={error:'Whisper failed.'} }
     if(held!==mine){ if(result?.value) void api.whisper('stop',targets).catch(()=>{}); return }
     if(result.error){ held=null; hideBanner(); return warn(result.error) }
-    const stream=v.stream, ctx=v.ctx
-    if(v!==voice() || v.muted || v.deaf || !stream) return end()
+    // Tap the processed microphone (after the noise filter), as channel voice.
+    const capture=v.capture, tap=v.tap
+    if(v!==voice() || v.muted || v.deaf || !v.stream || !tap) return end()
     let time=0
-    const src=ctx.createMediaStreamSource(stream), node=new AudioWorkletNode(ctx,'frames')
+    const ctx=tap.context, src=ctx.createGain(), node=new AudioWorkletNode(ctx,'frames')
+    tap.connect(src)
     const encoder=new AudioEncoder({output:chunk=>{
       if(held!==mine || mine.encoder!==encoder) return
       const data=new Uint8Array(chunk.byteLength)
@@ -184,11 +187,13 @@ export function createWhisper({api,warn,activity,voice,state,pttCode=()=>'Contro
       activity('self')
     },error:()=>{ if(held===mine){ end(); warn('Whisper stopped: the encoder failed.') } }})
     encoder.configure({codec:'opus',sampleRate:48000,numberOfChannels:1,bitrate:32000,opus:{frameDuration:20000}})
-    Object.assign(mine,{src,node,encoder})
+    Object.assign(mine,{tap,src,node,encoder})
+    // Mic click: the whisper is keyed now; end() plays the release.
+    mine.keyed=true; chimes.cue('whisperOn')
     // Held like push-to-talk: every frame goes out until release.
     node.port.onmessage=({data})=>{
       if(held!==mine) return
-      if(v!==voice() || v.muted || v.deaf || v.stream!==stream) return end()
+      if(v!==voice() || v.muted || v.deaf || v.capture!==capture) return end()
       if(encoder.encodeQueueSize>4) return
       const frame=new AudioData({format:'f32',sampleRate:48000,numberOfFrames:data.length,numberOfChannels:1,timestamp:time,data})
       time+=20000
@@ -203,8 +208,10 @@ export function createWhisper({api,warn,activity,voice,state,pttCode=()=>'Contro
     if(!h) return
     held=null
     hideBanner()
+    try { h.tap?.disconnect(h.src) } catch { /* already gone */ }
     try { h.src?.disconnect(); h.node?.disconnect(); h.node?.port.close() } catch { /* closed context */ }
     if(h.encoder?.state==='configured') h.encoder.close()
+    if(h.keyed && !silent) chimes.cue('whisperOff')
     if(!silent && h.encoder) void api.whisper('stop',targets).catch(()=>{})
   }
   // Incoming voice. Whispers and channel voice from one speaker carry two
@@ -243,6 +250,22 @@ export function createWhisper({api,warn,activity,voice,state,pttCode=()=>'Contro
     if(panel.open) panel.close()
     sync()
   }
+  // One member (bound by id and roster ref) on or off the list, as the
+  // panel's checkbox does. Returns whether they are on it afterwards.
+  const memberKey=p=>'client:'+p.id+':'+p.ref
+  const has=p=>list.has(memberKey(p))
+  function toggle(p){
+    const s=state(), live=s?.people.find(x=>x.id===p.id && x.ref===p.ref)
+    if(!live || live.id===s.self) return false
+    if(has(p)) list.delete(memberKey(p))
+    else {
+      if([...list.values()].filter(t=>t.kind==='client').length>=MAX_CLIENTS){ warn(`The whisper list holds up to ${MAX_CLIENTS} people.`); return false }
+      list.set(memberKey(p),{kind:'client',id:live.id,ref:live.ref,name:live.name})
+    }
+    sync()
+    if(held && !list.size) end()
+    return has(p)
+  }
   sync()
-  return {update,receive,reset,deafened,end,get key(){return code},get targets(){return targets}}
+  return {update,receive,reset,deafened,end,has,toggle,get key(){return code},get targets(){return targets}}
 }

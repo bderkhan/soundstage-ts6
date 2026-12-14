@@ -1,5 +1,5 @@
 import { captureStream } from './streams.js'
-import { loadPreset, savePreset, resolutions, frameRates, modes, videoConstraints, applyPreset, encoding } from './stream-presets.js'
+import { loadPreset, savePreset, resolutions, frameRates, modes, qualities, describe, videoConstraints, applyPreset, encoding } from './stream-presets.js'
 
 // Stream names are generic. Window titles and display details stay in this
 // dialog and are never published or signalled.
@@ -70,12 +70,14 @@ function describeScreen(item, index, items) {
 }
 
 // Quality preset controls: three native selects (one tab stop each, arrow
-// keys change the value). Restored from and saved to local storage.
+// keys change the value) and a Low/Medium/High bitrate segmented control
+// (native radios: one tab stop, arrow keys move), with a live summary of
+// the targets. Restored from and saved to local storage.
 function qualityControls(quality, preset) {
   const fields = [
     ['resolution', 'Resolution', resolutions.map(r => [r.value, r.label])],
     ['fps', 'Frame rate', frameRates.map(fps => [fps, `${fps} fps`])],
-    ['mode', 'Optimize for', modes.map(m => [m.value, m.label])]
+    ['mode', 'Priority', modes.map(m => [m.value, m.label])]
   ]
   const selects = {}
   for (const [field, caption, options] of fields) {
@@ -87,8 +89,27 @@ function qualityControls(quality, preset) {
     label.append(element('span', '', caption), select)
     quality.append(label)
   }
-  const read = () => ({ resolution: selects.resolution.value, fps: Number(selects.fps.value), mode: selects.mode.value })
-  return read
+  const tier = element('fieldset', 'share-tier')
+  tier.append(element('legend', '', 'Bitrate'))
+  const segments = element('div', 'share-segments')
+  for (const { value, label: text } of qualities) {
+    const label = element('label')
+    const radio = element('input')
+    Object.assign(radio, { type: 'radio', name: 'share-bitrate', value, checked: value === preset.quality })
+    label.append(radio, element('span', '', text))
+    segments.append(label)
+  }
+  tier.append(segments)
+  const summary = element('p', 'share-target')
+  summary.setAttribute('aria-live', 'polite')
+  quality.append(tier, summary)
+  const read = () => ({
+    resolution: selects.resolution.value, fps: Number(selects.fps.value), mode: selects.mode.value,
+    quality: segments.querySelector(':checked')?.value
+  })
+  const show = value => { summary.textContent = describe(value) }
+  show(preset)
+  return { read, show }
 }
 
 function showChoices(list, source, items) {
@@ -131,22 +152,27 @@ export async function chooseSource(signal, warn = () => {}) {
   const dialog = document.createElement('dialog')
   dialog.id = 'share-picker'
   dialog.setAttribute('aria-labelledby', 'share-title')
-  dialog.innerHTML = `
-    <h2 id="share-title">Share in this channel</h2>
-    <div class="share-kinds" role="group" aria-label="Source type" hidden>
-      <button value="window" aria-pressed="false">Window</button>
-      <button value="screen" aria-pressed="false">Screen</button>
-      <button value="camera" aria-pressed="false">Camera</button>
-    </div>
-    <p role="status">Choose what to share. Voice stays separate.</p>
-    <div role="radiogroup" aria-label="Available sources"></div>
-    <figure class="share-preview" hidden><video muted playsinline aria-label="Live preview of your selection"></video>
-      <figcaption>Live preview · only you can see this<span class="share-size"></span></figcaption></figure>
-    <fieldset class="share-quality" aria-label="Stream quality" hidden></fieldset>
-    <label class="share-audio" hidden><input type="checkbox"> Include system audio
-      <span>This shares sound from the whole system, including calls and notifications.</span>
-    </label>
-    <div class="share-actions"><button>Cancel</button><button class="primary" disabled>Share</button></div>`
+  // Built as nodes (never parsed from markup).
+  const node = (tag, attrs = {}, ...kids) => {
+    const n = document.createElement(tag)
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v)
+    n.append(...kids)
+    return n
+  }
+  const kind = value => node('button', { value, 'aria-pressed': 'false' }, names[value])
+  const video = node('video', { muted: '', playsinline: '', 'aria-label': 'Live preview of your selection' })
+  video.muted = true
+  dialog.append(
+    node('h2', { id: 'share-title' }, 'Share in this channel'),
+    node('div', { class: 'share-kinds', role: 'group', 'aria-label': 'Source type', hidden: '' }, kind('window'), kind('screen'), kind('camera')),
+    node('p', { role: 'status' }, 'Choose what to share. Voice stays separate.'),
+    node('div', { role: 'radiogroup', 'aria-label': 'Available sources' }),
+    node('figure', { class: 'share-preview', hidden: '' }, video,
+      node('figcaption', {}, 'Live preview · only you can see this', node('span', { class: 'share-size' }))),
+    node('fieldset', { class: 'share-quality', 'aria-label': 'Stream quality', hidden: '' }),
+    node('label', { class: 'share-audio', hidden: '' }, node('input', { type: 'checkbox' }), ' Include system audio ',
+      node('span', {}, 'This shares sound from the whole system, including calls and notifications.')),
+    node('div', { class: 'share-actions' }, node('button', {}, 'Cancel'), node('button', { class: 'primary', disabled: '' }, 'Share')))
   const kinds = dialog.querySelector('.share-kinds')
   const list = dialog.querySelector('[role=radiogroup]')
   const status = dialog.querySelector('[role=status]')
@@ -159,7 +185,7 @@ export async function chooseSource(signal, warn = () => {}) {
   // The stored preset applies to this share; a change is saved at once and
   // applied in place to an unconfirmed preview track (no new capture).
   let preset = loadPreset()
-  const readPreset = qualityControls(quality, preset)
+  const controls = qualityControls(quality, preset)
   const capture = window.stage.capture
   const { promise, resolve } = Promise.withResolvers()
   // requested: the button the user chose; source: the kind actually listed.
@@ -479,7 +505,8 @@ export async function chooseSource(signal, warn = () => {}) {
   }
   list.onchange = () => { share.disabled = !list.querySelector(':checked') }
   quality.onchange = () => {
-    preset = savePreset(readPreset())
+    preset = savePreset(controls.read())
+    controls.show(preset)
     if (preview && !pending) tunePreview()
   }
   share.onclick = async event => {

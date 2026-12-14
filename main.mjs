@@ -11,12 +11,22 @@ import {installChannelFiles} from './channel-files.mjs'
 import {createIdentityStore} from './identity-store.mjs'
 import {moderate} from './moderation.mjs'
 import {administer} from './server-admin.mjs'
+import {installAvatars} from './avatars.mjs'
+import {offlineMessages} from './offline-messages.mjs'
+import {installUpdater} from './updater.mjs'
+import {installOverlay} from './overlay.mjs'
+import {installTrayHotkeys} from './tray-hotkeys.mjs'
+import {installIdle} from './idle.mjs'
+import {installRecording} from './recording.mjs'
+import {installSnapshot} from './snapshot.mjs'
 
 const page = pathToFileURL(join(import.meta.dirname,'ui/index.html')).href
 const identity=createIdentityStore()
-let win, active, capture, detached, browserViewer, files, connecting=false, generation=0
+let win, active, capture, detached, browserViewer, files, overlay, desktop, idle, avatars, recording, connecting=false, generation=0
 function trusted(e) { return !!win && !win.isDestroyed() && e.sender===win.webContents && e.senderFrame===win.webContents.mainFrame && e.senderFrame?.url===page }
-function resetMedia() {
+// A local recording ends with the call: channel change, disconnect or window close.
+function resetMedia(reason='disconnect') {
+  void recording?.stop(reason)
   capture?.reset()
   detached?.reset()
   browserViewer?.reset()
@@ -25,6 +35,14 @@ async function leave() {
   generation++
   const previous=active
   active=undefined
+  // The overlay window and its global shortcut exist only while connected.
+  overlay?.close()
+  // Global hotkeys are registered only while connected.
+  desktop?.sync()
+  // Auto-Away polling and lock events run only while connected.
+  idle?.stop()
+  // Avatar images are kept for the session only.
+  avatars?.reset()
   resetMedia()
   await Promise.all([files?.reset(),previous?.close()])
 }
@@ -38,7 +56,7 @@ async function connect(options) {
     const s=new Session(id,options,(kind,value)=>{
       if (s!==active || win.isDestroyed() || win.webContents.getURL()!==page) return
       if (kind==='state') {
-        if (channel && channel!==value.channel) resetMedia()
+        if (channel && channel!==value.channel) resetMedia('channel')
         channel=value.channel
         value.fileScope=files.bind(s)
       }
@@ -47,6 +65,7 @@ async function connect(options) {
     })
     active=s
     try { await s.start() } catch(e) { if (active===s) await leave(); throw e }
+    if (active===s) { overlay.sync(); desktop.sync() }
   } finally { connecting=false }
 }
 const errors={513:'Nickname is taken.',519:'Identity not accepted.',781:'Incorrect channel password.',1028:'Incorrect server password.',2568:'Permission denied.'}
@@ -73,6 +92,7 @@ ipcMain.handle('action',async(e,kind,arg)=>{
     else if (kind==='disconnect') await leave()
     else if (kind==='moderation') return await moderate(active,arg)
     else if (kind==='serverAdmin') return await administer(active,arg)
+    else if (kind==='inbox') return await offlineMessages(active,arg)
     else if (active) await active.action(kind,arg)
     else return 'Not connected.'
     return null
@@ -186,6 +206,22 @@ async function openWindow() {
   browserViewer=installBrowserViewer({win,trusted,isLive:()=>!!active?.live})
   files=installChannelFiles({win,trusted})
   identity.install({win,trusted,busy:()=>connecting || !!active})
+  overlay=installOverlay({win,trusted,isLive:()=>!!active?.live,hotkeyChanged:()=>desktop?.sync()})
+  // Tray, minimize to tray, global hotkeys, launch on login: all off by default.
+  // Quit from the tray disconnects first, then quits.
+  desktop=installTrayHotkeys({win,trusted,isLive:()=>!!active?.live,overlayHotkey:()=>overlay.hotkey(),quit:async()=>{await settle();app.quit()}})
+  idle=installIdle({win,trusted,isLive:()=>!!active?.live})
+  avatars=installAvatars({win,trusted,session:()=>active})
+  recording=installRecording({win,trusted,session:()=>active})
+  installSnapshot({win,trusted})
+  // Updates never start by themselves. Installing while connected needs the
+  // page's explicit "disconnect and install" choice; then this disconnects
+  // cleanly (the page returns to the start screen) before the update starts.
+  installUpdater({win,page,trusted,connected:()=>connecting || !!active,disconnect:async()=>{
+    const was=connecting || !!active
+    await settle()
+    if (was && !win.isDestroyed() && win.webContents.getURL()===page) win.webContents.send('update','ended')
+  }})
   for (const name of ['will-navigate','will-frame-navigate','will-redirect','will-attach-webview']) win.webContents.on(name,e=>e.preventDefault())
   win.webContents.on('did-start-navigation',()=>{identity.abort();void leave()})
   win.webContents.on('render-process-gone',(_,{reason})=>{
@@ -194,7 +230,9 @@ async function openWindow() {
     if (reason!=='clean-exit') void recover(false)
   })
   win.on('unresponsive',()=>void recover(true))
-  win.on('close',()=>{identity.abort();resetMedia()})
+  // Closing the main window removes the overlay first, so quitting still follows.
+  // With Minimize to tray on, closing only hides the window and stays connected.
+  win.on('close',e=>{if (desktop.intercept(e)) return;identity.abort();overlay.close();idle.stop();resetMedia('closed')})
   app.on('window-all-closed',()=>void leave().finally(()=>app.quit()))
   await win.loadURL(page)
 }

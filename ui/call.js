@@ -180,11 +180,18 @@ export function createCall(warn,refreshRoster){
       person.after(link)
     }
   }
+  // A member's live streams in this channel for the user menu. run() is the
+  // same Watch / Leave / Cancel as the catalog and the tree shortcut, so the
+  // publisher's consent prompt applies unchanged.
+  function streamsOf(clientId){
+    return [...actions.values()].filter(({entry})=>entry.clientId===clientId)
+      .map(({entry,action,button})=>({name:entry.name,action,run:()=>{$('connection').click();button.click()}}))
+  }
   function unpin(){
     if(theater.selection().spotlightId===null) return false
     theater.setSpotlight(null);return true
   }
-  return {shortcuts,unpin,setDeaf:theater.setDeaf,destroy(){
+  return {shortcuts,streamsOf,unpin,setDeaf:theater.setDeaf,duck:theater.duck,destroy(){
     life.abort()
     browser.reset()
     engine?.dispose().catch(()=>{})

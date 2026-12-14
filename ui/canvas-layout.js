@@ -127,13 +127,26 @@ export function createCanvasLayout(wall, { onReorder, minimum } = {}) {
   }
 
   // A tidy grid of 16:9 pictures plus HUD, centred like the grid layout.
+  // toPixels() never paints a tile below its usable minimum, so only grids
+  // whose cells hold every tile's minimum are considered; on a compact wall
+  // that means fewer columns (e.g. 2+1) rather than colliding tiles.
   function balanced(count, b) {
     const gap = b.W < 540 ? 6 : 10;
     const first = tiles.values().next().value?.tile.querySelector('.ss-hud');
     const hud = first?.offsetHeight || 42;
-    let best = { size: -1, columns: 1 };
-    for (let columns = 1; columns <= count; columns++) {
+    let minW = 1, minH = 1;
+    for (const id of tiles.keys()) {
+      const min = limits(id, b);
+      minW = Math.max(minW, Math.ceil(min.w));
+      minH = Math.max(minH, Math.ceil(min.h));
+    }
+    const maxColumns = Math.max(1, Math.min(count, Math.floor((b.W + gap) / (minW + gap))));
+    const maxRows = Math.max(1, Math.floor((b.H + gap) / (minH + gap)));
+    // Without any grid that fits, the fewest rows overlap least.
+    let best = { size: -1, columns: maxColumns };
+    for (let columns = 1; columns <= maxColumns; columns++) {
       const rows = Math.ceil(count / columns);
+      if (rows > maxRows) continue;
       const cell = (b.W - (columns - 1) * gap) / columns;
       const height = (b.H - (rows - 1) * gap) / rows - hud;
       const size = Math.min(cell, height * 16 / 9);
@@ -141,8 +154,10 @@ export function createCanvasLayout(wall, { onReorder, minimum } = {}) {
     }
     const { columns } = best;
     const rows = Math.ceil(count / columns);
-    const w = Math.max(1, Math.floor(Math.min((b.W - (columns - 1) * gap) / columns, best.size)));
-    const h = Math.max(1, Math.floor(Math.min((b.H - (rows - 1) * gap) / rows, w * 9 / 16 + hud)));
+    const cellW = (b.W - (columns - 1) * gap) / columns;
+    const cellH = (b.H - (rows - 1) * gap) / rows;
+    const w = Math.max(1, Math.floor(Math.min(cellW, Math.max(minW, best.size))));
+    const h = Math.max(1, Math.floor(Math.min(cellH, Math.max(minH, w * 9 / 16 + hud))));
     const top = (b.H - (rows * h + (rows - 1) * gap)) / 2;
     const slots = [];
     for (let row = 0; row < rows; row++) {

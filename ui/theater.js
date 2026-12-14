@@ -2,6 +2,7 @@
 // Streams are borrowed: only the host can stop tracks or close a peer connection.
 import { createFeedStats } from './feed-stats.js';
 import { createCanvasLayout } from './canvas-layout.js';
+import { captureFrame } from './snapshot.js';
 
 const paths = {
   soundstage: 'M3 10v4m4-8v12m5-15v18m5-14v10m4-8v6',
@@ -18,6 +19,7 @@ const paths = {
   muted: 'M3 9h4l5-4v14l-5-4H3z M16 10l5 5m0-5-5 5',
   play: 'M6 4v16l14-8z',
   stats: 'M3 12h4l3-7 4 14 3-7h4',
+  snapshot: 'M3 8h4l2-3h6l2 3h4v12H3z M15.5 13.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0',
 };
 
 /** @template {keyof HTMLElementTagNameMap} T @param {T} tag @param {string} part */
@@ -115,11 +117,16 @@ function fitGrid(wall, count) {
  * after detachment (closed, removed, ended, replaced or destroyed). Initial
  * volume is 0..1; a replacement keeps the existing mix and position.
  * @param {HTMLElement} host
+ * Snapshot saves or copies one native-size PNG of a feed: 'arm' is called
+ * synchronously in the click, then 'save' or 'copy' (Shift+click) with the
+ * PNG and the streamer's name. Defaults to the main window's bridge.
  * @param {{streams?: Source[], onPopout?: (id: StreamId|Subset|null, selection: Selection) => void,
  *   onTeardown?: (id: StreamId, reason: string, stream: MediaStream) => void,
- *   output?: {subscribe: (fn: (sinkId: string|null) => void) => () => void}}} [options]
+ *   output?: {subscribe: (fn: (sinkId: string|null) => void) => () => void},
+ *   onSnapshot?: (op: 'arm'|'save'|'copy', png?: Uint8Array, streamer?: string) => any}} [options]
  */
-export function createTheater(host, { streams = [], onPopout, onTeardown, output } = {}) {
+export function createTheater(host, { streams = [], onPopout, onTeardown, output,
+  onSnapshot = typeof window.stage?.snapshot === 'function' ? window.stage.snapshot : undefined } = {}) {
   const feeds = new Map();
   /** @type {StreamId | null} */
   let spotlightId = null;
@@ -131,6 +138,26 @@ export function createTheater(host, { streams = [], onPopout, onTeardown, output
   function setDeaf(value) {
     deaf = value;
     for (const feed of feeds.values()) feed.gate();
+  }
+  // Voice-over-stream ducking: every stream plays at its own volume times
+  // (1 - duck). The owner sets the target attenuation (0..0.8) while others
+  // talk and 0 afterwards; it is reached in 20 ms steps (about 120 ms down
+  // and 360 ms back up over the full range). Each slider keeps its value.
+  let duck = 0, duckTarget = 0, duckTimer = 0;
+  /** @param {number} amount */
+  function setDucking(amount) {
+    const target = Number.isFinite(amount) ? Math.max(0, Math.min(0.8, amount)) : 0;
+    if (destroyed || target === duckTarget) return;
+    duckTarget = target;
+    if (!duckTimer) duckTimer = setInterval(stepDuck, 20);
+  }
+  function stepDuck() {
+    duck = duckTarget > duck ? Math.min(duckTarget, duck + 0.8 / 6) : Math.max(duckTarget, duck - 0.8 / 18);
+    for (const feed of feeds.values()) feed.applyVolume();
+    if (duck === duckTarget) {
+      clearInterval(duckTimer);
+      duckTimer = 0;
+    }
   }
   // With `output`, stream audio plays only on the confirmed chosen speakers
   // (null: silent until chosen). Without it, playback is unmanaged.
@@ -329,8 +356,8 @@ export function createTheater(host, { streams = [], onPopout, onTeardown, output
       const selection = {
         spotlightId: tracks.has(spotlightId) ? spotlightId : null,
         streams: ids.map(id => {
-          const { name, video, userMuted } = feeds.get(id);
-          return { id, name, stream: video.srcObject, muted: userMuted(), volume: video.volume };
+          const { name, video, userMuted, volume } = feeds.get(id);
+          return { id, name, stream: video.srcObject, muted: userMuted(), volume: volume() };
         }),
       };
       dismiss();
@@ -371,8 +398,8 @@ export function createTheater(host, { streams = [], onPopout, onTeardown, output
     const selection = id === null ? [...feeds.values()] : [feeds.get(id)];
     return {
       spotlightId: id === null ? spotlightId : null,
-      streams: selection.map(({ id, name, video, userMuted }) => ({
-        id, name, stream: video.srcObject, muted: userMuted(), volume: video.volume,
+      streams: selection.map(({ id, name, video, userMuted, volume }) => ({
+        id, name, stream: video.srcObject, muted: userMuted(), volume: volume(),
       })),
     };
   }
@@ -558,9 +585,20 @@ export function createTheater(host, { streams = [], onPopout, onTeardown, output
     // The user's mix is separate from the routing gate; never conflate them.
     let userMuted = old ? old.userMuted() : Boolean(muted);
     let routed = sink === undefined, want = sink, switching = false;
+    // Chromium opens a remote WebRTC player's audio output on the system
+    // default device when it starts playing and ignores a sink set before
+    // that, while sinkId still reports the choice. So the sink is applied only
+    // to a playing player, as a real change of its sinkId, and the feed stays
+    // gated until that succeeded. `trusted`: this player's audio follows its
+    // sinkId (switched since it started, for the audio tracks in `heard`).
+    let started = false, trusted = false, heard = '', retried;
+    const audioKey = () => stream.getAudioTracks().map(track => track.id).join();
     const gate = () => { video.muted = deaf || userMuted || !routed; };
     gate();
-    video.volume = old?.video.volume ?? (Number.isFinite(volume) ? Math.max(0, Math.min(1, volume)) : 1);
+    // The slider's value (0..1). What plays is this times the ducking factor.
+    let userVolume = old ? old.volume() : (Number.isFinite(volume) ? Math.max(0, Math.min(1, volume)) : 1);
+    const applyVolume = () => { video.volume = Math.max(0, Math.min(1, userVolume * (1 - duck))); };
+    applyVolume();
     const message = element('span', 'message');
     message.setAttribute('role', 'status');
     const retry = button('play', 'Play stream', () => play(), 'Play stream');
@@ -581,8 +619,9 @@ export function createTheater(host, { streams = [], onPopout, onTeardown, output
       else info.removeAttribute('aria-describedby');
     }
     const mute = button('volume', '', () => {
-      if (!video.volume) {
-        video.volume = lastVolume;
+      if (!userVolume) {
+        userVolume = lastVolume;
+        applyVolume();
         userMuted = false;
       } else userMuted = !userMuted;
       gate();
@@ -612,27 +651,74 @@ export function createTheater(host, { streams = [], onPopout, onTeardown, output
     const pop = button('popout', '', () => popout(id));
     pop.hidden = !onPopout;
     const close = button('close', '', () => removeStream(id, 'closed'));
-    hud.append(caption, info, shape, mute, level, percent, focus, pop, close);
+    // Snapshot: save the current frame at the stream's native size to
+    // Downloads; Shift+click copies it to the clipboard instead.
+    const snap = button('snapshot', '', event => void snapshot(event.shiftKey));
+    snap.hidden = !onSnapshot;
+    const shutter = element('span', 'shutter');
+    const note = element('span', 'snap-note');
+    note.setAttribute('role', 'status');
+    note.hidden = true;
+    picture.append(shutter, note);
+    let shooting = false, noteTimer = 0;
+    function tell(text) {
+      note.textContent = text;
+      note.hidden = false;
+      clearTimeout(noteTimer);
+      noteTimer = setTimeout(() => { note.hidden = true; }, 2800);
+    }
+    /** @param {boolean} copy */
+    async function snapshot(copy) {
+      if (!onSnapshot || shooting) return;
+      onSnapshot('arm');
+      shooting = true;
+      snap.setAttribute('aria-busy', 'true');
+      try {
+        // Shutter: one short flash the moment the frame is held (before the encode).
+        const flash = () => {
+          if (feeds.get(id) !== feed) return;
+          tile.classList.remove('ss-flash');
+          void shutter.offsetWidth;
+          tile.classList.add('ss-flash');
+        };
+        let shot;
+        try { shot = await captureFrame(video, flash); } catch { tell('No video frame to capture yet.'); return; }
+        if (feeds.get(id) !== feed) return;
+        const streamer = feed.name.split(' · ')[0];
+        let result;
+        try { result = await onSnapshot(copy ? 'copy' : 'save', new Uint8Array(shot.png), streamer); } catch { result = null; }
+        if (feeds.get(id) !== feed) return;
+        if (!result || result.error) tell(result?.error || 'Could not save the snapshot.');
+        else tell(copy ? `Copied ${result.width}×${result.height} frame to clipboard` : `Saved ${result.width}×${result.height} snapshot to Downloads`);
+      } finally {
+        shooting = false;
+        snap.removeAttribute('aria-busy');
+      }
+    }
+    shutter.addEventListener('animationend', () => tile.classList.remove('ss-flash'));
+    hud.append(caption, info, shape, snap, mute, level, percent, focus, pop, close);
     tile.append(picture, hud);
     const feed = {
-      id, name, tile, video, focus, play, detach, rename, route, gate, setFill,
-      userMuted: () => userMuted, info: () => stats.shown, fill: () => fill,
+      id, name, tile, video, focus, play, detach, rename, route, gate, setFill, applyVolume,
+      userMuted: () => userMuted, volume: () => userVolume, info: () => stats.shown, fill: () => fill,
     };
-    let lastVolume = video.volume || 1;
+    let lastVolume = userVolume || 1;
     function mix() {
-      const silent = userMuted || video.volume === 0;
-      const away = sink !== undefined && !routed && !switching && !mute.disabled ? ' (speakers unavailable)' : '';
-      if (video.volume) lastVolume = video.volume;
+      const silent = userMuted || userVolume === 0;
+      const away = sink !== undefined && !routed && !switching && (started || want === null) && !mute.disabled
+        ? ' (speakers unavailable)' : '';
+      if (userVolume) lastVolume = userVolume;
       mute.replaceChildren(icon(silent || mute.disabled ? 'muted' : 'volume'));
       label(mute, mute.disabled ? `No audio for ${feed.name}` : `${silent ? 'Unmute' : 'Mute'} ${feed.name}${away}`);
-      level.value = String(Math.round(video.volume * 100));
+      level.value = String(Math.round(userVolume * 100));
       percent.textContent = `${level.value}%`;
       level.setAttribute('aria-valuetext', `${percent.textContent}${userMuted ? ', muted' : ''}${away}`);
       level.title = `Volume: ${percent.textContent}${away}`;
       hud.classList.toggle('ss-silent', silent);
     }
     level.addEventListener('input', () => {
-      video.volume = level.valueAsNumber / 100;
+      userVolume = level.valueAsNumber / 100;
+      applyVolume();
       userMuted = false;
       gate();
       mix();
@@ -643,8 +729,10 @@ export function createTheater(host, { streams = [], onPopout, onTeardown, output
       if (sink === undefined) return;
       want = sink;
       routed = false;
+      // Without speakers the sound server may move the output elsewhere.
+      if (want === null) trusted = false;
       gate();
-      if (!switching) void switchSink();
+      if (started && !switching) void switchSink();
       mix();
     }
     async function switchSink() {
@@ -652,23 +740,22 @@ export function createTheater(host, { streams = [], onPopout, onTeardown, output
       try {
         for (;;) {
           const target = want;
-          if (target === null) return;
+          if (target === null || !started) return;
+          // Setting the current sinkId again changes nothing: rebind instead.
+          // A player opens on the system default anyway.
+          if (target && video.sinkId === target && !trusted && retried !== target) return void rebind(target);
           let ok = true;
           try { await video.setSinkId(target); } catch { ok = false; }
           if (destroyed || feeds.get(id) !== feed) return;
-          if (!ok && want === target && video.srcObject === stream) {
-            // Chromium refuses to move a live WebRTC player; rebind it on
-            // the new sink while gated, then resume playback.
-            video.srcObject = null;
-            try { await video.setSinkId(target); ok = true; } catch { ok = false; }
-            if (destroyed || feeds.get(id) !== feed) return;
-            video.srcObject = stream;
-            if (retry.hidden) void play();
-          }
-          if (want !== target) continue;
+          if (want !== target || !started) continue;
+          // Chromium may refuse to move a live WebRTC player: rebind it once.
+          if (!ok && retried !== target && video.srcObject === stream) return void rebind(target);
           // Stay muted rather than play on another device. A missing device
           // is reported by the voice route and the device watch.
           if (!ok) return;
+          trusted = true;
+          heard = audioKey();
+          retried = undefined;
           routed = true;
           gate();
           return;
@@ -676,6 +763,30 @@ export function createTheater(host, { streams = [], onPopout, onTeardown, output
       } finally {
         switching = false;
         if (feeds.get(id) === feed) mix();
+      }
+    }
+    // Reopen the player's audio output while gated: unbound, its sinkId is
+    // reset without touching any output, and verify() applies the sink again
+    // once it plays.
+    async function rebind(target) {
+      retried = target;
+      started = trusted = false;
+      video.srcObject = null;
+      try { await video.setSinkId(''); } catch { /* applied again once playing */ }
+      if (destroyed || feeds.get(id) !== feed || video.srcObject) return;
+      video.srcObject = stream;
+      if (retry.hidden) void play();
+    }
+    // On playing and track changes: route a player once it plays, and again
+    // when its audio tracks changed after the sink was applied.
+    function verify() {
+      if (sink === undefined || video.srcObject !== stream || video.paused || video.readyState < 2) return;
+      if (!started) {
+        started = true;
+        route();
+      } else if (trusted && heard !== audioKey()) {
+        trusted = false;
+        route();
       }
     }
     /** @param {string} value */
@@ -689,6 +800,7 @@ export function createTheater(host, { streams = [], onPopout, onTeardown, output
       label(info, `Stream info for ${feed.name}: resolution and measured frame rate`);
       setFill(fill);
       label(pop, `Pop out ${feed.name}`);
+      label(snap, `Snapshot: save this frame of ${feed.name} at full resolution to Downloads (Shift+click copies it)`);
       label(close, local ? 'Stop sharing' : `Stop watching ${feed.name}`);
       label(retry, `Play stream: ${feed.name}`);
       mix();
@@ -698,6 +810,7 @@ export function createTheater(host, { streams = [], onPopout, onTeardown, output
       const audio = stream.getAudioTracks().some(track => track.readyState === 'live');
       const camera = stream.getVideoTracks().find(track => track.readyState === 'live');
       mute.disabled = level.disabled = !audio;
+      snap.disabled = !camera;
       percent.hidden = !audio;
       const playing = stream.active && !video.paused && video.readyState >= 2;
       tile.classList.toggle('ss-playing', playing && !camera?.muted);
@@ -722,6 +835,7 @@ export function createTheater(host, { streams = [], onPopout, onTeardown, output
     const options = { signal: events.signal };
     function detach() {
       events.abort();
+      clearTimeout(noteTimer);
       stats.destroy();
       video.pause();
       video.srcObject = null;
@@ -742,6 +856,7 @@ export function createTheater(host, { streams = [], onPopout, onTeardown, output
       stream.getTracks().forEach(watch);
       status();
       if (video.paused && retry.hidden) play();
+      verify();
     }
     stream.addEventListener('active', syncTracks, options);
     stream.addEventListener('addtrack', syncTracks, options);
@@ -749,6 +864,7 @@ export function createTheater(host, { streams = [], onPopout, onTeardown, output
     stream.addEventListener('inactive', ended, options);
     video.addEventListener('loadedmetadata', syncTracks, options);
     video.addEventListener('resize', status, options);
+    video.addEventListener('playing', verify, options);
     video.addEventListener('playing', status, options);
     video.addEventListener('waiting', status, options);
     const previousStream = old?.video.srcObject;
@@ -761,8 +877,9 @@ export function createTheater(host, { streams = [], onPopout, onTeardown, output
     } else wall.append(tile);
     feeds.set(id, feed);
     canvas.attach(id, tile);
-    void route();
+    // Bind first; route() gates now and applies the sink once playing.
     video.srcObject = stream;
+    route();
     rename(name);
     refresh();
     syncTracks();
@@ -773,6 +890,8 @@ export function createTheater(host, { streams = [], onPopout, onTeardown, output
   function destroy() {
     if (destroyed) return;
     destroyed = true;
+    clearInterval(duckTimer);
+    duckTimer = 0;
     chooser.close();
     unroute?.();
     observer.disconnect();
@@ -794,5 +913,5 @@ export function createTheater(host, { streams = [], onPopout, onTeardown, output
     if (layout === 'canvas' && spotlightId === null && id !== null) return;
     setSpotlight(id);
   }
-  return { addStream, removeStream, setSpotlight: hostSpotlight, setDeaf, selection: () => selectionFor(), destroy };
+  return { addStream, removeStream, setSpotlight: hostSpotlight, setDeaf, duck: setDucking, selection: () => selectionFor(), destroy };
 }

@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; worker-src 'self'; media-src 'self' blob:; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; media-src 'self' blob:; img-src 'self' data:; base-uri 'none'; form-action 'none'">
 <title>Soundstage</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="desktop.css">
 <link rel="stylesheet" href="speaker-cue.css">
 <link rel="stylesheet" href="mic-cue.css">
@@ -9,7 +9,9 @@
 <link rel="stylesheet" href="emoji.css">
 <link rel="stylesheet" href="moderation.css">
 <link rel="stylesheet" href="server-admin.css">
-<link rel="stylesheet" href="theater.css"><link rel="stylesheet" href="call.css"><link rel="stylesheet" href="channel-tree.css"><link rel="stylesheet" href="rich-message.css"><link rel="stylesheet" href="chat-extras.css"><link rel="stylesheet" href="diagnostics.css"><link rel="stylesheet" href="whisper.css"><script type="module" src="app.js"></script></head>
+<link rel="stylesheet" href="avatars.css">
+<link rel="stylesheet" href="offline-messages.css">
+<link rel="stylesheet" href="theater.css"><link rel="stylesheet" href="call.css"><link rel="stylesheet" href="channel-tree.css"><link rel="stylesheet" href="rich-message.css"><link rel="stylesheet" href="chat-extras.css"><link rel="stylesheet" href="diagnostics.css"><link rel="stylesheet" href="whisper.css"><link rel="stylesheet" href="mic-test.css"><link rel="stylesheet" href="updater.css"><link rel="stylesheet" href="overlay-settings.css"><link rel="stylesheet" href="chat-search.css"><link rel="stylesheet" href="user-pop.css"><link rel="stylesheet" href="user-audio.css"><link rel="stylesheet" href="recorder.css"><link rel="stylesheet" href="tray-hotkeys.css"><link rel="stylesheet" href="qol.css"><link rel="stylesheet" href="appearance.css"><script src="appearance.js"></script><script type="module" src="app.js"></script></head>
 <body>
 <section id="welcome" aria-labelledby="loginTitle">
   <div class="serverDesk">
@@ -30,11 +32,15 @@
       <label>Server address<input id="address" required placeholder="Host or IP, optional :port" autocomplete="off" spellcheck="false" maxlength="256" autofocus></label>
       <label>Nickname<input id="nick" placeholder="How you’ll appear" required minlength="3" maxlength="30" autocomplete="off" spellcheck="false"></label>
       <label>Server password<input id="password" placeholder="If required" type="password" maxlength="256" autocomplete="off"></label>
-      <label class="remember"><input type="checkbox" id="remember">Remember address and nickname on this device</label>
+      <details id="moreOptions"><summary>More options (alias &amp; default channel)</summary>
+        <label>Server alias<input id="alias" placeholder="Optional, e.g. Squad TS" maxlength="40" autocomplete="off" spellcheck="false"></label>
+        <label>Default channel<input id="defaultChannel" placeholder="Optional, joined after connecting" maxlength="40" autocomplete="off" spellcheck="false"></label>
+      </details>
+      <label class="remember"><input type="checkbox" id="remember">Remember this server and nickname on this device</label>
       <p id="loginError" role="alert"></p>
       <button type="submit" id="connect">Connect</button>
-      <small>You'll join muted. Passwords are never saved.</small>
-      <div class="startTools"><button type="button" id="identityOpen" class="identityChip" aria-haspopup="dialog">Identity</button><button type="button" id="voiceSettingsOpen" aria-haspopup="dialog">Voice settings</button></div>
+      <small id="joinHint">Voice active on join (change in Voice settings). Passwords are never saved.</small>
+      <div class="startTools"><button type="button" id="identityOpen" class="identityChip" aria-haspopup="dialog">Identity</button><button type="button" id="voiceSettingsOpen" aria-haspopup="dialog">Voice settings</button><button type="button" id="updatesOpen" class="updatesChip" aria-haspopup="dialog">Updates</button></div>
     </form>
   </div>
 </section>
@@ -46,21 +52,25 @@
     <button id="addServer" aria-label="Join another server" aria-haspopup="dialog"><span class="plus" aria-hidden="true"></span></button>
     <div id="serverTip" aria-hidden="true" hidden></div>
   </nav>
-  <aside id="sidebar" aria-label="Channels and voice controls"><header id="server"></header><div class="stack"><div class="search"><input type="search" id="filter" placeholder="Find a channel" aria-label="Find channel" aria-keyshortcuts="Control+k"><kbd>Ctrl K</kbd></div><button id="category" aria-expanded="true" aria-controls="channels">Voice Channels</button><div id="channels"></div><div id="dms"></div></div>
+  <aside id="sidebar" aria-label="Channels and voice controls"><header id="server"></header><div class="stack"><div class="search"><input type="search" id="filter" placeholder="Find a channel" aria-label="Find channel" aria-keyshortcuts="Control+k"><kbd>Ctrl K</kbd></div><div id="textChat" class="navSection"><h4 id="textChatHead">Text chat</h4><button id="channelChatBtn" class="item"></button></div><button id="category" aria-expanded="true" aria-controls="channels">Voice Channels</button><div id="channels"></div><div id="dms" class="navSection" aria-label="Direct messages" role="group"></div><div id="serverNotices" class="navSection"><button id="serverBroadcastBtn" class="item"></button></div></div>
     <footer><button id="stopShare" hidden></button><div class="row"><button id="connection"><b id="ping"></b><span id="where"></span></button><button id="connectionInfo">Connection info</button><button id="leave">Disconnect</button></div>
-    <div class="controls"><div id="me"></div><button id="mic">Unmute</button><button id="ears">Deafen</button><button id="whisper" aria-haspopup="dialog"></button><button id="prefs">Voice settings</button></div></footer>
+    <div class="controls"><button type="button" id="me" aria-haspopup="dialog" aria-expanded="false" aria-controls="userPop"></button><button id="mic">Unmute</button><button id="ears">Deafen</button><button id="whisper" aria-haspopup="dialog"></button><button id="record" aria-pressed="false">Record</button><button id="prefs">Voice settings</button></div></footer>
   </aside>
   <article aria-labelledby="title">
     <header><button id="toggleChannels" aria-controls="sidebar" hidden>Channels</button><span id="kind"></span><strong id="title"></strong><span id="topic"></span><button id="liveCount" hidden></button></header>
-    <div class="viewTools"><button id="files" aria-haspopup="dialog" hidden></button><button id="call">Show call</button><button id="togglePeople" aria-controls="members">Members</button></div>
+    <div class="viewTools"><button type="button" id="chatSearchOpen" hidden></button><button id="files" aria-haspopup="dialog" hidden></button><button id="call">Show call</button><button id="togglePeople" aria-controls="members">Members</button></div>
     <div id="callBody" hidden>
       <div id="catalog" aria-label="Live in this channel" hidden></div>
       <div id="theater" hidden></div><div id="stage"></div>
     </div>
-    <div id="callBar" hidden><button id="callMic">Microphone</button><button id="callAudio">Deafen</button><button id="callWhisper" aria-haspopup="dialog"></button><button id="share" disabled>Share</button><button id="chatView">Open chat</button><button id="hangup">Disconnect</button></div>
+    <div id="callBar" hidden><button id="callMic">Microphone</button><button id="callAudio">Deafen</button><button id="callWhisper" aria-haspopup="dialog"></button><button id="callRecord" aria-pressed="false">Record</button><button id="share" disabled>Share</button><button id="chatView">Open chat</button><button id="hangup">Disconnect</button></div>
   </article>
   <div id="conversation"><header id="sideHeading" hidden>Channel chat<button id="closeChat" aria-label="Close channel chat">×</button></header>
-      <div id="messages" role="log"></div><p id="composeScope" hidden>Server chat · visible to everyone on this server</p><form id="composer"><textarea rows="1" maxlength="1024" id="text" required aria-label="Message" title="Enter to send · Shift+Enter for a new line"></textarea><button>Send</button></form><div id="typing" role="status" aria-live="polite"></div>
+      <div id="chatSearch" hidden><input type="search" id="chatSearchInput" placeholder="Search this conversation" autocomplete="off" spellcheck="false"><span id="chatSearchCount"></span></div>
+      <div id="messages" role="log"></div>
+      <div id="broadcastDenied" role="alert" hidden><div class="deniedText"><b>Only server admins can broadcast to the whole server.</b><span>Your message was not sent. It is still in the box below.</span></div><button type="button" id="deniedSwitch" class="primary"></button><button type="button" id="deniedDismiss" aria-label="Dismiss" title="Dismiss"></button></div>
+      <div id="composeScope" hidden><span id="composeScopeText">Server broadcast · Admin permission required on most servers</span><button type="button" id="scopeSwitch"></button></div>
+      <form id="composer"><button type="button" id="attach" hidden></button><textarea rows="1" maxlength="1024" id="text" required aria-label="Message" title="Enter to send · Shift+Enter for a new line"></textarea><button id="send">Send</button></form><div id="typing" role="status" aria-live="polite"></div>
   </div>
   <aside class="members" id="members" aria-labelledby="online"><header id="online"></header><div id="people"></div></aside>
   <dialog id="filePanel" aria-labelledby="fileTitle" aria-describedby="fileRoom">
@@ -90,7 +100,80 @@
   <div><button id="cancelServer" autofocus>Cancel</button><button id="confirmServer"></button></div>
 </dialog>
 <dialog id="locked"><form method="dialog"><h2>Channel password</h2><input type="password" id="key" autocomplete="off" aria-label="Channel password"><button type="button" id="keyCancel">Cancel</button> <button class="primary" value="join">Join</button></form></dialog>
-<dialog id="settings"><form method="dialog"><div class="settingsHead"><h2>Voice settings</h2><button type="button" id="identitySettings" class="identityChip" aria-haspopup="dialog">Identity</button></div><label>Microphone<select id="input"></select></label><p id="inputState" role="status" hidden></p><label>Speakers<select id="output"></select></label><p id="outputState" role="status" hidden></p><label>Transmit<select id="mode"><option value="vad">Voice activity</option><option value="ptt">Push to talk · hold Right Ctrl (in app)</option></select></label><div id="pttRow"><span>Push-to-talk key</span><button type="button" id="pttKey" aria-describedby="pttScope">Right Ctrl</button></div><p id="pttStatus" role="status"></p><p id="pttScope">Works while Soundstage is focused. System-wide push-to-talk is not available yet; on Wayland it would also need desktop portal support.</p><label>Voice activation threshold<input type="range" id="threshold" min="1" max="100" value="12"></label><fieldset id="notifyPrefs"><legend>Notifications and links</legend><label><input type="checkbox" id="chimes">Notification sounds<small>Messages, mentions, people joining or leaving your channel. Silent while deafened.</small></label><label><input type="checkbox" id="links">Clickable web links<small>Always asks before opening your browser. No previews.</small></label></fieldset><p>Device labels appear after microphone access. Switching microphones mutes you.</p><button class="primary">Done</button></form></dialog>
+<dialog id="settings" aria-labelledby="settingsTitle"><form method="dialog" class="settingsShell">
+  <div class="settingsNav"><h2 id="settingsTitle">Settings</h2>
+    <div id="settingsTabs" role="tablist" aria-orientation="vertical" aria-labelledby="settingsTitle">
+      <button type="button" role="tab" id="settingsTabVoice" aria-controls="settingsVoice" aria-selected="true">Voice &amp; Audio</button>
+      <button type="button" role="tab" id="settingsTabChat" aria-controls="settingsChat" aria-selected="false" tabindex="-1">Notifications &amp; Chat</button>
+      <button type="button" role="tab" id="settingsTabAppearance" aria-controls="settingsAppearance" aria-selected="false" tabindex="-1">Appearance</button>
+      <button type="button" role="tab" id="settingsTabAccount" aria-controls="settingsAccount" aria-selected="false" tabindex="-1">Account &amp; App</button>
+    </div></div>
+  <div class="settingsPanes">
+    <section id="settingsVoice" class="settingsPane" role="tabpanel" aria-labelledby="settingsTabVoice"><h3>Voice &amp; Audio</h3>
+      <div class="settingsGroup"><div class="settingsDevices"><div><label>Microphone<select id="input"></select></label><p id="inputState" role="status" hidden></p></div><div><label>Speakers<select id="output"></select></label><p id="outputState" role="status" hidden></p></div></div>
+        <p class="settingsHint">Device labels appear after microphone access. Switching microphones mutes you.</p>
+        <label class="proSlider">Microphone input gain<output id="inputGainValue" for="inputGain">100%</output><input type="range" id="inputGain" min="0" max="200" step="5" value="100"></label>
+        <div class="settingsSlot" id="settingsSlotMicTest" data-slot="mic-test"><div id="micMeter" role="meter" aria-label="Microphone level" aria-valuemin="-60" aria-valuemax="0" aria-valuenow="-60" aria-valuetext="Not testing"><span id="micLevel"></span><span id="micMark"></span></div><div id="micTestRow"><button type="button" id="micTest" aria-pressed="false" aria-describedby="micTestState">Test microphone</button><label><input type="checkbox" id="micMonitor" checked>Hear yourself</label></div><p id="micTestState" role="status">Speak, type or cough to compare noise suppression modes. The microphone opens only while testing and nothing is sent.</p></div></div>
+      <div class="settingsGroup"><label>Transmit<select id="mode"><option value="vad">Voice activity</option><option value="ptt">Push to talk · hold Right Ctrl (in app)</option></select></label><div id="pttRow"><span>Push-to-talk key</span><button type="button" id="pttKey" aria-describedby="pttScope">Right Ctrl</button></div><p id="pttStatus" role="status"></p><p id="pttScope">Works while Soundstage is focused. System-wide push-to-talk is not available yet; on Wayland it would also need desktop portal support.</p><div id="micClickRow"><label class="qolCheck"><input type="checkbox" id="micClicks">Push-to-talk / Whisper mic clicks<small>A short click when your push-to-talk or whisper key opens and closes your microphone. Only you hear it.</small></label><button type="button" id="micClickPreview" aria-describedby="micClickState">Preview click</button></div><p id="micClickState" role="status"></p><label class="proSlider">Push-to-talk release delay<output id="pttDelayValue" for="pttDelay">200 ms</output><input type="range" id="pttDelay" min="0" max="1000" step="50" value="200"><small>Keeps sending briefly after you let go, so the end of a word is not cut off.</small></label><label>Voice activation threshold<input type="range" id="threshold" min="1" max="100" value="12"></label>
+        <div class="settingsSlot" id="settingsSlotJoinMuted" data-slot="join-muted"><label class="joinMuted"><input type="checkbox" id="joinMuted">Join servers muted<small>Start muted whenever you connect to a server. Off by default.</small></label></div>
+        <div class="settingsSlot" id="settingsSlotNoise" data-slot="noise-suppression"><fieldset id="processing"><legend>Microphone processing</legend><label class="choice">Noise suppression<select id="noiseSuppression"><option value="off">Off · 0 ms added (lowest latency)</option><option value="standard">Standard · WebRTC · 0 ms added</option><option value="ai-fast">AI Fast · FastEnhancer Tiny · +19 ms</option><option value="ai-balanced">AI Clean · FastEnhancer Base · +19 ms</option></select></label><p id="nsHelp"></p><p id="nsStatus" role="status"></p><label><input type="checkbox" id="echoCancellation">Echo cancellation<small>Removes sound from your speakers that reaches your microphone.</small></label><label><input type="checkbox" id="autoGainControl">Automatic gain control<small>Keeps your voice at a steady level.</small></label></fieldset></div></div>
+      <div class="settingsSlot" id="settingsSlotStreamAudio" data-slot="stream-ducking"><div class="settingsGroup"><label class="proSlider">Lower stream audio while others talk<output id="streamDuckingValue" for="streamDucking">Off</output><input type="range" id="streamDucking" min="0" max="80" step="10" value="0"><small>Watched streams get quieter while someone you hear is speaking and return about 0.4 s after. Each stream’s own volume stays as you set it.</small></label></div></div>
+    </section>
+    <section id="settingsChat" class="settingsPane" role="tabpanel" aria-labelledby="settingsTabChat" hidden><h3>Notifications &amp; Chat</h3>
+      <fieldset id="notifyPrefs" class="settingsGroup"><legend>Notifications and links</legend><label><input type="checkbox" id="chimes">Notification sounds<small>Messages, mentions, people joining or leaving your channel. Silent while deafened.</small></label><label><input type="checkbox" id="quietMode">Quiet mode · do not disturb<small>Holds back notification sounds and overlay chat toasts. Messages still arrive.</small></label><label><input type="checkbox" id="muteSounds">Mute &amp; deafen sounds<small>Soft tones when you mute, unmute, deafen or undeafen. Off with Notification sounds or in Quiet mode.</small></label><label><input type="checkbox" id="links">Clickable web links<small>Always asks before opening your browser. No previews.</small></label></fieldset>
+      <div class="settingsGroup" id="notifyLevel"><label class="proSlider">Notification volume<output id="notifyVolumeValue" for="notifyVolume">70%</output><input type="range" id="notifyVolume" min="0" max="100" step="5" value="70"></label></div>
+      <fieldset id="awayPrefs" class="settingsGroup"><legend>Auto-Away</legend>
+        <label>Auto-Away after idle<select id="awayAfter" aria-describedby="awayHelp"><option value="0">Off</option><option value="300">5 min</option><option value="600">10 min</option><option value="900">15 min</option><option value="1800">30 min</option></select></label>
+        <label class="qolCheck"><input type="checkbox" id="awayOnLock">Set Away when screen locks<small>Windows and macOS report screen locks; on Linux it works where the desktop reports a locked session.</small></label>
+        <label class="qolCheck"><input type="checkbox" id="awayMute">Also mute mic on Auto-Away<small>Your microphone stays muted when you come back; unmute when ready.</small></label>
+        <p id="awayHelp">Sets your TeamSpeak status to Away (“Idle”) and clears it when you return. An Away you set yourself is never changed. Your own voice counts as activity.</p>
+        <p id="awayState" role="status"></p>
+      </fieldset>
+    </section>
+    <section id="settingsAppearance" class="settingsPane" role="tabpanel" aria-labelledby="settingsTabAppearance" hidden><h3>Appearance</h3></section>
+    <section id="settingsAccount" class="settingsPane" role="tabpanel" aria-labelledby="settingsTabAccount" hidden><h3>Account &amp; App</h3>
+      <div class="settingsCard settingsIdentity"><b>TeamSpeak identity</b><p class="settingsHint">Your identity is how servers recognise you. View, export or replace it here.</p><button type="button" id="identitySettings" class="identityChip" aria-haspopup="dialog">Identity</button></div>
+      <div class="settingsCard settingsAbout" id="settingsAbout" hidden><b>Soundstage</b><span id="appVersion"></span></div>
+      <div class="settingsSlot" id="settingsSlotUpdates" data-slot="updates"><div class="settingsCard settingsUpdates"><b>Updates</b><p class="settingsHint">Check for new Soundstage releases, inspect changelogs, and install on your schedule.</p><button type="button" id="updatesSettings" class="updatesChip" aria-haspopup="dialog">Updates</button></div></div>
+      <div class="settingsSlot" id="settingsSlotDesktop" data-slot="desktop"><fieldset id="desktopPrefs" class="settingsGroup"><legend>Desktop &amp; Hotkeys</legend>
+        <label class="dkCheck"><input type="checkbox" id="dkTray">Show system tray icon<small>Open Soundstage, mute, deafen, set Away or quit from the tray.<span id="dkTrayLinux" hidden> On Linux your desktop needs a system tray (StatusNotifier / AppIndicator).</span></small></label>
+        <label class="dkCheck"><input type="checkbox" id="dkMinimize">Minimize to tray on close<small>Closing the window keeps you connected; open it again from the tray icon. Keeps the tray icon on.</small></label>
+        <label class="dkCheck"><input type="checkbox" id="dkLogin">Start Soundstage when I log in<small id="dkLoginNote"></small></label>
+        <label class="dkCheck"><input type="checkbox" id="dkHotkeys">Global hotkeys<small>Work while you are connected, even when Soundstage is in the background or in the tray.</small></label>
+        <div class="dkKeys" role="group" aria-label="Global hotkeys">
+          <div class="dkRow"><span id="dkMuteName">Global Toggle Mute</span><button type="button" id="dkMuteKey" class="dkKey" data-action="mute" aria-pressed="false" aria-describedby="dkMuteState"></button><button type="button" id="dkMuteClear" class="dkClear" data-action="mute">Clear</button></div>
+          <p id="dkMuteState" class="dkState" role="status"></p>
+          <div class="dkRow"><span id="dkDeafenName">Global Toggle Deafen</span><button type="button" id="dkDeafenKey" class="dkKey" data-action="deafen" aria-pressed="false" aria-describedby="dkDeafenState"></button><button type="button" id="dkDeafenClear" class="dkClear" data-action="deafen">Clear</button></div>
+          <p id="dkDeafenState" class="dkState" role="status"></p>
+          <div class="dkRow"><span id="dkAwayName">Global Toggle Away</span><button type="button" id="dkAwayKey" class="dkKey" data-action="away" aria-pressed="false" aria-describedby="dkAwayState"></button><button type="button" id="dkAwayClear" class="dkClear" data-action="away">Clear</button></div>
+          <p id="dkAwayState" class="dkState" role="status"></p>
+        </div>
+        <p id="dkStatus" role="status"></p>
+        <p id="dkNote">Global hotkeys work system-wide on Windows and X11; on Wayland the desktop compositor controls global shortcuts.</p>
+      </fieldset></div>
+      <div class="settingsSlot" id="settingsSlotOverlay" data-slot="overlay"><fieldset id="overlayPrefs" class="settingsGroup"><legend>Overlay</legend>
+        <label class="ovCheck"><input type="checkbox" id="ovEnabled">Show overlay<small>Who is talking, on top of games and apps while connected. Clicks pass through it.</small></label>
+        <div class="ovGrid">
+          <label>Mode<select id="ovMode"><option value="speaking-only">Speaking only</option><option value="always">All voice members</option></select></label>
+          <label>Position<select id="ovPosition"><option value="top-left">Top-Left</option><option value="top-right">Top-Right</option><option value="bottom-left">Bottom-Left</option><option value="bottom-right">Bottom-Right</option><option value="custom">Custom (dragged)</option></select></label>
+          <label>Display<select id="ovDisplay"><option value="">Primary display</option></select></label>
+          <label>Opacity <output id="ovOpacityValue" for="ovOpacity"></output><input type="range" id="ovOpacity" min="40" max="100" step="5"></label>
+        </div>
+        <div class="ovRow"><button type="button" id="ovEdit" aria-pressed="false" aria-describedby="ovState">Unlock &amp; drag position</button></div>
+        <label class="ovCheck"><input type="checkbox" id="ovCompact">Compact</label>
+        <label class="ovCheck"><input type="checkbox" id="ovToasts">Chat toasts<small>New channel messages and DMs for 4 s.</small></label>
+        <label class="ovCheck"><input type="checkbox" id="ovHideText">Hide message text<small>Toasts show only who wrote.</small></label>
+        <label class="ovCheck"><input type="checkbox" id="ovSelf">Show my muted or deafened status</label>
+        <div class="ovRow"><span>Lock / unlock hotkey</span><button type="button" id="ovHotkey" aria-pressed="false" aria-describedby="ovHotkeyState"></button></div>
+        <p id="ovHotkeyState" role="status"></p>
+        <p id="ovState" role="status"></p>
+        <p id="ovNote">Zero-hook transparent overlay — works over Borderless Fullscreen games and desktop apps with minimal GPU usage. Classic exclusive-fullscreen games may hide desktop overlays.</p>
+      </fieldset></div>
+      <div class="settingsSlot" id="settingsSlotStreaming" data-slot="streaming" hidden></div>
+    </section>
+  </div>
+  <div class="settingsFoot"><span>Changes apply right away. <kbd>Esc</kbd> closes.</span><button class="primary">Done</button></div>
+</form></dialog>
 <dialog id="linkConfirm" aria-labelledby="linkTitle" aria-describedby="linkHref linkNote"><h2 id="linkTitle">Open external link in your browser?</h2>
   <dl><dt>Address</dt><dd><bdi id="linkHref"></bdi></dd><dt>Host</dt><dd><bdi id="linkHost"></bdi></dd></dl><p id="linkNote" hidden></p>
   <p>Soundstage does not load or preview links. Only open addresses you trust.</p>

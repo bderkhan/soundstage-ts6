@@ -65,6 +65,30 @@
 #adminDialog .adminChips{display:flex;flex-wrap:wrap;gap:4px}
 #adminDialog .adminChip{font-size:12px;font-weight:600;background:#404249;color:#e4e6ea;border-radius:10px;padding:2px 8px}
 
+/* Server Tools Pro: privilege keys, invite passwords, server info. */
+#adminDialog .adminForm :is(input,select,textarea){font-weight:400}
+#adminDialog .adminForm textarea{display:block;width:100%;margin-top:6px;padding:8px 10px;font:inherit;font-size:14px;font-weight:400;text-transform:none;letter-spacing:0;color:#f2f3f5;background:#1e1f22;border:1px solid #1e1f22;border-radius:6px;resize:vertical}
+#adminDialog .adminForm label[hidden]{display:none}
+#adminDialog .adminForm h3{margin-top:0}
+#adminDialog .adminRows{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+#adminDialog .adminRowItem{display:flex;align-items:center;gap:12px;background:#2b2d31;border-radius:8px;padding:10px 12px;font-size:14px}
+#adminDialog .adminRowMain{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;overflow-wrap:anywhere}
+#adminDialog .adminRowActions{display:flex;gap:8px;flex:none}
+#adminDialog .adminDelete:hover{background:#da373c}
+#adminDialog .adminCopy[data-state=copied]{background:#248046}
+#adminDialog .adminCopy[data-state=failed]{background:#a12828}
+#adminDialog .adminMasked{font-family:ui-monospace,monospace;font-size:12px;color:#c4c9d4;background:#1e1f22;border-radius:4px;padding:1px 5px}
+#adminDialog .adminSecret{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin:10px 0;padding:10px 12px;background:#1e3b31;border-radius:6px;color:#d8ffef}
+#adminDialog .adminSecret .adminKey{font-size:12px;font-weight:650;text-transform:uppercase;letter-spacing:.4px}
+#adminDialog .adminSecretValue{font-family:ui-monospace,monospace;font-size:13px;background:#122a22;border-radius:4px;padding:3px 7px;user-select:all;overflow-wrap:anywhere;word-break:break-all;max-width:100%}
+#adminDialog .adminSecret .adminMeta{flex-basis:100%;color:#b7e4d1}
+#adminDialog .adminFactsList{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 16px;margin:0 0 6px;font-size:14px}
+#adminDialog .adminFactsList dt{color:#a7adb8;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.4px;padding-top:2px}
+#adminDialog .adminFactsList dd{margin:0;overflow-wrap:anywhere}
+#adminDialog .adminWelcome{white-space:pre-wrap;overflow-wrap:anywhere;background:#2b2d31;border-radius:8px;padding:10px 12px;margin:0 0 12px;font-size:14px;color:#dbdee1}
+#adminDialog #adminServerForm{max-width:560px}
+.adminSrOnly{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+
 #adminConfirm{width:min(420px,calc(100vw - 24px));background:#313338;color:#f2f3f5;padding:22px 24px;border:0;border-top:4px solid #da373c;border-radius:12px}
 #adminConfirm h2{font-size:20px}
 #adminConfirm p{margin:10px 0;color:#cad0d9;overflow-wrap:anywhere}
@@ -75,6 +99,7 @@
   #adminDialog .adminUnban{justify-self:start}
   #adminDialog .adminPeople li{grid-template-columns:minmax(0,1fr)}
   #adminDialog .adminPeople .adminMeta{grid-column:1}
+  #adminDialog .adminRowItem{flex-direction:column;align-items:stretch}
 }
 @media (max-height:620px){
   #adminDialog .adminHead{padding:12px 16px 6px}

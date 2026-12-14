@@ -26,10 +26,144 @@ function branches(state,unread){
   return {roots,byId}
 }
 
-export function createChannelTree({choose,renderPeer}){
+// Collapsed channels per server (soundstage.tree.collapsed.v1). The server
+// key is a salted SHA-256 of the address you connected to, never the address
+// itself. Written only when you collapse or expand a channel; channels that
+// no longer exist are dropped when it is restored and on the next write.
+const COLLAPSE_STORE='soundstage.tree.collapsed.v1', MAX_SERVERS=50, MAX_IDS=500
+const CHANNEL_ID=/^\d{1,20}$/
+function readCollapsed(){
+  try {
+    const d=JSON.parse(localStorage.getItem(COLLAPSE_STORE) ?? 'null')
+    if(d?.v===1 && typeof d.salt==='string' && /^[0-9a-f]{32}$/.test(d.salt) && d.servers && typeof d.servers==='object' && !Array.isArray(d.servers)) return d
+  } catch { /* corrupt: starts again on the next write */ }
+  return null
+}
+const idsOf=entry=>Array.isArray(entry?.ids) ? entry.ids.filter(id=>typeof id==='string' && CHANNEL_ID.test(id)).slice(0,MAX_IDS) : []
+// One spelling per server: lower case, default voice port 9987 added.
+export function endpoint(address){
+  let a=String(address ?? '').trim().toLowerCase()
+  if(/:\d{1,5}$/.test(a) && (a.startsWith('[') || a.split(':').length===2)) return a
+  if(!a.startsWith('[') && a.includes(':')) a=`[${a}]`
+  return a+':9987'
+}
+async function serverKey(salt,address){
+  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(salt+'\n'+endpoint(address)))
+  return [...new Uint8Array(digest)].slice(0,16).map(b=>b.toString(16).padStart(2,'0')).join('')
+}
+// A drag must travel this far (CSS px) before it starts; shorter is a click.
+const DRAG_THRESHOLD=6
+
+export function createChannelTree({choose,renderPeer,openChat,drop}){
   const category=document.getElementById('category'), channels=document.getElementById('channels')
   const filter=document.getElementById('filter'), collapsed=new Set()
-  let current, byId=new Map()
+  let current, byId=new Map(), people=new Map(), last=null
+
+  // ---- Persistent collapse
+  // address: this connection's server; restore: ids read for it (once).
+  let address=null, restore=null, writes=Promise.resolve()
+  function server(value){
+    address=typeof value==='string' && value.trim() ? value : null
+    restore=null
+    const data=address && readCollapsed(), mine=address
+    if(!data) return Promise.resolve()
+    return serverKey(data.salt,mine).then(key=>{
+      if(address!==mine) return
+      restore=new Set(idsOf(data.servers[key]))
+      // The first roster may already be on screen.
+      if(last) render(...last)
+    },()=>{})
+  }
+  function persist(){
+    const mine=address
+    if(!mine) return
+    writes=writes.then(async()=>{
+      const data=readCollapsed() ?? {v:1,salt:[...crypto.getRandomValues(new Uint8Array(16))].map(b=>b.toString(16).padStart(2,'0')).join(''),servers:{}}
+      const key=await serverKey(data.salt,mine)
+      if(address!==mine) return
+      const ids=[...collapsed].filter(id=>CHANNEL_ID.test(id) && byId.has(id)).slice(0,MAX_IDS)
+      if(ids.length) data.servers[key]={ids,at:Date.now()}
+      else delete data.servers[key]
+      const keys=Object.keys(data.servers).sort((a,b)=>(Number(data.servers[a]?.at) || 0)-(Number(data.servers[b]?.at) || 0))
+      for(const k of keys.slice(0,Math.max(0,keys.length-MAX_SERVERS))) delete data.servers[k]
+      if(Object.keys(data.servers).length) localStorage.setItem(COLLAPSE_STORE,JSON.stringify(data))
+      else localStorage.removeItem(COLLAPSE_STORE)
+    }).catch(()=>{ /* storage unavailable: this run only */ })
+  }
+
+  // ---- Drag a member onto a channel: yourself switches channel, anyone
+  // else is a server move (the server decides permission). Esc, a drop
+  // outside a channel, or onto their own channel cancels.
+  let drag=null, suppress=false
+  const rowOf=id=>byId.get(id)?.row
+  function mark(){
+    if(!drag?.active) return
+    document.getElementById('participant'+drag.person.id)?.classList.add('treeDragSource')
+    rowOf(drag.person.channel)?.classList.add('treeDragHome')
+  }
+  function hover(x,y){
+    const d=drag
+    if(!d?.active) return
+    d.x=x; d.y=y
+    const id=document.elementFromPoint(x,y)?.closest?.('#channels .channelGroup')?.dataset.channel
+    const target=id && byId.has(id) && id!==d.person.channel ? id : null
+    for(const n of channels.querySelectorAll('.treeDropTarget')) if(n!==rowOf(target)) n.classList.remove('treeDropTarget')
+    rowOf(target)?.classList.add('treeDropTarget')
+    d.target=target
+    const name=target && byId.get(target).channel.name
+    d.ghost.textContent=name ? `Move ${d.person.name} to ${name}` : d.person.name
+    d.ghost.classList.toggle('invalid',!target)
+    d.ghost.style.transform=`translate(${Math.round(x+14)}px,${Math.round(y+10)}px)`
+  }
+  function finish(){
+    const d=drag
+    if(!d) return
+    drag=null
+    removeEventListener('pointermove',move,true); removeEventListener('pointerup',up,true)
+    removeEventListener('pointercancel',finish,true); removeEventListener('keydown',key,true); removeEventListener('blur',finish)
+    d.ghost?.remove()
+    channels.classList.remove('treeDropping'); document.body.classList.remove('treeDragging')
+    for(const n of channels.querySelectorAll('.treeDropTarget,.treeDragSource,.treeDragHome')) n.classList.remove('treeDropTarget','treeDragSource','treeDragHome')
+  }
+  function move(e){
+    const d=drag
+    if(!d || e.pointerId!==d.pointer) return
+    if(!d.active){
+      if(Math.hypot(e.clientX-d.startX,e.clientY-d.startY)<DRAG_THRESHOLD) return
+      d.active=true
+      d.ghost=el('div','treeDragGhost'); d.ghost.setAttribute('aria-hidden','true')
+      document.body.append(d.ghost)
+      channels.classList.add('treeDropping'); document.body.classList.add('treeDragging')
+      mark()
+    }
+    e.preventDefault()
+    hover(e.clientX,e.clientY)
+  }
+  function up(e){
+    const d=drag
+    if(!d || e.pointerId!==d.pointer) return
+    if(!d.active) return finish()
+    // The click that follows this release is not a click on the row.
+    suppress=true; setTimeout(()=>{suppress=false})
+    hover(e.clientX,e.clientY)
+    const target=d.target && byId.get(d.target)?.channel, p=people.get(d.person.id)
+    finish()
+    if(target && p && p.ref===d.person.ref && p.channel!==target.id) drop?.(p,target)
+  }
+  function key(e){
+    if(e.key!=='Escape' || !drag) return
+    if(drag.active){ e.preventDefault(); e.stopImmediatePropagation() }
+    finish()
+  }
+  channels.addEventListener('pointerdown',e=>{
+    if(e.button!==0 || !e.isPrimary || drag || !drop) return
+    const row=e.target.closest?.('#channels .participant'), p=row && people.get(Number(row.id.replace(/^participant/,'')))
+    if(!p) return
+    drag={person:{id:p.id,ref:p.ref,name:p.name,channel:p.channel},pointer:e.pointerId,startX:e.clientX,startY:e.clientY,active:false,target:null}
+    addEventListener('pointermove',move,true); addEventListener('pointerup',up,true)
+    addEventListener('pointercancel',finish,true); addEventListener('keydown',key,true); addEventListener('blur',finish)
+  })
+  addEventListener('click',e=>{ if(suppress){ suppress=false; e.preventDefault(); e.stopImmediatePropagation() } },true)
 
   function summary(toggle,name,closed,inside,unread){
     toggle.setAttribute('aria-expanded',String(!closed))
@@ -144,7 +278,15 @@ export function createChannelTree({choose,renderPeer}){
   function render(state,room,unread){
     const tree=branches(state,unread), moved=current!==state.channel
     byId=tree.byId
+    last=[state,room,unread]
+    people=new Map(state.people.map(p=>[p.id,p]))
     current=state.channel
+    // Collapsed channels saved for this server, once per connection; the
+    // ones that no longer exist are left out.
+    if(restore){
+      for(const id of restore) if(byId.get(id)?.children.length) collapsed.add(id)
+      restore=null
+    }
     if(moved){
       channels.hidden=false
       for(let b=byId.get(current)?.parent;b;b=b.parent) collapsed.delete(b.channel.id)
@@ -154,17 +296,29 @@ export function createChannelTree({choose,renderPeer}){
     function groupFor(branch){
       const {channel:c,people,children,inside,childUnread}=branch
       const group=el('div','channelGroup depth'+Math.min(3,c.depth))
+      group.dataset.channel=c.id
       const row=el('button','item')
       branch.row=row
       row.title=c.name
       row.append(icon(c.locked?'lock':'speaker'),el('span','channelName',c.name))
       if(people.length) row.append(el('span','occupancy',people.length))
-      row.classList.toggle('active',room===c.id)
+      // The app marks your voice row active while its call is showing.
       if(c.id===current) row.setAttribute('aria-current','true')
       if(unread.has(c.id)) row.classList.add('unread')
       row.setAttribute('aria-label',c.name+(c.locked?', protected':'')+(unread.has(c.id)?', unread':'')+(people.length?`, ${people.length} connected`:''))
       row.onclick=()=>choose(c)
       group.append(row)
+      // Your voice channel also carries its text chat, one click away.
+      if(c.id===current){
+        const chat=el('button','rowChat')
+        chat.type='button'
+        chat.title=`Open #${c.name} chat`
+        chat.setAttribute('aria-label',chat.title)
+        chat.append(icon('chat'))
+        chat.onclick=()=>openChat()
+        row.classList.add('hasChat')
+        group.append(chat)
+      }
       for(const p of people) renderPeer(group,p,c)
       if(children.length){
         const toggle=el('button','branchToggle'), list=el('div','channelChildren')
@@ -181,6 +335,7 @@ export function createChannelTree({choose,renderPeer}){
           if(list.hidden) collapsed.delete(c.id)
           else collapsed.add(c.id)
           sync()
+          persist()
         }
         sync()
         group.prepend(toggle)
@@ -193,11 +348,19 @@ export function createChannelTree({choose,renderPeer}){
     updateCategory()
     if(!results.hidden) search(true)
     else if(moved) byId.get(current)?.row.scrollIntoView({block:'nearest'})
+    // A drag survives a roster update unless its member left or changed.
+    if(drag){
+      const p=people.get(drag.person.id)
+      if(!p || p.ref!==drag.person.ref) finish()
+      else { drag.person.channel=p.channel; mark(); if(drag.active) hover(drag.x,drag.y) }
+    }
   }
   function reset(){
-    close();collapsed.clear();byId.clear();current=null
+    finish()
+    close();collapsed.clear();byId.clear();people.clear();current=null;last=null
+    address=null;restore=null
     channels.replaceChildren();channels.hidden=false
     updateCategory()
   }
-  return {render,reset,open}
+  return {render,reset,open,server}
 }

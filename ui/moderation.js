@@ -2,6 +2,11 @@
 // people, dialogs for each action, channel details, and incoming pokes, kicks
 // and moves. The server decides every permission; this never hides or grants
 // an action locally and shows the server's refusal as it comes.
+//
+// The user menu (tree participants, member list, call tiles) also carries the
+// person's own volume (0-200 %, kept by UID in ui/user-audio.js), Mute for me,
+// direct message, Watch, whisper list, User Info, Manage Groups and copy.
+import {userAudio} from './user-audio.js'
 const $=id=>document.getElementById(id)
 function el(tag,props={},...kids){
   const node=document.createElement(tag)
@@ -19,8 +24,36 @@ const bytes=text=>new TextEncoder().encode(text).length
 const LIFETIMES=[['temporary','Temporary · removed when the last person leaves'],['semi','Semi-permanent · kept until the server restarts'],['permanent','Permanent']]
 const BANS=[[60,'1 minute'],[600,'10 minutes'],[3600,'1 hour'],[86400,'1 day'],[604800,'1 week'],[0,'Permanent']]
 const span=s=>s<120?`${s} s`:s<7200?`${Math.round(s/60)} min`:s<172800?`${Math.round(s/3600)} h`:`${Math.round(s/86400)} days`
+// Elapsed time from milliseconds, two units at most.
+function duration(ms){
+  if(ms==null) return 'Unknown'
+  const s=Math.floor(ms/1000), d=Math.floor(s/86400), h=Math.floor(s%86400/3600), m=Math.floor(s%3600/60)
+  return d?`${d} d ${h} h`:h?`${h} h ${m} min`:m?`${m} min ${s%60} s`:`${s} s`
+}
+// Same initials and tint as the member list (ui/app.js avatar).
+function avatar(name,cls=''){
+  const node=el('span',{class:`avatar tint${Array.from(name).reduce((n,c)=>n+c.codePointAt(0),0)%5} ${cls}`.trim(),text:Array.from(name).slice(0,2).join('').toUpperCase()})
+  node.setAttribute('aria-hidden','true')
+  return node
+}
+// Clipboard write from a user action: the copy event first (works without
+// the async clipboard permission), then navigator.clipboard.
+function copyText(value){
+  let done=false
+  const put=e=>{e.clipboardData.setData('text/plain',value);e.preventDefault();e.stopImmediatePropagation();done=true}
+  document.addEventListener('copy',put,true)
+  try { document.execCommand('copy') } catch { /* fall through */ }
+  document.removeEventListener('copy',put,true)
+  if(done) return Promise.resolve(true)
+  return navigator.clipboard ? navigator.clipboard.writeText(value).then(()=>true,()=>false) : Promise.resolve(false)
+}
 
-export function createModeration({api,select,onPoke}){
+// user: hooks into the app for the user menu (all optional). Volumes go
+// through userAudio; the app applies them to playback and its own sliders.
+//   openDM(p)                  open the direct message thread
+//   streams(id)                [{name,action,run}] live streams in your channel
+//   whisper()                  the whisper list ({has(p),toggle(p)})
+export function createModeration({api,select,onPoke,user={}}){
   const main=document.querySelector('main')
   let state=null, menu=null, invoker=null, active=null, turn=0, expectJoin=null, removal=null
   const request=arg=>api.request('moderation',arg).then(r=>r && typeof r==='object' ? r : {error:typeof r==='string'?r:'Request failed.'},()=>({error:'Request failed.'}))
@@ -61,12 +94,12 @@ export function createModeration({api,select,onPoke}){
   // ---- What a right-click or Shift+F10 targets
   function targetOf(node){
     if(!state || !(node instanceof Element)) return null
-    const person=node.closest('#channels .participant, #people .item')
+    const person=node.closest('#channels .participant, #people .item, #stage .tile')
     if(person){
-      const id=Number(person.id.replace(/^(participant|member)/,''))
+      const id=Number(person.id.replace(/^(participant|member|tile)/,''))
       const p=state.people.find(p=>p.id===id)
       if(!p) return null
-      return p.id===state.self ? {self:true} : {person:{id:p.id,ref:p.ref,name:p.name,channel:p.channel},row:person}
+      return p.id===state.self ? {self:true} : {person:{id:p.id,ref:p.ref,name:p.name,channel:p.channel,uid:p.uid ?? ''},row:person}
     }
     const row=node.closest('#channels .channelGroup > button.item')
     if(row){
@@ -91,26 +124,126 @@ export function createModeration({api,select,onPoke}){
       ]
     }
     if(t.person){
-      const p=t.person, toggle=t.row.closest('.memberRow')?.querySelector('.volumeToggle')
+      const p=t.person
       return [
-        toggle && ['Adjust volume',()=>toggle.click()],
         ['Poke…',()=>poke(p)],
         ['Move to channel…',()=>move(p)],null,
         ['Kick from channel…',()=>kick(p,'channel'),'danger'],
         ['Kick from server…',()=>kick(p,'server'),'danger'],
         ['Ban…',()=>ban(p),'danger'],
-      ].filter(i=>i!==undefined && i!==false)
+      ]
     }
     if(t.server) return [['Create channel…',()=>create('0')]]
     return []
   }
+
+  // ---- User menu: header, volume, Mute for me, then actions
+  const livePerson=p=>state?.people.find(x=>x.id===p.id && x.ref===p.ref)
+  const streamLabel=(s,many)=>({Leave:'Stop Watching',Cancel:'Cancel Watch Request'}[s.action] ?? 'Watch Stream')+(many?` · ${s.name}`:'')
+  function userMenu(menu,t){
+    const p=t.person, add=item=>addItem(menu,item,t)
+    const pills=el('span',{class:'umPills'})
+    const headAvatar=user.avatar?.(p.name,livePerson(p) ?? p) ?? avatar(p.name,'umAvatar')
+    headAvatar.classList.add('umAvatar')
+    menu.append(el('div',{class:'umHead'},headAvatar,el('div',{class:'umWho'},el('bdi',{class:'umName',text:p.name,title:p.name}),pills)),sep())
+    // Volume: live while dragging, kept per UID. The menu stays open.
+    const slider=el('input',{type:'range',min:'0',max:'200',step:'1',class:'umSlider',id:'umVolume'})
+    slider.setAttribute('aria-label',`User volume for ${p.name}`)
+    const readout=el('output',{class:'umPercent',for:'umVolume'})
+    const reset=el('button',{type:'button',class:'umReset',tabindex:'-1',title:'Reset to 100%','aria-label':'Reset volume to 100%',text:'Reset'})
+    const mute=el('button',{type:'button',role:'menuitemcheckbox',tabindex:'-1',class:'umCheck'},el('span',{text:'Mute for me'}),el('span',{class:'umBox','aria-hidden':'true'}))
+    const note=el('p',{class:'umNote',role:'status'})
+    menu.append(el('div',{class:'umVolume',role:'group','aria-label':'User volume'},
+      el('div',{class:'umVolumeHead'},el('span',{class:'umLabel',text:'User Volume'}),readout,reset),slider),mute,note)
+    const setGain=(gain,from)=>{ if(p.uid) userAudio.set(p.uid,gain,{from}) }
+    function tell(text){ if(menu.isConnected){ note.textContent=text } else say(text) }
+    const raised=()=>void serverUnmute(p).then(error=>{ if(error) tell(error) })
+    // The volume when this drag or key adjustment began: what Unmute returns to.
+    let start=null
+    slider.onpointerdown=slider.onfocus=()=>{ start=p.uid ? userAudio.gain(p.uid) : null }
+    slider.oninput=()=>setGain(Number(slider.value)/100,start)
+    slider.onchange=raised
+    slider.ondblclick=()=>{setGain(1);raised()}
+    reset.onclick=()=>{setGain(1);raised();slider.focus()}
+    mute.onclick=async()=>{
+      const muting=!userAudio.muted(p.uid)
+      setGain(muting?0:userAudio.restoreGain(p.uid))
+      if(!muting && !livePerson(p)?.localMuted) return
+      const r=await request({op:'localMute',client:p.id,ref:p.ref,muted:muting})
+      // The volume is 0 either way; the server mute only saves bandwidth.
+      if(r.error) tell(muting?`Muted on this device only. ${r.error}`:r.error)
+    }
+    menu.append(sep())
+    add(['Send Message',()=>user.openDM?.(p)])
+    const streams=user.streams?.(p.id) ?? []
+    for(const s of streams) add([streamLabel(s,streams.length>1),s.run])
+    const whisper=user.whisper?.()
+    const whisperItem=whisper && el('button',{type:'button',role:'menuitemcheckbox',tabindex:'-1',class:'umCheck'},el('span',{class:'umWhisperText'}),el('span',{class:'umBox','aria-hidden':'true'}))
+    if(whisperItem){ whisperItem.onclick=()=>{whisper.toggle(p);refresh()}; menu.append(whisperItem) }
+    menu.append(sep())
+    add(['User Info…',()=>userInfo(p)])
+    add(['Manage Groups…',()=>manageGroups(p)])
+    add(['Copy Nickname',()=>copied(p.name,'nickname')])
+    if(p.uid) add(['Copy TS6 UID',()=>copied(p.uid,'TS6 UID')])
+    menu.append(sep())
+    for(const item of items(t)) add(item)
+    function refresh(){
+      const live=livePerson(p) ?? {}, gain=p.uid ? userAudio.gain(p.uid) : 1, pct=Math.round(gain*100)
+      if(Number(slider.value)!==pct) slider.value=String(pct)
+      slider.setAttribute('aria-valuetext',`${pct}%`)
+      slider.style.setProperty('--fill',`${pct/2}%`)
+      readout.textContent=`${pct}%`
+      reset.hidden=pct===100
+      mute.setAttribute('aria-checked',String(gain===0))
+      if(whisperItem){
+        const on=whisper.has(p)
+        whisperItem.setAttribute('aria-checked',String(on))
+        whisperItem.querySelector('.umWhisperText').textContent=on?'Remove from Whisper List':'Add to Whisper List'
+      }
+      const list=[]
+      if((user.streams?.(p.id) ?? []).length) list.push(['Live','live'])
+      if(live.deaf) list.push(['Deafened','deaf']); else if(live.muted) list.push(['Muted','muted'])
+      if(live.isAway) list.push(['Away','away'])
+      if(gain===0) list.push(['Muted for you','local'])
+      if(!list.length) list.push(['Online','online'])
+      pills.replaceChildren(...list.map(([text,cls])=>el('span',{class:'umPill '+cls,text})))
+    }
+    if(!p.uid){ slider.disabled=mute.disabled=true; note.textContent='Volume unavailable: no TeamSpeak identity reported.' }
+    refresh()
+    menu.refresh=refresh
+  }
+  // A server-side mute (Mute for me) ends once the volume is raised above 0
+  // again, from the menu or the member list. Answers the refusal, if any.
+  async function serverUnmute(p){
+    if(!livePerson(p)?.localMuted || userAudio.muted(p.uid)) return null
+    const r=await request({op:'localMute',client:p.id,ref:p.ref,muted:false})
+    return r.error ?? null
+  }
+  async function serverMute(p,muted){
+    if(!muted && !livePerson(p)?.localMuted) return null
+    const r=await request({op:'localMute',client:p.id,ref:p.ref,muted:!!muted})
+    return r.error ?? null
+  }
+  const sep=()=>el('div',{role:'separator'})
+  async function copied(value,what){
+    say(await copyText(value)?`Copied ${what}.`:`Could not copy the ${what}.`)
+  }
+  function addItem(menu,item,t){
+    if(!item){menu.append(sep());return}
+    const [text,run,tone]=item
+    const b=el('button',{role:'menuitem',tabindex:'-1',type:'button',text,class:tone||''})
+    // Back on the row first, so a dialog returns focus there when it closes.
+    b.onclick=()=>{origin=t;closeMenu(true);run()}
+    menu.append(b)
+  }
+  userAudio.watch(uid=>{ if(menu?.target.person?.uid===uid) menu.refresh?.() })
 
   // ---- Menu
   // Roster updates can re-render the row that opened a menu or dialog; return
   // focus to the same channel or person rather than dropping it on the page.
   let origin=null
   function rowFor(t){
-    if(t?.person) return $('participant'+t.person.id) ?? $('member'+t.person.id)
+    if(t?.person) return $('participant'+t.person.id) ?? $('member'+t.person.id) ?? $('tile'+t.person.id)
     if(t?.channel) return [...document.querySelectorAll('#channels .channelGroup > button.item')].find(r=>r.title===t.channel.name)
     if(t?.server) return null
   }
@@ -131,21 +264,19 @@ export function createModeration({api,select,onPoke}){
     menu=el('div',{id:'modMenu',role:'menu','aria-label':`Actions for ${label}`})
     menu.target=t
     invoker=t.row
-    for(const item of items(t)){
-      if(!item){menu.append(el('div',{role:'separator'}));continue}
-      const [text,run,tone]=item
-      const b=el('button',{role:'menuitem',tabindex:'-1',type:'button',text,class:tone||''})
-      // Back on the row first, so a dialog returns focus there when it closes.
-      b.onclick=()=>{origin=t;closeMenu(true);run()}
-      menu.append(b)
-    }
+    if(t.person){ menu.classList.add('userMenu'); userMenu(menu,t) }
+    else for(const item of items(t)) addItem(menu,item,t)
     document.body.append(menu)
+    // Inside the window at any size; a menu taller than the window scrolls.
     const r=menu.getBoundingClientRect()
     menu.style.left=Math.max(4,Math.min(x,innerWidth-r.width-4))+'px'
     menu.style.top=Math.max(4,Math.min(y,innerHeight-r.height-4))+'px'
-    menu.querySelector('[role=menuitem]')?.focus()
+    menu.querySelector('[role=menuitem]')?.focus({preventScroll:true})
     menu.onkeydown=e=>{
-      const list=[...menu.querySelectorAll('[role=menuitem]')], i=list.indexOf(document.activeElement)
+      // Up/Down always move between items, also from the volume slider
+      // (Left/Right, PageUp/PageDown still change it).
+      // The slider comes first (Home), then its Reset, then the items.
+      const list=[menu.querySelector('.umSlider'),menu.querySelector('.umReset'),...menu.querySelectorAll('[role=menuitem],[role=menuitemcheckbox]')].filter(n=>n && !n.disabled && !n.hidden), i=list.indexOf(document.activeElement)
       let next
       if(e.key==='ArrowDown') next=list[(i+1)%list.length]
       else if(e.key==='ArrowUp') next=list[(i-1+list.length)%list.length]
@@ -342,6 +473,88 @@ export function createModeration({api,select,onPoke}){
         return r.error?r:{done:`Banned ${p.name}${length.value==='0'?'':` for ${length.selectedOptions[0].text}`}.`}
       }})
   }
+  // Server groups (checkboxes) and the channel group in their current channel.
+  // Each change is its own request, so the server checks each one; a refusal
+  // stops there and says which changes were already made.
+  async function manageGroups(p){
+    const target={person:p}
+    open({title:`Manage groups · ${p.name}`,lead:'Loading groups…',submit:'Save changes',fields:[],target,run:async()=>({error:'Still loading.'})})
+    const mine=turn, r=await request({op:'userInfo',client:p.id,ref:p.ref})
+    if(mine!==turn || !dialog.open) return
+    if(r.error){active.error.textContent=r.error;active.send.disabled=true;return}
+    const d=r.value, have=new Set(d.serverGroups.map(g=>g.id))
+    let channelGroup=d.channelGroup?.id ?? ''
+    const boxes=d.allServerGroups.map(g=>{
+      const box=el('input',{type:'checkbox',value:g.id,checked:have.has(g.id)})
+      return {g,box,label:el('label',{class:'modCheck'},box,el('bdi',{text:g.name}))}
+    })
+    const cg=el('select',{id:'modChannelGroup'},...d.allChannelGroups.map(g=>new Option(g.name,g.id)))
+    cg.value=channelGroup
+    open({title:`Manage groups · ${p.name}`,lead:'Changes are sent one by one. The server checks your permission for each group.',submit:'Save changes',target,
+      fields:[
+        el('fieldset',{class:'modGroups'},el('legend',{text:'Server groups'}),...boxes.map(b=>b.label),
+          !boxes.length && el('p',{class:'modHint',text:'No server groups are listed.'}),d.groupsError && el('p',{class:'modHint',text:`Current groups unavailable: ${d.groupsError}`})),
+        field(`Channel group${d.channel.name?` in ${d.channel.name}`:''}`,cg)],
+      run:async()=>{
+        const changes=boxes.filter(b=>b.box.checked!==have.has(b.g.id)), moveGroup=cg.value && cg.value!==channelGroup
+        check(changes.length || moveGroup,'Nothing changed.')
+        const done=[], fail=error=>({error:done.length?`${done.join(' ')} Then: ${error}`:error})
+        for(const {g,box} of changes){
+          const r=await request({op:'setServerGroup',client:p.id,ref:p.ref,group:g.id,member:box.checked})
+          if(r.error) return fail(r.error)
+          if(box.checked) have.add(g.id); else have.delete(g.id)
+          done.push(`${box.checked?'Added to':'Removed from'} ${g.name}.`)
+        }
+        if(moveGroup){
+          const r=await request({op:'setChannelGroup',client:p.id,ref:p.ref,group:cg.value,channel:d.channel.id})
+          if(r.error) return fail(r.error)
+          channelGroup=cg.value
+          done.push(`Channel group: ${cg.selectedOptions[0].text}.`)
+        }
+        return {done:`${p.name}: ${done.join(' ')}`}
+      }})
+  }
+
+  // ---- User info card: live clientinfo and groups, refreshable.
+  const userDialog=el('dialog',{id:'modUser','aria-labelledby':'modUserTitle'})
+  let shownUser=null
+  userDialog.onclose=()=>{shownUser=null;userDialog.replaceChildren();refocus()}
+  function userInfo(p){
+    if(main.hidden || !state) return
+    const mine=shownUser={person:p}
+    const body=el('div',{class:'modInfoBody',role:'document','aria-busy':'true'},el('p',{text:'Loading…'}))
+    const close=el('button',{type:'button',text:'Close'}), again=el('button',{type:'button',text:'Refresh'})
+    const status=el('p',{class:'modError',role:'alert'})
+    close.onclick=()=>userDialog.close()
+    userDialog.replaceChildren(
+      el('div',{class:'umCard'},avatar(p.name,'umCardAvatar'),el('div',{class:'umCardWho'},el('h2',{id:'modUserTitle'},el('bdi',{text:p.name})),el('p',{class:'umCardSub',text:'User info · live from the server'}))),
+      body,status,el('div',{class:'modButtons'},again,close))
+    if(!userDialog.open) userDialog.showModal()
+    close.focus()
+    async function load(){
+      body.setAttribute('aria-busy','true'); again.disabled=true; status.textContent=''
+      const r=await request({op:'userInfo',client:p.id,ref:p.ref})
+      if(shownUser!==mine || !userDialog.open) return
+      again.disabled=false; body.removeAttribute('aria-busy')
+      if(r.error){ status.textContent=r.error; if(body.querySelector('p')) body.replaceChildren(); return }
+      const d=r.value, copy=el('button',{type:'button',class:'umCopy',text:'Copy'})
+      copy.onclick=async()=>{copy.textContent=await copyText(d.uid)?'Copied':'Copy failed';setTimeout(()=>{copy.textContent='Copy'},1600)}
+      const row=(term,...value)=>[el('dt',{text:term}),el('dd',{},...value)]
+      const groups=d.serverGroups.map(g=>el('span',{class:'umGroup',text:g.name}))
+      body.replaceChildren(el('dl',{},
+        ...row('Nickname',el('bdi',{text:d.name})),
+        ...row('TS6 UID',el('code',{class:'umUid',text:d.uid||'Unknown'}),d.uid && copy),
+        ...row('Client',`${d.version||'Unknown version'}${d.platform?` · ${d.platform}`:''}`),
+        ...row('Connected',duration(d.connectedMs)),
+        ...row('Idle',duration(d.idleMs)),
+        ...row('Away',d.away?(d.awayMessage?`Yes · ${d.awayMessage}`:'Yes'):'No'),
+        ...row('Server groups',...(groups.length?groups:['None']),d.groupsError && el('small',{class:'modHint',text:` (live list unavailable: ${d.groupsError})`})),
+        ...row('Channel group',d.channelGroup?`${d.channelGroup.name}${d.channel.name?` · in ${d.channel.name}`:''}`:'Unknown'),
+        ...(d.description?row('Description',d.description):[])))
+    }
+    again.onclick=()=>void load()
+    void load()
+  }
 
   // ---- Channel details
   const infoDialog=el('dialog',{id:'modInfo','aria-labelledby':'modInfoTitle'})
@@ -420,11 +633,16 @@ export function createModeration({api,select,onPoke}){
     }else if(expectJoin && Date.now()>expectJoin.until) expectJoin=null
   }
   new MutationObserver(()=>{if(main.hidden){closeMenu();state=null;expectJoin=null}}).observe(main,{attributes:true,attributeFilter:['hidden']})
-  document.body.append(dialog,infoDialog,alert,status)
+  document.body.append(dialog,infoDialog,userDialog,alert,status)
   api.listen((kind,value)=>{
     if(kind==='state'){
       state=value
-      if(menu){const t=menu.target;if(t.person?!personLive(t.person):t.channel && !channelLive(t.channel)) closeMenu(true)}
+      if(menu){const t=menu.target;if(t.person?!personLive(t.person):t.channel && !channelLive(t.channel)) closeMenu(true);else menu.refresh?.()}
+      if(shownUser && userDialog.open && !personLive(shownUser.person)){
+        const status=userDialog.querySelector('.modError')
+        if(status) status.textContent=`${shownUser.person.name} left or changed identity.`
+        for(const b of userDialog.querySelectorAll('.modButtons button')) if(b.textContent==='Refresh') b.disabled=true
+      }
       stillLive();joinIfArrived()
       return
     }
@@ -447,5 +665,5 @@ export function createModeration({api,select,onPoke}){
     else if(value.type==='moved') say(`${value.by||'Someone'} moved you to ${value.channel}.`)
     else if(value.type==='description' && shown?.id===value.channel && infoDialog.open) info({id:value.channel},true)
   })
-  return {closeMenu}
+  return {closeMenu,serverUnmute,serverMute,say}
 }

@@ -1,5 +1,13 @@
 import {output} from './output.js'
+import {Filter,constraints,sameProcessing} from './noise-filter.js'
+import {prefs,audioPro} from './prefs.js'
+import {chimes} from './chimes.js'
 const $ = id => document.getElementById(id)
+// Voice settings microphone input gain as a linear factor (0..2).
+const inputGain=()=>audioPro.get('inputGain')/100
+// Member gains: 0 = muted locally, 1 = as sent, up to 2 (200%).
+export const MAX_GAIN=2
+const clampGain=value=>Number.isFinite(value) ? Math.min(MAX_GAIN,Math.max(0,value)) : 1
 // The user's explicit microphone choice for this app run, kept apart from the
 // settings list ('' = follow the system default). Once the chosen input is
 // lost (unplugged, access revoked, capture ended or a stale/foreign capture),
@@ -65,12 +73,36 @@ async function unpin() {
 export class Voice {
   muted = true
   deaf = false
+  #pressed = false
+  #keyed = false
+  // Push-to-talk key state. A press that really opens the microphone (push
+  // to talk, unmuted, not deafened) clicks; its release (or a mute or blur
+  // while held) clicks again. Repeats and presses while muted stay silent.
+  get pressed() { return this.#pressed }
+  set pressed(on) {
+    on=!!on
+    if (on===this.#pressed) return
+    this.#pressed=on
+    if (on && $('mode').value==='ptt' && !this.muted && !this.deaf && !this.closed) { this.#keyed=true; chimes.cue('pttOn') }
+    else if (!on && this.#keyed) { this.#keyed=false; chimes.cue('pttOff') }
+  }
   peers = new Map()
   // Per-session member gains (0 = muted). Kept across deafen, decoder
   // restarts and context replacement; cleared only when the member departs or
   // is replaced.
   volumes = new Map()
   routed = false
+  // Called after the context, the capture graph or its processing changed
+  // (Voice settings status, microphone test).
+  onchain = () => {}
+  // Passive taps (local recording): told when the context, the peer mix or
+  // the microphone tap changed, and on each transmit open/close edge.
+  taps = new Set()
+  sending = false
+  changed() {
+    this.onchain()
+    for (const tap of this.taps) tap.changed()
+  }
   constructor(warn,activity,dropped) {
     this.warn = warn
     this.activity = activity
@@ -85,8 +117,13 @@ export class Voice {
   open() {
     const ctx=this.ctx=new AudioContext({sampleRate:48000,latencyHint:'interactive',sinkId:{type:'none'}})
     this.sink=null
+    // Every member's gain feeds one unity mix bus, which plays as before; a
+    // recording only listens to this bus.
+    this.mix=ctx.createGain()
+    this.mix.connect(ctx.destination)
     ctx.resume().catch(()=>{ if(ctx===this.ctx) this.warn('Could not open audio device.') })
     ctx.onerror=()=>{ if(!this.closed && this.routed && ctx===this.ctx) output.fail() }
+    this.changed()
   }
   // The capture worklet is loaded in the current context.
   get ready() { return !!this.loaded && this.loaded===this.ctx }
@@ -173,7 +210,9 @@ export class Voice {
     if (!input.ready) throw new Stale()
     this.hold=false
     const choice=input.chosen
-    const audio={channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}
+    // Echo cancellation, gain control and WebRTC noise suppression as set in
+    // Voice settings; the AI modes run in the capture graph (wire).
+    const audio=constraints(), applied={...audio}
     if (choice.id) audio.deviceId={exact:choice.id}
     let stream
     try { stream=await navigator.mediaDevices.getUserMedia({audio}) }
@@ -189,7 +228,7 @@ export class Voice {
       if (foreign && !this.closed && choice===input.chosen) input.fail()
       throw new Stale()
     }
-    this.stream=stream; input.capturing=true
+    this.stream=stream; this.applied=applied; input.capturing=true
     try {
       this.tx={hang:0,talking:false,time:0}
       await this.wire(()=>{ if (this.closed || this.hold || choice!==input.chosen || !input.ready || !this.live) throw new Stale() })
@@ -204,7 +243,49 @@ export class Voice {
       // Unplugged, access revoked or stopped by the system.
       track.onended=()=>{ if(this.stream===stream) input.fail() }
     } catch (error) { this.stop(); throw error }
+    // Processing changed while the microphone was opening.
+    if (!sameProcessing(constraints(),this.applied)) void this.reprocess()
   }
+  // Apply the Voice settings processing to a live capture. A noise filter
+  // mode switch happens in the graph; echo cancellation, gain control and
+  // WebRTC noise suppression need the microphone reopened with the new
+  // constraints, which replaces the stream under the same graph. Never
+  // changes mute state; a failed reopen drops the microphone (muted).
+  async reprocess() {
+    const c=this.capture
+    if (!this.stream || !c) return this.onchain()
+    if (sameProcessing(constraints(),this.applied)) { void c.filter.set(prefs.get('noiseSuppression')); return }
+    const old=this.stream, choice=input.chosen, turn=this.reopening=Symbol('reopen')
+    const audio=constraints(), applied={...audio}
+    if (choice.id) audio.deviceId={exact:choice.id}
+    let stream
+    try { stream=await navigator.mediaDevices.getUserMedia({audio}) }
+    catch {
+      if (!this.closed && this.stream===old && this.reopening===turn) this.dropped('Microphone could not restart with the new processing settings. You are muted.')
+      return
+    }
+    const track=stream.getAudioTracks()[0]
+    if (this.closed || this.stream!==old || this.reopening!==turn || choice!==input.chosen || !input.ready || track?.readyState!=='live' || !!choice.id && track.getSettings().deviceId!==choice.id) {
+      stream.getTracks().forEach(t=>t.stop())
+      return
+    }
+    this.stream=stream; this.applied=applied
+    track.onended=()=>{ if(this.stream===stream) input.fail() }
+    // The graph may have moved to a new context meanwhile (renew).
+    const now=this.capture
+    if (now) {
+      const src=now.filter.ctx.createMediaStreamSource(stream)
+      src.connect(now.filter.input); now.src.disconnect(); now.src=src
+      void now.filter.set(prefs.get('noiseSuppression'))
+    }
+    old.getTracks().forEach(t=>t.stop())
+    this.onchain()
+    if (!sameProcessing(constraints(),this.applied)) void this.reprocess()
+  }
+  // The processed microphone signal of the live capture graph (what voice
+  // activity sees and the encoder sends), or null.
+  get tap() { return this.capture?.filter.output ?? null }
+  get filter() { return this.capture?.filter ?? null }
   // Capture graph on the current context, built again when the context is
   // replaced. check() throws when the capture is no longer wanted.
   async wire(check=()=>{}) {
@@ -219,26 +300,65 @@ export class Voice {
       check()
       if (!this.stream) throw new Stale()
       this.unwire()
+      // Microphone -> noise filter (direct until its engine is ready) ->
+      // 20 ms frames for voice activity and the Opus encoder.
       const src=ctx.createMediaStreamSource(this.stream), node=new AudioWorkletNode(ctx,'frames')
-      this.capture={src,node}
+      const filter=new Filter(ctx,{onchange:()=>{ if(filter===this.capture?.filter) this.onchain() },onfail:()=>{ if(filter===this.capture?.filter) void this.reprocess() }})
+      this.capture={src,node,filter}
       node.port.onmessage=({data})=>this.frame(data,node)
-      src.connect(node).connect(ctx.destination)
+      // The filter's fixed input node carries the microphone input gain, so a
+      // rebuilt graph (renew, new capture) starts at the chosen level.
+      filter.input.gain.value=inputGain()
+      src.connect(filter.input); filter.output.connect(node).connect(ctx.destination)
+      void filter.set(prefs.get('noiseSuppression'))
+      this.changed()
       return
     }
   }
   unwire() {
     if (!this.capture) return
-    this.capture.src.disconnect(); this.capture.node.disconnect(); this.capture.node.port.close(); this.capture=null
+    this.capture.src.disconnect(); this.capture.filter.close(); this.capture.node.disconnect(); this.capture.node.port.close(); this.capture=null
+    this.send(false)
+    this.changed()
+  }
+  // Transmit open/close edges (voice activity or push to talk, unmuted).
+  send(open) {
+    if (open===this.sending) return
+    this.sending=open
+    for (const tap of this.taps) tap.sending(open)
+  }
+  // Microphone input gain changed in Voice settings: follow it smoothly on
+  // the live capture graph (the next graph reads it in wire()).
+  setInputGain() {
+    const input=this.capture?.filter.input
+    if (input) input.gain.setTargetAtTime(inputGain(),input.context.currentTime,0.02)
+  }
+  // Push-to-talk key down/up. A release keeps the gate open for the release
+  // delay so the end of a word is not cut; pressing again, mute, deafen and
+  // disconnect (stop/close) cancel the tail at once.
+  pushToTalk(down) {
+    if (down) { this.pressed=true; this.pttUntil=0; return }
+    if (this.pressed && !this.muted && !this.deaf && !this.closed) this.pttUntil=performance.now()+audioPro.get('pttReleaseMs')
+    this.pressed=false
+  }
+  // Push to talk: held, or inside the release delay.
+  get pttOpen() {
+    if (this.pressed) return true
+    if (this.pttUntil && performance.now()<this.pttUntil) return true
+    this.pttUntil=0
+    return false
   }
   // One 20 ms frame of the current capture graph: voice activity or push to
   // talk, then encode.
   frame(data,node) {
     const encoder=this.encoder, tx=this.tx
-    if (this.muted || this.deaf || this.closed || !encoder || node!==this.capture?.node) return
+    if (node!==this.capture?.node) return
+    if (this.muted || this.deaf || this.closed || !encoder) return this.send(false)
     const rms=Math.sqrt(data.reduce((total,x)=>total+x*x,0)/data.length)
     if (rms>Number($('threshold').value)/1000) tx.hang=14
-    const open=$('mode').value==='ptt' ? this.pressed : tx.hang>0
+    const open=$('mode').value==='ptt' ? this.pttOpen : tx.hang>0
     if (tx.hang>0) tx.hang--
+    this.send(!!open)
     if (!open) { if(tx.talking) window.stage.transmit(new Uint8Array()); tx.talking=false; return }
     if (encoder.encodeQueueSize>4) return
     const frame=new AudioData({format:'f32',sampleRate:48000,numberOfFrames:data.length,numberOfChannels:1,timestamp:tx.time,data})
@@ -248,7 +368,7 @@ export class Voice {
   get live() { return this.stream?.getAudioTracks()[0]?.readyState==='live' }
   stop() {
     this.muted=true
-    this.pressed=false
+    this.pressed=false; this.pttUntil=0
     this.stream?.getTracks().forEach(t=>t.stop())
     if (this.stream) input.capturing=false
     this.stream=null
@@ -256,11 +376,15 @@ export class Voice {
     if (this.encoder?.state==='configured') this.encoder.close()
     this.encoder=null
   }
-  setVolume(id,volume) {
-    this.volumes.set(id,volume)
+  // Member gain 0..2 (0 = muted locally). Ramped briefly so a slider drag or
+  // a local mute never clicks.
+  setGain(id,gain) {
+    gain=clampGain(gain)
+    this.volumes.set(id,gain)
     const p=this.peers.get(id)
-    if (p) p.gain.gain.value=volume
+    if (p) p.gain.gain.setTargetAtTime(gain,p.gain.context.currentTime,0.015)
   }
+  setVolume(id,volume) { this.setGain(id,volume) }
   // Stop a member's playback but keep their gain (deafen, decoder error).
   release(id) {
     const p=this.peers.get(id)
@@ -284,7 +408,7 @@ export class Voice {
     if (!this.peers.has(id)) {
       const gain=ctx.createGain()
       gain.gain.value=this.volumes.get(id)??1
-      gain.connect(ctx.destination)
+      gain.connect(this.mix)
       const p={next:0,gain}
       p.decoder=new AudioDecoder({output:frame=>{
         try {

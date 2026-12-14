@@ -1,0 +1,14 @@
+/* Settings for Auto-Away (Notifications & Chat) and push-to-talk / whisper
+   mic clicks (Voice & Audio). */
+#settings fieldset#awayPrefs{margin:20px 0 0;padding:16px 0 0;border:0;border-top:1px solid #3f4147}
+#awayPrefs legend{font-size:12px;font-weight:650;color:#c9cedd;padding:0;margin-bottom:4px}
+#awayPrefs>label:not(.qolCheck){margin-top:6px}
+#settings label.qolCheck{display:grid;grid-template-columns:auto 1fr;gap:2px 9px;align-items:center;margin:10px 0 0;font-weight:500;cursor:pointer}
+#settings .qolCheck input{inline-size:17px;block-size:17px;margin:0;padding:0;accent-color:#5865f2;cursor:pointer}
+#settings .qolCheck small{grid-column:2;text-align:start;color:#a7adbf;font-weight:400}
+#settings .qolCheck:has(input:disabled){opacity:.55;cursor:default}
+#micClickRow{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin:12px 0 0}
+#settings #micClickRow .qolCheck{margin:0;flex:1}
+#micClickRow button{flex:none;padding:8px 12px;font-size:13px}
+#settings :is(#micClickState,#awayState,#awayHelp){margin:8px 0 0;font-size:13px;line-height:1.4;color:#a7adbf}
+#micClickState:empty,#awayState:empty{display:none}

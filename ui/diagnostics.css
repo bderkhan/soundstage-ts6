@@ -1,9 +1,8 @@
-/* Connection Info and status popovers, presence badges, shortcuts sheet. */
+/* Connection Info popover, presence badges, shortcuts sheet. The #me button
+   and your status card are styled in user-pop.css. */
 #connectionInfo{flex:none;width:32px;height:32px;padding:7px;background:transparent;color:#c6c9ce;display:grid;place-items:center}
 #connectionInfo:hover,#connectionInfo.active{background:#ffffff16;color:#fff}
 #connectionInfo .icon{width:18px;height:18px}
-#me[role=button]{cursor:pointer;border-radius:6px}#me[role=button]:hover{background:#ffffff10}
-#me:focus-visible{outline:2px solid var(--brand);outline-offset:1px}
 #me.isAway .avatar:after,#people .isAway .avatar:after{background:#f0b232}
 
 .ssPopover{position:fixed;inset:auto;margin:0;width:min(340px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:auto;padding:14px 16px;background:#111318;color:#dbdee1;border:1px solid #2b2d31;border-radius:10px;box-shadow:0 12px 32px #000a}
@@ -15,12 +14,7 @@
 .ssStats dt{color:#949ba4}.ssStats dd{margin:0;color:#f2f3f5;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .ssNote{font-size:11.5px;margin:10px 0 0;line-height:1.45;color:#949ba4}
 .ssStatus{font-size:12px;margin:8px 0 0;color:#f0b232}.ssStatus:empty{display:none}
-.ssPresence{display:flex;align-items:center;gap:8px;margin:0 0 4px;color:#dbdee1;font-size:13px;overflow-wrap:anywhere}
-.ssDot{flex:none;width:10px;height:10px;border-radius:50%;background:var(--green,#23a55a)}.ssDot.away{background:#f0b232}
-.ssAway label{margin:12px 0 6px}.ssAway input{margin-top:6px;padding:9px 10px;font-size:13px}
 .ssRow{display:flex;gap:8px;align-items:center;margin-top:10px}.ssRow button{padding:8px 12px;font-size:13px}
-.ssLinks{display:flex;gap:8px;margin-top:12px;padding-top:10px;border-top:1px solid #2b2d31}
-.ssLinks button{flex:1;padding:7px 8px;font-size:12.5px;background:#1e1f22}
 
 .presence{display:inline-flex;gap:3px;align-items:center;flex:none;overflow:visible!important;margin-left:-3px}
 .badge{display:inline-grid;place-items:center;width:16px;height:16px;border-radius:4px;flex:none}

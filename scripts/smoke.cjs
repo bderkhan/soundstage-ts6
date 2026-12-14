@@ -1,7 +1,10 @@
 // Desktop smoke test. Opens the real Soundstage window with a new, empty profile
 // and never connects to a server. Checks the blank first-run form, renderer
 // isolation and sandbox, WebCodecs Opus/VP8, opens and closes Identity and Voice
-// settings, finds no private key outside the main process and no network use.
+// settings (no microphone capture), runs the bundled FastEnhancer noise filter
+// offline under the page CSP, checks the pro voice & audio defaults and their
+// own storage entry (soundstage.audioPro.v1), finds no private key outside the
+// main process and no network use.
 //   Source tree: npx electron scripts/smoke.cjs [Chromium switches]
 //   Built app:   node scripts/smoke.cjs --app=<Soundstage executable> [Chromium switches]
 // --smoke-evidence=<dir> saves results.json and screenshots. A pass does not
@@ -30,6 +33,14 @@ const expect = new Proxy(assert, {get: (target, name) => (...args) => {
   }
 }})
 
+// Pro voice & audio controls as shown (also injected into the page as source).
+function proAudio() {
+  const $ = id => document.getElementById(id)
+  return {inputGain: $('inputGain').value + ' ' + $('inputGainValue').textContent, pttDelay: $('pttDelay').value + ' ' + $('pttDelayValue').textContent,
+    ducking: $('streamDucking').value + ' ' + $('streamDuckingValue').textContent, notifyVolume: $('notifyVolume').value + ' ' + $('notifyVolumeValue').textContent,
+    quietMode: $('quietMode').checked, muteSounds: $('muteSounds').checked, stored: localStorage.getItem('soundstage.audioPro.v1'), users: localStorage.getItem('soundstage.userAudio.v1')}
+}
+const PRO_DEFAULTS = {inputGain: '100 100%', pttDelay: '200 200 ms', ducking: '0 Off', notifyVolume: '70 70%', quietMode: false, muteSounds: true, stored: null, users: null}
 // Renderer probes run in the page's main world, as page scripts do.
 const probes = {
   firstRun: () => {
@@ -37,15 +48,28 @@ const probes = {
     const shown = node => !!node && !node.closest('[hidden]') && node.getClientRects().length > 0
     return {
       title: document.title,
-      blank: ['address', 'nick', 'password'].every(id => $(id).value === ''),
+      blank: ['address', 'nick', 'password', 'alias', 'defaultChannel'].every(id => $(id).value === ''),
       rememberOff: !$('remember').checked,
+      // Server alias and default channel stay folded away on first run.
+      moreOptionsClosed: !$('moreOptions').open,
       formShown: shown($('login')) && shown($('connect')),
       mainHidden: document.querySelector('main').hidden,
       noBookmarks: $('savedServers').children.length === 0 && $('bookmarks').hidden,
       storedKeys: localStorage.length + sessionStorage.length,
       error: $('loginError').textContent,
       openDialogs: document.querySelectorAll('dialog[open]').length,
+      joinMuted: $('joinMuted').checked,
+      joinHint: $('joinHint').textContent,
     }
+  },
+  // Join servers muted: checkbox, start-screen hint, stored value, and every
+  // getUserMedia call since this document started (counter installed first).
+  join: () => {
+    const $ = id => document.getElementById(id)
+    let stored
+    try { stored = JSON.parse(localStorage.getItem('soundstage.prefs.v1'))?.joinMuted } catch { stored = 'corrupt' }
+    return {checked: $('joinMuted').checked, hint: $('joinHint').textContent, stored: stored ?? null,
+      captures: window.smokeDocumentCaptures ?? -1, welcome: !$('welcome').hidden && document.querySelector('main').hidden}
   },
   isolation: () => ({
     nodeGlobals: ['require', 'process', 'module', 'exports', 'Buffer', 'global', '__dirname', 'ipcRenderer', 'electron']
@@ -112,6 +136,94 @@ const probes = {
       chip: $('identitySettings').textContent,
       warnings: [$('inputState'), $('outputState')].filter(n => !n.hidden).length,
       captures: window.smokeCaptures,
+      joinMuted: {checked: $('joinMuted').checked, label: $('joinMuted').closest('label')?.textContent},
+      micTest: $('micTest').getAttribute('aria-pressed'),
+      meter: $('micMeter').classList.contains('testing'),
+      processing: {noiseSuppression: $('noiseSuppression').value, echoCancellation: $('echoCancellation').checked, autoGainControl: $('autoGainControl').checked},
+      status: $('nsStatus').textContent,
+      // Desktop overlay: off on a fresh profile, with its honest scope note.
+      overlay: {enabled: $('ovEnabled').checked, edit: $('ovEdit').disabled, note: /^Zero-hook transparent overlay/.test($('ovNote').textContent)},
+      // Desktop & Hotkeys: everything off and unset; status is main's own report.
+      desktop: {tray: $('dkTray').checked, minimize: $('dkMinimize').checked, login: $('dkLogin').checked, hotkeys: $('dkHotkeys').checked,
+        keys: ['dkMuteKey', 'dkDeafenKey', 'dkAwayKey'].map(id => $(id).textContent), status: $('dkStatus').textContent,
+        loginNote: $('dkLoginNote').textContent, wayland: /on Wayland the desktop compositor controls global shortcuts\.$/.test($('dkNote').textContent)},
+      // Auto-Away off, mic clicks on (push to talk / whisper only), nothing stored.
+      qol: {awayAfter: $('awayAfter').value, awayOnLock: $('awayOnLock').checked, awayMute: $('awayMute').checked, micClicks: $('micClicks').checked,
+        preview: !!$('micClickPreview'), stored: localStorage.getItem('soundstage.qol.v1'), collapsed: localStorage.getItem('soundstage.tree.collapsed.v1')},
+    }
+  },
+  // The bundled FastEnhancer worklet under the page's real CSP, without any
+  // microphone: one second of seeded noise (plus a voiced burst) rendered
+  // offline through the app's own noise filter in each mode.
+  noiseFilter: async () => {
+    const violations = []
+    const record = e => violations.push(`${e.violatedDirective} ${e.blockedURI}`)
+    document.addEventListener('securitypolicyviolation', record)
+    try {
+      const nf = await import('./noise-filter.js')
+      const n = 48000, x = new Float32Array(n)
+      let seed = 7
+      const rnd = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32) * 2 - 1
+      for (let i = 0; i < n; i++) {
+        const t = i / n, voiced = t > 0.1 && t < 0.45 ? Math.sin(Math.PI * (t - 0.1) / 0.35) : 0
+        let v = 0
+        for (let h = 1; h <= 12; h++) v += Math.sin(2 * Math.PI * h * 150 * i / 48000) / h
+        x[i] = 0.05 * rnd() + 0.2 * voiced * v
+      }
+      const energy = (a, from, to) => { let q = 0; for (let i = from; i < to; i++) q += a[i] * a[i]; return 10 * Math.log10(q / (to - from) + 1e-20) }
+      const modes = {}
+      for (const mode of ['off', 'ai-fast', 'ai-balanced']) {
+        const ctx = new OfflineAudioContext(1, n, 48000), buffer = ctx.createBuffer(1, n, 48000)
+        buffer.copyToChannel(x, 0)
+        const src = new AudioBufferSourceNode(ctx, {buffer}), filter = new nf.Filter(ctx)
+        await filter.set(mode)
+        src.connect(filter.input); filter.output.connect(ctx.destination); src.start()
+        const y = (await ctx.startRendering()).getChannelData(0)
+        let lag = 0, best = -Infinity
+        for (let d = 0; d <= 1200; d += 1) {
+          let s = 0
+          for (let i = 4800; i < 21600; i++) s += x[i] * y[i + d]
+          if (s > best) { best = s; lag = d }
+        }
+        modes[mode] = {state: filter.state, lagSamples: lag, noiseReductionDb: Math.round((energy(x, 26400, n) - energy(y, 26400, n)) * 10) / 10}
+        filter.close()
+      }
+      return {csp: document.querySelector('meta[http-equiv="Content-Security-Policy"]').content, worklet: nf.workletUrl.replace(/^.*\/ui\//, 'ui/'), unavailable: nf.unavailable(), modes, violations}
+    } finally { document.removeEventListener('securitypolicyviolation', record) }
+  },
+  // Local recording and stream snapshots on a fresh start: both Record
+  // buttons idle (and hidden with the call UI), nothing recording, and the
+  // bridge refuses audio, stop and snapshot requests without a recording,
+  // a connection or a valid frame.
+  mediaExtras: async () => {
+    const $ = id => document.getElementById(id)
+    return {
+      buttons: ['record', 'callRecord'].map(id => !!$(id) && $(id).classList.contains('recordButton') && !$(id).classList.contains('recording') &&
+        $(id).getAttribute('aria-pressed') === 'false' && !$(id).getClientRects().length),
+      recording: document.querySelectorAll('.recordButton.recording').length,
+      chunk: await window.stage.recording('chunk', new Uint8Array([26, 69, 223, 163])),
+      stop: await window.stage.recording('stop'),
+      snapshot: typeof (await window.stage.snapshot('save', new Uint8Array(64), 'Smoke'))?.error,
+    }
+  },
+  // TeamSpeak avatars, offline messages and Server Tools Pro on a fresh start:
+  // present, idle and asking nothing of a server (none is connected).
+  native: async () => {
+    const $ = id => document.getElementById(id)
+    const tabs = [...document.querySelectorAll('#adminDialog [role=tab]')].map(t => t.textContent)
+    return {
+      inbox: {exists: !!$('inboxBtn'), hidden: $('inboxBtn')?.hidden, open: $('inboxDialog')?.open, dot: $('inboxBtn')?.querySelector('.inboxDot')?.hidden},
+      avatar: {card: !!$('settingsAvatar'), upload: $('avatarUpload')?.disabled, remove: $('avatarRemove')?.disabled, status: $('avatarStatus')?.textContent,
+        images: document.querySelectorAll('img.avatarImage').length},
+      adminTabs: tabs,
+      bridge: typeof window.stage.avatar,
+      requests: {
+        avatarGet: await window.stage.avatar('get', {id: 1, ref: 'x', hash: 'y'}),
+        avatarUpload: (await window.stage.avatar('upload'))?.error ?? null,
+        avatarBogus: await window.stage.avatar('path', '/etc/passwd'),
+        inbox: await window.stage.request('inbox', {op: 'list'}),
+        serverInfo: await window.stage.request('serverAdmin', {op: 'serverInfo'}),
+      },
     }
   },
   // Everything page-visible that could carry a secret, returned for scanning
@@ -138,6 +250,7 @@ async function exercise(page) {
   r.isolation = await page.eval(probes.isolation)
   r.painted = await page.eval(probes.painted)
   await shot('first-run')
+  r.mediaExtras = await page.eval(probes.mediaExtras)
   r.webCodecs = await page.eval(probes.webCodecs)
 
   // Identity: metadata only, opened from the first-run form, closed by button and Escape.
@@ -168,6 +281,7 @@ async function exercise(page) {
   await until(`${$('settings')}.open && ${$('input')}.options.length > 0`, 'Voice settings')
   await new Promise(resolve => setTimeout(resolve, 500))
   r.settings = await page.eval(probes.settings)
+  r.pro = await page.eval(proAudio)
   await shot('voice-settings')
   await page.eval(`${$('identitySettings')}.click()`)
   await until(`${$('identityPanel')}.open && !!${$('identityUid')}.value`, 'identity over settings')
@@ -178,15 +292,78 @@ async function exercise(page) {
   await page.escape()
   await until(`!${$('settings')}.open`, 'Escape to close Voice settings')
   r.after = await page.eval(`({first: (${probes.firstRun})(), captures: window.smokeCaptures, focus: document.activeElement?.id})`)
+  r.native = await page.eval(probes.native)
   seen.push(await page.eval(probes.strings))
+  r.noiseFilter = await page.eval(probes.noiseFilter)
+  r.afterNoiseFilter = await page.eval(`({captures: window.smokeCaptures, stored: localStorage.length})`)
   return {r, seen}
 }
 
+// "Join servers muted" preference: off by default, set through Voice
+// settings like a user, kept across reloads, and unreadable or wrong-typed
+// storage falls back to off. Counts getUserMedia from the start of every
+// document: the welcome screen must never open the microphone.
+const JOIN_LIVE_HINT = 'Voice active on join (change in Voice settings). Passwords are never saved.'
+const JOIN_MUTED_HINT = "You'll join muted. Passwords are never saved."
+const CAPTURE_COUNTER = `(() => {
+  const proto = MediaDevices.prototype, capture = proto.getUserMedia
+  window.smokeDocumentCaptures = 0
+  proto.getUserMedia = function (...args) { window.smokeDocumentCaptures++; return capture.apply(this, args) }
+})()`
+async function joinPrefs(page) {
+  const j = {}
+  const until = async (expr, label, ms = 20000) => {
+    const end = Date.now() + ms
+    while (!await page.eval(expr)) {
+      if (Date.now() > end) throw Error(`Timed out waiting for ${label}`)
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
+  }
+  const reload = async () => {
+    await page.eval('window.smokeOldDocument = true')
+    await page.reload()
+    await until(`!window.smokeOldDocument && document.readyState === 'complete' && typeof ${$('login')}?.onsubmit === 'function' && !!${$('identityOpen')}?.dataset.mode`, 'the reloaded start screen')
+    await new Promise(resolve => setTimeout(resolve, 300))
+  }
+  await page.onNewDocument(CAPTURE_COUNTER)
+  await reload()
+  j.initial = await page.eval(probes.join)
+  await page.eval(`${$('voiceSettingsOpen')}.click()`)
+  await until(`${$('settings')}.open`, 'Voice settings for Join servers muted')
+  await page.eval(`${$('joinMuted')}.closest('label').click()`)
+  j.toggled = await page.eval(probes.join)
+  await page.escape()
+  await until(`!${$('settings')}.open`, 'Escape to close Voice settings')
+  await reload()
+  j.reloaded = await page.eval(probes.join)
+  await page.eval(`localStorage.setItem('soundstage.prefs.v1', '{"v":1,"joinMuted":')`)
+  await reload()
+  j.corrupt = await page.eval(probes.join)
+  await page.eval(`localStorage.setItem('soundstage.prefs.v1', JSON.stringify({v: 1, joinMuted: 'yes', mode: 'vad'}))`)
+  await reload()
+  j.wrongType = await page.eval(probes.join)
+  await page.eval(`localStorage.removeItem('soundstage.prefs.v1')`)
+  await reload()
+  j.cleared = await page.eval(probes.join)
+  return j
+}
+function checkJoin(j) {
+  const off = {checked: false, hint: JOIN_LIVE_HINT, captures: 0, welcome: true}
+  expect.deepEqual(j.initial, {...off, stored: null}, 'joinMuted defaults to off (join live on voice activity)')
+  expect.deepEqual(j.toggled, {checked: true, hint: JOIN_MUTED_HINT, stored: true, captures: 0, welcome: true}, 'Join servers muted saved and hint updated')
+  expect.deepEqual(j.reloaded, {checked: true, hint: JOIN_MUTED_HINT, stored: true, captures: 0, welcome: true}, 'Join servers muted persisted across reload')
+  expect.deepEqual(j.corrupt, {...off, stored: 'corrupt'}, 'corrupt prefs fall back to joining live')
+  expect.deepEqual(j.wrongType, {...off, stored: 'yes'}, 'wrong-typed joinMuted falls back to off')
+  expect.deepEqual(j.cleared, {...off, stored: null}, 'cleared prefs join live')
+}
+
 function check({r, seen}, secrets) {
-  expect.deepEqual(r.firstRun, {title: 'Soundstage', blank: true, rememberOff: true, formShown: true, mainHidden: true,
-    noBookmarks: true, storedKeys: 0, error: '', openDialogs: 0}, 'first-run screen')
+  expect.deepEqual(r.firstRun, {title: 'Soundstage', blank: true, rememberOff: true, moreOptionsClosed: true, formShown: true, mainHidden: true,
+    noBookmarks: true, storedKeys: 0, error: '', openDialogs: 0, joinMuted: false, joinHint: JOIN_LIVE_HINT}, 'first-run screen')
   expect.deepEqual(r.isolation, {nodeGlobals: [], bridge: true, bridgeFrozen: true}, 'renderer isolation')
   expect.equal(r.painted, true, 'first-run form painted and hit-testable')
+  expect.deepEqual(r.mediaExtras, {buttons: [true, true], recording: 0, chunk: {error: 'Not recording.'}, stop: {error: 'Not recording.'}, snapshot: 'string'},
+    'recording idle and refused without a recording; snapshot refused without a frame')
   const c = r.webCodecs
   expect.ok(c.opusEncode && c.opusDecode && c.vp8Encode && c.vp8Decode && !c.failure, 'WebCodecs support')
   expect.ok(c.chunks >= 4 && c.decoded >= 3840 && c.peak > 0.2, 'Opus round trip')
@@ -202,9 +379,42 @@ function check({r, seen}, secrets) {
   expect.equal(r.identityClosed, 'identityOpen', 'focus returns to the Identity button')
   const s = r.settings
   expect.ok(s.open && s.focusInside && s.inputs >= 1 && s.outputs >= 1 && s.chip.startsWith('Identity · ') && s.warnings === 0, 'Voice settings')
+  expect.deepEqual(s.joinMuted, {checked: false, label: 'Join servers mutedStart muted whenever you connect to a server. Off by default.'}, 'Join servers muted setting, off by default')
+  expect.deepEqual({micTest: s.micTest, meter: s.meter, captures: s.captures, processing: s.processing}, {micTest: 'false', meter: false, captures: 0,
+    processing: {noiseSuppression: 'standard', echoCancellation: true, autoGainControl: true}}, 'Voice settings opens without a microphone test; default processing')
+  expect.equal(s.status, 'Applies when your microphone is on or while testing.', 'processing status idle without a capture')
+  const nf = r.noiseFilter
+  expect.equal(nf.csp, "default-src 'none'; style-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; media-src 'self' blob:; img-src 'self' data:; base-uri 'none'; form-action 'none'", 'page CSP adds only wasm-unsafe-eval')
+  expect.deepEqual(nf.violations, [], 'no CSP violations running the noise filter')
+  expect.equal(nf.worklet, 'ui/vendor/fastenhancer/processor.js', 'worklet loads from the bundled file')
+  expect.equal(nf.unavailable, null, 'AI noise suppression available (WebAssembly SIMD, worklet)')
+  expect.deepEqual({state: nf.modes.off?.state, lag: nf.modes.off?.lagSamples}, {state: 'direct', lag: 0}, 'Off passes audio through with no delay')
+  for (const mode of ['ai-fast', 'ai-balanced']) {
+    expect.deepEqual({state: nf.modes[mode]?.state, lag: nf.modes[mode]?.lagSamples}, {state: 'ai', lag: 896}, `${mode} runs FastEnhancer with its 896-sample delay`)
+    expect.ok(nf.modes[mode]?.noiseReductionDb > 10, `${mode} attenuates noise (${nf.modes[mode]?.noiseReductionDb} dB)`)
+  }
+  expect.ok(Math.abs(nf.modes.off?.noiseReductionDb) < 0.1, 'Off leaves noise untouched')
+  expect.deepEqual(r.afterNoiseFilter, {captures: 0, stored: 0}, 'noise filter self-test opens no microphone and stores nothing')
+  expect.deepEqual(s.overlay, {enabled: false, edit: true, note: true}, 'overlay off by default')
+  const {loginNote, ...desktop} = s.desktop ?? {}
+  expect.deepEqual(desktop, {tray: false, minimize: false, login: false, hotkeys: false, keys: ['Not set', 'Not set', 'Not set'],
+    status: 'No tray icon · no global hotkeys active', wayland: true}, 'tray, minimize to tray, startup and global hotkeys off by default')
+  expect.ok(['Available in installed Windows builds', 'Opens Soundstage when you sign in to Windows.'].includes(loginNote), `launch on login note (${loginNote})`)
+  expect.deepEqual(s.qol, {awayAfter: '0', awayOnLock: false, awayMute: false, micClicks: true, preview: true, stored: null, collapsed: null}, 'Auto-Away off and mic clicks on by default, nothing stored')
+  expect.deepEqual(r.pro, PRO_DEFAULTS, 'pro voice & audio defaults shown; nothing stored')
   expect.deepEqual(r.settingsAfterIdentity, {open: true, focus: 'identitySettings'}, 'identity closes back into Voice settings')
   expect.equal(r.after.captures, 0, 'no microphone capture without connecting')
   expect.equal(r.after.focus, 'voiceSettingsOpen', 'focus returns to the Voice settings button')
+  const n = r.native
+  expect.deepEqual(n.inbox, {exists: true, hidden: true, open: false, dot: true}, 'offline messages button hidden until connected')
+  expect.deepEqual(n.avatar, {card: true, upload: true, remove: true, status: 'Connect to a server to set your avatar there.', images: 0}, 'avatar settings idle until connected')
+  expect.deepEqual(n.adminTabs, ['Bans', 'Groups', 'Privilege keys', 'Invite passwords', 'Server info', 'Redeem key'], 'Server tools tabs')
+  expect.equal(n.bridge, 'function', 'avatar bridge')
+  expect.deepEqual(n.requests.avatarGet, {error: 'Not connected.'}, 'avatar download needs a connection')
+  expect.ok(['Select the button again to continue.', 'Not connected.'].includes(n.requests.avatarUpload), `avatar upload refused without a gesture and connection (${n.requests.avatarUpload})`)
+  expect.deepEqual(n.requests.avatarBogus, {error: 'Unavailable'}, 'unknown avatar operations refused in the preload')
+  expect.deepEqual(n.requests.inbox, {error: 'Not connected.'}, 'offline messages need a connection')
+  expect.deepEqual(n.requests.serverInfo, {error: 'Not connected.'}, 'server info needs a connection')
   expect.deepEqual(r.after.first, r.firstRun, 'first-run screen unchanged after dialogs')
   for (const text of seen) {
     expect.ok(!KEY_FORM.test(text), 'no private-key form in page-visible state')
@@ -356,8 +566,20 @@ async function inProcess(profile) {
   const {Identity} = await import('@honeybbq/teamspeak/client')
   const used = new Set(), uid = Identity.prototype.uid, exportKey = Identity.prototype.export
   Identity.prototype.uid = function (...args) { used.add(this); return uid.apply(this, args) }
+  // Tripwires: a fresh profile creates no tray, registers no global shortcut
+  // and never touches the OS login items.
+  const {Tray, globalShortcut} = require('electron')
+  const desktopCalls = []
+  const trip = (target, name, label) => {
+    const original = target[name]
+    target[name] = function (...args) { desktopCalls.push(label); return original.apply(this, args) }
+  }
+  for (const name of ['setToolTip', 'setContextMenu', 'setImage']) trip(Tray.prototype, name, `Tray.${name}`)
+  for (const name of ['register', 'registerAll']) trip(globalShortcut, name, `globalShortcut.${name}`)
+  trip(app, 'setLoginItemSettings', 'app.setLoginItemSettings')
   // Load main.mjs before ready, matching real app startup so its session-created hooks run first.
   const {windowReady} = await import('../main.mjs')
+  const {activity} = await import('../tray-hotkeys.mjs')
   await app.whenReady()
   await netLog.startLogging(netFile)
   await windowReady
@@ -373,6 +595,12 @@ async function inProcess(profile) {
     eval: code => contents.executeJavaScript(typeof code === 'function' ? `(${code})()` : code),
     escape: async () => { for (const type of ['keyDown', 'keyUp']) contents.sendInputEvent({type, keyCode: 'Escape'}) },
     screenshot: async () => (await contents.capturePage()).toPNG(),
+    reload: async () => { const done = new Promise(resolve => contents.once('did-finish-load', resolve)); contents.reload(); await done },
+    onNewDocument: async source => {
+      contents.debugger.attach('1.3')
+      await contents.debugger.sendCommand('Page.enable')
+      await contents.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', {source})
+    },
   }
   await page.eval(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`)
   let image
@@ -385,26 +613,53 @@ async function inProcess(profile) {
     expect.ok(colors.size > 8, 'window shows rendered content')
   }
   const result = await exercise(page)
+  // The overlay is off by default: no second window (or renderer) exists.
+  const windows = BrowserWindow.getAllWindows().length
+  expect.equal(windows, 1, 'no overlay window on a fresh start')
   const secrets = [...used].map(id => exportKey.call(id))
   assert.ok(secrets.length >= 1, 'identity observed')
   check(result, secrets)
   for (const reply of replies) expect.ok(!KEY_FORM.test(reply) && !secrets.some(key => reply.includes(key)), 'identity IPC carries metadata only')
+  const join = await joinPrefs(page)
+  checkJoin(join)
+  contents.debugger.detach()
   // Non-secret preferences persistence, clamping/corrupt fallback, and renderer crash recovery.
   const loaded = () => new Promise(resolve => contents.once('did-finish-load', resolve))
   const reload = async () => { const done = loaded(); contents.reload(); await done }
-  const voice = `({mode: document.getElementById('mode').value, threshold: document.getElementById('threshold').value})`
-  expect.deepEqual(await page.eval(voice), {mode: 'vad', threshold: '12'}, 'default voice prefs')
-  await page.eval(`for (const [id, v] of [['mode', 'ptt'], ['threshold', '37']]) { const n = document.getElementById(id); n.value = v; n.dispatchEvent(new Event('change')) }`)
+  const voice = `(() => { const $ = id => document.getElementById(id); return {mode: $('mode').value, threshold: $('threshold').value, noise: $('noiseSuppression').value, echo: $('echoCancellation').checked, gain: $('autoGainControl').checked} })()`
+  expect.deepEqual(await page.eval(voice), {mode: 'vad', threshold: '12', noise: 'standard', echo: true, gain: true}, 'default voice prefs')
+  await page.eval(`for (const [id, v] of [['mode', 'ptt'], ['threshold', '37'], ['noiseSuppression', 'ai-balanced']]) { const n = document.getElementById(id); n.value = v; n.dispatchEvent(new Event('change')) }
+    for (const id of ['echoCancellation', 'autoGainControl']) { const n = document.getElementById(id); n.checked = false; n.dispatchEvent(new Event('change')) }; 0`)
   await reload()
-  expect.deepEqual(await page.eval(voice), {mode: 'ptt', threshold: '37'}, 'voice prefs persisted across reload')
+  expect.deepEqual(await page.eval(voice), {mode: 'ptt', threshold: '37', noise: 'ai-balanced', echo: false, gain: false}, 'voice prefs persisted across reload')
   const stored = JSON.parse(await page.eval(`localStorage.getItem('soundstage.prefs.v1')`))
-  expect.deepEqual(Object.keys(stored).sort(), ['input', 'members', 'mode', 'output', 'threshold', 'v'], 'prefs keys match allowlist')
+  expect.deepEqual(Object.keys(stored).sort(), ['autoGainControl', 'echoCancellation', 'input', 'joinMuted', 'members', 'mode', 'noiseSuppression', 'output', 'threshold', 'v'], 'prefs keys match allowlist')
   await page.eval(`localStorage.setItem('soundstage.prefs.v1', '{"v":1,"mode":')`)
   await reload()
-  expect.deepEqual(await page.eval(voice), {mode: 'vad', threshold: '12'}, 'corrupt prefs fall back to defaults')
-  await page.eval(`localStorage.setItem('soundstage.prefs.v1', JSON.stringify({v: 1, mode: 'shout', threshold: 500, members: 'no', input: {id: '../x'}, address: 'example.invalid'}))`)
+  expect.deepEqual(await page.eval(voice), {mode: 'vad', threshold: '12', noise: 'standard', echo: true, gain: true}, 'corrupt prefs fall back to defaults')
+  await page.eval(`localStorage.setItem('soundstage.prefs.v1', JSON.stringify({v: 1, mode: 'shout', threshold: 500, members: 'no', input: {id: '../x'}, address: 'example.invalid', noiseSuppression: 'turbo', echoCancellation: 'off', autoGainControl: 0}))`)
   await reload()
-  expect.deepEqual(await page.eval(voice), {mode: 'vad', threshold: '100'}, 'out-of-range prefs clamp safely')
+  expect.deepEqual(await page.eval(voice), {mode: 'vad', threshold: '100', noise: 'standard', echo: true, gain: true}, 'out-of-range prefs clamp safely')
+  // Pro voice & audio: set like a user (input events), kept in its own entry
+  // across reloads; soundstage.prefs.v1 keeps exactly its allowlisted keys.
+  const pro = `(${proAudio})()`
+  await page.eval(`localStorage.removeItem('soundstage.prefs.v1')`)
+  await reload()
+  await page.eval(`for (const [id, v] of [['inputGain', '180'], ['pttDelay', '400'], ['streamDucking', '50'], ['notifyVolume', '35']]) { const n = document.getElementById(id); n.value = v; n.dispatchEvent(new Event('input')) }
+    for (const id of ['quietMode', 'muteSounds']) { const n = document.getElementById(id); n.checked = !n.checked; n.dispatchEvent(new Event('change')) }; 0`)
+  await reload()
+  const proSaved = await page.eval(pro)
+  expect.deepEqual({...proSaved, stored: JSON.parse(proSaved.stored)}, {inputGain: '180 180%', pttDelay: '400 400 ms', ducking: '50 50% quieter', notifyVolume: '35 35%', quietMode: true, muteSounds: false,
+    stored: {v: 1, inputGain: 180, pttReleaseMs: 400, ducking: 50, notifyVolume: 35, quietMode: true, muteSounds: false}, users: null}, 'pro audio settings persisted in soundstage.audioPro.v1')
+  expect.equal(await page.eval(`localStorage.getItem('soundstage.prefs.v1')`), null, 'pro audio settings never touch soundstage.prefs.v1')
+  await page.eval(`localStorage.setItem('soundstage.audioPro.v1', '{"v":1,"inputGain":')`)
+  await reload()
+  expect.deepEqual(await page.eval(pro), {...PRO_DEFAULTS, stored: '{"v":1,"inputGain":'}, 'corrupt pro audio settings fall back to defaults')
+  await page.eval(`localStorage.setItem('soundstage.audioPro.v1', JSON.stringify({v: 1, inputGain: 900, pttReleaseMs: -5, ducking: 95, notifyVolume: 'loud', quietMode: 'yes', muteSounds: 0, extra: 1}))`)
+  await reload()
+  const clamped = await page.eval(pro)
+  expect.deepEqual({...clamped, stored: undefined}, {...PRO_DEFAULTS, inputGain: '200 200%', pttDelay: '0 Off · stops at once', ducking: '80 80% quieter', stored: undefined}, 'out-of-range pro audio settings clamp safely')
+  await page.eval(`localStorage.removeItem('soundstage.audioPro.v1')`)
   await page.eval(`localStorage.removeItem('soundstage.prefs.v1')`)
   expectingCrash = true
   const recovered = loaded()
@@ -422,12 +677,15 @@ async function inProcess(profile) {
   const quitting = new Promise(resolve => app.once('will-quit', event => { event.preventDefault(); resolve() }))
   win.close()
   await quitting
+  const desktop = {calls: desktopCalls, activity: activity(), shortcutsRegistered: ['CommandOrControl+Shift+O', 'CommandOrControl+Shift+M', 'CommandOrControl+Shift+D'].filter(a => globalShortcut.isRegistered(a))}
+  expect.deepEqual(desktop, {calls: [], activity: {traysCreated: 0, registerCalls: 0, trays: 0, shortcuts: 0, loginChanges: 0}, shortcutsRegistered: []},
+    'fresh profile: no tray, no global shortcut, no login item change; close quits')
   await netLog.stopLogging()
   const network = netLogHosts(netFile)
   expect.deepEqual(network, [], 'no network activity in the net log')
   const storage = result.r.info.info.storage
   const files = scanProfile(profile, storage, secrets)
-  return report('source', {storage, webPreferences: prefs.sandbox && prefs.contextIsolation && !prefs.nodeIntegration, identityReplies: replies.length, network, linux, files, checks: result.r})
+  return report('source', {storage, webPreferences: prefs.sandbox && prefs.contextIsolation && !prefs.nodeIntegration, identityReplies: replies.length, windows, network, linux, files, desktop, checks: result.r, join})
 }
 
 // Built app: drive the real executable over a private DevTools pipe (no port).
@@ -495,11 +753,27 @@ async function external(executable) {
       eval: code => evaluate(typeof code === 'function' ? `(${code})()` : code),
       escape: async () => { for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', {type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27}, attached) },
       screenshot: async () => Buffer.from((await send('Page.captureScreenshot', {format: 'png'}, attached)).data, 'base64'),
+      // Resolve on the new document's load event: never evaluate while the old one is torn down.
+      reload: async () => {
+        const loaded = new Promise(resolve => handlers.push(function onLoad({method, sessionId}) {
+          if (method !== 'Page.loadEventFired' || sessionId !== attached) return
+          handlers.splice(handlers.indexOf(onLoad), 1)
+          resolve()
+        }))
+        await send('Page.reload', {}, attached)
+        await loaded
+      },
+      onNewDocument: source => send('Page.addScriptToEvaluateOnNewDocument', {source}, attached),
     }
     const pkg = require('../package.json')
     expect.ok(version.userAgent.includes(`${pkg.productName}/${pkg.version}`) && version.userAgent.includes(`Electron/${pkg.devDependencies.electron}`), 'expected application build')
     const result = await exercise(page)
     check(result, [])
+    // The overlay is off by default: the main window is the only page.
+    const pages = (await send('Target.getTargets')).targetInfos.filter(t => t.type === 'page').map(t => new URL(t.url).pathname.split('/').pop())
+    expect.deepEqual(pages, ['index.html'], 'no overlay window on a fresh start')
+    const join = await joinPrefs(page)
+    checkJoin(join)
     const linux = process.platform === 'linux' ? linuxSandbox(child.pid) : null
     if (linux) checkLinux(linux)
     expect.deepEqual(requests, [], 'no network requests')
@@ -512,7 +786,7 @@ async function external(executable) {
     expect.deepEqual(network, [], 'no network activity in the net log')
     const storage = result.r.info.info.storage
     const files = scanProfile(profile, storage, [])
-    return report('packaged', {storage, network, linux, files, checks: result.r})
+    return report('packaged', {storage, pages, network, linux, files, checks: result.r, join})
   } catch (error) {
     kill()
     if (log.length) console.error(log.filter(Boolean).slice(-20).join('\n'))

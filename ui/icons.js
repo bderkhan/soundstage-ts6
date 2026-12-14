@@ -6,6 +6,7 @@ const paths={
   download:'M12 3v13m-5-5 5 5 5-5M4 15v5h16v-5',
   share:'M4 16H2V4h20v12h-2M12 21V9m-5 5 5-5 5 5',
   speaker:'M3 9h4l5-5v16l-5-5H3z M16 8a6 6 0 0 1 0 8 M19 5a10 10 0 0 1 0 14',
+  speakerOff:'M3 9h4l5-5v16l-5-5H3z M16 9l6 6M22 9l-6 6',
   hash:'M9 3 5 21M19 3l-4 18M3 9h18M2 15h18',
   lock:'M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3',
   down:'m6 9 6 6 6-6',
@@ -18,7 +19,12 @@ const paths={
   chat:'M3 4h18v13H9l-6 4zM7 9h10M7 12h6',
   phone:'M2 15q10-9 20 0l-2 4-5-2v-3H9v3l-5 2zM9 3l6 6M15 3 9 9',
   send:'M3 3l19 9-19 9 3-9z M6 12h15',
-  bars:'M4 20v-3M9 20v-7M14 20V9M19 20V5'
+  bars:'M4 20v-3M9 20v-7M14 20V9M19 20V5',
+  megaphone:'M3 10v4a1 1 0 0 0 1 1h3l7 5V4L7 9H4a1 1 0 0 0-1 1zM18 9a3 3 0 0 1 0 6M7 15l1.5 5h3L10 16',
+  close:'M6 6l12 12M18 6 6 18',
+  copy:'M9 9h11v11H9zM5 15H4V4h11v1',
+  quote:'M10 6H4v6h5q0 4-5 6M20 6h-6v6h5q0 4-5 6',
+  plus:'M12 5v14M5 12h14'
 }
 export function icon(name){
   const ns='http://www.w3.org/2000/svg'

@@ -17,21 +17,64 @@ import {createDiagnostics,badges,ptt} from './diagnostics.js'
 import {createModeration} from './moderation.js'
 import {createWhisper} from './whisper.js'
 import {createServerAdmin} from './server-admin.js'
+import {createMicTest} from './mic-test.js'
+import {createUpdater} from './updater.js'
+import {createOverlay} from './overlay-control.js'
+import {createChatSearch} from './chat-search.js'
+import {createUserPop} from './user-pop.js'
+import {createAvatars} from './avatars.js'
+import {createOfflineMessages} from './offline-messages.js'
+import {createUserAudio} from './user-audio.js'
+import {createRecorder} from './recorder.js'
+import {createDesktop} from './tray-hotkeys.js'
+import {createIdle} from './idle.js'
 const $=id=>document.getElementById(id), api=window.stage
+// Theme, density, font scale, clock and channel list width (classic script in <head>).
+const appearance=window.soundstageAppearance
 const main=document.querySelector('main')
 const files=createFilesPanel(api,warn)
-createIdentity({api,openers:[$('identityOpen'),$('identitySettings')]})
-createModeration({api,select:id=>select(id),onPoke:()=>chimes.play('poke')})
+const overlay=createOverlay({api,$,warn})
+// Tray menu and global hotkeys press the same controls a user would, so every
+// mute, deafen and lost-microphone guard applies.
+const desktop=createDesktop({api,$,warn,act:{
+  mute:()=>{
+    if(!voice) return
+    if($('mic').disabled) return warn(voice.deaf?'Undeafen to use your microphone.':'Your microphone is still switching. Try again.')
+    $('mic').click()
+  },
+  deafen:()=>{ if(voice && !$('ears').disabled) $('ears').click() },
+  away:()=>{
+    const me=state?.people.find(p=>p.id===state.self)
+    if(me) void api.request('away',{away:!me.isAway,message:''}).then(err=>{ if(err) warn(err) })
+  },
+  disconnect:()=>{ if(state) $('leave').click() },
+}})
+const identity=createIdentity({api,openers:[$('identityOpen'),$('identitySettings')]})
+// The user menu (right-click / Shift+F10 on anyone) reaches back into the
+// app for direct messages, Watch, avatars and the whisper list.
+const moderation=createModeration({api,select:id=>select(id),onPoke:()=>chimes.play('poke'),user:{
+  openDM:p=>{
+    if(!state?.people.some(q=>q.id===p.id && q.ref===p.ref)) return warn(`${p.name} is no longer connected.`)
+    const key='dm:'+p.id;threads.set(key,p.name);select(key)
+    if(!$('text').disabled) $('text').focus()
+  },
+  streams:id=>call?.streamsOf(id) ?? [],
+  whisper:()=>whisper,
+  avatar:(name,p)=>avatar(name,p),
+}})
 createServerAdmin({api})
+const avatars=createAvatars({api})
+createOfflineMessages({api})
 const el=(tag,text='',cls='')=>{
   const node=document.createElement(tag)
   node.textContent=text; node.className=cls
   return node
 }
-const avatar=name=>{
+// Initials, replaced by the person's TeamSpeak avatar when they have one.
+const avatar=(name,person)=>{
   const node=el('span',Array.from(name).slice(0,2).join('').toUpperCase(),'avatar tint'+(Array.from(name).reduce((n,c)=>n+c.codePointAt(0),0)%5))
   node.setAttribute('aria-hidden','true')
-  return node
+  return avatars.decorate(node,person)
 }
 const button=(label,fn,active=false)=>{
   const node=el('button','','item'+(active?' active':''))
@@ -46,7 +89,12 @@ for(let i=0;i<72;i++) {
 }
 let state, voice, room, alertTimeout, lockedChannel, previous, busy=false, unmuting=false
 let expanded=false, pendingJoin=null, selection=0
+// The Voice of a connection that should go live once (see joinLive).
+let joining=null
 let sideChat=false, call
+// Per-user volume by UID, input gain, PTT release delay, stream ducking,
+// notification volume and quiet mode (ui/user-audio.js).
+const pro=createUserAudio({$,voice:()=>voice,state:()=>state,call:()=>call,serverUnmute:p=>moderation.serverUnmute(p),serverMute:(p,m)=>moderation.serverMute(p,m),warn})
 const drafts=new Map(), positions=new Map()
 const extras=createChatExtras({api,$,warn,current:()=>({state,room,viewing:!$('conversation').hidden}),rerender:()=>{if(state && room) showMessages()}})
 chimes.muted=()=>!voice || voice.deaf
@@ -56,11 +104,19 @@ let chatMembers=!narrow.matches && prefs.get('members'), callMembers=false, call
 glyph($('prefs'),'settings','Voice settings')
 glyph($('togglePeople'),'people','Toggle member list')
 glyph($('chatView'),'chat','Toggle channel chat')
-glyph(document.querySelector('#composer button'),'send','Send message')
+glyph($('send'),'send','Send message')
+glyph($('attach'),'plus','Channel files · upload or download')
+glyph($('deniedDismiss'),'close','Dismiss')
 mountEmoji($('composer'),$('text'),$('messages'))
+// Discord order: Files, message, Emoji, Send. Send is addressed by its id.
+$('composer').append($('send'))
+$('attach').onclick=()=>$('files').click()
 for (const id of ['leave','hangup']) glyph($(id),'phone','Disconnect from server')
 for (const [id,target] of Object.entries({home:'prefs',callMic:'mic',callAudio:'ears',callWhisper:'whisper',hangup:'leave'})) $(id).onclick=()=>$(target).click()
 $('toggleChannels').prepend(icon('down'))
+// Updates: start screen and Settings open the dialog; while connected a newer
+// release shows only as a dot on the rail, settings gear, and Account tab.
+createUpdater({api,openers:[$('updatesOpen'),$('updatesSettings')],indicators:[$('home'),$('prefs'),$('settingsTabAccount')],connected:()=>!!state})
 function panels(){
   const people=expanded?callMembers && !sideChat:chatMembers
   const sidebar=!expanded || callChannels
@@ -129,7 +185,9 @@ function callView(open,chat=sideChat){
     if(wasHidden || changing) restoreScroll()
   }
   extras.scope()
-  $('kind').replaceChildren(icon(open?'speaker':room===state.channel?'hash':'chat'))
+  search.sync()
+  syncNav()
+  $('kind').replaceChildren(icon(open?'speaker':room===state.channel?'hash':room==='server'?'megaphone':'chat'))
   glyph($('call'),open?'chat':'grid',open?'Show full chat':'Show voice call')
   $('call').append(el('span',open?'Full chat':'Call'))
 }
@@ -143,7 +201,16 @@ $('closeChat').onclick=()=>$('chatView').click()
 $('connection').onclick=()=>{if(room!==state.channel) select(state.channel);callView(true)}
 $('liveCount').onclick=()=>$('connection').click()
 $('badge').onclick=()=>select(state.channel)
-const history=new Map(), threads=new Map(), unread=new Set(), timers=new Map()
+const history=new Map(), threads=new Map(), unread=new Set(), timers=new Map(), counts=new Map()
+// Unread counts ride on the unread set: a count only means something while
+// its room is still unread, so a cleared room starts again from one.
+function markUnread(id){
+  if(!unread.has(id)) counts.set(id,0)
+  unread.add(id); counts.set(id,(counts.get(id)||0)+1)
+}
+const unreadCount=id=>unread.has(id)?counts.get(id)||1:0
+const roomLabel=id=>id==='server'?'Server broadcast':threads.get(id)
+const channelName=()=>state?.channels.find(c=>c.id===state.channel)?.name || 'channel'
 function warn(text,informational=false){
   // A background progress update must not replace an actionable error.
   if(informational && !$('notice').hidden) return
@@ -151,16 +218,26 @@ function warn(text,informational=false){
   clearTimeout(alertTimeout); alertTimeout=setTimeout(()=>$('notice').hidden=true,5200)
 }
 function speaking(id){
+  // Your own voice frames count as activity for Auto-Away.
+  if (id==='self') idle.activity('voice')
   if (!state) return
   const peer=id==='self'?state.self:id
   const nodes=[$('tile'+peer),$('participant'+peer),$('member'+peer),peer===state.self && $('me')].filter(Boolean)
   nodes.forEach(n=>n.classList.add('talking'))
-  clearTimeout(timers.get(id)); timers.set(id,setTimeout(()=>nodes.forEach(n=>n.classList.remove('talking')),260))
+  // The overlay hears only the edges: first frame and 260 ms of silence.
+  if(!timers.has(id)) overlay.talk(peer,true)
+  clearTimeout(timers.get(id)); timers.set(id,setTimeout(()=>{
+    nodes.forEach(n=>n.classList.remove('talking'))
+    timers.delete(id)
+    overlay.talk(peer,false)
+  },260))
 }
 function reset(){
   diag.reset()
+  userPop.reset(); search.reset(); autoJoin=null
   whisper.reset()
-  extras.reset(); chimes.detach()
+  idle.reset()
+  extras.reset(); chimes.detach(); pro.reset()
   files.reset()
   tree.reset()
   call?.destroy();call=null
@@ -168,11 +245,18 @@ function reset(){
   drafts.clear();positions.clear();callMembers=false;callChannels=!singlePanel.matches
   state=previous=room=null
   pendingJoin=null; selection++
+  joining=null
+  // Release a microphone test and a recording before their voice context goes.
+  micTest.stop()
+  recorder.reset()
   voice?.close(); voice=null
   busy=unmuting=false
-  history.clear(); threads.clear(); unread.clear()
+  history.clear(); threads.clear(); unread.clear(); counts.clear(); hideDenied()
   for (const id of timers.values()) clearTimeout(id)
   timers.clear()
+  overlay.reset()
+  desktop.status(null)
+  avatars.reset()
   lockedChannel=null
   $('chatView').classList.remove('unread')
   $('notice').hidden=true
@@ -182,9 +266,34 @@ function reset(){
   main.hidden=true; $('welcome').hidden=false
 }
 const servers=createServers({el,disconnect,warn})
-const tree=createChannelTree({choose,renderPeer})
-const diag=createDiagnostics({request:api.request,warn,state:()=>state,openSettings:()=>$('prefs').click(),whisperKey:()=>whisper.key})
+const tree=createChannelTree({choose,renderPeer,openChat:()=>openChannelChat(),drop:dropMember})
+const diag=createDiagnostics({request:api.request,state:()=>state,whisperKey:()=>whisper.key,closeOthers:()=>userPop.close()})
+// Bottom-left user card on #me; only one dock popover (it or Connection info) at a time.
+const userPop=createUserPop({api,state:()=>state,avatar,server:()=>servers.current?.label,warn,
+  closeOthers:()=>diag.closeInfo(),openSettings:()=>$('prefs').click(),openSheet:()=>diag.openSheet(),openIdentity:from=>identity.open(from)})
+// Ctrl+F in the visible conversation.
+const search=createChatSearch({$,current:()=>({state,room}),visible:()=>!main.hidden && !$('conversation').hidden})
 const whisper=createWhisper({api,warn,activity:speaking,voice:()=>voice,state:()=>state,pttCode:()=>ptt.code})
+const micTest=createMicTest({voice:()=>voice})
+// Local recording (call bar and voice dock): opt-in, announced to the server.
+const recorder=createRecorder({api,voice:()=>voice,warn,buttons:[$('record'),$('callRecord')]})
+const idle=createIdle({api,$,warn,state:()=>state,voice:()=>voice,mute:()=>{ if(voice && !voice.muted) void audio(true,voice.deaf) }})
+// Push-to-talk / whisper mic clicks (Voice & Audio), stored only when changed.
+$('micClicks').checked=chimes.clicks
+$('micClicks').onchange=()=>{ chimes.clicks=$('micClicks').checked }
+$('micClickPreview').onclick=()=>{ $('micClickState').textContent=chimes.preview() }
+// A member dropped on a channel in the tree: yourself switches channel
+// (password prompt included); anyone else is a server move, which the
+// server allows or refuses.
+async function dropMember(p,c){
+  if(!state) return
+  if(p.id===state.self) return choose(c)
+  let r
+  try { r=await api.request('moderation',{op:'move',client:p.id,ref:p.ref,channel:c.id,password:''}) } catch { r={error:'Request failed.'} }
+  const error=typeof r==='string' ? r : r?.error
+  if(error) warn(`Could not move ${p.name}: ${error}`+(c.locked && /password/i.test(error)?' Right-click them and choose Move to channel… to enter the password.':''))
+  else moderation.say(`Moved ${p.name} to ${c.name}.`)
+}
 function pending(label){
   $('welcome').inert=$('connect').disabled=!!label
   $('connect').textContent=label || 'Connect'
@@ -200,9 +309,13 @@ $('login').onsubmit=async e=>{
   let error
   try {
     voice=new Voice(warn,speaking,dropMic)
+    voice.onchain=()=>micTest.changed()
     chimes.attach()
     void output.check()
     const {address,nickname}=record
+    // Collapsed channels saved for this server come back with its tree.
+    void tree.server(address)
+    autoJoin=record.defaultChannel?{name:record.defaultChannel,voice}:null
     const request=api.request('connect',{address,nickname,password:$('password').value})
     $('password').value=''
     error=await request
@@ -213,12 +326,35 @@ $('login').onsubmit=async e=>{
   }else if(voice){
     servers.connected(record,save)
     main.focus()
-    // Connections start muted; a lost microphone stays lost until chosen again.
-    if(input.ready) void input.check(); else warn(micLost())
+    defaultChannel()
+    // The handshake always joins muted; a lost microphone stays lost until
+    // chosen again. Then go live on voice activity unless the user chose to
+    // join servers muted.
+    const v=voice
+    if(input.ready) await input.check()
+    if(v!==voice) return
+    if(prefs.get('joinMuted')){ if(!input.ready) warn(micLost()) }
+    else { joining=v; void joinLive() }
   }
+}
+// Unmute once per connection, after the first roster arrives. Never after a
+// lost or refused microphone, never over a user's own mute or deafen in the
+// meantime; any failure leaves you muted and connected with a notice.
+const joinNotice='Microphone unavailable — joined muted. Check Voice settings.'
+async function joinLive(){
+  const v=voice
+  if(!v || joining!==v || !state) return
+  joining=null
+  if(!v.muted || v.deaf || busy) return
+  if(!input.ready) return warn(joinNotice)
+  await audio(false,false,joinNotice)
+  // Access refused (or the device vanished) while opening it: input is now lost.
+  if(v===voice && v.muted && !input.ready) warn(joinNotice)
 }
 async function disconnect(next){
   if(!state || $('welcome').inert) return
+  // A recording keeps its last chunk: save and close it, then leave.
+  if(recorder.active){ await recorder.finish(); if(!state || $('welcome').inert) return }
   pending('Disconnecting…')
   reset()
   let error
@@ -240,12 +376,90 @@ function select(id){
     else drafts.delete(room)
     saveScroll()
   }
+  // After the draft and scroll position are kept: search belongs to one room.
+  search.close()
   room=id; expanded=sideChat=false; unread.delete(room)
+  hideDenied()
   $('text').blur(); $('text').value=drafts.get(id)??''
   // Only inactive conversations have a cached draft. The composer owns this one.
   drafts.delete(id)
-  $('text').disabled=document.querySelector('#composer button').disabled=!id
+  $('text').disabled=$('send').disabled=!id
   render(); showMessages(); restoreScroll()
+}
+// The # row, the chat button on your voice channel and the scope banner all
+// open the text chat of the channel you are in, as a full chat view.
+function openChannelChat(){
+  if(!state) return
+  if(room!==state.channel) select(state.channel)
+  else if(expanded) callView(false)
+  $('textChat').scrollIntoView({block:'nearest'})
+  if(!$('text').disabled) $('text').focus()
+}
+// Server broadcast refused (TeamSpeak 2568, admin-only by default). Offer the
+// channel chat instead; the unsent text moves along only on that click.
+let denied=null
+function hideDenied(){ denied=null; $('broadcastDenied').hidden=true }
+function showDenied(text,restored){
+  denied={text,restored}
+  $('broadcastDenied').querySelector('span').textContent=restored?'Your message was not sent. It is still in the box below.':'Your message was not sent.'
+  $('broadcastDenied').hidden=false
+  syncNav()
+}
+function switchToChannel(){
+  if(!state || room!=='server') return hideDenied()
+  let moving=$('text').value
+  if(denied && !denied.restored && denied.text) moving=[denied.text,moving].filter(Boolean).join('\n')
+  // Cleared first so the server composer keeps no copy of the moved text.
+  $('text').value=''
+  select(state.channel)
+  if(moving){
+    const kept=$('text').value
+    $('text').value=kept?kept+(kept.endsWith('\n')?'':'\n')+moving:moving
+  }
+  $('textChat').scrollIntoView({block:'nearest'})
+  $('text').focus()
+  $('text').setSelectionRange($('text').value.length,$('text').value.length)
+}
+$('deniedSwitch').onclick=switchToChannel
+$('deniedDismiss').onclick=()=>{hideDenied();$('text').focus()}
+$('scopeSwitch').onclick=openChannelChat
+$('channelChatBtn').onclick=openChannelChat
+$('serverBroadcastBtn').onclick=()=>select('server')
+// Sidebar state that follows the view, updated in place (never rebuilt
+// between a press and its release).
+const chatRow={hash:icon('hash'),name:el('span','','channelName'),count:el('span','','count')}
+$('channelChatBtn').append(chatRow.hash,chatRow.name,chatRow.count)
+const broadcastRow={count:el('span','','count')}
+$('serverBroadcastBtn').append(icon('megaphone'),el('span','Server broadcast','channelName'),broadcastRow.count)
+$('serverBroadcastBtn').title='Server broadcast · reaches everyone on this server. Most servers only let admins send here.'
+function syncNav(){
+  if(!state) return
+  // One highlighted row at a time: # while the chat is the main view, the
+  // voice row while the call is (side chat included).
+  const name=channelName(), viewing=room===state.channel && !expanded, n=unreadCount(state.channel)
+  const btn=$('channelChatBtn')
+  if(chatRow.name.textContent!==name) chatRow.name.textContent=name
+  chatRow.count.textContent=n>99?'99+':n||''
+  chatRow.count.hidden=!n
+  btn.classList.toggle('active',viewing); btn.classList.toggle('unread',!!n)
+  if(viewing) btn.setAttribute('aria-current','page'); else btn.removeAttribute('aria-current')
+  btn.title=`#${name} · text chat for everyone in your voice channel`
+  btn.setAttribute('aria-label',`#${name} channel chat`+(n?`, ${n} unread`:''))
+  // Your voice channel row is the call; it is highlighted while the call shows.
+  const voiceRow=document.querySelector('#channels .channelGroup>.item[aria-current=true]')
+  for(const r of document.querySelectorAll('#channels .channelGroup>.item.active')) if(r!==voiceRow) r.classList.remove('active')
+  voiceRow?.classList.toggle('active',room===state.channel && expanded)
+  const s=unreadCount('server'), server=$('serverBroadcastBtn')
+  broadcastRow.count.textContent=s>99?'99+':s||''
+  broadcastRow.count.hidden=!s
+  server.classList.toggle('active',room==='server')
+  server.classList.toggle('unread',!!s)
+  server.setAttribute('aria-label','Server broadcast'+(s?`, ${s} unread`:''))
+  for(const id of ['scopeSwitch','deniedSwitch']){
+    const label=id==='scopeSwitch'?`Open #${name} chat`:`Switch to #${name}`
+    if($(id).textContent!==label) $(id).textContent=label
+  }
+  $('deniedSwitch').title=`Move your message to #${name} and send it there`
 }
 function pauseChat(reason){
   select(null)
@@ -256,6 +470,8 @@ async function join(id,password=''){
   if(pendingJoin) return
   const request=pendingJoin={id,selection}
   try {
+    // A recording covers one channel: save it before switching.
+    if(recorder.active) await recorder.finish('Recording stopped: you switched channels.')
     const error=await api.request('join',{id,password})
     if(error) warn(error)
     else if(pendingJoin===request && selection===request.selection){
@@ -267,6 +483,22 @@ async function join(id,password=''){
       }
     }
   } finally { if(pendingJoin===request && !request.waiting) pendingJoin=null }
+}
+// A saved (or typed) default channel: joined once per connection through
+// join(), only when it exists, is not password-locked and is not already
+// your channel. Otherwise you stay where the server put you, with a note.
+let autoJoin=null
+function defaultChannel(){
+  const want=autoJoin
+  if(!want || !state || want.voice!==voice) return
+  autoJoin=null
+  const name=want.name, folded=name.toLocaleLowerCase()
+  const exact=state.channels.find(c=>c.name===name), loose=state.channels.filter(c=>c.name.toLocaleLowerCase()===folded)
+  const ch=exact || (loose.length===1?loose[0]:null)
+  if(!ch) return warn(`Default channel “${name}” isn’t on this server. You stayed in ${channelName()}.`,true)
+  if(ch.id===state.channel) return
+  if(ch.locked) return warn(`Default channel “${ch.name}” needs a password. You stayed in ${channelName()}; select it to enter the password.`,true)
+  void join(ch.id)
 }
 $('locked').onclose=()=>{
   if(lockedChannel && $('locked').returnValue==='join') void join(lockedChannel,$('key').value)
@@ -287,25 +519,50 @@ function renderPeer(group,p,c){
   person.id='participant'+p.id;person.classList.add('participant')
   person.title=p.id===state.self?`${p.name} (you) · Show call`:`Message ${p.name}`
   person.setAttribute('aria-label',person.title+(p.deaf?', deafened':p.muted?', muted':''))
-  person.prepend(avatar(p.name))
+  person.prepend(avatar(p.name,p))
   if(p.muted || p.deaf) person.append(icon(p.deaf?'headphones':'mute'))
   badges(person,p)
+  if(p.id!==state.self) pro.markLocal(person,p)
   const peer=el('div','','voicePeer')
   peer.append(person);group.append(peer)
   if(c.id===state.channel) call?.shortcuts(person,p.id)
   const links=peer.querySelectorAll('.watchLink')
   if(links.length) person.after(el('span','Live','onAir'))
+  if(links.length && c.id===state.channel) liveHere.add(p.id)
   for(const link of links) link.setAttribute('aria-label',link.title)
 }
+const liveHere=new Set()
+// Direct messages only: the server-wide broadcast has its own row below.
+function closeThread(id){
+  if(room===id) select(state.channel)
+  threads.delete(id); unread.delete(id)
+  channels()
+  $('channelChatBtn').focus()
+}
 function channels(){
+  liveHere.clear()
   tree.render(state,room,unread)
+  if(!$('stopShare').hidden) liveHere.add(state.self)
+  overlay.update(state,liveHere)
   $('dms').replaceChildren()
-  if(threads.size) $('dms').append(el('h4','Conversations'))
-  for(const [id,name] of threads){
-    const thread=button((unread.has(id)?'• ':'')+name,()=>select(id),room===id)
-    thread.classList.toggle('unread',unread.has(id))
-    $('dms').append(thread)
+  const dms=[...threads].filter(([id])=>id.startsWith('dm:'))
+  if(dms.length) $('dms').append(el('h4','Direct messages'))
+  for(const [id,name] of dms){
+    const n=unreadCount(id), row=el('div','','dmRow')
+    const thread=button(name,()=>select(id),room===id)
+    thread.classList.add('dm'); thread.prepend(avatar(name,state.people.find(p=>'dm:'+p.id===id)))
+    thread.classList.toggle('unread',!!n)
+    if(room===id) thread.setAttribute('aria-current','page')
+    if(n) thread.append(el('span',n>99?'99+':String(n),'count'))
+    thread.title=`Message ${name}`
+    thread.setAttribute('aria-label',`${name}, direct message`+(n?`, ${n} unread`:''))
+    const close=el('button','','dmClose')
+    glyph(close,'close',`Close conversation with ${name}`)
+    close.onclick=()=>closeThread(id)
+    row.append(thread,close)
+    $('dms').append(row)
   }
+  syncNav()
 }
 function render(){
   $('welcome').hidden=true; main.hidden=false
@@ -314,21 +571,23 @@ function render(){
   $('where').textContent=ch?.name || 'Voice'
   $('call').hidden=room!==state.channel
   files.update(state.fileScope,ch?.name,room===state.channel,state.server)
-  $('title').textContent=!room?'No conversation selected':threads.get(room) || ch?.name || 'Channel'
+  $('attach').hidden=$('files').hidden
+  $('attach').title=$('attach').ariaLabel=`Channel files · upload or download in #${ch?.name || 'channel'}`
+  $('title').textContent=!room?'No conversation selected':roomLabel(room) || ch?.name || 'Channel'
   $('title').title=$('title').textContent
   $('topic').classList.toggle('private',!!room?.startsWith('dm:'))
-  $('topic').textContent=!room?'':room===state.channel?(ch?.topic==='Default Channel has no topic'?'':ch?.topic || ''):room==='server'?'Everyone on this server':'Private message'
-  $('text').placeholder=room?'Message '+$('title').textContent:'Select a conversation to send'
+  $('topic').textContent=!room?'':room===state.channel?(ch?.topic==='Default Channel has no topic'?'':ch?.topic || ''):room==='server'?'Everyone on this server · usually admins only':'Private message'
+  $('text').placeholder=room?'Message '+(room===state.channel?'#':'')+$('title').textContent:'Select a conversation to send'
   extras.scope()
   $('people').replaceChildren(); $('stage').replaceChildren()
   $('online').textContent=`Online — ${state.people.length}`
   for(const p of state.people){
     const me=p.id===state.self
     if(me){
-      const name=el('div',p.name)
+      const name=el('span',p.name,'meName')
       name.append(el('small',p.deaf?'Deafened':p.muted?'Muted':'Mic on'))
-      $('me').title=p.name;$('me').replaceChildren(avatar(p.name),name)
-      diag.me(p)
+      $('me').replaceChildren(avatar(p.name,p),name)
+      userPop.me(p)
     }
     const item=button(p.name+(me?' (you)':''),()=>{
       if(me) return
@@ -338,25 +597,26 @@ function render(){
     item.title=(me?`${p.name} (you) · Voice settings`:`Message ${p.name}`)+(p.deaf?' · Deafened':p.muted?' · Muted':'')
     item.setAttribute('aria-label',item.title)
     if(p.deaf || p.muted) item.append(icon(p.deaf?'headphones':'mute'))
-    item.prepend(avatar(p.name)); badges(item,p); $('people').append(item)
+    item.prepend(avatar(p.name,p)); badges(item,p); $('people').append(item)
     if(me) item.onclick=()=>$('prefs').click()
     if(!me && p.channel===state.channel){
-      const level=el('input'); level.type='range'; level.max=150; level.value=(voice.volumes.get(p.id)??1)*100
-      level.setAttribute('aria-label',p.name+' volume'); level.oninput=()=>voice.setVolume(p.id,level.value/100)
-      const volume=el('label','Voice volume','volume');volume.append(level);volume.hidden=true
-      const toggle=el('button','','volumeToggle');glyph(toggle,'speaker','Adjust '+p.name+' volume')
-      toggle.onclick=()=>{volume.hidden=!volume.hidden;if(!volume.hidden)level.focus()}
-      item.oncontextmenu=e=>{e.preventDefault();toggle.click()}
-      const group=el('div','','memberRow');group.append(item,toggle);$('people').append(group,volume)
+      // 0-200 % and Mute locally, saved by the member's UID.
+      const {toggle,panel}=pro.member(p,item)
+      const group=el('div','','memberRow');group.append(item,toggle);$('people').append(group,panel)
     }
+    if(!me) pro.markLocal(item,p)
     if(p.channel===state.channel && room===state.channel){
       const tile=el('div','','tile'), label=el('b',p.name)
       tile.id='tile'+p.id;tile.title=p.name
+      // Focusable, so Shift+F10 opens the user menu from a call tile too.
+      if(!me){ tile.tabIndex=0; tile.setAttribute('aria-label',p.name+(p.deaf?', deafened':p.muted?', muted':'')) }
       if(p.deaf || p.muted) label.prepend(icon(p.deaf?'headphones':'mute'))
       badges(label,p)
-      tile.append(avatar(p.name),label);$('stage').append(tile)
+      tile.append(avatar(p.name,p),label);$('stage').append(tile)
+      if(!me) pro.markLocal(tile,p,label)
     }
   }
+  messageAvatars()
   channels(); controls(); callView(expanded)
 }
 function message(m){
@@ -366,16 +626,34 @@ function message(m){
   node.sender=m.author;node.at=m.at
   const text=richMessage(m.text,extras.rich(m))
   node.classList.toggle('mentioned',!!text.mentioned)
-  body.append(el('b',m.author),el('time',m.time),text)
-  node.append(avatar(m.author),body);$('messages').append(node)
+  // Rendered in the chosen 12/24-hour clock; appearance.js retimes it on change.
+  const time=el('time',appearance.time(m.at))
+  time.dataset.at=m.at; time.dateTime=new Date(m.at).toISOString()
+  body.append(el('b',m.author),time,text)
+  // The author's avatar while that same roster entry is still here.
+  node.from=m.from
+  node.append(avatar(m.author,state?.people.find(p=>p.id===m.from && p.name===m.author)),body,extras.actions(m));$('messages').append(node)
+}
+// An avatar added, replaced or removed also changes it on messages shown.
+function messageAvatars(){
+  for(const n of $('messages').querySelectorAll(':scope>.message')){
+    const old=n.querySelector(':scope>.avatar'), fresh=old && avatar(n.sender,state.people.find(p=>p.id===n.from && p.name===n.sender))
+    if(fresh && (fresh.dataset.avatarKey??'')!==(old.dataset.avatarKey??'')) old.replaceWith(fresh)
+  }
 }
 function showMessages(){
   const log=$('messages'); log.replaceChildren()
-  const intro=el('div','','threadIntro'),channel=room===state.channel
-  intro.append(icon(channel?'hash':'chat'),el('h2',(channel?'Welcome to #':'')+$('title').textContent),el('p',channel?'This is the start of your channel history for this session.':'Only messages received during this connection are shown.'))
-  log.append(intro,el('div',new Date().toLocaleDateString([],{month:'long',day:'numeric',year:'numeric'}),'date'))
+  const intro=el('div','','threadIntro'),channel=room===state.channel,server=room==='server'
+  const lead=channel?'This is the start of #'+$('title').textContent+' for this session. Everyone in your voice channel can read and send here.'
+    :server?`Broadcasts reach everyone on ${state.server}. Most servers only let admins send them; to talk with your channel, use #${channelName()}.`
+    :'Only messages received during this connection are shown.'
+  intro.append(icon(channel?'hash':server?'megaphone':'chat'),el('h2',(channel?'Welcome to #':'')+$('title').textContent),el('p',lead))
+  const date=el('div','','date')
+  date.append(el('span',new Date().toLocaleDateString([],{month:'long',day:'numeric',year:'numeric'})))
+  log.append(intro,date)
   for (const m of history.get(room)||[]) message(m)
   log.scrollTop=log.scrollHeight
+  search.refresh()
 }
 $('text').onkeydown=e=>{
   if(e.key!=='Enter' || e.shiftKey || e.isComposing) return
@@ -392,9 +670,15 @@ $('composer').onsubmit=async e=>{
   $('text').value=''
   const error=await api.request('chat',{text,room:target,ref})
   if(error){
-    if(turn===selection && target===room && !$('text').value) $('text').value=text
-    warn(target==='server' && error==='Permission denied.'?'This server does not allow you to send server messages. Your message was not sent.':error)
-  }
+    const here=turn===selection && target===room, restored=here && !$('text').value
+    if(restored) $('text').value=text
+    // 2568: broadcasting is admin-only on most servers; channel chat is not.
+    if(target==='server' && error==='Permission denied.'){
+      if(here) return showDenied(text,restored)
+      return warn('Only server admins can broadcast to the whole server. Your message was not sent.')
+    }
+    warn(error)
+  }else if(target==='server' && room==='server') hideDenied()
 }
 function controls(){
   const label=!voice.muted?'Mute':unmuting?'Cancel unmute':input.ready?'Unmute':'Microphone lost · choose one in Voice settings'
@@ -407,11 +691,15 @@ function controls(){
     $(id).classList.toggle('off',voice.deaf)
   }
   micCue(!input.ready,input.chosen.label)
+  desktop.status({connected:!!state,muted:voice.muted,deaf:voice.deaf,away:!!state?.people.find(p=>p.id===state.self)?.isAway,micLocked:$('mic').disabled,busy})
 }
 const micLost=()=>`Microphone lost: ${input.chosen.label}. You are muted. Choose a microphone in Voice settings, then unmute.`
-async function audio(muted,deaf){
+// failure: notice for a microphone that cannot be opened (join uses its own).
+// tone: a user's own mute/deafen press, answered with a feedback tone once applied.
+async function audio(muted,deaf,failure='Microphone unavailable. Check permissions and device settings.',tone=false){
   const v=voice
   if(!v || busy) return
+  const wasDeaf=v.deaf
   if(!muted && !input.ready) return warn(micLost())
   if(muted) whisper.end()
   if(deaf) whisper.deafened()
@@ -440,10 +728,11 @@ async function audio(muted,deaf){
     call?.setDeaf(deaf)
     // Deafen stops playback only; member gains (including 0) stay.
     if(deaf) v.releaseAll()
+    if(tone && !resync) chimes.play(deaf!==wasDeaf ? (deaf?'deafen':'undeafen') : v.muted?'mute':'unmute')
   }catch{
     v.stop()
     // A lost input has already warned; a cancelled unmute needs no warning.
-    if(v===voice && !v.hold && input.ready) warn('Microphone unavailable. Check permissions and device settings.')
+    if(v===voice && !v.hold && input.ready) warn(failure)
   }
   finally{
     v.unmuteSent=false
@@ -478,13 +767,14 @@ function dropMic(reason){
 }
 input.onlost=()=>{
   if($('settings').open) microphones()
+  micTest.changed()
   dropMic(micLost())
 }
 $('mic').onclick=()=>{
   if(!voice) return
   // Muting while an unmute is pending cancels it.
   if(busy){ cancelUnmute(); return }
-  void audio(!voice.muted,false)
+  void audio(!voice.muted,false,undefined,true)
 }
 // A mic press (pointer or Space) keeps the intent shown when it began. Mute
 // and Cancel unmute act on press, so a press that lands just after the
@@ -499,7 +789,7 @@ for(const id of ['mic','callMic']){
     press=voice && {node,mute:!voice.muted || unmuting}
     if(!voice || node.disabled) return
     if(busy){ if(cancelUnmute()) press.done=true }
-    else if(!voice.muted && !voice.deaf){ press.done=true; void audio(true,false) }
+    else if(!voice.muted && !voice.deaf){ press.done=true; void audio(true,false,undefined,true) }
   }
   node.addEventListener('pointerdown',e=>{ if(e.button===0) down() })
   node.addEventListener('keydown',e=>{ if(e.key===' ' && !e.repeat) down() })
@@ -516,11 +806,38 @@ for(const type of ['pointerup','pointercancel','keyup']) addEventListener(type,(
   const p=press
   setTimeout(()=>{ if(press===p) press=null })
 },true)
-$('ears').onclick=()=>audio(true,!voice.deaf)
+$('ears').onclick=()=>audio(true,!voice.deaf,undefined,true)
+// Settings: one dialog, a vertical tab list on the left. Every entry point
+// opens on Voice & Audio; Identity switches to Account & App so the opener
+// it returns focus to is visible.
+const settingsTabs=[...document.querySelectorAll('#settingsTabs [role=tab]')]
+function settingsTab(tab,focus=false){
+  for(const t of settingsTabs){
+    const on=t===tab
+    t.setAttribute('aria-selected',String(on)); t.tabIndex=on?0:-1
+    $(t.getAttribute('aria-controls')).hidden=!on
+  }
+  if(focus) tab.focus()
+}
+for(const t of settingsTabs){
+  t.onclick=()=>settingsTab(t)
+  t.onkeydown=e=>{
+    const i=settingsTabs.indexOf(t), n=settingsTabs.length
+    const next={ArrowDown:i+1,ArrowRight:i+1,ArrowUp:i-1,ArrowLeft:i-1,Home:0,End:n-1}[e.key]
+    if(next===undefined || e.altKey || e.ctrlKey || e.metaKey) return
+    e.preventDefault(); settingsTab(settingsTabs[(next+n)%n],true)
+  }
+}
+$('identitySettings').addEventListener('click',()=>settingsTab($('settingsTabAccount')),true)
+// The packaged app's user agent carries "Soundstage/<version>"; show nothing otherwise.
+const appVersion=/\bSoundstage\/(\S+)/.exec(navigator.userAgent)?.[1]
+if(appVersion){ $('appVersion').textContent='Version '+appVersion; $('settingsAbout').hidden=false }
 $('prefs').onclick=()=>{
+  settingsTab(settingsTabs[0])
   $('settings').showModal()
   void listDevices()
 }
+const deviceAttention=()=>$('settingsTabVoice').classList.toggle('attention',!$('inputState').hidden || !$('outputState').hidden)
 // Start screen entry beside Identity: the same #prefs handler (lists devices,
 // never opens the microphone). Closing returns focus to this button.
 let settingsFrom=null
@@ -569,6 +886,7 @@ function microphones(){
   }
   note.hidden=input.ready
   note.textContent=input.ready?'':`${label} was disconnected or blocked. You stay muted until you choose a microphone and unmute.`
+  deviceAttention()
   micCue(!!voice && !input.ready,label)
 }
 // Show the speakers actually in use, or require an explicit new choice.
@@ -582,6 +900,7 @@ function speakers(){
   }
   note.hidden=output.ready
   note.textContent=output.ready?'':`${label} is unavailable. Voice and stream audio are paused until you choose speakers.`
+  deviceAttention()
 }
 output.warn=warn
 output.onchange=()=>{ if($('settings').open) speakers() }
@@ -602,11 +921,18 @@ $('output').onchange=()=>{
   void output.choose(option.value,option.text)
   prefs.set({output:option.value?{id:option.value,label:option.text}:null})
 }
-// Saved preferences. Transmit settings apply at once; you still join muted.
+// Saved preferences. Transmit settings apply at once; joining muted applies
+// from the next connection, and the start screen says which to expect.
 $('mode').value=prefs.get('mode')
 $('threshold').value=prefs.get('threshold')
 $('mode').onchange=()=>prefs.set({mode:$('mode').value})
 $('threshold').onchange=()=>prefs.set({threshold:$('threshold').value})
+function joinHint(){
+  $('joinHint').textContent=prefs.get('joinMuted')?"You'll join muted. Passwords are never saved.":'Voice active on join (change in Voice settings). Passwords are never saved.'
+}
+$('joinMuted').checked=prefs.get('joinMuted')
+joinHint()
+$('joinMuted').onchange=()=>{ prefs.set({joinMuted:$('joinMuted').checked}); joinHint() }
 // A saved device is only a hint: it applies at startup when present and before
 // any choice or loss in this run. A missing device leaves System default and
 // keeps the hint; a device lost later stays lost until chosen again.
@@ -628,15 +954,16 @@ window.onkeydown=e=>{
     else if(expanded && singlePanel.matches && callChannels) {$('toggleChannels').click();$('toggleChannels').focus()}
     else if(expanded && !call?.unpin()) callView(false)
   }
-  if(ptt.matches(e)) voice.pressed=true
+  if(ptt.matches(e)) voice.pushToTalk(true)
   if(e.ctrlKey && e.code==='KeyK' && !document.querySelector('dialog[open]')) {
     e.preventDefault()
     if(expanded && !callChannels) $('toggleChannels').click()
     tree.open()
   }
 }
-window.onkeyup=e=>{if(voice && ptt.matches(e)) voice.pressed=false}
-window.onblur=()=>{if(voice) voice.pressed=false}
+// Release (or focus lost while held): the push-to-talk release delay applies.
+window.onkeyup=e=>{if(voice && ptt.matches(e)) voice.pushToTalk(false)}
+window.onblur=()=>{if(voice) voice.pushToTalk(false)}
 api.listen((kind,value)=>{
   if(!voice) return
   if(kind==='ended'){
@@ -647,8 +974,9 @@ api.listen((kind,value)=>{
   }
   if(kind==='connecting'){if(!state && $('connect').disabled) pending(`Waiting ${value.seconds} s for TeamSpeak…`);return}
   if(kind==='fileProgress'){files.progress(value);return}
+  if(kind==='recording'){recorder.stopped(value);return}
   if(kind==='connectionInfo'){diag.receive(value);return}
-  if(kind==='voice'){voice.receive(whisper.receive(value)); return}
+  if(kind==='voice'){voice.receive(whisper.receive(value)); pro.heard(value); return}
   if(kind==='composing'){extras.composing(value); return}
   if(kind==='state'){
     const first=!state, changed=state?.channel!==value.channel, wasChannel=room===state?.channel
@@ -659,14 +987,20 @@ api.listen((kind,value)=>{
       if(room===key) lostRecipient=true
     }
     extras.roster(state,value)
-    if(first) threads.set('server','Server chat')
     state=value
-    diag.update()
+    avatars.update(state)
+    // Saved per-user volume for everyone new to this connection (by UID).
+    pro.roster(state)
+    // Connected before the first roster: go live once it is shown.
+    if(first && joining===voice) queueMicrotask(()=>void joinLive())
+    userPop.update()
     whisper.update(state)
+    idle.update()
     if(changed){
       call?.destroy()
       call=createCall(warn,channels)
       call.setDeaf(voice.deaf)
+      pro.called(call)
     }
     const key=JSON.stringify([state.server,state.channel,state.channels,state.people,state.fileScope])
     $('ping').replaceChildren(icon('bars'),'Voice Connected')
@@ -676,25 +1010,28 @@ api.listen((kind,value)=>{
     if(lostRecipient) return pauseChat('The private recipient left or changed identity.')
     const requested=changed && pendingJoin?.id===state.channel && pendingJoin.selection===selection
     if(changed) pendingJoin=null
-    if(first || requested) return select(state.channel)
+    if(first){ select(state.channel); return defaultChannel() }
+    if(requested) return select(state.channel)
     if(changed && wasChannel) return pauseChat('Your voice channel changed.')
     render()
   }
   if(kind==='chat'){
     const id=value.room
-    if(id==='server') threads.set(id,'Server chat')
-    else if(id.startsWith('dm:') && !value.own) threads.set(id,value.author)
+    if(id.startsWith('dm:') && !value.own) threads.set(id,value.author)
     extras.received(value)
+    // Quiet mode holds back overlay chat toasts (chimes check it themselves).
+    if(!chimes.quiet) overlay.chat(value,room===id && !$('conversation').hidden && document.hasFocus())
     const list=history.get(id)||[]
     value.at=Date.now()
-    value.time=new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})
+    value.time=appearance.time(value.at)
     list.push(value); history.set(id,list.slice(-300))
     if(room===id){
       const log=$('messages'), nearEnd=log.scrollHeight-log.scrollTop-log.clientHeight<90
       message(value);if(log.childElementCount>302) log.children[2].remove()
-      if($('conversation').hidden && !value.own){unread.add(id);$('chatView').classList.add('unread')}
+      search.refresh()
+      if($('conversation').hidden && !value.own){markUnread(id);$('chatView').classList.add('unread')}
       else if(nearEnd || value.own) log.scrollTop=log.scrollHeight
-    }else unread.add(id)
+    }else if(!value.own) markUnread(id)
     if(state) channels()
   }
 })

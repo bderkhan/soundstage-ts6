@@ -1,0 +1,16 @@
+/* TeamSpeak avatars: the image covers the coloured initials it replaces. */
+.avatar>img.avatarImage{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit;pointer-events:none;user-select:none}
+.avatar.hasImage{color:transparent;background:#1e1f22}
+
+/* Settings → Account & App: your avatar on this server. */
+.settingsAvatar .avatarRow{display:flex;align-items:center;gap:14px}
+.settingsAvatar #avatarPreview{width:56px;height:56px;font-size:20px;color:white}
+.settingsAvatar #avatarPreview.hasImage{color:transparent}
+#settings .settingsAvatar #avatarHelp{margin:2px 0 0}
+.settingsAvatar .avatarActions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.settingsAvatar .avatarActions button{padding:7px 14px;border-radius:4px;background:#4e5058;color:white;font-size:14px;font-weight:500}
+.settingsAvatar .avatarActions button:hover:not(:disabled){background:#6d6f78}
+.settingsAvatar .avatarActions .avatarRemove:hover:not(:disabled){background:#da373c}
+.settingsAvatar .avatarActions button:disabled{opacity:.55;cursor:not-allowed}
+#settings .settingsAvatar #avatarStatus{margin:10px 0 0;min-height:1.3em}
+#settings .settingsAvatar #avatarStatus.avatarError{color:#ffa4af}

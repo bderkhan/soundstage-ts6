@@ -1,10 +1,14 @@
 // Non-secret user preferences on this device: transmit mode, voice activation
-// threshold, member list visibility and audio device hints. Never server
-// addresses, nicknames, passwords, keys or session state. Every field is
-// validated on read and write; storage that is unavailable, full or corrupt
-// falls back to defaults and never throws.
+// threshold, whether to join servers muted, member list visibility, audio
+// device hints and microphone processing (noise suppression mode, echo
+// cancellation, auto gain). Never server addresses, nicknames, passwords, keys
+// or session state. Every field is validated on read and write; storage that
+// is unavailable, full or corrupt falls back to defaults and never throws.
 const storageEntry='soundstage.prefs.v1'
-export const defaults=Object.freeze({mode:'vad',threshold:12,members:true,input:null,output:null})
+// joinMuted false: connect ready to talk on voice activity (the default).
+// 'standard' adds no delay; the AI modes add 18.7 ms (see noise-filter.js).
+const SUPPRESSION=['off','standard','ai-fast','ai-balanced']
+export const defaults=Object.freeze({mode:'vad',threshold:12,joinMuted:false,members:true,input:null,output:null,noiseSuppression:'standard',echoCancellation:true,autoGainControl:true})
 function device(value){
   if(!value || typeof value!=='object') return null
   const {id,label}=value
@@ -13,15 +17,20 @@ function device(value){
   const name=typeof label==='string' ? label.replace(/[\p{Cc}\p{Cf}]/gu,'').trim().slice(0,120) : ''
   return {id,label:name || 'Saved device'}
 }
+const flag=(value,fallback)=>typeof value==='boolean' ? value : fallback
 function clean(value){
   const v=value && typeof value==='object' ? value : {}
   const level=Math.round(Number(v.threshold))
   return {
     mode:v.mode==='ptt' ? 'ptt' : 'vad',
     threshold:Number.isFinite(level) ? Math.min(100,Math.max(1,level)) : defaults.threshold,
-    members:typeof v.members==='boolean' ? v.members : defaults.members,
+    joinMuted:flag(v.joinMuted,defaults.joinMuted),
+    members:flag(v.members,defaults.members),
     input:device(v.input),
-    output:device(v.output)
+    output:device(v.output),
+    noiseSuppression:SUPPRESSION.includes(v.noiseSuppression) ? v.noiseSuppression : defaults.noiseSuppression,
+    echoCancellation:flag(v.echoCancellation,defaults.echoCancellation),
+    autoGainControl:flag(v.autoGainControl,defaults.autoGainControl)
   }
 }
 function read(){
@@ -38,5 +47,129 @@ export const prefs={
     current=clean({...current,...changes})
     try { localStorage.setItem(storageEntry,JSON.stringify({v:1,...current})) } catch { /* memory only */ }
     return current
+  }
+}
+
+// Pro voice & audio (soundstage.audioPro.v1), kept apart from
+// soundstage.prefs.v1 so that entry's field set never changes. Levels and
+// timings only. Nothing is written until the user changes one of them.
+//   inputGain     microphone input gain, % (0-200, 100 = unchanged)
+//   pttReleaseMs  push to talk keeps sending this long after release (0-1000)
+//   ducking       stream audio is lowered by this % while others talk (0-80, 0 = off)
+//   notifyVolume  notification and feedback tone volume, % (0-100)
+//   quietMode     do not disturb: no chimes and no overlay chat toasts
+//   muteSounds    short tones when you mute, unmute, deafen or undeafen
+const audioProEntry='soundstage.audioPro.v1'
+export const audioProDefaults=Object.freeze({inputGain:100,pttReleaseMs:200,ducking:0,notifyVolume:70,quietMode:false,muteSounds:true})
+const AUDIO_PRO_RANGES={inputGain:[0,200],pttReleaseMs:[0,1000],ducking:[0,80],notifyVolume:[0,100]}
+function cleanAudioPro(value){
+  const v=value && typeof value==='object' ? value : {}, out={}
+  for(const [name,[min,max]] of Object.entries(AUDIO_PRO_RANGES)){
+    const raw=v[name], n=typeof raw==='number' || (typeof raw==='string' && raw.trim()) ? Math.round(Number(raw)) : NaN
+    out[name]=Number.isFinite(n) ? Math.min(max,Math.max(min,n)) : audioProDefaults[name]
+  }
+  out.quietMode=flag(v.quietMode,audioProDefaults.quietMode)
+  out.muteSounds=flag(v.muteSounds,audioProDefaults.muteSounds)
+  return out
+}
+let audio=(()=>{
+  try {
+    const data=JSON.parse(localStorage.getItem(audioProEntry) ?? 'null')
+    return data?.v===1 ? cleanAudioPro(data) : {...audioProDefaults}
+  } catch { return {...audioProDefaults} }
+})()
+const audioListeners=new Set()
+export const audioPro={
+  get:name=>audio[name],
+  // Merge validated fields only; unknown names are dropped.
+  set(changes){
+    const next=cleanAudioPro({...audio,...changes})
+    if(Object.keys(next).every(k=>next[k]===audio[k])) return {...audio}
+    audio=next
+    try { localStorage.setItem(audioProEntry,JSON.stringify({v:1,...audio})) } catch { /* memory only */ }
+    for(const fn of audioListeners) fn({...audio})
+    return {...audio}
+  },
+  // fn(values) after every effective change; returns an unsubscribe.
+  watch(fn){ audioListeners.add(fn); return ()=>audioListeners.delete(fn) }
+}
+
+// Desktop overlay (soundstage.overlay.v1), off by default. Layout and display
+// choices only; never names, messages or server details. overlay.mjs
+// validates the same fields again. Nothing is written until the user changes
+// a setting or drops the overlay somewhere.
+const overlayEntry='soundstage.overlay.v1'
+export const overlayCorners=['top-left','top-right','bottom-left','bottom-right']
+export const overlayDefaults=Object.freeze({enabled:false,mode:'speaking-only',position:'top-left',custom:null,display:null,
+  opacity:85,compact:false,toasts:true,hideText:false,self:false,hotkey:'CommandOrControl+Shift+O'})
+const MODIFIERS=['CommandOrControl','Control','Alt','Shift','Super']
+// 1-3 distinct modifiers (not only Shift), then a letter, digit or F1-F24.
+export function overlayHotkey(value){
+  if(typeof value!=='string' || value.length>64) return null
+  const parts=value.split('+'), key=parts.pop()
+  if(!/^(?:[A-Z0-9]|F(?:[1-9]|1\d|2[0-4]))$/.test(key) || !parts.length || parts.length>3 || new Set(parts).size!==parts.length) return null
+  if(!parts.every(p=>MODIFIERS.includes(p)) || parts.every(p=>p==='Shift') || (parts.includes('CommandOrControl') && parts.includes('Control'))) return null
+  return value
+}
+function cleanOverlay(value){
+  const v=value && typeof value==='object' ? value : {}
+  const unit=n=>typeof n==='number' && Number.isFinite(n) ? Math.min(1,Math.max(0,n)) : null
+  const x=unit(v.custom?.x), y=unit(v.custom?.y), custom=x===null || y===null ? null : {x,y}
+  const opacity=Math.round(Number(v.opacity))
+  const flag=(name)=>typeof v[name]==='boolean' ? v[name] : overlayDefaults[name]
+  return {
+    enabled:flag('enabled'),
+    mode:v.mode==='always' ? 'always' : 'speaking-only',
+    position:overlayCorners.includes(v.position) || (v.position==='custom' && custom) ? v.position : overlayDefaults.position,
+    custom,
+    display:Number.isSafeInteger(v.display) ? v.display : null,
+    opacity:Number.isFinite(opacity) ? Math.min(100,Math.max(40,opacity)) : overlayDefaults.opacity,
+    compact:flag('compact'), toasts:flag('toasts'), hideText:flag('hideText'), self:flag('self'),
+    hotkey:overlayHotkey(v.hotkey) ?? overlayDefaults.hotkey
+  }
+}
+// Quality-of-life settings (soundstage.qol.v1): Auto-Away (off by default)
+// and push-to-talk / whisper mic clicks (on by default; they only ever play
+// in push to talk or while whispering). Nothing is written until changed.
+const qolEntry='soundstage.qol.v1'
+export const awayChoices=[0,300,600,900,1800]
+export const qolDefaults=Object.freeze({awayAfter:0,awayOnLock:false,awayMute:false,micClicks:true})
+function cleanQol(value){
+  const v=value && typeof value==='object' ? value : {}
+  const after=Number(v.awayAfter)
+  return {
+    awayAfter:awayChoices.includes(after) ? after : qolDefaults.awayAfter,
+    awayOnLock:flag(v.awayOnLock,qolDefaults.awayOnLock),
+    awayMute:flag(v.awayMute,qolDefaults.awayMute),
+    micClicks:flag(v.micClicks,qolDefaults.micClicks)
+  }
+}
+let qol=(()=>{
+  try {
+    const data=JSON.parse(localStorage.getItem(qolEntry) ?? 'null')
+    return data?.v===1 ? cleanQol(data) : {...qolDefaults}
+  } catch { return {...qolDefaults} }
+})()
+export const qolPrefs={
+  get:()=>({...qol}),
+  set(changes){
+    qol=cleanQol({...qol,...changes})
+    try { localStorage.setItem(qolEntry,JSON.stringify({v:1,...qol})) } catch { /* memory only */ }
+    return {...qol}
+  }
+}
+
+let overlay=(()=>{
+  try {
+    const data=JSON.parse(localStorage.getItem(overlayEntry) ?? 'null')
+    return data?.v===1 ? cleanOverlay(data) : {...overlayDefaults}
+  } catch { return {...overlayDefaults} }
+})()
+export const overlayPrefs={
+  get:()=>({...overlay}),
+  set(changes){
+    overlay=cleanOverlay({...overlay,...changes})
+    try { localStorage.setItem(overlayEntry,JSON.stringify({v:1,...overlay})) } catch { /* memory only */ }
+    return {...overlay}
   }
 }
