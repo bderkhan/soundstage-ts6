@@ -1,0 +1,247 @@
+; Per-user, fixed destination. No app data lives in the installation directory.
+!include "x64.nsh"
+!include "Win\COM.nsh"
+!define STAGE_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}"
+!define HOME_DIR "$LOCALAPPDATA\Programs\Soundstage"
+!ifdef APP_BUILD_DIR
+  !define PAYLOAD_DIR "${APP_BUILD_DIR}"
+!else
+  !searchreplace PAYLOAD_DIR "${APP_64}" "${APP_64_NAME}" "win-unpacked"
+!endif
+; Generated alongside this build only; the uninstaller embeds these exact names.
+!include "${PAYLOAD_DIR}\..\soundstage-files.nsh"
+Name "${PRODUCT_NAME} ${VERSION}"
+Icon "${MUI_ICON}"
+UninstallIcon "${MUI_UNICON}"
+RequestExecutionLevel user
+InstallDir "${HOME_DIR}"
+Page instfiles
+UninstPage uninstConfirm
+UninstPage instfiles
+Var work
+Var registered
+; Installed-app values an upgrade changes; restored if the upgrade rolls back.
+Var priorVersion
+Var priorPublisher
+Var priorSize
+
+!macro Fail code text
+  MessageBox MB_OK|MB_ICONEXCLAMATION "${text}" /SD IDOK
+  SetErrorLevel ${code}
+  Quit
+!macroend
+
+!macro CheckDir dir
+  System::Call 'kernel32::GetFileAttributesW(w "${dir}") i.r0'
+  ${If} $0 != -1
+    IntOp $0 $0 & 0x410 ; directory, not a junction or symbolic link
+    IntCmp $0 16 0 unsafe unsafe
+  ${EndIf}
+!macroend
+
+; Opening the installed image for writing (without truncation) fails while it
+; is mapped. Never kill unrelated processes, including a running portable copy.
+!macro CheckClosed
+  ${Do}
+    ${IfNot} ${FileExists} "$INSTDIR\Soundstage.exe"
+      ${ExitDo}
+    ${EndIf}
+    System::Call 'kernel32::CreateFileW(w "$INSTDIR\Soundstage.exe", i 0x40000000, i 0, p 0, i 3, i 0, p 0) p.r0'
+    ${If} $0 P<> -1
+      System::Call 'kernel32::CloseHandle(p r0)'
+      ${ExitDo}
+    ${EndIf}
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Close Soundstage, then choose Retry. No running application will be stopped." /SD IDCANCEL IDRETRY +2
+    Goto busy
+  ${Loop}
+!macroend
+
+!macro BeginChange mode
+  SetShellVarContext current
+  ${IfNot} ${RunningX64}
+    !insertmacro Fail 1633 "Soundstage requires 64-bit Windows."
+  ${EndIf}
+  System::Call 'kernel32::CreateMutexW(p 0, i 0, w "Local\${APP_ID}.setup") p.r0 ?e'
+  Pop $1
+  StrCmp $0 0 busy
+  StrCmp $1 183 busy
+  StrCmp $INSTDIR "${HOME_DIR}" 0 unsafe
+  !insertmacro CheckDir "$INSTDIR"
+  !insertmacro CheckDir "$INSTDIR\resources"
+  !insertmacro CheckDir "$INSTDIR\locales"
+  ReadRegStr $registered HKCU "${STAGE_KEY}" "UninstallString"
+  ${If} $registered != '"$INSTDIR\Uninstall.exe"'
+    !if "${mode}" == "remove"
+      Goto unsafe
+    !else
+      StrCmp $registered "" 0 unsafe
+    !endif
+  ${EndIf}
+  !insertmacro CheckClosed
+  ; Both generations are on the same volume so moves never become copies.
+  ClearErrors
+  CreateDirectory "$INSTDIR"
+  GetTempFileName $work "$INSTDIR"
+  IfErrors unsafe
+  Delete "$work"
+  CreateDirectory "$work\old\locales"
+  CreateDirectory "$work\old\resources"
+  IfErrors unsafe
+!macroend
+
+!macro Backup file
+  ${If} ${FileExists} "$INSTDIR\${file}"
+    StrCmp $registered "" restore
+    System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR\${file}") i.r0'
+    IntOp $0 $0 & 0x411 ; no directories, reparse points or read-only files
+    IntCmp $0 0 0 restore restore
+    ClearErrors
+    Rename "$INSTDIR\${file}" "$work\old\${file}"
+    IfErrors restore
+  ${EndIf}
+!macroend
+
+!macro RestoreFile file
+  ${If} ${FileExists} "$work\old\${file}"
+    Rename "$work\old\${file}" "$INSTDIR\${file}"
+  ${EndIf}
+!macroend
+
+!macro OtherFiles action
+  !insertmacro Payload ${action}
+  !insertmacro ${action} "Uninstall.exe"
+  ; Earlier installers could also include auto-update metadata.
+  !insertmacro ${action} "resources\app-update.yml"
+!macroend
+
+!macro Replace file
+  ClearErrors
+  Rename "$work\new\${file}" "$INSTDIR\${file}"
+  IfErrors undo
+!macroend
+
+!macro UndoFile file
+  ${IfNot} ${FileExists} "$work\new\${file}"
+    Rename "$INSTDIR\${file}" "$work\new\${file}"
+  ${EndIf}
+!macroend
+
+!macro FailurePaths
+  restore:
+    ClearErrors
+    !insertmacro OtherFiles RestoreFile
+    !insertmacro RestoreFile "Soundstage.exe"
+    ${If} ${Errors}
+      !insertmacro Fail 1603 "Could not restore all files. The previous files are in $work\old."
+    ${EndIf}
+    RMDir /r "$work"
+    !insertmacro Fail 1603 "Could not change the installation. Close Soundstage and check the folder permissions and contents."
+  busy:
+    ${If} $work != ""
+      RMDir /r "$work"
+    ${EndIf}
+    !insertmacro Fail 32 "Soundstage or another setup is still running."
+  unsafe:
+    !insertmacro Fail 1603 "Cannot use this Soundstage installation folder."
+!macroend
+
+Section "Install"
+  !insertmacro BeginChange install
+  !insertmacro StagePayload
+  WriteUninstaller "$work\new\Uninstall.exe"
+  SetOutPath "$INSTDIR"
+  IfErrors restore
+  ${StdUtils.HashFile} $0 "SHA2-256" "$work\new\resources\app.asar"
+  StrCmp $0 "${ASAR_SHA256}" 0 restore
+  CreateDirectory "$INSTDIR\locales"
+  CreateDirectory "$INSTDIR\resources"
+  IfErrors restore
+  ; Take the launcher out first and publish it last. A failed move rolls back.
+  !insertmacro CheckClosed
+  !insertmacro Backup "Soundstage.exe"
+  !insertmacro OtherFiles Backup
+  ; Register before replacing files, so a late failure also rolls back the
+  ; installed-app entry (restored on upgrade, removed on a first install).
+  ReadRegStr $priorVersion HKCU "${STAGE_KEY}" "DisplayVersion"
+  ReadRegStr $priorPublisher HKCU "${STAGE_KEY}" "Publisher"
+  ReadRegDWORD $priorSize HKCU "${STAGE_KEY}" "EstimatedSize"
+  ClearErrors
+  WriteRegStr HKCU "${STAGE_KEY}" "DisplayName" "${PRODUCT_NAME}"
+  WriteRegStr HKCU "${STAGE_KEY}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKCU "${STAGE_KEY}" "Publisher" "${COMPANY_NAME}"
+  WriteRegStr HKCU "${STAGE_KEY}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "${STAGE_KEY}" "DisplayIcon" '"$INSTDIR\Soundstage.exe",0'
+  WriteRegStr HKCU "${STAGE_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
+  WriteRegStr HKCU "${STAGE_KEY}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
+  WriteRegDWORD HKCU "${STAGE_KEY}" "NoModify" 1
+  WriteRegDWORD HKCU "${STAGE_KEY}" "NoRepair" 1
+  !ifdef ESTIMATED_SIZE
+    WriteRegDWORD HKCU "${STAGE_KEY}" "EstimatedSize" ${ESTIMATED_SIZE}
+  !endif
+  IfErrors undo
+  !insertmacro Payload Replace
+  !insertmacro Replace "Uninstall.exe"
+  !insertmacro Replace "Soundstage.exe"
+  RMDir /r "$work"
+  IfFileExists "$SMPROGRAMS\Soundstage.lnk" +2
+    CreateShortcut "$SMPROGRAMS\Soundstage.lnk" "$INSTDIR\Soundstage.exe"
+  IfFileExists "$DESKTOP\Soundstage.lnk" +2
+    CreateShortcut "$DESKTOP\Soundstage.lnk" "$INSTDIR\Soundstage.exe"
+  Goto done
+  undo:
+    ${If} $registered == ""
+      DeleteRegKey HKCU "${STAGE_KEY}"
+    ${Else}
+      WriteRegStr HKCU "${STAGE_KEY}" "DisplayVersion" $priorVersion
+      WriteRegStr HKCU "${STAGE_KEY}" "Publisher" $priorPublisher
+      ${If} $priorSize == ""
+        DeleteRegValue HKCU "${STAGE_KEY}" "EstimatedSize"
+      ${Else}
+        WriteRegDWORD HKCU "${STAGE_KEY}" "EstimatedSize" $priorSize
+      ${EndIf}
+    ${EndIf}
+    !insertmacro Payload UndoFile
+    !insertmacro UndoFile "Uninstall.exe"
+  !insertmacro FailurePaths
+  done:
+SectionEnd
+
+; Leave shortcuts alone if another app owns the name or the user retargeted it.
+!macro RemoveLink path
+  !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IShellLink} r0 ""
+  ${If} $0 P<> 0
+    ${IUnknown::QueryInterface} $0 '("${IID_IPersistFile}",.r1)'
+    ${If} $1 P<> 0
+      ${IPersistFile::Load} $1 '("${path}",0).r2'
+      ${If} $2 = 0
+        ${IShellLink::GetPath} $0 '(.r3,${NSIS_MAX_STRLEN},0,4).r2'
+        ${If} $2 = 0
+        ${AndIf} $3 == "$INSTDIR\Soundstage.exe"
+          Delete "${path}"
+        ${EndIf}
+      ${EndIf}
+      ${IUnknown::Release} $1 ""
+    ${EndIf}
+    ${IUnknown::Release} $0 ""
+  ${EndIf}
+!macroend
+
+Section "Uninstall"
+  !insertmacro BeginChange remove
+  !insertmacro Backup "Soundstage.exe"
+  !insertmacro OtherFiles Backup
+  ClearErrors
+  DeleteRegKey HKCU "${STAGE_KEY}"
+  IfErrors restore
+  ; Only after nothing can roll back: a restored installation keeps its shortcuts.
+  !insertmacro RemoveLink "$SMPROGRAMS\Soundstage.lnk"
+  !insertmacro RemoveLink "$DESKTOP\Soundstage.lnk"
+  SetOutPath "$TEMP"
+  RMDir /r "$work"
+  RMDir "$INSTDIR\locales"
+  RMDir "$INSTDIR\resources"
+  RMDir "$INSTDIR"
+  Goto done
+  !insertmacro FailurePaths
+  done:
+SectionEnd

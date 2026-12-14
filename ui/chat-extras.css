@@ -1,0 +1,22 @@
+#composeScope{flex:none;margin:6px 16px 0;padding:6px 10px 10px;border-radius:9px 9px 0 0;background:#4a3a1f;color:#ffd99a;font-size:13px;font-weight:600}
+#composeScope::before{content:'';display:inline-block;inline-size:8px;block-size:8px;margin-inline-end:8px;border-radius:50%;background:#f0b232;vertical-align:1px}
+#composeScope:not([hidden])+#composer{margin-top:-4px;box-shadow:0 0 0 1px #f0b23299}
+#composeScope:not([hidden])+#composer:focus-within{box-shadow:0 0 0 1px #f0b232}
+#typing{flex:none;block-size:18px;margin:-20px 16px 2px;padding-inline:10px;font-size:12px;line-height:18px;color:#b5bac1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#typing:empty{visibility:hidden}
+.message.mentioned{background:#5865f214;box-shadow:inset 2px 0 #8b91ff}
+.message.mentioned:hover{background:#5865f224}
+#linkConfirm{width:min(460px,80vw)}
+#linkConfirm h2{font-size:20px;letter-spacing:-.3px}
+#linkConfirm dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 12px;margin:18px 0 10px}
+#linkConfirm dt{color:#b5bac1;font-size:12px;font-weight:650;text-transform:uppercase;letter-spacing:.02em;padding-top:2px}
+#linkConfirm dd{margin:0;min-width:0;overflow-wrap:anywhere;user-select:text}
+#linkHref{font:13px/1.4 Consolas,'Liberation Mono',monospace;color:#e3e5e8}
+#linkNote{font-size:13px;color:#ffd99a;margin:0 0 8px}
+#linkConfirm>p{font-size:13px;color:#b5bac1}
+#linkConfirm .linkActions{display:flex;justify-content:flex-end;gap:8px;margin-top:20px}
+#notifyPrefs{border:0;padding:0;margin:18px 0 0}
+#notifyPrefs legend{font-size:12px;font-weight:650;color:#c9cedd;padding:0;margin-bottom:4px}
+#notifyPrefs label{display:grid;grid-template-columns:auto 1fr;gap:2px 9px;align-items:center;margin:10px 0 0;font-weight:500;cursor:pointer}
+#notifyPrefs input{inline-size:17px;block-size:17px;margin:0;padding:0;accent-color:#5865f2;cursor:pointer}
+#notifyPrefs small{grid-column:2;text-align:start;color:#a7adbf;font-weight:400}

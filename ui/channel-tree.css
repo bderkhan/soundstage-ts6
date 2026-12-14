@@ -1,0 +1,27 @@
+/* Indent once per level, but keep room for the participant and Watch controls. */
+#channels .channelGroup{position:relative;margin:0 0 2px}
+#channels .channelChildren{margin-inline-start:10px;border-inline-start:1px solid #43454b;padding-inline-start:3px}
+#channels .depth3>.channelChildren{margin:0;padding:0;border:0}
+#channels .channelGroup>.item{padding-inline-start:23px;gap:7px}
+#channels .branchToggle{position:absolute;inset:3px auto auto 0;width:22px;height:30px;padding:0}
+#channels .branchToggle .icon{width:16px;height:16px;stroke-width:2.5}
+#channels .branchToggle[aria-expanded=false] .icon{transform:rotate(-90deg)}
+#channels .voicePeer{margin-inline-start:28px}
+#channels .watchLink{margin-inline-start:12px}
+#channels .participant{padding-inline:5px;gap:6px}
+#sidebar :is(.item[aria-current=true]>.icon,.hasCurrent>.icon){color:var(--green)}
+#channels .item[aria-current=true]{color:white}
+#sidebar :is(.channelGroup>.item.unread,.hasUnread):after{content:'';flex:none;width:7px;height:7px;border-radius:50%;background:white}
+#channels .branchToggle.hasUnread:after{position:absolute;top:0;right:0}
+
+#sidebar .search:focus-within{position:sticky;top:0;z-index:2;background:var(--sidebar);box-shadow:0 0 0 8px var(--sidebar)}
+.channelResults{position:absolute;inset:calc(100% + 6px) 0 auto;max-height:min(40vh,320px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;background:var(--rail);box-shadow:0 8px 18px #0006;border:1px solid #484b51;border-radius:8px;padding:4px}
+.channelResult,.noChannels{padding:8px;color:#dbdee1;font-size:14px}
+.channelResult{display:flex;align-items:center;gap:8px;cursor:pointer;border-radius:5px}
+.channelResult:hover{background:#383a40}
+.channelResult[aria-selected=true]{color:white;background:#414a90;box-shadow:inset 3px 0 #9da5ff}
+.channelResult .channelName,.channelResult small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.channelResult small{text-align:left;font-size:11px;color:#c5cad3}
+.channelResult mark{background:#fff3;color:white;font-weight:700;border-radius:2px}
+.channelResult.unread:after{content:'';margin-inline-start:auto;width:7px;height:7px;flex:none;border-radius:50%;background:white}
+.channelResult[aria-current=true] .icon{color:var(--green)}

@@ -1,0 +1,42 @@
+:root { color-scheme:dark; font:14px 'Segoe UI',system-ui,sans-serif; background:#101113; color:#f1f2f5 }
+body { margin:0; height:100dvh; display:flex; flex-direction:column }
+[hidden] { display:none !important }
+header, strong, #tools { display:flex; align-items:center; gap:12px }
+header { flex:none; min-height:52px; padding:8px 12px 8px 16px; background:#1e1f22; border-bottom:1px solid #2b2d31; color:#c4c7d0; font-size:13px; white-space:nowrap }
+strong { gap:8px; color:#fff; font-size:16px }
+svg { width:24px; stroke:#a7afff; stroke-width:2.6; stroke-linecap:round; fill:none }
+#count { margin-right:auto; overflow:hidden; text-overflow:ellipsis; min-width:0 }
+#tools { gap:6px }
+button { display:inline-flex; align-items:center; gap:6px; background:#2b2d31; padding:7px 12px; min-height:34px; color:#dbdee1; border:0; border-radius:6px; font:inherit; font-weight:600; cursor:pointer }
+button svg { width:18px; height:18px; stroke:currentColor; stroke-width:2; stroke-linejoin:round }
+button:hover { color:#fff; background:#393c43 }
+button[aria-pressed=true] { color:#fff; background:#3c45a5 }
+button[aria-pressed=true]:hover { background:#4752c4 }
+#end:hover { background:#a12d3e }
+button:focus-visible { outline:2px solid #fff; outline-offset:2px; box-shadow:0 0 0 4px #5865f2 }
+kbd { font:600 11px/1 'Segoe UI',system-ui,sans-serif; min-width:18px; padding:3px 5px; border-radius:4px; background:#ffffff1f; color:#dbdee1; text-align:center }
+main:not(:empty) { display:grid; flex:1; min-height:0; gap:8px; padding:8px; grid-auto-rows:minmax(0,1fr) }
+.tile { position:relative; margin:0; min-width:0; min-height:0; overflow:hidden; background:#070809; border-radius:8px; box-shadow:inset 0 0 0 1px #ffffff0f }
+.tile.lead { order:-1 }
+canvas { display:block; width:100%; height:100%; object-fit:contain }
+figcaption { position:absolute; left:8px; bottom:8px; display:flex; align-items:center; gap:7px; max-width:calc(100% - 64px); padding:4px 8px 4px 5px; border-radius:5px; background:#000000b3; color:#fff; font-size:13px; font-weight:500 }
+figcaption bdi { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; unicode-bidi:isolate }
+figcaption kbd:empty { display:none }
+.spot { position:absolute; right:8px; bottom:8px; width:36px; height:36px; padding:0; justify-content:center; background:#000000b3; color:#fff; opacity:.72; transition:opacity .12s }
+.tile:hover .spot, .spot:focus-visible, .spot[aria-pressed=true] { opacity:1 }
+.spot:hover { background:#4752c4 }
+.stats { position:absolute; left:8px; top:8px; max-width:calc(100% - 16px); padding:3px 8px; border-radius:5px; background:#000000b3; color:#e9ebef; font:600 12px/1.35 'Segoe UI',system-ui,sans-serif; font-variant-numeric:tabular-nums; pointer-events:none }
+.stats[data-state=stalled] { color:#ffcf7a }
+.stats[data-state=measuring], .stats:empty { color:#b5bac1 }
+.stats:empty { display:none }
+main[data-layout=grid] .tile, main[data-layout=side] .tile:not(.lead) { align-self:center; width:100%; height:auto; aspect-ratio:16/9; max-height:100% }
+main[data-layout=below] .tile:not(.lead) { justify-self:center; height:100%; width:auto; aspect-ratio:16/9; max-width:100% }
+main[data-layout=side] .tile:not(.lead) .spot, main[data-layout=below] .tile:not(.lead) .spot { width:30px; height:30px; right:5px; bottom:5px }
+main[data-layout=side] .tile:not(.lead) figcaption, main[data-layout=below] .tile:not(.lead) figcaption { left:5px; bottom:5px; max-width:calc(100% - 44px); font-size:12px; padding:2px 6px 2px 4px }
+:root[data-fullscreen] header { min-height:44px; padding-block:4px }
+p { margin:auto; text-align:center; text-wrap:balance; padding:18px; color:#c4c7d0 }
+@media (prefers-reduced-motion:reduce) { .spot { transition:none } }
+/* Up to 900 px the brand keeps only its mark and the tools sit tighter, so the stream status fits beside every labelled tool. */
+@media (max-width:900px) { header { gap:10px } strong { font-size:0; gap:0 } #tools button { padding-inline:10px } }
+@media (max-width:760px) { #audio { display:none } #tools button span { display:none } #tools button:not(#end) { padding:7px 8px } }
+@media (max-width:440px) { #count { font-size:12px } }

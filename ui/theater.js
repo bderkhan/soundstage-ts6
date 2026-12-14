@@ -1,0 +1,798 @@
+// Load theater.css in the renderer and give the mount point a width and height.
+// Streams are borrowed: only the host can stop tracks or close a peer connection.
+import { createFeedStats } from './feed-stats.js';
+import { createCanvasLayout } from './canvas-layout.js';
+
+const paths = {
+  soundstage: 'M3 10v4m4-8v12m5-15v18m5-14v10m4-8v6',
+  grid: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+  spotlight: 'M3 4h12v16H3z M18 4h3v6h-3z M18 14h3v6h-3z',
+  canvas: 'M3 4h12v9H3z M10 11h11v9H10z',
+  arrange: 'M4 12a8 8 0 1 0 2.4-5.7 M4 4v4.5h4.5',
+  fit: 'M3 5h18v14H3z M7 9h10v6H7z',
+  fill: 'M3 5h18v14H3z M7 10V8h3 M14 8h3v2 M17 14v2h-3 M10 16H7v-2',
+  popout: 'M10 5H4v15h15v-6 M13 3h8v8 M21 3 10 14',
+  choose: 'M3 4h5v5H3z M3 15h5v5H3z M4.5 17.6l1 1 1.8-2.3 M11 6.5h10 M11 17.5h10',
+  close: 'M6 6l12 12M18 6 6 18',
+  volume: 'M3 9h4l5-4v14l-5-4H3z M16 9q3 3 0 6 M19 6q6 6 0 12',
+  muted: 'M3 9h4l5-4v14l-5-4H3z M16 10l5 5m0-5-5 5',
+  play: 'M6 4v16l14-8z',
+  stats: 'M3 12h4l3-7 4 14 3-7h4',
+};
+
+/** @template {keyof HTMLElementTagNameMap} T @param {T} tag @param {string} part */
+function element(tag, part, text = '') {
+  const node = document.createElement(tag);
+  node.className = `ss-${part}`;
+  node.textContent = text;
+  return node;
+}
+
+/** @param {keyof typeof paths} key */
+function icon(key) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(svg.namespaceURI, 'path');
+  path.setAttribute('d', paths[key]);
+  svg.append(path);
+  return svg;
+}
+
+/** @param {HTMLElement} control @param {string} text */
+function label(control, text) {
+  control.title = text;
+  control.setAttribute('aria-label', text);
+}
+
+/** @param {keyof typeof paths} key @param {string} title @param {() => void} action */
+function button(key, title, action, caption = '') {
+  const control = element('button', key);
+  control.type = 'button';
+  label(control, title);
+  control.append(icon(key));
+  if (caption) control.append(element('span', 'caption', caption));
+  control.addEventListener('click', action);
+  return control;
+}
+
+/** Width of a tile's HUD controls in one row, padding included. @param {HTMLElement} tile */
+function controlsWidth(tile) {
+  const hud = tile.querySelector('.ss-hud');
+  if (!hud) return 0;
+  const style = getComputedStyle(hud);
+  let width = parseFloat(style.paddingInlineStart) + parseFloat(style.paddingInlineEnd);
+  let count = 0;
+  for (const child of hud.children) {
+    if (child.classList.contains('ss-name') || !child.getClientRects().length) continue;
+    // The volume slider shrinks to 48px before anything wraps.
+    width += child.classList.contains('ss-level') ? 48 : child.getBoundingClientRect().width;
+    count++;
+  }
+  return Math.ceil(width + Math.max(0, count - 1) * (parseFloat(style.columnGap) || 0));
+}
+
+// Fit the largest set of uncropped 16:9 pictures. Below the usable HUD width
+// or height, let the wall scroll instead of shrinking the controls further.
+/** @param {HTMLElement} wall @param {number} count */
+function fitGrid(wall, count) {
+  const { clientWidth: width, clientHeight: height } = wall;
+  if (!count || !width || !height) return;
+  const gap = parseFloat(getComputedStyle(wall).gap);
+  const limit = Math.max(1, Math.floor((width + gap) / (252 + gap)));
+  let best = -Infinity;
+  let columns = 1;
+  for (let n = 1; n <= Math.min(count, limit); n++) {
+    const rows = Math.ceil(count / n);
+    const cell = (width + gap) / n - gap;
+    const available = (height + gap) / rows - gap - (cell < 290 ? 62 : 42);
+    const size = Math.min(cell, available * 16 / 9);
+    if (size >= best) {
+      best = size;
+      columns = n;
+    }
+  }
+  const rows = Math.ceil(count / columns);
+  wall.style.setProperty('--ss-width', `calc((100% - ${(columns - 1) * gap}px) / ${columns})`);
+  const hud = wall.querySelector('.ss-hud')?.getBoundingClientRect().height ?? 0;
+  const picture = Math.max(100, (height + gap) / rows - gap - hud);
+  wall.style.setProperty('--ss-picture', `${Math.floor(picture)}px`);
+}
+
+/**
+ * @typedef {string | number} StreamId
+ * @typedef {{id: StreamId, name: string, stream: MediaStream, volume?: number, muted?: boolean}} Source
+ * @typedef {{tile: HTMLElement, play: () => Promise<void>}} Player
+ * @typedef {{streams: Source[], spotlightId: StreamId | null}} Selection
+ * @typedef {{tracks: Map<StreamId, MediaStreamTrack>,
+ *   current: (id: StreamId, track: MediaStreamTrack) => boolean}} Subset
+ */
+
+/**
+ * Pop-out runs in the click gesture; null means all streams and a Subset is a
+ * user-chosen set pinned to the exact video tracks shown when it was chosen:
+ * it never gains streams or adopts a replacement track. Teardown fires
+ * after detachment (closed, removed, ended, replaced or destroyed). Initial
+ * volume is 0..1; a replacement keeps the existing mix and position.
+ * @param {HTMLElement} host
+ * @param {{streams?: Source[], onPopout?: (id: StreamId|Subset|null, selection: Selection) => void,
+ *   onTeardown?: (id: StreamId, reason: string, stream: MediaStream) => void,
+ *   output?: {subscribe: (fn: (sinkId: string|null) => void) => () => void}}} [options]
+ */
+export function createTheater(host, { streams = [], onPopout, onTeardown, output } = {}) {
+  const feeds = new Map();
+  /** @type {StreamId | null} */
+  let spotlightId = null;
+  // The layout the wall returns to; a spotlight sits on top of it.
+  /** @type {'grid' | 'canvas'} */
+  let layout = 'grid';
+  let destroyed = false;
+  let deaf = false;
+  function setDeaf(value) {
+    deaf = value;
+    for (const feed of feeds.values()) feed.gate();
+  }
+  // With `output`, stream audio plays only on the confirmed chosen speakers
+  // (null: silent until chosen). Without it, playback is unmanaged.
+  /** @type {string | null | undefined} */
+  let sink = output ? null : undefined;
+  const root = element('section', 'theater');
+  root.setAttribute('aria-label', 'Soundstage');
+  root.tabIndex = -1;
+  const header = element('div', 'header');
+  const title = element('strong', 'title', 'Soundstage');
+  const count = element('span', 'count');
+  count.setAttribute('role', 'status');
+  const modes = element('div', 'modes');
+  modes.setAttribute('role', 'group');
+  modes.setAttribute('aria-label', 'Stream layout');
+  const grid = button('grid', 'Grid', () => setLayout('grid'), 'Grid');
+  const spot = button('spotlight', 'Spotlight', () => setSpotlight(spotlightId ?? feeds.keys().next().value), 'Spotlight');
+  const free = button('canvas', 'Canvas: move, resize and overlap streams freely', () => setLayout('canvas'), 'Canvas');
+  const arrange = button('arrange', 'Reset layout: arrange every stream in a tidy grid and fit whole pictures', resetCanvas, 'Reset');
+  const popAll = button('popout', 'Pop out all streams', () => popout(null));
+  const size = element('input', 'size');
+  size.type = 'range';
+  size.min = '24'; size.max = '46'; size.value = '30';
+  label(size, 'Filmstrip size');
+  size.oninput = () => root.style.setProperty('--ss-strip', `${size.value}%`);
+  const stage = element('div', 'stage');
+  const wall = element('div', 'wall');
+  const empty = element('div', 'empty', 'Choose a stream in the channel to start watching.');
+  empty.prepend(element('strong', 'title', 'No streams open'));
+  modes.append(grid, spot, free);
+  const chooser = createChooser();
+  header.append(icon('soundstage'), title, count, modes, arrange, size, chooser.trigger, popAll);
+  stage.append(wall, empty);
+  root.append(header, stage, chooser.panel);
+  host.append(root);
+  // A canvas tile is never narrower than one row of its own HUD controls
+  // (so the title gets a row above them at most) and keeps a usable picture.
+  const canvas = createCanvasLayout(wall, {
+    onReorder: reorder,
+    minimum: tile => ({ w: Math.max(200, controlsWidth(tile) + 4), h: 150 }),
+  });
+
+  /** @param {{video: HTMLVideoElement} | undefined} feed */
+  const liveTrack = feed => feed?.video.srcObject?.getVideoTracks().find(track => track.readyState === 'live');
+
+  // Pick some of the open streams for one new pop-out. Nothing starts checked
+  // and nothing is remembered; Escape, Cancel or clicking away changes nothing.
+  // Each row keeps the exact video track it showed: a stream that ends or is
+  // replaced meanwhile is unchecked and must be chosen again.
+  function createChooser() {
+    const trigger = button('choose', 'Choose streams to pop out', () => {});
+    const panel = element('div', 'chooser');
+    panel.id = `ss-chooser-${Math.random().toString(36).slice(2)}`;
+    panel.popover = 'auto';
+    panel.setAttribute('role', 'dialog');
+    // A click on the panel's background keeps key events inside the panel.
+    panel.tabIndex = -1;
+    trigger.popoverTargetElement = panel;
+    trigger.setAttribute('aria-haspopup', 'dialog');
+    trigger.setAttribute('aria-expanded', 'false');
+    trigger.setAttribute('aria-controls', panel.id);
+    const heading = element('h2', 'chooser-title', 'Pop out streams');
+    heading.id = `${panel.id}-title`;
+    const note = element('p', 'chooser-note', 'Only the checked streams open in the new window. Audio stays here.');
+    note.id = `${panel.id}-note`;
+    panel.setAttribute('aria-labelledby', heading.id);
+    panel.setAttribute('aria-describedby', note.id);
+    const list = element('div', 'choices');
+    list.setAttribute('role', 'group');
+    list.setAttribute('aria-labelledby', heading.id);
+    const alert = element('p', 'chooser-alert');
+    alert.setAttribute('role', 'alert');
+    alert.hidden = true;
+    const tally = element('span', 'tally');
+    tally.setAttribute('role', 'status');
+    const cancel = element('button', 'cancel', 'Cancel');
+    cancel.type = 'button';
+    const confirm = element('button', 'confirm', 'Pop out');
+    confirm.type = 'button';
+    const actions = element('div', 'chooser-actions');
+    actions.append(tally, cancel, confirm);
+    panel.append(heading, note, list, alert, actions);
+    /** @type {Map<StreamId, {track: MediaStreamTrack | undefined, input: HTMLInputElement, row: HTMLElement, state: HTMLElement, caption: HTMLElement}>} */
+    const rows = new Map();
+    const isOpen = () => panel.matches(':popover-open');
+
+    function offer(feed) {
+      const row = element('label', 'choice');
+      const input = element('input', 'check');
+      input.type = 'checkbox';
+      const caption = element('bdi', 'choice-name', feed.name);
+      const state = element('span', 'choice-state');
+      row.append(input, caption, state);
+      input.addEventListener('change', () => {
+        if (input.checked && state.textContent === 'Changed') mark(entry, '');
+        tallyUp();
+      });
+      const entry = { track: liveTrack(feed), input, row, state, caption };
+      rows.set(feed.id, entry);
+      mark(entry, entry.track ? '' : 'No video');
+      return row;
+    }
+    /** @param {string} reason empty when selectable */
+    function mark(entry, reason) {
+      entry.input.checked &&= !reason;
+      entry.input.disabled = Boolean(reason) && reason !== 'Changed';
+      entry.state.textContent = reason;
+      entry.row.classList.toggle('ss-stale', Boolean(reason));
+    }
+    function tallyUp() {
+      const picked = [...rows.values()].filter(r => r.input.checked).length;
+      const usable = [...rows.values()].filter(r => !r.input.disabled).length;
+      tally.textContent = `${picked} of ${usable} selected`;
+      confirm.disabled = !picked;
+      confirm.textContent = picked ? `Pop out ${picked}` : 'Pop out';
+      confirm.setAttribute('aria-label', picked === 1 ? 'Pop out 1 stream' : `Pop out ${picked} streams`);
+    }
+    function warn(text) {
+      alert.textContent = text;
+      alert.hidden = !text;
+    }
+
+    // Compare each row with what the theater shows now. Returns the names
+    // that no longer match; new feeds are listed unchecked, never selected.
+    function reconcile() {
+      const changed = [];
+      for (const [id, entry] of rows) {
+        const feed = feeds.get(id);
+        if (feed) entry.caption.textContent = feed.name;
+        if (entry.state.textContent === 'Ended') continue;
+        const track = liveTrack(feed);
+        if (feed && track && track === entry.track) continue;
+        if (entry.input.checked) changed.push(entry.caption.textContent);
+        if (!feed || !track) mark(entry, 'Ended');
+        else {
+          // Offer the new source as a fresh, unchecked choice.
+          entry.track = track;
+          mark(entry, 'Changed');
+        }
+      }
+      for (const feed of feeds.values()) if (!rows.has(feed.id)) list.append(offer(feed));
+      tallyUp();
+      return changed;
+    }
+
+    panel.addEventListener('beforetoggle', event => {
+      if (event.newState !== 'open') return;
+      rows.clear();
+      list.replaceChildren(...[...feeds.values()].map(offer));
+      warn('');
+      tallyUp();
+    });
+    panel.addEventListener('toggle', event => {
+      const open = event.newState === 'open';
+      trigger.setAttribute('aria-expanded', String(open));
+      if (open) {
+        list.querySelector('input:enabled')?.focus();
+        return;
+      }
+      rows.clear();
+      list.replaceChildren();
+      if (destroyed) return;
+      refresh();
+      if (!restore) return;
+      restore = false;
+      const target = [trigger, popAll].find(control => !control.hidden) ?? root;
+      if (!root.contains(document.activeElement) || document.activeElement?.closest('[hidden]')) target.focus();
+    });
+    // Shift+Tab from the list returns to the trigger while the list stays open.
+    trigger.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || !isOpen()) return;
+      event.preventDefault();
+      event.stopPropagation();
+      panel.hidePopover();
+    });
+    let restore = false;
+    function dismiss() {
+      restore = true;
+      trigger.focus();
+      if (isOpen()) panel.hidePopover();
+    }
+    function submit() {
+      const stale = reconcile();
+      if (stale.length) {
+        warn(`${stale.join(', ')} changed or ended. Nothing opened; check your choice again.`);
+        return;
+      }
+      const ids = [...feeds.keys()].filter(id => rows.get(id)?.input.checked);
+      if (!ids.length) return;
+      const tracks = new Map(ids.map(id => [id, rows.get(id).track]));
+      /** @type {Subset} */
+      const subset = Object.freeze({
+        tracks,
+        current: (id, track) => !destroyed && tracks.get(id) === track && liveTrack(feeds.get(id)) === track,
+      });
+      const selection = {
+        spotlightId: tracks.has(spotlightId) ? spotlightId : null,
+        streams: ids.map(id => {
+          const { name, video, userMuted } = feeds.get(id);
+          return { id, name, stream: video.srcObject, muted: userMuted(), volume: video.volume };
+        }),
+      };
+      dismiss();
+      onPopout?.(subset, selection);
+    }
+    cancel.addEventListener('click', dismiss);
+    confirm.addEventListener('click', submit);
+    panel.addEventListener('keydown', event => {
+      if (event.defaultPrevented || event.isComposing) return;
+      const plain = !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey;
+      const inputs = [...list.querySelectorAll('input:enabled')];
+      const at = inputs.indexOf(document.activeElement);
+      if (event.key === 'Escape') dismiss();
+      else if (event.key === 'Enter' && plain && at >= 0) {
+        if (!confirm.disabled) submit();
+      } else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && plain && at >= 0) {
+        const step = event.key === 'ArrowDown' ? 1 : -1;
+        inputs[(at + step + inputs.length) % inputs.length].focus();
+      } else return;
+      // Keep the theater (spotlight) and the call view from seeing the key.
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    // Moving focus elsewhere in the app closes the list without acting.
+    panel.addEventListener('focusout', event => {
+      const next = event.relatedTarget;
+      if (isOpen() && next instanceof Node && !panel.contains(next) && next !== trigger) panel.hidePopover();
+    });
+    return {
+      trigger, panel, isOpen,
+      update() { if (isOpen()) reconcile(); },
+      close() { if (isOpen()) panel.hidePopover(); },
+    };
+  }
+
+  /** @param {StreamId | null} id */
+  function selectionFor(id = null) {
+    const selection = id === null ? [...feeds.values()] : [feeds.get(id)];
+    return {
+      spotlightId: id === null ? spotlightId : null,
+      streams: selection.map(({ id, name, video, userMuted }) => ({
+        id, name, stream: video.srcObject, muted: userMuted(), volume: video.volume,
+      })),
+    };
+  }
+
+  function popout(id) {
+    onPopout?.(id, selectionFor(id));
+  }
+
+  const freeform = () => layout === 'canvas' && spotlightId === null;
+  function fit() {
+    if (spotlightId !== null) return;
+    // Canvas rects are normalized: a resized wall rescales every tile.
+    if (layout === 'canvas') canvas.render();
+    else fitGrid(wall, feeds.size);
+  }
+  const observer = new ResizeObserver(fit);
+  observer.observe(wall);
+
+  function refresh() {
+    const n = feeds.size;
+    if (n === 0 && layout === 'canvas') {
+      layout = 'grid';
+      canvas.leave('grid');
+    }
+    empty.hidden = n !== 0;
+    wall.hidden = n === 0;
+    // Canvas works from one stream; spotlight needs a second one.
+    modes.hidden = n === 0;
+    spot.hidden = n < 2;
+    stage.classList.toggle('ss-canvas', freeform());
+    wall.classList.toggle('ss-reorderable', layout === 'grid' && spotlightId === null && n > 1);
+    free.setAttribute('aria-pressed', String(freeform()));
+    arrange.hidden = !freeform();
+    popAll.hidden = !onPopout || n < 2;
+    // With two streams, single and all cover every choice.
+    chooser.trigger.hidden = !onPopout || n === 0 || (n < 3 && !chooser.isOpen());
+    if (n === 0) chooser.close();
+    else chooser.update();
+    const text = n === 1 ? '1 stream' : `${n} streams`;
+    if (count.textContent !== text) count.textContent = text;
+    stage.classList.toggle('ss-focused', spotlightId !== null);
+    size.hidden = spotlightId === null;
+    grid.setAttribute('aria-pressed', String(spotlightId === null && layout === 'grid'));
+    spot.setAttribute('aria-pressed', String(spotlightId !== null));
+    for (const feed of feeds.values()) {
+      const selected = feed.id === spotlightId;
+      feed.focus.hidden = n < 2;
+      feed.focus.setAttribute('aria-pressed', String(selected));
+      feed.focus.title = selected ? 'Return to grid (Esc)' : `Spotlight ${feed.name}`;
+    }
+    fit();
+  }
+
+  // A state-preserving move keeps playback, keyboard focus and tab order intact.
+  /** @param {Player} feed @param {HTMLElement} parent @param {Node|null} before */
+  function move(feed, parent, before) {
+    if (parent.moveBefore) parent.moveBefore(feed.tile, before);
+    else {
+      parent.insertBefore(feed.tile, before);
+      feed.play();
+    }
+  }
+
+  /** @param {StreamId|null} [id] */
+  function setSpotlight(id = null) {
+    if (id === spotlightId || (id !== null && (!feeds.has(id) || feeds.size < 2))) return;
+    const previous = feeds.get(spotlightId);
+    const next = feeds.get(id);
+    const active = document.activeElement;
+    if (previous) {
+      const order = [...feeds.values()];
+      const after = order[order.indexOf(previous) + 1];
+      move(previous, wall, after?.tile ?? null);
+    }
+    // Leaving a spotlight always lands on the grid; entering one parks the canvas.
+    if (id === null) {
+      layout = 'grid';
+      canvas.leave('grid');
+    } else canvas.leave('off');
+    if (next) move(next, stage, wall);
+    spotlightId = id;
+    refresh();
+    keep(active);
+  }
+  /** @param {Element | null} active */
+  function keep(active) {
+    if (active instanceof HTMLElement && root.contains(active)) {
+      active.focus({ preventScroll: true });
+      if (!freeform()) active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }
+
+  /**
+   * Grid or canvas. Canvas starts every unplaced tile where it is on screen
+   * right now (grid cell or spotlight/filmstrip box), so nothing jumps.
+   * @param {'grid' | 'canvas'} next
+   */
+  function setLayout(next) {
+    if (next === 'canvas' && !feeds.size) return;
+    if (layout === next && spotlightId === null) return;
+    const active = document.activeElement;
+    const seen = new Map([...feeds].map(([id, feed]) => [id, feed.tile.getBoundingClientRect()]));
+    if (spotlightId !== null) {
+      const previous = feeds.get(spotlightId);
+      const order = [...feeds.values()];
+      move(previous, wall, order[order.indexOf(previous) + 1]?.tile ?? null);
+      spotlightId = null;
+    }
+    layout = next;
+    if (next === 'grid') canvas.leave('grid');
+    refresh();
+    if (next === 'canvas') canvas.enter(seen);
+    keep(active);
+  }
+  function resetCanvas() {
+    for (const feed of feeds.values()) feed.setFill(false);
+    canvas.arrange([...feeds.keys()]);
+  }
+  // Grid drag-to-reorder: swap two tiles in place, playback untouched.
+  /** @param {StreamId} from @param {StreamId} to */
+  function reorder(from, to) {
+    const a = feeds.get(from), b = feeds.get(to);
+    if (!a || !b || a === b || spotlightId !== null || layout !== 'grid') return;
+    const active = document.activeElement;
+    const after = a.tile.nextSibling;
+    if (after === b.tile) move(b, wall, a.tile);
+    else {
+      move(a, wall, b.tile);
+      move(b, wall, after);
+    }
+    const order = [...wall.children].map(tile => [...feeds.values()].find(feed => feed.tile === tile)).filter(Boolean);
+    feeds.clear();
+    for (const feed of order) feeds.set(feed.id, feed);
+    refresh();
+    keep(active);
+  }
+
+  root.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || event.defaultPrevented || spotlightId === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setSpotlight(null);
+  });
+
+  /** @param {StreamId} id */
+  function removeStream(id, reason = 'removed') {
+    const feed = feeds.get(id);
+    if (!feed) return;
+    const restore = root.contains(document.activeElement);
+    const stream = feed.video.srcObject;
+    feed.detach();
+    canvas.remove(id);
+    feed.tile.remove();
+    feeds.delete(id);
+    if (id === spotlightId) spotlightId = null;
+    if (!destroyed) {
+      if (feeds.size === 1 && spotlightId !== null) setSpotlight(null);
+      else refresh();
+      if (restore && (!root.contains(document.activeElement) || !document.activeElement?.getClientRects().length)) {
+        const fallback = root.querySelector('.ss-close');
+        (fallback instanceof HTMLElement ? fallback : root).focus();
+      }
+    }
+    onTeardown?.(id, reason, stream);
+  }
+
+  /** @param {Source} source */
+  function addStream({ id, name, stream, volume = 1, muted, local = false }) {
+    if (destroyed) throw new Error('Soundstage has been destroyed');
+    if ((typeof id !== 'string' && !Number.isFinite(id)) || !(stream instanceof MediaStream)) {
+      throw new TypeError('Expected a string or numeric id and a MediaStream');
+    }
+    const old = feeds.get(id);
+    if (old?.video.srcObject === stream) {
+      old.rename(name);
+      return;
+    }
+    const tile = element('div', 'tile');
+    tile.setAttribute('role', 'group');
+    const picture = element('div', 'picture');
+    const video = element('video', 'video');
+    video.playsInline = true;
+    // The user's mix is separate from the routing gate; never conflate them.
+    let userMuted = old ? old.userMuted() : Boolean(muted);
+    let routed = sink === undefined, want = sink, switching = false;
+    const gate = () => { video.muted = deaf || userMuted || !routed; };
+    gate();
+    video.volume = old?.video.volume ?? (Number.isFinite(volume) ? Math.max(0, Math.min(1, volume)) : 1);
+    const message = element('span', 'message');
+    message.setAttribute('role', 'status');
+    const retry = button('play', 'Play stream', () => play(), 'Play stream');
+    retry.hidden = true;
+    // Stream info is per feed and on demand; a replacement keeps the choice.
+    const stats = createFeedStats(video, { local });
+    picture.append(video, stats.node, message, retry);
+    const hud = element('div', 'hud');
+    const caption = element('bdi', 'name');
+    const info = button('stats', '', () => showInfo(!stats.shown));
+    info.setAttribute('aria-controls', stats.node.id);
+    /** @param {boolean} on */
+    function showInfo(on) {
+      if (on) stats.show();
+      else stats.hide();
+      info.setAttribute('aria-pressed', String(stats.shown));
+      if (stats.shown) info.setAttribute('aria-describedby', stats.node.id);
+      else info.removeAttribute('aria-describedby');
+    }
+    const mute = button('volume', '', () => {
+      if (!video.volume) {
+        video.volume = lastVolume;
+        userMuted = false;
+      } else userMuted = !userMuted;
+      gate();
+      mix();
+    });
+    const level = element('input', 'level');
+    level.type = 'range';
+    level.min = '0';
+    level.max = '100';
+    const percent = element('span', 'percent');
+    percent.setAttribute('aria-hidden', 'true');
+    // Fit shows the whole picture (letterboxed); Fill covers the tile's shape
+    // edge to edge and may crop. A replacement keeps the choice.
+    const shape = button('fit', '', () => setFill(!fill));
+    let fill = false;
+    /** @param {boolean} on */
+    function setFill(on) {
+      fill = on;
+      tile.classList.toggle('ss-fill', on);
+      shape.replaceChildren(icon(on ? 'fill' : 'fit'));
+      shape.setAttribute('aria-pressed', String(on));
+      shape.setAttribute('aria-label', `Fill tile: ${feed.name}`);
+      shape.title = on ? 'Fill: picture covers the tile and may be cropped. Click to fit the whole picture'
+        : 'Fit: whole picture shown. Click to fill the tile';
+    }
+    const focus = button('spotlight', '', () => setSpotlight(spotlightId === id ? null : id));
+    const pop = button('popout', '', () => popout(id));
+    pop.hidden = !onPopout;
+    const close = button('close', '', () => removeStream(id, 'closed'));
+    hud.append(caption, info, shape, mute, level, percent, focus, pop, close);
+    tile.append(picture, hud);
+    const feed = {
+      id, name, tile, video, focus, play, detach, rename, route, gate, setFill,
+      userMuted: () => userMuted, info: () => stats.shown, fill: () => fill,
+    };
+    let lastVolume = video.volume || 1;
+    function mix() {
+      const silent = userMuted || video.volume === 0;
+      const away = sink !== undefined && !routed && !switching && !mute.disabled ? ' (speakers unavailable)' : '';
+      if (video.volume) lastVolume = video.volume;
+      mute.replaceChildren(icon(silent || mute.disabled ? 'muted' : 'volume'));
+      label(mute, mute.disabled ? `No audio for ${feed.name}` : `${silent ? 'Unmute' : 'Mute'} ${feed.name}${away}`);
+      level.value = String(Math.round(video.volume * 100));
+      percent.textContent = `${level.value}%`;
+      level.setAttribute('aria-valuetext', `${percent.textContent}${userMuted ? ', muted' : ''}${away}`);
+      level.title = `Volume: ${percent.textContent}${away}`;
+      hud.classList.toggle('ss-silent', silent);
+    }
+    level.addEventListener('input', () => {
+      video.volume = level.valueAsNumber / 100;
+      userMuted = false;
+      gate();
+      mix();
+    });
+    // Apply the chosen speakers before any stream audio becomes audible.
+    // One setSinkId at a time; the latest choice wins.
+    function route() {
+      if (sink === undefined) return;
+      want = sink;
+      routed = false;
+      gate();
+      if (!switching) void switchSink();
+      mix();
+    }
+    async function switchSink() {
+      switching = true;
+      try {
+        for (;;) {
+          const target = want;
+          if (target === null) return;
+          let ok = true;
+          try { await video.setSinkId(target); } catch { ok = false; }
+          if (destroyed || feeds.get(id) !== feed) return;
+          if (!ok && want === target && video.srcObject === stream) {
+            // Chromium refuses to move a live WebRTC player; rebind it on
+            // the new sink while gated, then resume playback.
+            video.srcObject = null;
+            try { await video.setSinkId(target); ok = true; } catch { ok = false; }
+            if (destroyed || feeds.get(id) !== feed) return;
+            video.srcObject = stream;
+            if (retry.hidden) void play();
+          }
+          if (want !== target) continue;
+          // Stay muted rather than play on another device. A missing device
+          // is reported by the voice route and the device watch.
+          if (!ok) return;
+          routed = true;
+          gate();
+          return;
+        }
+      } finally {
+        switching = false;
+        if (feeds.get(id) === feed) mix();
+      }
+    }
+    /** @param {string} value */
+    function rename(value) {
+      feed.name = String(value || id);
+      caption.textContent = caption.title = feed.name;
+      tile.setAttribute('aria-label', feed.name);
+      video.setAttribute('aria-label', feed.name);
+      label(level, `Volume for ${feed.name}`);
+      label(focus, `Spotlight ${feed.name}`);
+      label(info, `Stream info for ${feed.name}: resolution and measured frame rate`);
+      setFill(fill);
+      label(pop, `Pop out ${feed.name}`);
+      label(close, local ? 'Stop sharing' : `Stop watching ${feed.name}`);
+      label(retry, `Play stream: ${feed.name}`);
+      mix();
+    }
+
+    function status() {
+      const audio = stream.getAudioTracks().some(track => track.readyState === 'live');
+      const camera = stream.getVideoTracks().find(track => track.readyState === 'live');
+      mute.disabled = level.disabled = !audio;
+      percent.hidden = !audio;
+      const playing = stream.active && !video.paused && video.readyState >= 2;
+      tile.classList.toggle('ss-playing', playing && !camera?.muted);
+      message.textContent = !retry.hidden ? '' : !playing ? 'Waiting for stream…'
+        : !camera ? 'Audio only' : camera.muted ? 'Waiting for video…' : '';
+      message.hidden = !message.textContent;
+      mix();
+    }
+    async function play() {
+      if (!stream.active) return;
+      try {
+        await video.play();
+        if (document.activeElement === retry) close.focus();
+        retry.hidden = true;
+      } catch (error) {
+        if (!video.srcObject || (error instanceof DOMException && error.name === 'AbortError')) return;
+        retry.hidden = false;
+      }
+      status();
+    }
+    const events = new AbortController();
+    const options = { signal: events.signal };
+    function detach() {
+      events.abort();
+      stats.destroy();
+      video.pause();
+      video.srcObject = null;
+    }
+    function ended() {
+      if (!stream.active) removeStream(id, 'ended');
+      else status();
+    }
+    /** @param {MediaStreamTrack} track */
+    function watch(track) {
+      track.addEventListener('mute', status, options);
+      track.addEventListener('unmute', status, options);
+      track.addEventListener('ended', ended, options);
+    }
+    function syncTracks() {
+      // Scripted addTrack() need not dispatch addtrack. Chromium also emits
+      // active when a previously empty MediaStream gets its first live track.
+      stream.getTracks().forEach(watch);
+      status();
+      if (video.paused && retry.hidden) play();
+    }
+    stream.addEventListener('active', syncTracks, options);
+    stream.addEventListener('addtrack', syncTracks, options);
+    stream.addEventListener('removetrack', ended, options);
+    stream.addEventListener('inactive', ended, options);
+    video.addEventListener('loadedmetadata', syncTracks, options);
+    video.addEventListener('resize', status, options);
+    video.addEventListener('playing', status, options);
+    video.addEventListener('waiting', status, options);
+    const previousStream = old?.video.srcObject;
+    const restore = old?.tile.contains(document.activeElement);
+    showInfo(Boolean(old?.info()));
+    fill = Boolean(old?.fill());
+    if (old) {
+      old.detach();
+      old.tile.replaceWith(tile);
+    } else wall.append(tile);
+    feeds.set(id, feed);
+    canvas.attach(id, tile);
+    void route();
+    video.srcObject = stream;
+    rename(name);
+    refresh();
+    syncTracks();
+    if (restore) close.focus();
+    if (old) onTeardown?.(id, 'replaced', previousStream);
+  }
+
+  function destroy() {
+    if (destroyed) return;
+    destroyed = true;
+    chooser.close();
+    unroute?.();
+    observer.disconnect();
+    root.remove();
+    for (const id of feeds.keys()) removeStream(id, 'destroyed');
+    canvas.destroy();
+  }
+
+  const unroute = output?.subscribe(id => {
+    sink = id;
+    for (const feed of feeds.values()) void feed.route();
+  });
+  refresh();
+  for (const stream of streams) addStream(stream);
+  // A host's spotlight sync never overrides a canvas the viewer arranged here
+  // (pop-outs keep their own canvas); null still leaves a spotlight.
+  /** @param {StreamId | null} [id] */
+  function hostSpotlight(id = null) {
+    if (layout === 'canvas' && spotlightId === null && id !== null) return;
+    setSpotlight(id);
+  }
+  return { addStream, removeStream, setSpotlight: hostSpotlight, setDeaf, selection: () => selectionFor(), destroy };
+}

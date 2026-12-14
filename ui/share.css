@@ -1,0 +1,61 @@
+#share-picker {
+  width: min(500px, 94vw);
+  max-height: 92vh;
+  padding: 24px;
+  background: #2b2d31;
+  color: #f2f3f5;
+  border: 1px solid #454854;
+  border-radius: 14px;
+  color-scheme: dark;
+}
+#share-picker::backdrop { background: #08090dbd }
+#share-picker [hidden] { display: none !important }
+#share-picker .share-kinds, #share-picker .share-actions { display: flex; gap: 8px; margin-top: 18px; justify-content: end }
+#share-picker button { background: #404249; color: inherit; border-radius: 6px; padding: 10px 18px }
+#share-picker button:enabled:hover { background: #51545e }
+#share-picker .share-kinds button { flex: 1 }
+#share-picker button[aria-pressed=true], #share-picker .primary { background: #4c55ce; color: white }
+#share-picker button[aria-pressed=true]:hover, #share-picker .primary:enabled:hover { background: #5662df }
+#share-picker button:disabled { cursor: not-allowed }
+#share-picker :focus-visible { outline: 2px solid #b9c1ff; outline-offset: 2px }
+#share-picker p { margin: 14px 0; color: #c4c8d1 }
+#share-picker [role=radiogroup] { display: grid; gap: 6px; max-height: min(34vh, 280px); overflow-y: auto }
+#share-picker label { display: flex; align-items: center; gap: 12px; margin: 0; color: inherit; font-size: 14px; font-weight: 500; cursor: pointer }
+#share-picker [role=radiogroup] label { padding: 12px; background: #222327; border-radius: 8px; overflow-wrap: anywhere }
+#share-picker [role=radiogroup] label:hover { background: #393c43 }
+#share-picker label:has(:checked) { box-shadow: inset 0 0 0 2px #909aff }
+#share-picker input { width: 17px; height: 17px; margin: 0; flex: none; accent-color: #a5abff }
+#share-picker img { width: 96px; height: 54px; object-fit: contain; border-radius: 4px; background: #17181b }
+#share-picker > label { margin-top: 12px; padding: 12px; border-radius: 8px; flex-wrap: wrap; gap: 6px 10px; background: #383333 }
+#share-picker .share-audio span { margin-left: 27px; color: #ffce95; font-size: 13px; line-height: 1.4 }
+#share-picker .share-text { display: grid; gap: 3px; min-width: 0; flex: 1 }
+#share-picker .share-text small { color: #b5bac1; font-size: 12.5px; font-weight: 400; line-height: 1.45; text-align: start }
+#share-picker .share-badge { display: inline-block; padding: 0 6px; border-radius: 4px; background: #3b4060; color: #dfe2ff; font-size: 11.5px; font-weight: 600; line-height: 18px }
+#share-picker .share-preview { display: grid; gap: 6px; margin: 0 }
+#share-picker .share-preview video { width: 100%; max-height: min(34vh, 280px); aspect-ratio: 16 / 9; object-fit: contain; border-radius: 8px; background: #17181b }
+#share-picker .share-preview figcaption { color: #b5bac1; font-size: 12.5px }
+#share-picker .share-map { display: grid; place-items: center; width: 54px; height: 32px; flex: none }
+#share-picker .share-map > div { position: relative }
+#share-picker .share-map i { position: absolute; box-sizing: border-box; border: 1px solid #6b6f7a; border-radius: 2px; background: #2e3036 }
+#share-picker .share-map i.this { border-color: #c3c8ff; background: #5865f2 }
+#share-picker .share-quality { display: grid; grid-template-columns: 1fr 1fr 1.35fr; gap: 8px; min-width: 0; margin: 14px 0 0; padding: 0; border: 0 }
+#share-picker .share-quality label { display: grid; gap: 4px; min-width: 0; padding: 0; background: none; color: #b5bac1; font-size: 12px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase }
+#share-picker .share-quality label:has(:checked) { box-shadow: none }
+#share-picker .share-quality select { width: 100%; min-width: 0; height: 34px; margin: 0; padding: 0 8px; border: 1px solid #1e1f22; border-radius: 6px; background: #1e1f22; color: #f2f3f5; font-family: inherit; font-size: 14px; font-weight: 500; letter-spacing: 0; text-transform: none; cursor: pointer }
+#share-picker .share-quality select:hover:enabled { border-color: #4e5058 }
+#share-picker .share-quality:disabled { opacity: .6 }
+#share-picker .share-quality:disabled select { cursor: not-allowed }
+@media (max-width: 520px) {
+  #share-picker { padding: 18px }
+  #share-picker img { width: 72px; height: 41px }
+}
+/* Short windows (840×570): keep list, preview, quality and actions in view. */
+@media (max-height: 640px) {
+  #share-picker { padding: 18px 20px }
+  #share-picker p { margin: 10px 0 }
+  #share-picker .share-kinds { margin-top: 12px }
+  #share-picker [role=radiogroup] { max-height: min(26vh, 200px) }
+  #share-picker .share-preview video { max-height: min(26vh, 200px) }
+  #share-picker .share-quality { margin-top: 10px }
+  #share-picker .share-actions { margin-top: 12px }
+}

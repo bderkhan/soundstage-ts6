@@ -1,0 +1,537 @@
+// Desktop smoke test. Opens the real Soundstage window with a new, empty profile
+// and never connects to a server. Checks the blank first-run form, renderer
+// isolation and sandbox, WebCodecs Opus/VP8, opens and closes Identity and Voice
+// settings, finds no private key outside the main process and no network use.
+//   Source tree: npx electron scripts/smoke.cjs [Chromium switches]
+//   Built app:   node scripts/smoke.cjs --app=<Soundstage executable> [Chromium switches]
+// --smoke-evidence=<dir> saves results.json and screenshots. A pass does not
+// verify installation, audio hardware or a server connection.
+'use strict'
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+
+const DEADLINE = 120000
+const option = name => process.argv.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3)
+const evidence = option('smoke-evidence')
+// Identity.export(): base64 private scalar, colon, decimal offset. UIDs have no colon.
+const KEY_FORM = /[A-Za-z0-9+/]{40,44}={0,2}:\d{1,20}/
+// Exactly the metadata the renderer may receive. Review any addition for secrets.
+const SAFE_INFO = ['cap', 'connected', 'level', 'lockReason', 'locked', 'reason', 'retryable', 'storage', 'uid', 'uid3', 'upgrading']
+const UNSANDBOXED = ['--no-sandbox', '--disable-seccomp-filter-sandbox', '--disable-namespace-sandbox', '--disable-setuid-sandbox']
+const $ = id => `document.getElementById(${JSON.stringify(id)})`
+// Checks after the walkthrough are collected, so one run reports every failure.
+const failures = []
+const expect = new Proxy(assert, {get: (target, name) => (...args) => {
+  try { target[name](...args) } catch (error) {
+    if (!(error instanceof assert.AssertionError)) throw error
+    failures.push(error.message)
+  }
+}})
+
+// Renderer probes run in the page's main world, as page scripts do.
+const probes = {
+  firstRun: () => {
+    const $ = id => document.getElementById(id)
+    const shown = node => !!node && !node.closest('[hidden]') && node.getClientRects().length > 0
+    return {
+      title: document.title,
+      blank: ['address', 'nick', 'password'].every(id => $(id).value === ''),
+      rememberOff: !$('remember').checked,
+      formShown: shown($('login')) && shown($('connect')),
+      mainHidden: document.querySelector('main').hidden,
+      noBookmarks: $('savedServers').children.length === 0 && $('bookmarks').hidden,
+      storedKeys: localStorage.length + sessionStorage.length,
+      error: $('loginError').textContent,
+      openDialogs: document.querySelectorAll('dialog[open]').length,
+    }
+  },
+  isolation: () => ({
+    nodeGlobals: ['require', 'process', 'module', 'exports', 'Buffer', 'global', '__dirname', 'ipcRenderer', 'electron']
+      .filter(name => typeof globalThis[name] !== 'undefined'),
+    bridge: typeof window.stage?.request === 'function' && Object.values(window.stage).every(v => typeof v === 'function'),
+    bridgeFrozen: Object.isFrozen(window.stage),
+  }),
+  painted: async () => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    const button = document.getElementById('connect'), box = button.getBoundingClientRect()
+    return box.width > 0 && document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.closest('#connect') === button
+  },
+  webCodecs: async () => {
+    const opus = {codec: 'opus', sampleRate: 48000, numberOfChannels: 1}
+    const support = {
+      opusEncode: (await AudioEncoder.isConfigSupported({...opus, bitrate: 64000})).supported,
+      opusDecode: (await AudioDecoder.isConfigSupported(opus)).supported,
+      vp8Encode: (await VideoEncoder.isConfigSupported({codec: 'vp8', width: 640, height: 360, bitrate: 1e6, framerate: 30})).supported,
+      vp8Decode: (await VideoDecoder.isConfigSupported({codec: 'vp8'})).supported,
+    }
+    // Round-trip 100 ms of a 440 Hz tone through Opus.
+    const chunks = [], tone = new Float32Array(4800)
+    for (let i = 0; i < tone.length; i++) tone[i] = 0.5 * Math.sin(2 * Math.PI * 440 * i / 48000)
+    let failure = null, decoded = 0, peak = 0
+    const encoder = new AudioEncoder({output: chunk => chunks.push(chunk), error: e => { failure = e.message }})
+    encoder.configure({...opus, bitrate: 64000})
+    encoder.encode(new AudioData({format: 'f32', sampleRate: 48000, numberOfFrames: tone.length, numberOfChannels: 1, timestamp: 0, data: tone}))
+    await encoder.flush()
+    encoder.close()
+    const decoder = new AudioDecoder({output: data => {
+      const pcm = new Float32Array(data.numberOfFrames)
+      data.copyTo(pcm, {planeIndex: 0, format: 'f32-planar'})
+      for (const v of pcm) peak = Math.max(peak, Math.abs(v))
+      decoded += data.numberOfFrames
+      data.close()
+    }, error: e => { failure = e.message }})
+    decoder.configure(opus)
+    for (const chunk of chunks) decoder.decode(chunk)
+    await decoder.flush()
+    decoder.close()
+    return {...support, chunks: chunks.length, decoded, peak: Math.round(peak * 100) / 100, failure}
+  },
+  identity: () => {
+    const $ = id => document.getElementById(id)
+    return {
+      open: $('identityPanel').open,
+      focus: document.activeElement?.id,
+      uid: $('identityUid').value,
+      uid3: $('identityUid3').textContent,
+      level: $('identityLevel').textContent,
+      badge: $('identityBadge').dataset.mode,
+      chip: $('identityOpen').textContent,
+      actions: ['identityExport', 'identityImport', 'identityReset'].every(id => !$(id).disabled && !$(id).hidden),
+      error: $('identityNote').classList.contains('error'),
+    }
+  },
+  settings: () => {
+    const $ = id => document.getElementById(id)
+    return {
+      open: $('settings').open,
+      focusInside: $('settings').contains(document.activeElement),
+      inputs: $('input').options.length,
+      outputs: $('output').options.length,
+      chip: $('identitySettings').textContent,
+      warnings: [$('inputState'), $('outputState')].filter(n => !n.hidden).length,
+      captures: window.smokeCaptures,
+    }
+  },
+  // Everything page-visible that could carry a secret, returned for scanning
+  // by the test process; the key itself is never sent into the page.
+  strings: () => {
+    const dump = store => Object.keys(store).map(k => `${k}=${store.getItem(k)}`)
+    return [document.documentElement.outerHTML, ...[...document.querySelectorAll('input,textarea,select')].map(n => n.value),
+      ...dump(localStorage), ...dump(sessionStorage)].join('\n')
+  },
+}
+
+async function exercise(page) {
+  const r = {}
+  const until = async (expr, label, ms = 20000) => {
+    const end = Date.now() + ms
+    while (!await page.eval(expr)) {
+      if (Date.now() > end) throw Error(`Timed out waiting for ${label}`)
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
+  }
+  const shot = async name => { if (evidence) fs.writeFileSync(path.join(evidence, `${name}.png`), await page.screenshot()) }
+  await until(`typeof ${$('login')}?.onsubmit === 'function' && !!${$('identityOpen')}?.dataset.mode`, 'the first-run form')
+  r.firstRun = await page.eval(probes.firstRun)
+  r.isolation = await page.eval(probes.isolation)
+  r.painted = await page.eval(probes.painted)
+  await shot('first-run')
+  r.webCodecs = await page.eval(probes.webCodecs)
+
+  // Identity: metadata only, opened from the first-run form, closed by button and Escape.
+  r.info = await page.eval(`window.stage.identity('info')`)
+  await page.eval(`${$('identityOpen')}.click()`)
+  await until(`${$('identityPanel')}.open && !!${$('identityUid')}.value`, 'identity details')
+  r.identity = await page.eval(probes.identity)
+  await shot('identity')
+  const seen = [await page.eval(probes.strings)]
+  // The close event, which restores focus, follows the open state change.
+  await page.eval(`${$('identityClose')}.click()`)
+  await until(`!${$('identityPanel')}.open && document.activeElement?.id === 'identityOpen'`, 'identity to close and return focus')
+  r.identityClosed = await page.eval(`document.activeElement?.id`)
+  await page.eval(`${$('identityOpen')}.click()`)
+  await until(`${$('identityPanel')}.open`, 'identity to reopen')
+  await page.escape()
+  await until(`!${$('identityPanel')}.open`, 'Escape to close identity')
+
+  // Voice settings from its visible start-screen button, beside Identity.
+  // Count capture requests: listing devices must never open the microphone.
+  await page.eval(`(() => {
+    const media = navigator.mediaDevices, capture = media.getUserMedia.bind(media)
+    window.smokeCaptures = 0
+    media.getUserMedia = (...args) => { window.smokeCaptures++; return capture(...args) }
+    ${$('voiceSettingsOpen')}.focus()
+    ${$('voiceSettingsOpen')}.click()
+  })()`)
+  await until(`${$('settings')}.open && ${$('input')}.options.length > 0`, 'Voice settings')
+  await new Promise(resolve => setTimeout(resolve, 500))
+  r.settings = await page.eval(probes.settings)
+  await shot('voice-settings')
+  await page.eval(`${$('identitySettings')}.click()`)
+  await until(`${$('identityPanel')}.open && !!${$('identityUid')}.value`, 'identity over settings')
+  seen.push(await page.eval(probes.strings))
+  await page.eval(`${$('identityClose')}.click()`)
+  await until(`!${$('identityPanel')}.open && document.activeElement?.id === 'identitySettings'`, 'identity over settings to close')
+  r.settingsAfterIdentity = await page.eval(`({open: ${$('settings')}.open, focus: document.activeElement?.id})`)
+  await page.escape()
+  await until(`!${$('settings')}.open`, 'Escape to close Voice settings')
+  r.after = await page.eval(`({first: (${probes.firstRun})(), captures: window.smokeCaptures, focus: document.activeElement?.id})`)
+  seen.push(await page.eval(probes.strings))
+  return {r, seen}
+}
+
+function check({r, seen}, secrets) {
+  expect.deepEqual(r.firstRun, {title: 'Soundstage', blank: true, rememberOff: true, formShown: true, mainHidden: true,
+    noBookmarks: true, storedKeys: 0, error: '', openDialogs: 0}, 'first-run screen')
+  expect.deepEqual(r.isolation, {nodeGlobals: [], bridge: true, bridgeFrozen: true}, 'renderer isolation')
+  expect.equal(r.painted, true, 'first-run form painted and hit-testable')
+  const c = r.webCodecs
+  expect.ok(c.opusEncode && c.opusDecode && c.vp8Encode && c.vp8Decode && !c.failure, 'WebCodecs support')
+  expect.ok(c.chunks >= 4 && c.decoded >= 3840 && c.peak > 0.2, 'Opus round trip')
+  expect.deepEqual(Object.keys(r.info.info).sort(), SAFE_INFO, 'identity metadata fields')
+  const info = r.info.info
+  expect.ok(['encrypted', 'memory-only'].includes(info.storage) && !info.locked && !info.connected && !info.upgrading && typeof info.retryable === 'boolean', 'fresh identity state')
+  expect.match(info.uid, /^[A-Za-z0-9+/]{43}=$/)
+  expect.match(info.uid3, /^[A-Za-z0-9+/]{27}=$/)
+  expect.ok(Number.isInteger(info.level) && info.level >= 10 && info.level < info.cap)
+  const i = r.identity
+  expect.ok(i.open && i.focus === 'identityClose' && i.uid === info.uid && i.uid3 === info.uid3 && i.level === String(info.level), 'identity dialog shows the same metadata')
+  expect.ok(i.badge === info.storage && i.chip.startsWith('Identity · ') && i.actions && !i.error, 'identity dialog state')
+  expect.equal(r.identityClosed, 'identityOpen', 'focus returns to the Identity button')
+  const s = r.settings
+  expect.ok(s.open && s.focusInside && s.inputs >= 1 && s.outputs >= 1 && s.chip.startsWith('Identity · ') && s.warnings === 0, 'Voice settings')
+  expect.deepEqual(r.settingsAfterIdentity, {open: true, focus: 'identitySettings'}, 'identity closes back into Voice settings')
+  expect.equal(r.after.captures, 0, 'no microphone capture without connecting')
+  expect.equal(r.after.focus, 'voiceSettingsOpen', 'focus returns to the Voice settings button')
+  expect.deepEqual(r.after.first, r.firstRun, 'first-run screen unchanged after dialogs')
+  for (const text of seen) {
+    expect.ok(!KEY_FORM.test(text), 'no private-key form in page-visible state')
+    expect.ok(!secrets.some(key => text.includes(key)), 'no private key in page-visible state')
+  }
+}
+
+// Processes started from `root`, read from /proc (Linux only).
+function linuxTree(root) {
+  const all = []
+  for (const pid of fs.readdirSync('/proc').filter(n => /^\d+$/.test(n))) {
+    try {
+      const status = fs.readFileSync(`/proc/${pid}/status`, 'utf8')
+      // Chromium child processes rewrite their title, joining arguments with spaces.
+      const cmd = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split(/[\0 ]+/)
+      all.push({pid: +pid, ppid: +/^PPid:\s+(\d+)/m.exec(status)[1], status, cmd})
+    } catch { /* exited */ }
+  }
+  const members = new Set([root])
+  for (let grew = true; grew;) {
+    grew = false
+    for (const p of all) if (!members.has(p.pid) && members.has(p.ppid)) { members.add(p.pid); grew = true }
+  }
+  return all.filter(p => members.has(p.pid)).map(p => ({...p, type: p.cmd.find(arg => arg.startsWith('--type='))?.slice(7) ?? 'browser'}))
+}
+// Kernel socket tables: hex address:port; decode to tell loopback from network.
+function endpoint(hex) {
+  const [address, port] = hex.split(':')
+  const bytes = Buffer.from(address, 'hex')
+  for (let i = 0; i < bytes.length; i += 4) bytes.subarray(i, i + 4).reverse()
+  const ip = bytes.length === 4 ? [...bytes].join('.') : bytes.toString('hex').replace(/(.{4})(?!$)/g, '$1:')
+  return `${ip}:${parseInt(port, 16)}`
+}
+function linuxSandbox(root) {
+  const tree = linuxTree(root)
+  const renderers = tree.filter(p => p.type === 'renderer')
+  const sockets = [], unreadable = []
+  for (const p of tree) {
+    let inodes
+    try { inodes = new Set(fs.readdirSync(`/proc/${p.pid}/fd`).map(fd => { try { return /^socket:\[(\d+)\]$/.exec(fs.readlinkSync(`/proc/${p.pid}/fd/${fd}`))?.[1] } catch { return undefined } }).filter(Boolean)) }
+    catch { unreadable.push(p.type); continue }
+    for (const table of ['tcp', 'tcp6', 'udp', 'udp6']) {
+      let lines = []
+      try { lines = fs.readFileSync(`/proc/${p.pid}/net/${table}`, 'utf8').split('\n').slice(1) } catch { /* table unavailable */ }
+      for (const line of lines) {
+        const field = line.trim().split(/\s+/)
+        // Remote end only: the local address can identify the tester.
+        if (inodes.has(field[9])) sockets.push(`${p.type} ${table} -> ${endpoint(field[2])}`)
+      }
+    }
+  }
+  return {
+    processes: tree.map(p => p.type),
+    renderers: renderers.length,
+    seccomp: renderers.every(p => /^Seccomp:\s+2$/m.test(p.status)),
+    pidNamespace: renderers.every(p => (/^NSpid:(.*)$/m.exec(p.status)?.[1].trim().split(/\s+/).length ?? 0) > 1),
+    unsandboxedFlags: tree.flatMap(p => p.cmd.filter(arg => UNSANDBOXED.includes(arg))),
+    inetSockets: sockets,
+    unreadable,
+  }
+}
+function checkLinux(os) {
+  expect.ok(os.renderers >= 1 && os.seccomp && os.pidNamespace, `renderers run in the seccomp and namespace sandbox: ${JSON.stringify(os)}`)
+  expect.deepEqual(os.unsandboxedFlags, [], 'no sandbox-disabling switches')
+  expect.deepEqual(os.inetSockets, [], 'no TCP or UDP sockets')
+}
+
+// Profile files after the run: the key in any form, and identity.bin storage.
+function scanProfile(profile, storage, secrets) {
+  const hits = [], walk = dir => {
+    for (const entry of fs.readdirSync(dir, {withFileTypes: true})) {
+      const file = path.join(dir, entry.name)
+      if (entry.isDirectory()) walk(file)
+      else if (entry.isFile() && fs.statSync(file).size < 64e6) {
+        let raw
+        try { raw = fs.readFileSync(file) } catch (err) {
+          if (entry.name !== 'identity.bin' && ['EBUSY', 'EACCES', 'EPERM', 'ENOENT'].includes(err?.code)) continue
+          throw err
+        }
+        const text = raw.toString('latin1'), wide = raw.toString('utf16le')
+        if ([text, wide].some(t => KEY_FORM.test(t) || secrets.some(key => t.includes(key)))) hits.push(path.relative(profile, file))
+      }
+    }
+  }
+  walk(profile)
+  const bin = path.join(profile, 'identity.bin'), stat = fs.existsSync(bin) ? fs.statSync(bin) : null
+  expect.deepEqual(hits, [], 'no private key in profile files')
+  expect.equal(!!stat, storage === 'encrypted', 'identity.bin exists only for encrypted storage')
+  if (stat && process.platform !== 'win32') expect.equal(stat.mode & 0o077, 0, 'identity.bin private to the user')
+  return {files: hits.length, identityFile: !!stat}
+}
+
+// Network activity from Chromium's own log (every process, from startup): request
+// origins and resolved hosts. Local files, data and internal pages are not network.
+function netLogHosts(file) {
+  let text
+  try { text = fs.readFileSync(file, 'utf8') } catch { return ['(net log missing)'] }
+  const hosts = new Set()
+  for (const [, key, value] of text.matchAll(/"(url|host)":"([^"]+)"/g)) {
+    if (key === 'url' && /^(file|data|blob|devtools|chrome|chrome-extension|about):/.test(value)) continue
+    hosts.add(key === 'url' ? value.replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?#]*).*$/i, '$1') : value)
+  }
+  return [...hosts].sort()
+}
+
+function report(mode, data) {
+  const summary = {mode, platform: process.platform, arch: process.arch, passed: !failures.length, failures, ...data}
+  if (evidence) fs.writeFileSync(path.join(evidence, 'results.json'), JSON.stringify(summary, null, 2) + '\n')
+  const name = `${process.platform} ${process.arch} ${mode}, identity ${data.storage}`
+  if (!failures.length) console.log(`Desktop smoke passed: ${name}`)
+  else console.error(`Desktop smoke FAILED: ${name}\n${failures.map(f => `- ${f}`).join('\n')}`)
+  return !failures.length
+}
+const remove = dir => { try { fs.rmSync(dir, {recursive: true, force: true, maxRetries: 5}) } catch { console.warn('Could not remove the temporary profile') } }
+
+// Source tree: run inside Electron's main process and load main.mjs directly.
+async function inProcess(profile) {
+  const {app, BrowserWindow, dialog, ipcMain, netLog, session} = require('electron')
+  app.setPath('userData', profile)
+  const netFile = path.join(profile, 'net-log.json')
+  // A blocked main thread (such as a keyring prompt) cannot stop a timer, so a worker does.
+  const {Worker} = require('node:worker_threads')
+  new Worker(`setTimeout(() => { require('fs').writeSync(2, 'Smoke timed out\\n'); process.kill(${process.pid}, 'SIGKILL') }, ${DEADLINE})`, {eval: true}).unref()
+  const errors = [], requests = [], replies = [], prompts = []
+  let expectingCrash = false
+  dialog.showMessageBox = async (_, options) => { prompts.push(options); return {response: 0} }
+  app.on('web-contents-created', (_, contents) => {
+    contents.on('console-message', (event, legacyLevel) => { if (event.level === 'error' || legacyLevel === 3) errors.push('console') })
+    contents.on('preload-error', () => errors.push('preload'))
+    contents.on('render-process-gone', () => { if (!expectingCrash) errors.push('renderer gone') })
+  })
+  // Record every identity reply exactly as the renderer receives it.
+  const handle = ipcMain.handle.bind(ipcMain)
+  ipcMain.handle = (channel, listener) => handle(channel, async (...args) => {
+    const result = await listener(...args)
+    if (channel === 'identity') replies.push(JSON.stringify(result ?? null))
+    return result
+  })
+  // Observe every session from creation (before main.mjs or Electron initializes defaultSession).
+  app.on('session-created', created => {
+    created.webRequest.onBeforeRequest((details, done) => {
+      if (!/^(file|data|blob|devtools|chrome):/.test(details.url)) requests.push(new URL(details.url).protocol)
+      done({})
+    })
+    // Browser-process downloads bypass webRequest; Linux Chromium fetches Hunspell dictionaries.
+    created.on('spellcheck-dictionary-download-begin', (_, language) => requests.push(`spellcheck dictionary ${language}`))
+  })
+  // Test-only hook: note each identity the app uses so its exported key can be searched for.
+  const {Identity} = await import('@honeybbq/teamspeak/client')
+  const used = new Set(), uid = Identity.prototype.uid, exportKey = Identity.prototype.export
+  Identity.prototype.uid = function (...args) { used.add(this); return uid.apply(this, args) }
+  // Load main.mjs before ready, matching real app startup so its session-created hooks run first.
+  const {windowReady} = await import('../main.mjs')
+  await app.whenReady()
+  await netLog.startLogging(netFile)
+  await windowReady
+  const [win] = BrowserWindow.getAllWindows()
+  assert.ok(win?.isVisible(), 'window visible')
+  win.focus()
+  const contents = win.webContents
+  const prefs = contents.getLastWebPreferences()
+  expect.deepEqual({sandbox: prefs.sandbox, contextIsolation: prefs.contextIsolation, nodeIntegration: prefs.nodeIntegration,
+    nodeIntegrationInWorker: prefs.nodeIntegrationInWorker, nodeIntegrationInSubFrames: prefs.nodeIntegrationInSubFrames, webviewTag: prefs.webviewTag},
+  {sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInWorker: false, nodeIntegrationInSubFrames: false, webviewTag: false}, 'main window webPreferences')
+  const page = {
+    eval: code => contents.executeJavaScript(typeof code === 'function' ? `(${code})()` : code),
+    escape: async () => { for (const type of ['keyDown', 'keyUp']) contents.sendInputEvent({type, keyCode: 'Escape'}) },
+    screenshot: async () => (await contents.capturePage()).toPNG(),
+  }
+  await page.eval(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`)
+  let image
+  for (let i = 0; i < 5; i++) {
+    try { image = await contents.capturePage(); break } catch { await new Promise(r => setTimeout(r, 200)) }
+  }
+  if (image) {
+    const pixels = image.toBitmap(), colors = new Set()
+    for (let i = 0; i < pixels.length; i += 4 * 97) colors.add(pixels.readUInt32LE(i))
+    expect.ok(colors.size > 8, 'window shows rendered content')
+  }
+  const result = await exercise(page)
+  const secrets = [...used].map(id => exportKey.call(id))
+  assert.ok(secrets.length >= 1, 'identity observed')
+  check(result, secrets)
+  for (const reply of replies) expect.ok(!KEY_FORM.test(reply) && !secrets.some(key => reply.includes(key)), 'identity IPC carries metadata only')
+  // Non-secret preferences persistence, clamping/corrupt fallback, and renderer crash recovery.
+  const loaded = () => new Promise(resolve => contents.once('did-finish-load', resolve))
+  const reload = async () => { const done = loaded(); contents.reload(); await done }
+  const voice = `({mode: document.getElementById('mode').value, threshold: document.getElementById('threshold').value})`
+  expect.deepEqual(await page.eval(voice), {mode: 'vad', threshold: '12'}, 'default voice prefs')
+  await page.eval(`for (const [id, v] of [['mode', 'ptt'], ['threshold', '37']]) { const n = document.getElementById(id); n.value = v; n.dispatchEvent(new Event('change')) }`)
+  await reload()
+  expect.deepEqual(await page.eval(voice), {mode: 'ptt', threshold: '37'}, 'voice prefs persisted across reload')
+  const stored = JSON.parse(await page.eval(`localStorage.getItem('soundstage.prefs.v1')`))
+  expect.deepEqual(Object.keys(stored).sort(), ['input', 'members', 'mode', 'output', 'threshold', 'v'], 'prefs keys match allowlist')
+  await page.eval(`localStorage.setItem('soundstage.prefs.v1', '{"v":1,"mode":')`)
+  await reload()
+  expect.deepEqual(await page.eval(voice), {mode: 'vad', threshold: '12'}, 'corrupt prefs fall back to defaults')
+  await page.eval(`localStorage.setItem('soundstage.prefs.v1', JSON.stringify({v: 1, mode: 'shout', threshold: 500, members: 'no', input: {id: '../x'}, address: 'example.invalid'}))`)
+  await reload()
+  expect.deepEqual(await page.eval(voice), {mode: 'vad', threshold: '100'}, 'out-of-range prefs clamp safely')
+  await page.eval(`localStorage.removeItem('soundstage.prefs.v1')`)
+  expectingCrash = true
+  const recovered = loaded()
+  contents.forcefullyCrashRenderer()
+  await recovered
+  expectingCrash = false
+  expect.equal(prompts.length, 1, 'crash recovery prompted once')
+  expect.deepEqual(prompts[0]?.buttons, ['Reload', 'Quit'], 'crash recovery prompt buttons')
+  expect.deepEqual(await page.eval(`({blank: ['address','nick','password'].every(id => !document.getElementById(id).value), optIn: !document.querySelector('#remember').checked, connected: !document.querySelector('main').hidden, ready: typeof document.querySelector('#login').onsubmit === 'function'})`), {blank: true, optIn: true, connected: false, ready: true}, 'crash recovery returned to blank start screen')
+  const linux = process.platform === 'linux' ? linuxSandbox(process.pid) : null
+  expect.deepEqual(requests, [], 'no network requests')
+  if (linux) checkLinux(linux)
+  expect.deepEqual(errors, [], 'no renderer errors')
+  // Close like a user: main.mjs quits once the last window has gone.
+  const quitting = new Promise(resolve => app.once('will-quit', event => { event.preventDefault(); resolve() }))
+  win.close()
+  await quitting
+  await netLog.stopLogging()
+  const network = netLogHosts(netFile)
+  expect.deepEqual(network, [], 'no network activity in the net log')
+  const storage = result.r.info.info.storage
+  const files = scanProfile(profile, storage, secrets)
+  return report('source', {storage, webPreferences: prefs.sandbox && prefs.contextIsolation && !prefs.nodeIntegration, identityReplies: replies.length, network, linux, files, checks: result.r})
+}
+
+// Built app: drive the real executable over a private DevTools pipe (no port).
+async function external(executable) {
+  const {spawn, spawnSync} = require('node:child_process')
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'soundstage-smoke-'))
+  const extra = process.argv.slice(2).filter(a => !/^--(app|smoke-evidence)=/.test(a))
+  const netFile = path.join(profile, 'net-log.json')
+  const child = spawn(executable, ['--remote-debugging-pipe', `--user-data-dir=${profile}`, `--log-net-log=${netFile}`, ...extra], {
+    stdio: ['ignore', 'pipe', 'pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32',
+  })
+  const log = []
+  for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => log.push(...String(chunk).split('\n')) && log.splice(0, Math.max(0, log.length - 40)))
+  const exited = new Promise(resolve => child.once('exit', (code, signal) => resolve({code, signal})))
+  const kill = () => {
+    if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'])
+    else try { process.kill(-child.pid, 'SIGKILL') } catch { /* gone */ }
+  }
+  const deadline = setTimeout(() => { console.error('Smoke timed out'); kill() }, DEADLINE)
+  let next = 0, buffer = ''
+  const pending = new Map(), handlers = []
+  child.stdio[4].setEncoding('utf8')
+  child.stdio[4].on('data', chunk => {
+    buffer += chunk
+    for (let end; (end = buffer.indexOf('\0')) >= 0;) {
+      const message = JSON.parse(buffer.slice(0, end))
+      buffer = buffer.slice(end + 1)
+      const waiter = pending.get(message.id)
+      if (waiter) { pending.delete(message.id); message.error ? waiter.reject(Error(message.error.message)) : waiter.resolve(message.result) }
+      else for (const handler of handlers) handler(message)
+    }
+  })
+  const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
+    pending.set(++next, {resolve, reject})
+    child.stdio[3].write(JSON.stringify({id: next, method, params, sessionId}) + '\0')
+  })
+  try {
+    const errors = [], requests = []
+    let attached
+    const pageReady = new Promise(resolve => handlers.push(async ({method, params, sessionId}) => {
+      if (method === 'Target.attachedToTarget') {
+        const {sessionId: id, targetInfo, waitingForDebugger} = params
+        if (targetInfo.type === 'page' && !attached) {
+          attached = id
+          await Promise.all([send('Runtime.enable', {}, id), send('Network.enable', {}, id), send('Page.enable', {}, id)])
+        }
+        if (waitingForDebugger) await send('Runtime.runIfWaitingForDebugger', {}, id)
+        if (attached === id) resolve()
+      } else if (sessionId === attached) {
+        if (method === 'Runtime.exceptionThrown' || (method === 'Runtime.consoleAPICalled' && params.type === 'error')) errors.push(method)
+        if (method === 'Network.requestWillBeSent' && !/^(file|data|blob|devtools|chrome):/.test(params.request.url)) requests.push(new URL(params.request.url).protocol)
+      }
+    }))
+    // The window may load before this attaches; the net log covers startup.
+    const version = await send('Browser.getVersion')
+    await send('Target.setAutoAttach', {autoAttach: true, waitForDebuggerOnStart: true, flatten: true})
+    await pageReady
+    const evaluate = async expression => {
+      const {result, exceptionDetails} = await send('Runtime.evaluate', {expression, awaitPromise: true, returnByValue: true}, attached)
+      if (exceptionDetails) throw Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
+      return result.value
+    }
+    await new Promise(resolve => { const poll = async () => (await evaluate(`location.pathname.endsWith('/ui/index.html') && document.readyState === 'complete'`)) ? resolve() : setTimeout(poll, 100); poll() })
+    const page = {
+      eval: code => evaluate(typeof code === 'function' ? `(${code})()` : code),
+      escape: async () => { for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', {type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27}, attached) },
+      screenshot: async () => Buffer.from((await send('Page.captureScreenshot', {format: 'png'}, attached)).data, 'base64'),
+    }
+    const pkg = require('../package.json')
+    expect.ok(version.userAgent.includes(`${pkg.productName}/${pkg.version}`) && version.userAgent.includes(`Electron/${pkg.devDependencies.electron}`), 'expected application build')
+    const result = await exercise(page)
+    check(result, [])
+    const linux = process.platform === 'linux' ? linuxSandbox(child.pid) : null
+    if (linux) checkLinux(linux)
+    expect.deepEqual(requests, [], 'no network requests')
+    expect.deepEqual(errors, [], 'no renderer errors')
+    await send('Runtime.evaluate', {expression: 'setTimeout(() => window.close())'}, attached)
+    const {code, signal} = await exited
+    expect.ok(code === 0 && !signal, `application exited cleanly (${code ?? signal})`)
+    expect.ok(fs.existsSync(path.join(profile, 'Local State')), 'the temporary profile was used')
+    const network = netLogHosts(netFile)
+    expect.deepEqual(network, [], 'no network activity in the net log')
+    const storage = result.r.info.info.storage
+    const files = scanProfile(profile, storage, [])
+    return report('packaged', {storage, network, linux, files, checks: result.r})
+  } catch (error) {
+    kill()
+    if (log.length) console.error(log.filter(Boolean).slice(-20).join('\n'))
+    throw error
+  } finally {
+    clearTimeout(deadline)
+    await exited
+    remove(profile)
+  }
+}
+
+if (evidence) fs.mkdirSync(evidence, {recursive: true})
+if (process.versions.electron && process.type === 'browser') {
+  const {app} = require('electron')
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'soundstage-smoke-'))
+  const finish = code => { remove(profile); app.exit(code) }
+  inProcess(profile).then(passed => finish(passed ? 0 : 1), error => { console.error(error); finish(1) })
+} else {
+  const app = option('app')
+  if (!app) throw Error('Usage: node scripts/smoke.cjs --app=<Soundstage executable>, or npx electron scripts/smoke.cjs')
+  external(path.resolve(app)).then(passed => { process.exitCode = passed ? 0 : 1 }, error => { console.error(error); process.exitCode = 1 })
+}

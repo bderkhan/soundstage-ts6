@@ -1,0 +1,32 @@
+// Persistent "Microphone lost" cue while the chosen microphone is lost (after
+// the warning toast is gone). One copy sits in the voice dock, a second in the
+// call bar for layouts that hide the channel sidebar (CSS shows one). Both
+// only open Voice settings on the Microphone list: choosing a microphone keeps
+// you muted, and nothing here unmutes. Independent of the Speakers paused cue.
+import {icon} from './icons.js'
+const $=id=>document.getElementById(id)
+const cues=[]
+function cue(id){
+  const node=document.createElement('button')
+  node.type='button'; node.id=id; node.className='micCue'; node.hidden=true
+  node.setAttribute('aria-haspopup','dialog')
+  node.append(icon('mute'),Object.assign(document.createElement('span'),{textContent:'Microphone lost'}))
+  node.onclick=()=>{
+    $('prefs').click()
+    if($('settings').open) $('input').focus()
+  }
+  cues.push(node)
+  return node
+}
+// lost: the chosen microphone is gone and a new explicit choice is required.
+export function micCue(lost,label){
+  const detail=`${label} was disconnected or blocked. You are muted. Choose a microphone in Voice settings, then unmute.`
+  for(const node of cues){
+    if(node.hidden===!lost && node.title===(lost?detail:'')) continue
+    node.hidden=!lost
+    node.title=lost?detail:''
+    node.setAttribute('aria-label',lost?`Microphone lost: ${detail}`:'Microphone lost')
+  }
+}
+document.querySelector('#sidebar footer .row')?.before(cue('micCue'))
+$('callBar')?.append(cue('callMicCue'))

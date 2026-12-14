@@ -1,0 +1,55 @@
+/* Identity panel and its two openers (welcome form, Voice settings header). */
+.identityChip{display:flex;align-items:center;gap:8px;margin:14px auto 0;padding:7px 12px;border-radius:999px;background:#2b2d31;color:#dbdee1;font-size:12px;font-weight:600}
+.identityChip::before{content:'';flex:none;width:8px;height:8px;border-radius:50%;background:#80848e}
+.identityChip[data-mode=encrypted]::before{background:#3ba55d}
+.identityChip[data-mode=memory-only]::before{background:#f0b232}
+.identityChip[data-mode=locked]::before{background:#f23f43}
+.identityChip:hover{background:#393c43}
+.settingsHead{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.settingsHead .identityChip{margin:0}
+#identityPanel{width:min(480px,94vw);max-height:calc(100vh - 24px);overflow:auto;overscroll-behavior:contain;padding:22px 24px;background:#313338;border:0;border-radius:12px;color:#f2f3f5}
+#identityPanel :focus-visible{outline:2px solid #aab4ff;outline-offset:2px}
+.idHead{display:flex;align-items:center;justify-content:space-between;gap:12px}
+#identityPanel h2{font-size:21px;letter-spacing:-.3px}
+#identityClose{background:none;font-size:22px;line-height:1;padding:4px 10px;color:#b5bac1}
+#identityClose:hover{background:#3f4248;color:white}
+.idBadge{display:inline-flex;align-items:center;gap:8px;margin:14px 0 6px;padding:5px 11px;border-radius:999px;font-size:13px;font-weight:700;color:#e8f8ee;background:#1f3d2c;box-shadow:inset 0 0 0 1px #3ba55d}
+.idBadge::before{content:'';width:8px;height:8px;border-radius:50%;background:#3ba55d}
+.idBadge[data-mode=memory-only]{color:#fff1d6;background:#47381a;box-shadow:inset 0 0 0 1px #f0b232}
+.idBadge[data-mode=memory-only]::before{background:#f0b232}
+.idBadge[data-mode=locked]{color:#ffe0e1;background:#4a2124;box-shadow:inset 0 0 0 1px #f23f43}
+.idBadge[data-mode=locked]::before{background:#f23f43}
+.idStatus{color:#cdd1d8;margin:6px 0 4px;font-size:13px}
+#identityPanel label{margin:16px 0 6px;color:#e1e4ea;font-size:12px}
+.idRow{display:flex;gap:8px;align-items:stretch}
+#identityLockedActions{margin-top:12px}
+.idRow input{flex:1;font:12px ui-monospace,'Cascadia Mono',Consolas,monospace;padding:10px;background:#1e1f22;border-color:#4e5058;color:white}
+.idSub{font-size:12px;color:#b5bac1;margin:6px 0 0;overflow-wrap:anywhere}
+.idSub bdi{font-family:ui-monospace,'Cascadia Mono',Consolas,monospace}
+.idLevel{display:grid;grid-template-columns:1fr auto 74px auto;align-items:center;gap:8px;margin-top:16px;padding:12px;border-radius:8px;background:#2b2d31}
+.idLevel span{display:block;font-size:12px;color:#b5bac1}
+.idLevel strong{font-size:22px;font-variant-numeric:tabular-nums}
+#identityPanel .idLevel label{margin:0}
+.idLevel input{padding:8px;background:#1e1f22;border-color:#4e5058}
+.idProgress{display:grid;grid-template-columns:1fr auto;gap:8px 10px;align-items:center;margin-top:10px}
+.idProgress progress{grid-column:1/-1;width:100%;accent-color:#5865f2}
+.idProgress span{font-size:12px;color:#dbdee1;font-variant-numeric:tabular-nums}
+.idActions{display:flex;flex-wrap:wrap;gap:8px;margin-top:20px}
+.idActions button,.idConfirm button{background:#4e5058}
+.idActions button:hover,.idConfirm button:hover{background:#6d6f78}
+#identityPanel .idDanger{background:#a12d2f;color:white}
+#identityPanel .idDanger:hover{background:#8f2528}
+.idNote{min-height:1.5em;margin:12px 0 0;font-size:13px;color:#cdd1d8}
+.idNote.error{color:#ffabb0}
+.idConfirm{margin-top:14px;padding:14px;border-radius:8px;background:#2b2d31;box-shadow:inset 0 0 0 1px #5c5f66}
+.idConfirm h3{margin:0;font-size:16px}
+.idConfirm p{margin:8px 0;color:#dbdee1;font-size:13px}
+.idConfirm>div{display:flex;justify-content:end;flex-wrap:wrap;gap:8px;margin-top:12px}
+#identityPanel [inert]{opacity:.45}
+@media (max-width:620px),(max-height:600px){
+  #identityPanel{padding:16px 18px}
+  .idLevel{grid-template-columns:1fr 64px auto}
+  .idLevel>div{grid-column:1/-1}
+  #identityPanel .idLevel label{justify-self:end}
+  .idBadge{margin-top:10px}
+}

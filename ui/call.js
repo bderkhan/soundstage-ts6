@@ -1,0 +1,196 @@
+import {createStreamEngine} from './streams.js'
+import {createTheater} from './theater.js'
+import {chooseSource} from './share.js'
+import {createDetached} from './detached.js'
+import {createBrowserPopout} from './browser-popout.js'
+import {glyph} from './icons.js'
+import {output} from './output.js'
+
+const $=id=>document.getElementById(id)
+const bridge={
+  subscribe: window.stage.subscribe,
+  async invoke(message){
+    const {value,error}=await window.stage.stream(message)
+    if(error) throw Error(error)
+    return value
+  }
+}
+function text(tag,value){
+  const node=document.createElement(tag)
+  node.textContent=value
+  return node
+}
+
+// One decision for this viewer and this publication only. Never stack a
+// second approval button over a decision in progress, or remember consent.
+function approveViewer({nickname,uid,signal}){
+  if(signal.aborted || document.querySelector('dialog[open]')) return false
+  return new Promise(resolve=>{
+    const dialog=document.createElement('dialog')
+    dialog.className='viewerRequest'
+    const deny=text('button','Decline'), allow=text('button','Allow once')
+    deny.autofocus=true
+    allow.className='primary'
+    dialog.append(text('h2','Allow a viewer?'),text('bdi',nickname),text('code',uid),
+      text('p','Share your live stream directly with this channel member? A peer connection can reveal your IP address. No response declines the request.'),deny,allow)
+    document.body.append(dialog)
+    const decline=()=>finish(false)
+    const timer=setTimeout(decline,30000)
+    function finish(answer){
+      clearTimeout(timer)
+      signal.removeEventListener('abort',decline)
+      dialog.onclose=null
+      dialog.close();dialog.remove()
+      resolve(answer && !signal.aborted)
+    }
+    deny.onclick=dialog.onclose=decline
+    allow.onclick=event=>finish(event.isTrusted && dialog.open)
+    signal.addEventListener('abort',decline,{once:true})
+    dialog.showModal()
+  })
+}
+
+// A call survives chat/DM switches and membership refreshes, not a move
+// to a different channel. The stream engine alone owns tracks and peers.
+export function createCall(warn,refreshRoster){
+  const life=new AbortController(), {signal}=life
+  const detached=createDetached(), watching=new Set(), pending=new Map(), viewers=new Set()
+  const browser=createBrowserPopout(detached,warn)
+  let engine, localId, picking=false, rosterSignature
+  const actions=new Map()
+  // Stream audio follows the same confirmed speakers as voice.
+  const theater=createTheater($('theater'),{
+    output,
+    onPopout:browser.open,
+    onTeardown(id,reason){
+      if(reason==='closed' || reason==='ended') stop(id)
+    }
+  })
+  const report=error=>{if(!signal.aborted) warn(error.message)}
+  function stop(id){
+    if(signal.aborted || !engine) return
+    const action=id===localId ? engine.stop(id) : engine.leave(id)
+    action.catch(report)
+  }
+  async function watch(id){
+    if($('notice').textContent==='Viewer request declined') $('notice').hidden=true
+    const token={}
+    pending.set(id,token); render()
+    try { await engine.watch(id) }
+    catch(error){
+      if(pending.get(id)===token){pending.delete(id);render()}
+      if(!token.cancelled) report(error)
+    }
+  }
+  function render(){
+    if(signal.aborted) return
+    const live=engine?.list() ?? [], sharing=localId!=null
+    const list=$('catalog'), share=$('share')
+    list.replaceChildren()
+    actions.clear()
+    for(const entry of live){
+      if(entry.mine) continue
+      const {id,nickname,name}=entry, request=pending.get(id), open=watching.has(id)
+      const action=open?'Leave':request?'Cancel':watching.size?'+ Watch too':'Watch'
+      const button=text('button','')
+      button.append(text('bdi',nickname),text('span',name),text('strong',action))
+      button.className=open?'watching':request?'pending':'watch'
+      button.title=`${action} ${nickname} · ${name}${entry.audio?' with audio':''} · Direct peer connection may reveal your IP address`
+      button.onclick=()=>{
+        if(request) request.cancelled=true
+        if(request || open) stop(id)
+        else void watch(id)
+      }
+      list.append(button)
+      actions.set(id,{entry,action,button})
+    }
+    list.hidden=!list.childElementCount
+    $('liveCount').hidden=!live.length
+    $('liveCount').textContent=`${live.length} LIVE`
+    $('liveCount').title='Show live streams in your voice channel'
+    $('stage').hidden=sharing || !!watching.size
+    $('theater').hidden=!$('stage').hidden
+    $('stopShare').hidden=!sharing
+    $('stopShare').textContent=`Stop sharing · ${viewers.size} watching`
+    share.disabled=!engine?.supported || picking
+    share.classList.toggle('live',sharing)
+    glyph(share,'share',sharing?'Stop sharing':picking?'Choosing source…':engine?.supported?'Share screen, window or camera':'Streaming unavailable')
+    const signature=JSON.stringify([...actions.values()].map(({entry,action})=>[entry.id,entry.clientId,action,entry.name]))
+    if(engine && signature!==rosterSignature){rosterSignature=signature;refreshRoster()}
+  }
+  function onEvent(event){
+    if(signal.aborted) return
+    const {type,id,local,media,clientId}=event
+    if(type==='warning' || type==='error') return warn(event.message,type==='warning')
+    if(type==='feed'){
+      const entry=engine.list().find(item=>item.id===id)
+      pending.delete(id)
+      if(local) localId=id
+      else watching.add(id)
+      // A local preview must never play captured audio back to the device.
+      const stream=local?new MediaStream(media.getVideoTracks()):media
+      const name=`${local?'You':entry?.nickname || 'Live'} · ${entry?.name || entry?.source || 'Stream'}`
+      theater.addStream({id,name,stream,local,muted:local || watching.size>1})
+    }else if(type==='removed'){
+      if(localId===id){localId=undefined;viewers.clear()}
+      pending.delete(id);watching.delete(id)
+      theater.removeStream(id)
+    }else if(type==='peer' && id===localId){
+      if(event.state==='connected') viewers.add(clientId)
+      else viewers.delete(clientId)
+    }
+    render()
+    if(type==='feed' || type==='removed'){
+      const selection=theater.selection()
+      detached.sync(selection)
+      browser.sync(selection)
+    }
+  }
+  async function share(){
+    if(localId!=null) return stop(localId)
+    if(picking || !engine?.supported) return
+    picking=true;render()
+    let selection
+    try {
+      selection=await chooseSource(signal,warn)
+      if(!selection) return
+      if(signal.aborted){selection.media.getTracks().forEach(t=>t.stop());return}
+      // encoding: the chosen quality preset's sender hints (ui/stream-presets.js).
+      const {media,name,source,encoding}=selection
+      await engine.publish(media,{name,source,encoding})
+    }catch(error){
+      selection?.media.getTracks().forEach(t=>t.stop())
+      if(error.name!=='AbortError') report(error)
+    }finally{picking=false;render()}
+  }
+  $('share').onclick=share
+  $('stopShare').onclick=()=>stop(localId)
+  render()
+  createStreamEngine(bridge,{onEvent,approveViewer}).then(value=>{
+    if(signal.aborted) return value.dispose()
+    engine=value;render()
+  }).catch(report)
+  function shortcuts(person,clientId){
+    for(const {entry,action,button} of actions.values()){
+      if(entry.clientId!==clientId) continue
+      const link=text('button','')
+      link.className='watchLink';link.title=button.title
+      link.append(text('span',entry.name),text('strong',action))
+      link.onclick=()=>{$('connection').click();button.click()}
+      person.after(link)
+    }
+  }
+  function unpin(){
+    if(theater.selection().spotlightId===null) return false
+    theater.setSpotlight(null);return true
+  }
+  return {shortcuts,unpin,setDeaf:theater.setDeaf,destroy(){
+    life.abort()
+    browser.reset()
+    engine?.dispose().catch(()=>{})
+    detached.reset();theater.destroy()
+    $('share').onclick=$('stopShare').onclick=null
+    $('catalog').replaceChildren()
+    $('stopShare').hidden=$('liveCount').hidden=true
+  }}
+}

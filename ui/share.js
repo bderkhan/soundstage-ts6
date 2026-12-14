@@ -1,0 +1,548 @@
+import { captureStream } from './streams.js'
+import { loadPreset, savePreset, resolutions, frameRates, modes, videoConstraints, applyPreset, encoding } from './stream-presets.js'
+
+// Stream names are generic. Window titles and display details stay in this
+// dialog and are never published or signalled.
+const names = { window: 'Window', screen: 'Screen', camera: 'Camera' }
+// Wayland portals report windows and whole screens alike (Electron gives
+// both "window:" IDs), so the kind is unknowable. Never guess a label.
+const portalName = 'Window or screen'
+// Confirm only a feed that is presenting frames now, not one that froze.
+const freshFrameMs = 2000
+// A portal capture shows its first frame well within this once the system
+// picker returns. A capture still blank after it is not what the user
+// picked: the source went away and the desktop may be asking again.
+const firstFrameMs = 1500
+// Soundstage cannot close a system picker it did not open, or one that has
+// already returned. Say so, and never use what is picked there.
+const systemPickerNote = 'If a system screen sharing picker is still open, cancel it there. Nothing picked in it will be shared.'
+const pickAgain = 'Choose “Window or screen…” to pick again.'
+const style = document.createElement('link')
+style.rel = 'stylesheet'
+style.href = new URL('./share.css', import.meta.url).href
+document.head.append(style)
+
+async function cameras() {
+  const devices = await navigator.mediaDevices.enumerateDevices()
+  return devices.filter(d => d.kind === 'videoinput' && d.deviceId && d.deviceId !== 'default')
+    .map(d => ({ key: d.deviceId, label: d.label }))
+}
+
+function element(tag, className, text) {
+  const node = document.createElement(tag)
+  if (className) node.className = className
+  if (text !== undefined) node.textContent = text
+  return node
+}
+
+// Arrangement thumbnail like the OS display settings; decorative, the text
+// beside it carries the same identification for assistive technology.
+function arrangement({ map, number, aspect }) {
+  const [boxWidth, boxHeight] = [54, 32]
+  const width = Math.min(boxWidth, boxHeight * aspect), height = Math.min(boxHeight, boxWidth / aspect)
+  const frame = element('div', 'share-map')
+  frame.setAttribute('aria-hidden', 'true')
+  const inner = element('div')
+  inner.style.width = `${width}px`
+  inner.style.height = `${height}px`
+  for (const [index, [x, y, w, h]] of map.entries()) {
+    const tile = element('i', index + 1 === number ? 'this' : '')
+    Object.assign(tile.style, { left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%` })
+    inner.append(tile)
+  }
+  frame.append(inner)
+  return frame
+}
+
+function describeScreen(item, index, items) {
+  const display = item.display
+  if (!display?.number) {
+    return { title: item.label || `Screen ${index + 1}`, details: ['Size and scale not reported by this system'] }
+  }
+  const same = items.filter(other => other.display?.label && other.display.label === display.label).length
+  const title = !display.label ? `Display ${display.number}` :
+    same > 1 ? `${display.label} (${display.number})` : display.label
+  // Non-breaking spaces keep each fact on one line at compact widths.
+  const details = [`${display.width}\u00a0×\u00a0${display.height}`]
+  if (display.scale) details.push(`${Math.round(display.scale * 100)}%\u00a0scale`)
+  if (display.count > 1 && display.label) details.push(`display\u00a0${display.number}\u00a0of\u00a0${display.count}`)
+  return { title, details }
+}
+
+// Quality preset controls: three native selects (one tab stop each, arrow
+// keys change the value). Restored from and saved to local storage.
+function qualityControls(quality, preset) {
+  const fields = [
+    ['resolution', 'Resolution', resolutions.map(r => [r.value, r.label])],
+    ['fps', 'Frame rate', frameRates.map(fps => [fps, `${fps} fps`])],
+    ['mode', 'Optimize for', modes.map(m => [m.value, m.label])]
+  ]
+  const selects = {}
+  for (const [field, caption, options] of fields) {
+    const label = element('label')
+    const select = selects[field] = element('select')
+    select.name = `share-${field}`
+    for (const [value, text] of options) select.append(new Option(text, value))
+    select.value = String(preset[field])
+    label.append(element('span', '', caption), select)
+    quality.append(label)
+  }
+  const read = () => ({ resolution: selects.resolution.value, fps: Number(selects.fps.value), mode: selects.mode.value })
+  return read
+}
+
+function showChoices(list, source, items) {
+  // Screens in arrangement order (left to right), matching the map.
+  if (source === 'screen') items = items.toSorted((a, b) => (a.display?.number ?? Infinity) - (b.display?.number ?? Infinity))
+  for (const [index, item] of items.entries()) {
+    const row = element('label')
+    const radio = element('input')
+    radio.type = 'radio'
+    radio.name = 'share-source'
+    radio.value = item.key
+    row.append(radio)
+    if (item.preview) {
+      const image = element('img')
+      image.src = item.preview
+      image.alt = ''
+      row.append(image)
+    }
+    const text = element('div', 'share-text')
+    if (source === 'screen') {
+      const { title, details } = describeScreen(item, index, items)
+      text.append(element('bdi', '', title))
+      const meta = element('small')
+      for (const [flag, badge] of [[item.display?.primary, 'Primary'], [item.display?.internal, 'Built-in']]) {
+        if (flag) meta.append(element('b', 'share-badge', badge), ' ')
+      }
+      meta.append(details.join(' · '))
+      text.append(meta)
+    } else {
+      text.append(element('bdi', '', item.label || `${names[source]} ${index + 1}`))
+    }
+    row.append(text)
+    if (source === 'screen' && item.display?.map) row.append(arrangement(item.display))
+    list.append(row)
+  }
+}
+
+export async function chooseSource(signal, warn = () => {}) {
+  if (signal?.aborted || document.querySelector('#share-picker')) return null
+  const dialog = document.createElement('dialog')
+  dialog.id = 'share-picker'
+  dialog.setAttribute('aria-labelledby', 'share-title')
+  dialog.innerHTML = `
+    <h2 id="share-title">Share in this channel</h2>
+    <div class="share-kinds" role="group" aria-label="Source type" hidden>
+      <button value="window" aria-pressed="false">Window</button>
+      <button value="screen" aria-pressed="false">Screen</button>
+      <button value="camera" aria-pressed="false">Camera</button>
+    </div>
+    <p role="status">Choose what to share. Voice stays separate.</p>
+    <div role="radiogroup" aria-label="Available sources"></div>
+    <figure class="share-preview" hidden><video muted playsinline aria-label="Live preview of your selection"></video>
+      <figcaption>Live preview · only you can see this<span class="share-size"></span></figcaption></figure>
+    <fieldset class="share-quality" aria-label="Stream quality" hidden></fieldset>
+    <label class="share-audio" hidden><input type="checkbox"> Include system audio
+      <span>This shares sound from the whole system, including calls and notifications.</span>
+    </label>
+    <div class="share-actions"><button>Cancel</button><button class="primary" disabled>Share</button></div>`
+  const kinds = dialog.querySelector('.share-kinds')
+  const list = dialog.querySelector('[role=radiogroup]')
+  const status = dialog.querySelector('[role=status]')
+  const audio = dialog.querySelector('[type=checkbox]')
+  const [cancel, share] = dialog.querySelectorAll('.share-actions button')
+  const previewBox = dialog.querySelector('.share-preview')
+  const previewVideo = previewBox.querySelector('video')
+  const previewSize = previewBox.querySelector('.share-size')
+  const quality = dialog.querySelector('.share-quality')
+  // The stored preset applies to this share; a change is saved at once and
+  // applied in place to an unconfirmed preview track (no new capture).
+  let preset = loadPreset()
+  const readPreset = qualityControls(quality, preset)
+  const capture = window.stage.capture
+  const { promise, resolve } = Promise.withResolvers()
+  // requested: the button the user chose; source: the kind actually listed.
+  // interrupted: a share attempt was revoked; keep saying so until the user acts.
+  let id, requested, source, revision = 0, seen = 0, refresh, done = false, pending = false, interrupted = false
+  let tracks = []
+  // Portal preview: the one live track acquired from the system picker.
+  let preview
+  const stop = () => tracks.forEach(track => track.stop())
+  const active = () => !done && dialog.open
+  // reason: 'cancel' (the user), 'expired' (main's time limit) or none.
+  function finish(result = null, reason) {
+    if (done) return
+    // The system picker for this request is open until getDisplayMedia settles.
+    const systemPicker = !result && pending && requested === 'portal' && !preview
+    done = true
+    clearTimeout(refresh)
+    endPreview()
+    signal?.removeEventListener('abort', abort)
+    if (!result) {
+      stop()
+      if (id) capture('cancel', { id }).catch(() => {})
+    }
+    dialog.close()
+    dialog.remove()
+    if (reason === 'expired') {
+      warn(`Sharing timed out before you confirmed a source. Nothing was shared.${systemPicker ? ' ' + systemPickerNote : ''}`)
+    } else if (reason === 'cancel' && systemPicker) warn(`Sharing cancelled. ${systemPickerNote}`)
+    resolve(result)
+  }
+  const abort = () => finish()
+  const dismiss = () => finish(null, 'cancel')
+  signal?.addEventListener('abort', abort, { once: true })
+  cancel.onclick = dialog.oncancel = dismiss
+  dialog.onclose = abort
+  document.body.append(dialog)
+  dialog.showModal()
+
+  function clearChoices() {
+    revision++
+    share.disabled = true
+    audio.checked = false
+    audio.parentElement.hidden = true
+    list.replaceChildren()
+  }
+  function press(kind) {
+    for (const button of kinds.children) button.setAttribute('aria-pressed', button.value === kind)
+  }
+  // Display layout changed: main has already revoked the old list or grant.
+  // Show fresh screens with nothing selected. Portal feeds are not
+  // positional; a lost portal source ends its track instead (revokePreview).
+  function displaysChanged() {
+    clearTimeout(refresh)
+    clearChoices()
+    const note = `Your displays changed${interrupted ? ' before sharing started. Nothing was shared.' : '.'} ` +
+      'Choose a screen again.'
+    status.textContent = note
+    refresh = setTimeout(() => { if (active() && !pending) load('screen', note) }, 400)
+  }
+  async function follow() {
+    while (active()) {
+      const changed = await capture('changes', { id, seen }).catch(() => false)
+      if (!changed || !active()) return
+      seen = changed
+      if (!pending && requested === 'screen') displaysChanged()
+    }
+  }
+
+  // Detach the preview UI and frame watchers. Track ownership stays with
+  // `tracks`: finish() stops them unless they were confirmed and handed off.
+  function endPreview() {
+    if (!preview) return
+    clearInterval(preview.timer)
+    clearTimeout(preview.deadline)
+    window.removeEventListener('blur', preview.blur)
+    const [track] = preview.media.getVideoTracks()
+    track.onended = track.onmute = track.onunmute = null
+    previewVideo.srcObject = null
+    previewBox.hidden = true
+    previewSize.textContent = ''
+    preview = undefined
+  }
+  // Apply the preset to the previewed track itself: same track, same
+  // consent, no new picker. Started only after the first presented frame,
+  // so the first-frame guard sees the capture exactly as delivered.
+  function tunePreview() {
+    const own = preview
+    if (!own?.frames) return
+    own.tuning = applyPreset(own.media.getVideoTracks()[0], preset).then(settings => {
+      if (preview === own && settings.width) {
+        previewSize.textContent = ` · ${settings.width}\u00a0×\u00a0${settings.height}, up to ${preset.fps}\u00a0fps`
+      }
+      return settings
+    })
+  }
+  const fresh = () => !!preview && preview.frames >= 2 && previewVideo.videoWidth > 0 &&
+    performance.now() - preview.last < freshFrameMs &&
+    preview.media.getVideoTracks()[0].readyState === 'live' && !preview.media.getVideoTracks()[0].muted
+  function updatePreview() {
+    if (!preview || !active() || pending) return
+    const ready = fresh()
+    share.disabled = !ready
+    status.textContent = ready
+      ? 'This live preview is exactly what will be shared. Select Share to publish it to the channel. Sharing a whole screen includes notifications.'
+      : 'Waiting for the selected window or screen to show frames. Nothing is shared yet.'
+  }
+  // Lost before confirmation: closed, stopped by the system or failed. Never
+  // re-request or substitute a source; the user must pick again.
+  function revokePreview(note) {
+    if (!preview || done) return
+    endPreview()
+    stop()
+    tracks = []
+    pending = false
+    share.disabled = true
+    press()
+    requested = source = undefined
+    kinds.hidden = false
+    quality.disabled = false
+    void capture('revoke', { id }).catch(() => {})
+    status.textContent = note
+  }
+  // displaced: focus came back after the system picker, then went to
+  // another window before capture started (observed: GNOME's second picker).
+  function showPreview(media, displaced = false) {
+    const [track] = media.getVideoTracks()
+    preview = { media, frames: 0, last: 0 }
+    const own = preview
+    const onFrame = () => {
+      if (preview !== own) return
+      own.frames++
+      own.last = performance.now()
+      if (own.frames === 1) tunePreview()
+      updatePreview()
+      previewVideo.requestVideoFrameCallback(onFrame)
+    }
+    track.onended = () => revokePreview('Your selection stopped before you shared it: the window closed, ' +
+      `the system ended the capture or it became unavailable. Nothing was shared. ${pickAgain}`)
+    track.onmute = track.onunmute = updatePreview
+    own.timer = setInterval(updatePreview, 500)
+    // Fail closed: never wait for, or preview, a replacement the desktop
+    // may offer after the picked window closed. Stopping the capture ends
+    // that request (GNOME then closes its second picker); the user picks
+    // again from Soundstage. Losing focus before the first frame means
+    // another picker took over; otherwise a bounded wait catches it.
+    const unstarted = () => {
+      if (preview !== own || own.frames > 0 || track.stats?.totalFrames > 0) return
+      revokePreview('Capture did not start: the window or screen you picked closed or became unavailable. ' +
+        `Nothing was shared. ${systemPickerNote} ${pickAgain}`)
+    }
+    own.deadline = setTimeout(unstarted, displaced ? 0 : firstFrameMs)
+    own.blur = unstarted
+    window.addEventListener('blur', unstarted)
+    previewVideo.srcObject = new MediaStream([track])
+    previewBox.hidden = false
+    previewVideo.requestVideoFrameCallback(onFrame)
+    previewVideo.play().catch(() => {})
+    updatePreview()
+  }
+  // One click, one system picker, one acquisition. The track is previewed
+  // locally and only published after the user confirms that same feed.
+  async function pickPortal() {
+    clearTimeout(refresh)
+    clearChoices()
+    const version = revision
+    requested = source = 'portal'
+    press('portal')
+    pending = true
+    status.textContent = 'Select one window or screen in the system dialog…'
+    let media, refocused = false
+    const onFocus = () => { refocused = true }
+    window.addEventListener('focus', onFocus)
+    try {
+      await opened
+      if (!active() || version !== revision) return
+      const armed = await capture('portal', { id })
+      if (!active() || version !== revision) return
+      if (armed !== true) throw new Error('busy')
+      media = await navigator.mediaDevices.getDisplayMedia({ video: videoConstraints(preset), audio: false })
+    } catch (error) {
+      if (!active() || version !== revision) return
+      const outcome = error?.message === 'busy' ? 'busy' : await capture('revoke', { id }).catch(() => null)
+      if (!active() || version !== revision) return
+      pending = false
+      press()
+      requested = source = undefined
+      status.textContent = outcome === 'busy'
+        ? 'An earlier system picker is still open. Cancel it, then choose “Window or screen…” again.'
+        : outcome === 'selected'
+          ? `Nothing was shared. The window or screen you picked closed or became unavailable before capture started. ${pickAgain}`
+          // The portal reports a cancel and a pick that vanished alike.
+          : 'Nothing was shared. The system picker was cancelled, or what you picked closed before sharing could start. ' +
+            'If no picker appeared, your desktop may be missing a screen sharing portal (xdg-desktop-portal with PipeWire).'
+      return
+    } finally {
+      window.removeEventListener('focus', onFocus)
+    }
+    tracks = media.getTracks()
+    if (!active() || version !== revision) return stop()
+    pending = false
+    if (media.getVideoTracks().length !== 1 || media.getAudioTracks().length) {
+      stop()
+      tracks = []
+      press()
+      requested = source = undefined
+      void capture('revoke', { id }).catch(() => {})
+      status.textContent = 'Unexpected capture. Nothing was shared.'
+      return
+    }
+    showPreview(media, refocused && !document.hasFocus())
+  }
+  // The user confirmed the previewed feed. Publish exactly that track.
+  async function confirmPreview() {
+    if (!fresh()) return updatePreview()
+    const own = preview
+    const { media } = own
+    const [track] = media.getVideoTracks()
+    pending = true
+    share.disabled = true
+    kinds.hidden = true
+    quality.disabled = true
+    status.textContent = 'Starting to share…'
+    // A quality change made just before Share finishes on the same track.
+    await own.tuning
+    if (!active()) return
+    if (preview !== own) return
+    const valid = await capture('finish', { id }).catch(() => null)
+    if (!active()) return
+    if (valid !== true || track.readyState !== 'live') {
+      if (track.readyState !== 'live') warn('Your selection stopped before sharing started. Nothing was shared.')
+      return abort()
+    }
+    endPreview()
+    track.addEventListener('ended', () => {
+      if (!signal?.aborted) warn('Sharing stopped: the shared window closed or your system ended the capture.')
+    }, { once: true })
+    finish({ media, source: 'screen', name: portalName, encoding: encoding(preset) })
+  }
+
+  const opened = capture('open').then(info => {
+    if (!info) return finish()
+    id = info.id
+    if (done) return capture('cancel', { id })
+    if (info.portal) {
+      const [desktop, screen] = kinds.children
+      desktop.value = 'portal'
+      desktop.textContent = 'Window or screen…'
+      screen.remove()
+      status.textContent = 'Pick a window or screen in your desktop’s picker. You’ll see a live preview here before anything is shared. Voice stays separate.'
+    }
+    kinds.hidden = quality.hidden = false
+    capture('watch', { id }).then(completed => {
+      if (completed === 'expired') finish(null, 'expired')
+      else if (!completed) abort()
+    }, abort)
+    follow()
+    return info
+  }).catch(abort)
+
+  async function load(kind, note) {
+    clearTimeout(refresh)
+    clearChoices()
+    const version = revision
+    requested = source = kind
+    press(kind)
+    status.textContent = note ?? 'Finding sources…'
+    const info = await opened
+    if (!active() || version !== revision) return
+    try {
+      let items = await capture('list', { id, source })
+      if (!active() || version !== revision) return
+      if (items === 'changed') return displaysChanged()
+      if (!items) return abort()
+      if (source === 'camera') items = await cameras()
+      if (!active() || version !== revision) return
+      if (!items.length) {
+        status.textContent = source === 'screen' ? 'No screens available. This list updates when a display connects.' :
+          `No ${source}s available. Select the source type again to refresh.`
+        return
+      }
+      showChoices(list, source, items)
+      const advice = source === 'screen' ? 'Everything on the selected screen will be visible, including notifications.' :
+        source === 'camera' ? 'Select a camera. Your microphone won’t be shared.' : 'Select one window. Its title won’t be used as the stream name.'
+      status.textContent = note ? `${note} ${advice}` : advice
+      audio.parentElement.hidden = !info.systemAudio || source === 'camera'
+    } catch {
+      if (version === revision) status.textContent = 'Could not list sources. Check system permissions and try again.'
+    }
+  }
+  // The grant was revoked before sharing finished. Nothing was published;
+  // return to a fresh list instead of capturing a different source.
+  function retry(reason) {
+    pending = false
+    tracks = []
+    kinds.hidden = quality.disabled = false
+    if (reason === 'gone') return load('window', 'That window closed. Choose a window again.')
+    interrupted = true
+    displaysChanged()
+  }
+
+  kinds.onclick = async event => {
+    if (!event.isTrusted || pending || !event.target.matches('button')) return
+    interrupted = false
+    const kind = event.target.value
+    if (preview) {
+      // A deliberate new choice discards the unconfirmed preview first.
+      endPreview()
+      stop()
+      tracks = []
+      pending = true
+      await capture('revoke', { id }).catch(() => {})
+      pending = false
+      if (!active()) return
+    }
+    if (kind === 'portal') return pickPortal()
+    load(kind)
+  }
+  list.onchange = () => { share.disabled = !list.querySelector(':checked') }
+  quality.onchange = () => {
+    preset = savePreset(readPreset())
+    if (preview && !pending) tunePreview()
+  }
+  share.onclick = async event => {
+    if (preview) {
+      if (event.isTrusted && !pending && active()) await confirmPreview()
+      return
+    }
+    const selected = list.querySelector(':checked')
+    if (!event.isTrusted || pending || !selected || !active()) return
+    const key = selected.value
+    const sound = !audio.parentElement.hidden && audio.checked
+    pending = true
+    interrupted = false
+    clearTimeout(refresh)
+    share.disabled = quality.disabled = true
+    kinds.hidden = audio.parentElement.hidden = true
+    list.replaceChildren()
+    status.textContent = 'Starting capture…'
+    try {
+      const granted = await capture('grant', { id, source, key, audio: sound })
+      if (!active()) return abort()
+      if (granted === 'changed' || granted === 'gone') return retry(granted)
+      if (granted !== true) return abort()
+      const media = await captureStream(source, { audio: sound, deviceId: key, constraints: videoConstraints(preset) })
+      tracks = media.getTracks()
+      if (!active()) return stop()
+      const [video] = media.getVideoTracks()
+      if (media.getVideoTracks().length !== 1 || media.getAudioTracks().length !== Number(sound) ||
+          (source === 'camera' && video.getSettings().deviceId !== key)) throw new Error('Unexpected capture')
+      // Caps again on the live track (a capture backend may ignore request
+      // constraints), plus the content hint.
+      await applyPreset(video, preset)
+      if (!active()) return stop()
+      const valid = await capture('finish', { id })
+      if (valid === 'changed' && active()) { stop(); return retry('changed') }
+      if (valid !== true || !active() || tracks.some(track => track.readyState !== 'live')) {
+        if (valid === true && source === 'screen') void capture('release', { id }).catch(() => {})
+        return abort()
+      }
+      signal?.addEventListener('abort', stop, { once: true })
+      media.addEventListener('inactive', () => {
+        signal?.removeEventListener('abort', stop)
+        if (source === 'screen') void capture('release', { id }).catch(() => {})
+      }, { once: true })
+      if (source === 'screen') {
+        void capture('monitor', { id }).catch(() => true).then(changed => {
+          if (changed === false || !media.active) return
+          stop()
+          if (!signal?.aborted) warn('Screen sharing stopped because your displays changed. Choose a screen again to resume.')
+        })
+      }
+      finish({ media, source, name: names[source], encoding: encoding(preset) })
+    } catch {
+      stop()
+      if (!active()) return
+      const state = await capture('failed', { id }).catch(() => null)
+      if (!active()) return
+      if (state === 'changed') return retry('changed')
+      status.textContent = 'Could not start sharing. Check the source and system permissions, then try again.'
+      share.hidden = true
+      cancel.textContent = 'Close'
+      cancel.focus()
+    }
+  }
+  return promise
+}

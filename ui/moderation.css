@@ -1,0 +1,48 @@
+#modMenu{position:fixed;z-index:50;min-width:200px;max-width:min(280px,calc(100vw - 8px));padding:6px;background:#111214;border:1px solid #2b2d31;border-radius:8px;box-shadow:0 8px 24px #000a;display:flex;flex-direction:column}
+#modMenu [role=menuitem]{background:transparent;color:#dbdee1;text-align:left;font-size:14px;font-weight:500;padding:7px 9px;border-radius:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#modMenu [role=menuitem]:is(:hover,:focus){background:#5865f2;color:white;outline:none}
+#modMenu [role=menuitem].danger{color:#f87b7f}
+#modMenu [role=menuitem].danger:is(:hover,:focus){background:#da373c;color:white}
+#modMenu [role=separator]{height:1px;background:#2e3035;margin:4px 6px}
+
+:is(#modDialog,#modInfo,#modAlert){width:min(460px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;background:#313338;color:#f2f3f5;padding:22px 24px;border:0;border-radius:12px;overscroll-behavior:contain}
+:is(#modDialog,#modInfo,#modAlert) h2{font-size:20px;letter-spacing:-.3px;overflow-wrap:anywhere}
+:is(#modDialog,#modInfo,#modAlert) p{margin:8px 0;color:#cad0d9;overflow-wrap:anywhere}
+#modDialog label{margin:12px 0 0;font-size:12px;color:#c4c9d4;text-transform:uppercase;letter-spacing:.4px}
+#modDialog :is(input:not([type=checkbox],[type=radio]),select,textarea){display:block;width:100%;margin-top:6px;padding:9px 10px;font:inherit;font-size:14px;font-weight:400;text-transform:none;letter-spacing:0;color:#f2f3f5;background:#1e1f22;border:1px solid #1e1f22;border-radius:6px}
+#modDialog textarea{resize:vertical;min-height:72px;max-height:30vh}
+#modDialog :is(input,select,textarea):focus,:is(#modDialog,#modInfo,#modAlert) :focus-visible{outline:2px solid #aab4ff;outline-offset:1px}
+#modDialog :disabled:not(button){opacity:.6}
+#modDialog .modHint{text-align:left;text-transform:none;letter-spacing:0;font-weight:400;font-size:12px;color:#a7adb8;margin-top:4px}
+#modDialog .modCheck{display:flex;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-size:14px;font-weight:500;color:#dbdee1}
+#modDialog .modCheck input{width:auto;margin:0;accent-color:#5865f2}
+#modDialog fieldset{border:0;padding:0;margin:12px 0 0}
+#modDialog legend{font-size:12px;font-weight:650;color:#c4c9d4;text-transform:uppercase;letter-spacing:.4px;padding:0}
+#modDialog .modScope .modCheck{margin-top:8px}
+#modDialog .modNote{font-size:13px;color:#b5bac1;background:#2b2d31;border-radius:6px;padding:8px 10px;margin-top:14px}
+.modError:not(:empty){color:#ffa4af!important;font-size:13px;margin-top:12px!important}
+.modButtons{display:flex;justify-content:end;gap:10px;margin-top:20px}
+.modButtons button{padding:9px 16px;border-radius:4px;background:#4e5058;color:white;font-size:14px}
+.modButtons button:hover{background:#6d6f78}
+.modButtons .primary{background:#5865f2}
+.modButtons .primary:hover{background:#4752c4}
+.modButtons .danger{background:#da373c}
+.modButtons .danger:hover{background:#a12828}
+.modButtons button:disabled{cursor:not-allowed}
+#modDialog[aria-busy=true] .modButtons button[value=submit]{cursor:progress}
+
+#modInfo dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 14px;margin:14px 0;font-size:14px}
+#modInfo dt{color:#a7adb8;font-weight:600}
+#modInfo dd{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
+#modInfo h3{font-size:12px;text-transform:uppercase;letter-spacing:.4px;color:#c4c9d4;margin:16px 0 6px}
+#modInfo .modDescription{white-space:pre-wrap;overflow-wrap:anywhere;max-height:min(40vh,320px);overflow:auto;background:#2b2d31;border-radius:6px;padding:10px 12px;font-size:14px;line-height:1.5}
+
+#modAlert{width:min(400px,calc(100vw - 24px));border-top:4px solid #f0b232}
+#modAlert .modPoke{font-size:16px;color:#f2f3f5;white-space:pre-wrap}
+#modAlert .modOlder{font-size:13px;color:#a7adb8}
+#modAlert time{color:#a7adb8;font-size:12px}
+
+#modStatus{position:fixed;top:62px;left:50%;transform:translateX(-50%);z-index:40;max-width:min(560px,85vw);padding:10px 18px;border-radius:8px;background:#1e3b31;color:#d8ffef;box-shadow:0 8px 24px #0007;overflow-wrap:anywhere}
+#channelInfo{width:32px;height:32px;padding:6px;display:grid;place-items:center;background:transparent;color:#b5bac1}
+#channelInfo:hover{background:#3f4147;color:white}
+#channelInfo .icon{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}

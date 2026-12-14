@@ -1,0 +1,75 @@
+name: Desktop
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  desktop:
+    if: github.event.repository.private == false
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - run: node node_modules/electron/install.js
+      - name: Launch Windows UI
+        if: runner.os == 'Windows'
+        run: npx --no-install electron scripts/smoke.cjs
+      - name: Launch Linux UI
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1280x800x24 -nolisten tcp" npx --no-install electron scripts/smoke.cjs --password-store=basic
+      - if: runner.os == 'Windows'
+        run: npm run windows
+      - name: Install, open and remove the Windows build
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = Get-Item release/*-Setup-x64.exe
+          $folder = Join-Path $env:LOCALAPPDATA 'Programs\Soundstage'
+          if (Test-Path $folder) { throw 'Expected a clean test machine' }
+          $install = Start-Process $setup.FullName -ArgumentList '/S' -PassThru -Wait
+          if ($install.ExitCode -ne 0) { throw 'Installer failed' }
+          $exe = Join-Path $folder 'Soundstage.exe'
+          $app = Start-Process $exe -PassThru
+          for ($i=0; $i -lt 30 -and !$app.HasExited; $i++) {
+            Start-Sleep -Seconds 1
+            $app.Refresh()
+            if ($app.MainWindowTitle -eq 'Soundstage') { break }
+          }
+          if ($app.HasExited -or $app.MainWindowTitle -ne 'Soundstage') { throw 'Installed window not found' }
+          if (!$app.CloseMainWindow() -or !$app.WaitForExit(15000)) { throw 'Could not close app' }
+          node scripts/smoke.cjs "--app=$exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Installed build failed the desktop smoke test' }
+          $remove = Start-Process (Join-Path $folder 'Uninstall.exe') -ArgumentList '/S' -PassThru -Wait
+          if ($remove.ExitCode -ne 0 -or (Test-Path $exe)) { throw 'Uninstall failed' }
+      - name: Build Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends desktop-file-utils
+          npm run linux
+      - name: Open the built AppImage
+        if: runner.os == 'Linux'
+        run: |
+          (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE"/release/*.AppImage --appimage-extract >/dev/null)
+          xvfb-run -a -s "-screen 0 1280x800x24 -nolisten tcp" node scripts/smoke.cjs "--app=$RUNNER_TEMP/squashfs-root/AppRun" --password-store=basic
+      - name: Install, open and remove the Debian package
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y ./release/*.deb
+          test "$(stat -c '%a %U:%G' /usr/lib/soundstage-ts6/chrome-sandbox)" = '4755 root:root'
+          xvfb-run -a -s "-screen 0 1280x800x24 -nolisten tcp" node scripts/smoke.cjs --app=/usr/bin/soundstage-ts6 --password-store=basic
+          sudo apt-get remove -y soundstage-ts6
+          test ! -e /usr/lib/soundstage-ts6 && test ! -e /usr/bin/soundstage-ts6

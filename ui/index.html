@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; worker-src 'self'; media-src 'self' blob:; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<title>Soundstage</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="desktop.css">
+<link rel="stylesheet" href="speaker-cue.css">
+<link rel="stylesheet" href="mic-cue.css">
+<link rel="stylesheet" href="files.css">
+<link rel="stylesheet" href="identity.css">
+<link rel="stylesheet" href="emoji.css">
+<link rel="stylesheet" href="moderation.css">
+<link rel="stylesheet" href="server-admin.css">
+<link rel="stylesheet" href="theater.css"><link rel="stylesheet" href="call.css"><link rel="stylesheet" href="channel-tree.css"><link rel="stylesheet" href="rich-message.css"><link rel="stylesheet" href="chat-extras.css"><link rel="stylesheet" href="diagnostics.css"><link rel="stylesheet" href="whisper.css"><script type="module" src="app.js"></script></head>
+<body>
+<section id="welcome" aria-labelledby="loginTitle">
+  <div class="serverDesk">
+    <div class="serverShelf">
+      <div class="brand"><i></i> Soundstage</div>
+      <div id="intro">
+        <svg viewBox="0 0 440 200" aria-hidden="true" id="wave"></svg>
+        <h2>Need an address?</h2><p>Ask the server owner for the host or IP and a password if they use one.</p>
+      </div>
+      <section id="bookmarks" hidden aria-labelledby="savedTitle">
+        <h2 id="savedTitle">Saved servers</h2>
+        <div id="savedServers"></div>
+        <button id="newServer"><span class="plus" aria-hidden="true"></span>New server</button>
+      </section>
+    </div>
+    <form id="login" autocomplete="off">
+      <h1 id="loginTitle">Join a server</h1><p>Connect directly to a TeamSpeak 6 server.</p>
+      <label>Server address<input id="address" required placeholder="Host or IP, optional :port" autocomplete="off" spellcheck="false" maxlength="256" autofocus></label>
+      <label>Nickname<input id="nick" placeholder="How you’ll appear" required minlength="3" maxlength="30" autocomplete="off" spellcheck="false"></label>
+      <label>Server password<input id="password" placeholder="If required" type="password" maxlength="256" autocomplete="off"></label>
+      <label class="remember"><input type="checkbox" id="remember">Remember address and nickname on this device</label>
+      <p id="loginError" role="alert"></p>
+      <button type="submit" id="connect">Connect</button>
+      <small>You'll join muted. Passwords are never saved.</small>
+      <div class="startTools"><button type="button" id="identityOpen" class="identityChip" aria-haspopup="dialog">Identity</button><button type="button" id="voiceSettingsOpen" aria-haspopup="dialog">Voice settings</button></div>
+    </form>
+  </div>
+</section>
+<main hidden tabindex="-1">
+  <nav aria-label="Servers">
+    <button title="Soundstage · Voice settings" aria-label="Voice settings" id="home" class="brand"><i></i></button><hr>
+    <button id="badge" aria-current="true"></button>
+    <div id="serverRail"></div>
+    <button id="addServer" aria-label="Join another server" aria-haspopup="dialog"><span class="plus" aria-hidden="true"></span></button>
+    <div id="serverTip" aria-hidden="true" hidden></div>
+  </nav>
+  <aside id="sidebar" aria-label="Channels and voice controls"><header id="server"></header><div class="stack"><div class="search"><input type="search" id="filter" placeholder="Find a channel" aria-label="Find channel" aria-keyshortcuts="Control+k"><kbd>Ctrl K</kbd></div><button id="category" aria-expanded="true" aria-controls="channels">Voice Channels</button><div id="channels"></div><div id="dms"></div></div>
+    <footer><button id="stopShare" hidden></button><div class="row"><button id="connection"><b id="ping"></b><span id="where"></span></button><button id="connectionInfo">Connection info</button><button id="leave">Disconnect</button></div>
+    <div class="controls"><div id="me"></div><button id="mic">Unmute</button><button id="ears">Deafen</button><button id="whisper" aria-haspopup="dialog"></button><button id="prefs">Voice settings</button></div></footer>
+  </aside>
+  <article aria-labelledby="title">
+    <header><button id="toggleChannels" aria-controls="sidebar" hidden>Channels</button><span id="kind"></span><strong id="title"></strong><span id="topic"></span><button id="liveCount" hidden></button></header>
+    <div class="viewTools"><button id="files" aria-haspopup="dialog" hidden></button><button id="call">Show call</button><button id="togglePeople" aria-controls="members">Members</button></div>
+    <div id="callBody" hidden>
+      <div id="catalog" aria-label="Live in this channel" hidden></div>
+      <div id="theater" hidden></div><div id="stage"></div>
+    </div>
+    <div id="callBar" hidden><button id="callMic">Microphone</button><button id="callAudio">Deafen</button><button id="callWhisper" aria-haspopup="dialog"></button><button id="share" disabled>Share</button><button id="chatView">Open chat</button><button id="hangup">Disconnect</button></div>
+  </article>
+  <div id="conversation"><header id="sideHeading" hidden>Channel chat<button id="closeChat" aria-label="Close channel chat">×</button></header>
+      <div id="messages" role="log"></div><p id="composeScope" hidden>Server chat · visible to everyone on this server</p><form id="composer"><textarea rows="1" maxlength="1024" id="text" required aria-label="Message" title="Enter to send · Shift+Enter for a new line"></textarea><button>Send</button></form><div id="typing" role="status" aria-live="polite"></div>
+  </div>
+  <aside class="members" id="members" aria-labelledby="online"><header id="online"></header><div id="people"></div></aside>
+  <dialog id="filePanel" aria-labelledby="fileTitle" aria-describedby="fileRoom">
+    <div class="fileHeading"><div><h2 id="fileTitle">Channel files</h2><bdi id="fileRoom"></bdi></div><button id="fileClose" aria-label="Close channel files">×</button></div>
+    <div class="fileActions"><button id="fileUpload">Upload file</button><button id="fileRefresh"></button><span id="fileCount"></span></div>
+    <div id="fileStatus" role="status"></div>
+    <form id="fileDrop" hidden aria-labelledby="fileDropTitle"><h3 id="fileDropTitle">Upload this file?</h3>
+      <dl><dt>File</dt><dd><bdi id="fileDropName"></bdi></dd><dt>Size</dt><dd id="fileDropSize"></dd><dt>To</dt><dd><bdi id="fileDropTo"></bdi></dd></dl>
+      <p id="fileDropNote"></p><div><button type="button" id="fileDropCancel">Cancel</button><button id="fileDropSend">Upload</button></div></form>
+    <form id="fileAuth" hidden autocomplete="off"><label>Channel password · used once<input id="fileKey" type="password" autocomplete="off" maxlength="256" required></label><button id="fileContinue"></button><button type="button" id="fileBack">Cancel</button></form>
+    <div id="fileTransfer" hidden><bdi id="fileName"></bdi><button id="fileCancel">Cancel</button><progress aria-label="Transfer progress" id="fileBar"></progress><span id="fileBytes"></span></div>
+    <ul id="fileList" aria-label="Shared files"></ul>
+    <p>Shared with people who have channel access. Only save files you trust. Interrupted uploads may leave a partial file on the server.</p>
+  </dialog>
+  <dialog id="whisperPanel" aria-labelledby="whisperTitle" aria-describedby="whisperHelp">
+    <div class="whisperHead"><h2 id="whisperTitle">Whisper list</h2><button id="whisperClose" aria-label="Close whisper list">×</button></div>
+    <p id="whisperHelp">Hold <kbd id="whisperKeyName"></kbd> to talk only to who is checked here, in any channel. Your channel won't hear you. Needs an unmuted microphone. Cleared when you disconnect; anyone who leaves, reconnects or is renamed drops off.</p>
+    <div class="whisperKey"><span>Push-to-whisper key</span><button id="whisperRebind" aria-pressed="false" aria-describedby="whisperKeyState">Change key</button></div>
+    <p id="whisperKeyState" role="status"></p>
+    <fieldset><legend>Members</legend><div id="whisperPeopleList"></div><p id="whisperLimit" hidden>Up to 32 members.</p></fieldset>
+    <fieldset><legend>Channels</legend><div id="whisperRoomList"></div></fieldset>
+    <div class="whisperFoot"><button id="whisperClear">Clear list</button><button id="whisperDone" class="primary">Done</button></div>
+  </dialog>
+</main>
+<dialog id="serverConfirm" aria-labelledby="confirmTitle" aria-describedby="confirmDetail confirmEffect">
+  <h2 id="confirmTitle"></h2><p id="confirmDetail"></p><p id="confirmEffect"></p>
+  <div><button id="cancelServer" autofocus>Cancel</button><button id="confirmServer"></button></div>
+</dialog>
+<dialog id="locked"><form method="dialog"><h2>Channel password</h2><input type="password" id="key" autocomplete="off" aria-label="Channel password"><button type="button" id="keyCancel">Cancel</button> <button class="primary" value="join">Join</button></form></dialog>
+<dialog id="settings"><form method="dialog"><div class="settingsHead"><h2>Voice settings</h2><button type="button" id="identitySettings" class="identityChip" aria-haspopup="dialog">Identity</button></div><label>Microphone<select id="input"></select></label><p id="inputState" role="status" hidden></p><label>Speakers<select id="output"></select></label><p id="outputState" role="status" hidden></p><label>Transmit<select id="mode"><option value="vad">Voice activity</option><option value="ptt">Push to talk · hold Right Ctrl (in app)</option></select></label><div id="pttRow"><span>Push-to-talk key</span><button type="button" id="pttKey" aria-describedby="pttScope">Right Ctrl</button></div><p id="pttStatus" role="status"></p><p id="pttScope">Works while Soundstage is focused. System-wide push-to-talk is not available yet; on Wayland it would also need desktop portal support.</p><label>Voice activation threshold<input type="range" id="threshold" min="1" max="100" value="12"></label><fieldset id="notifyPrefs"><legend>Notifications and links</legend><label><input type="checkbox" id="chimes">Notification sounds<small>Messages, mentions, people joining or leaving your channel. Silent while deafened.</small></label><label><input type="checkbox" id="links">Clickable web links<small>Always asks before opening your browser. No previews.</small></label></fieldset><p>Device labels appear after microphone access. Switching microphones mutes you.</p><button class="primary">Done</button></form></dialog>
+<dialog id="linkConfirm" aria-labelledby="linkTitle" aria-describedby="linkHref linkNote"><h2 id="linkTitle">Open external link in your browser?</h2>
+  <dl><dt>Address</dt><dd><bdi id="linkHref"></bdi></dd><dt>Host</dt><dd><bdi id="linkHost"></bdi></dd></dl><p id="linkNote" hidden></p>
+  <p>Soundstage does not load or preview links. Only open addresses you trust.</p>
+  <div class="linkActions"><button id="linkCancel" autofocus>Cancel</button><button id="linkOpen" class="primary">Open in browser</button></div></dialog>
+<div role="alert" hidden id="notice"></div><div id="whisperBanner" role="status" hidden></div><div id="whisperIncoming" role="status" hidden></div><div id="fileDropHint" role="status" hidden></div></body></html>

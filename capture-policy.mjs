@@ -1,0 +1,386 @@
+import { desktopCapturer, ipcMain, screen } from 'electron'
+import { randomUUID } from 'node:crypto'
+
+const systemAudio = process.platform === 'win32'
+const portal = process.platform === 'linux' &&
+  (process.env.XDG_SESSION_TYPE === 'wayland' || !!process.env.WAYLAND_DISPLAY)
+const kinds = portal ? ['portal', 'camera'] : ['window', 'screen', 'camera']
+const displayEvents = ['display-added', 'display-removed', 'display-metrics-changed']
+
+// Native screen IDs can be positional (Windows numbers monitors by adapter
+// order), so any change to the set, geometry, scale, rotation or primary
+// display may remap an ID to another monitor. Work area (taskbar) changes
+// cannot, and are ignored.
+function displays() {
+  const primary = screen.getPrimaryDisplay()?.id
+  return screen.getAllDisplays().map(display => ({ display, primary: display.id === primary }))
+}
+function layoutOf(list = displays()) {
+  return JSON.stringify(list.map(({ display: d, primary }) =>
+    [String(d.id), d.bounds, d.scaleFactor, d.rotation, primary]).sort((a, b) => a[0] < b[0] ? -1 : 1))
+}
+
+// Chromium keeps listing a screen for a short time after its display is gone
+// (observed on X11). A display_id that names no current display is stale and
+// is never offered. Platforms that report no display_id cannot be checked.
+const mapped = (video, list) => !video.display_id || list.some(({ display }) => String(display.id) === video.display_id)
+
+// Electron sizes are rounded DIPs, so DIP × scale can be off by one at
+// fractional scales (2560 px at 150% is 1707 DIP → 2560.5). Windows converts
+// exactly; elsewhere snap to the nearest even pixel count.
+function devicePixels(d, scale) {
+  if (process.platform === 'win32') {
+    try {
+      const rect = screen.dipToScreenRect(null, d.bounds)
+      if (rect.width > 0 && rect.height > 0) return [rect.width, rect.height]
+    } catch { /* fall through to the estimate */ }
+  }
+  const snap = value => Number.isInteger(scale) ? value * scale : Math.round(value * scale / 2) * 2
+  return [snap(d.size.width), snap(d.size.height)]
+}
+
+// User-facing identification only. It stays in the trusted renderer and is
+// never part of stream names or signalling. No guessing: a source without a
+// matching display_id gets no details.
+function describe(video, list) {
+  const match = video.display_id && list.find(({ display }) => String(display.id) === video.display_id)
+  if (!match) return {}
+  const ordered = [...list].sort((a, b) =>
+    a.display.bounds.x - b.display.bounds.x || a.display.bounds.y - b.display.bounds.y)
+  const { display: d, primary } = match
+  const union = ordered.reduce((box, { display: { bounds: b } }) => ({
+    left: Math.min(box.left, b.x), top: Math.min(box.top, b.y),
+    right: Math.max(box.right, b.x + b.width), bottom: Math.max(box.bottom, b.y + b.height)
+  }), { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity })
+  const width = union.right - union.left || 1, height = union.bottom - union.top || 1
+  const round = value => Math.round(value * 1000) / 1000
+  const scale = Number.isFinite(d.scaleFactor) && d.scaleFactor > 0 ? d.scaleFactor : undefined
+  // Device pixels, as shown in OS display settings.
+  const [pixelWidth, pixelHeight] = devicePixels(d, scale ?? 1)
+  return {
+    label: String(d.label ?? '').trim().slice(0, 80),
+    number: ordered.indexOf(match) + 1,
+    count: ordered.length,
+    width: pixelWidth,
+    height: pixelHeight,
+    scale: scale && round(scale),
+    primary,
+    internal: d.internal === true,
+    aspect: round(width / height),
+    map: ordered.length > 1 ? ordered.map(({ display: { bounds: b } }) => [
+      round((b.x - union.left) / width), round((b.y - union.top) / height), round(b.width / width), round(b.height / height)
+    ]) : undefined
+  }
+}
+
+export function installCapturePolicy({ win, page, trusted, isLive }) {
+  const contents = win.webContents
+  const session = contents.session
+  let picker
+  // Electron can coalesce overlapping getSources calls. A cancelled portal
+  // request must drain before another picker can issue a new one.
+  let portalPending = false
+
+  // One pending picker, independent of any already published streams. A waiting
+  // invoke lets reset dismiss the renderer UI without a second preload channel.
+  // completed: true (confirmed), false (closed) or 'expired' (told to the user).
+  function close(completed) {
+    if (!picker) return
+    clearTimeout(picker.timer)
+    picker.notify?.(completed)
+    picker.changed?.(false)
+    picker = undefined
+  }
+  // An unconfirmed picker lapses on its own. Streams already shared, and
+  // their display guards, belong to earlier pickers and are left alone.
+  const expire = () => close('expired')
+  // Electron 45 denies with null; reply({}) throws after denying.
+  const deny = reply => { try { reply(null) } catch { /* already answered */ } }
+  // A finished picker no longer owns the capture. Keep its layout guard
+  // until the stream ends, including the gap before the renderer subscribes.
+  const screens = new Map()
+  function releaseScreen(id, changed) {
+    const guard = screens.get(id)
+    screens.delete(id)
+    guard?.notify?.(changed)
+  }
+  function reset() {
+    close(false)
+    for (const id of screens.keys()) releaseScreen(id, true)
+  }
+  const current = () => !win.isDestroyed() && !contents.isDestroyed() && contents.getURL() === page
+  const live = () => current() && isLive() === true
+  const allowed = (wc, details) => wc === contents && current() &&
+    details?.isMainFrame === true && details.requestingUrl === page
+
+  // A display change revokes every screen list, choice and grant made against
+  // the previous layout, including one already capturing but not yet finished.
+  // The user must choose again; nothing is re-selected or substituted.
+  function invalidate() {
+    if (!screens.size && picker?.layout === undefined) return
+    const layout = layoutOf()
+    for (const [id, guard] of screens) {
+      if (layout !== guard.layout) releaseScreen(id, true)
+    }
+    if (picker?.layout === undefined || picker.layout === layout) return
+    picker.layout = undefined
+    picker.revision++
+    if (picker.state !== 'choosing' && picker.state !== 'failed') {
+      clearTimeout(picker.timer)
+      picker.timer = setTimeout(expire, 120000)
+    }
+    if (picker.state !== 'failed') picker.state = 'stale'
+    picker.choices = picker.video = undefined
+    const changed = picker.changed
+    picker.changed = undefined
+    changed?.(picker.revision)
+  }
+  // Re-enumerate without thumbnails. The same native ID must still name the
+  // same display (screens) or still exist (windows). The portal cannot be
+  // re-queried without asking the user again; its result is not positional.
+  async function confirm(video, kind) {
+    if (portal) return video
+    const sources = await desktopCapturer.getSources({ types: [kind], thumbnailSize: { width: 0, height: 0 } })
+    return sources.find(item => item.id === video.id && item.display_id === video.display_id &&
+      (kind !== 'screen' || mapped(item, displays())))
+  }
+
+  for (const name of displayEvents) screen.on(name, invalidate)
+
+  session.setPermissionCheckHandler((wc, permission, origin, details) => {
+    if (!allowed(wc, details) || permission !== 'media') return false
+    // Chromium needs the video check for device names/IDs during enumeration.
+    // Opening a camera still requires a separate one-use request below.
+    return details.mediaType === 'audio' ||
+      (details.mediaType === 'video' && picker?.source === 'camera' && live())
+  })
+
+  session.setPermissionRequestHandler((wc, permission, reply, details) => {
+    if (!allowed(wc, details) || !Array.isArray(details.mediaTypes)) return reply(false)
+    const types = details.mediaTypes
+    if (permission === 'media' && types.length === 1 && types[0] === 'audio') return reply(true)
+    invalidate()
+    if (picker?.state !== 'armed' || !live()) return reply(false)
+    if (picker.source === 'camera') {
+      if (permission !== 'media' || types.length !== 1 || types[0] !== 'video') return reply(false)
+      picker.state = 'used'
+    } else {
+      if (permission !== 'display-capture' || !types.includes('video') ||
+          types.length !== (picker.audio ? 2 : 1) || types.includes('audio') !== picker.audio) return reply(false)
+      picker.state = 'display'
+    }
+    reply(true)
+  })
+
+  // Wayland: the portal selection is consumed immediately by this one request,
+  // so the captured node is the one the user just picked. A stored portal ID
+  // used later can make Chromium open another system picker for a different
+  // source. Nothing here publishes; the renderer previews the track and the
+  // user confirms that same feed with 'finish'.
+  async function acquirePortal(owner, reply) {
+    owner.state = 'selecting'
+    owner.outcome = 'cancelled'
+    clearTimeout(owner.timer)
+    owner.timer = setTimeout(expire, 120000)
+    let sources = []
+    if (portalPending) owner.outcome = 'busy'
+    else {
+      try {
+        portalPending = true
+        sources = await desktopCapturer.getSources({ types: ['window', 'screen'], thumbnailSize: { width: 0, height: 0 } })
+      } catch {
+        sources = []
+      } finally {
+        portalPending = false
+      }
+    }
+    if (picker !== owner || owner.state !== 'selecting' || !live() || sources.length !== 1) {
+      if (picker === owner && owner.state === 'selecting') owner.state = 'choosing'
+      return deny(reply)
+    }
+    // A source was picked. If capture still fails, it closed or ended after
+    // the system picker; that is not a cancellation.
+    owner.outcome = 'selected'
+    owner.state = 'preview'
+    // The preview gets its own budget, not what the system picker left.
+    clearTimeout(owner.timer)
+    owner.timer = setTimeout(expire, 120000)
+    reply({ video: sources[0] })
+  }
+
+  session.setDisplayMediaRequestHandler((request, reply) => {
+    invalidate()
+    if (picker?.state !== 'display' || !live() || request.frame !== contents.mainFrame ||
+        request.frame.url !== page || !request.userGesture || !request.videoRequested ||
+        request.audioRequested !== picker.audio) return deny(reply)
+    if (picker.source === 'portal') return void acquirePortal(picker, reply)
+    picker.state = 'used'
+    const video = picker.video
+    reply(picker.audio ? { video, audio: 'loopback' } : { video })
+  })
+
+  ipcMain.handle('capture', async (event, op, arg) => {
+    if (!trusted(event)) return null
+    if (op === 'release') {
+      releaseScreen(arg?.id, false)
+      return true
+    }
+    if (!live()) { reset(); return null }
+    if (op === 'monitor') {
+      invalidate()
+      const guard = screens.get(arg?.id)
+      if (!guard || guard.notify) return true
+      return new Promise(resolve => { guard.notify = resolve })
+    }
+    if (op === 'open' && arg === undefined && !picker) {
+      picker = { id: randomUUID(), state: 'choosing', revision: 0, timer: setTimeout(expire, 120000) }
+      return { id: picker.id, systemAudio, portal }
+    }
+    if (!picker || arg?.id !== picker.id) return null
+    const owner = picker
+    if (op === 'watch' && !picker.notify) return new Promise(resolve => { picker.notify = resolve })
+    // Resolves with a new revision after a display change, false on close.
+    if (op === 'changes' && Number.isInteger(arg.seen)) {
+      if (picker.revision > arg.seen) return picker.revision
+      picker.changed?.(false)
+      return new Promise(resolve => { picker.changed = resolve })
+    }
+    if (op === 'cancel') { close(false); return true }
+    invalidate()
+    if (picker.state === 'stale' && op !== 'list') return ['grant', 'finish', 'failed'].includes(op) ? 'changed' : null
+    if (op === 'failed' && picker.state !== 'choosing') {
+      // Device selection can fail before Chromium even asks for permission.
+      // Keep the error dialog dismissible by reset, but revoke the grant now.
+      picker.state = 'failed'
+      picker.source = picker.video = picker.layout = undefined
+      return true
+    }
+    // Wayland: arm exactly one getDisplayMedia call from the user's click.
+    // The portal picker opens inside that request (acquirePortal).
+    if (op === 'portal') {
+      if (!portal || picker.state !== 'choosing' || portalPending) return null
+      picker.choices = picker.video = picker.layout = picker.outcome = undefined
+      picker.source = 'portal'
+      picker.audio = false
+      picker.state = 'armed'
+      clearTimeout(picker.timer)
+      picker.timer = setTimeout(expire, 10000)
+      return true
+    }
+    // The previewed portal track ended, failed or was discarded before the
+    // user confirmed it. Nothing was published; only a new click picks again.
+    // Answers how the last system picker ended: 'selected' (picked, then
+    // lost), 'cancelled', or 'busy' (an earlier system picker is still open).
+    if (op === 'revoke') {
+      if (picker.source !== 'portal' || picker.state === 'selecting') return null
+      const outcome = picker.outcome ?? 'cancelled'
+      picker.source = picker.audio = picker.outcome = undefined
+      picker.state = 'choosing'
+      clearTimeout(picker.timer)
+      picker.timer = setTimeout(expire, 120000)
+      return outcome
+    }
+    // The user confirmed the previewed live feed. Main never sees the track;
+    // the renderer publishes that same track and nothing else.
+    if (op === 'finish' && picker.source === 'portal') {
+      if (picker.state !== 'preview' || !live()) return null
+      close(true)
+      return true
+    }
+    if (op === 'finish' && picker.state === 'used') {
+      if (picker.source === 'screen' && picker.layout !== undefined) {
+        const still = await confirm(picker.video, 'screen').catch(() => undefined)
+        if (picker !== owner) return null
+        invalidate()
+        if (!still && picker.state === 'used') {
+          picker.layout = ''
+          invalidate()
+        }
+        if (picker.state === 'stale') return 'changed'
+      }
+      if (picker.state !== 'used' || !live()) return null
+      if (picker.source === 'screen') screens.set(picker.id, { layout: picker.layout })
+      close(true)
+      return true
+    }
+    if (op === 'list' && picker.state === 'stale') picker.state = 'choosing'
+    if (picker.state !== 'choosing') return null
+
+    // Portal sources are never listed and granted later by stored ID ('portal').
+    if (op === 'list' && kinds.includes(arg.source) && arg.source !== 'portal') {
+      const { source } = arg
+      const choices = new Map()
+      picker.choices = choices
+      picker.source = source
+      picker.layout = undefined
+      if (source === 'camera') return []
+      // Keep native source IDs in main. A new list invalidates all old keys,
+      // including a slow enumeration returning after a reset or tab switch.
+      const types = [source]
+      const revision = picker.revision
+      if (source === 'screen') picker.layout = layoutOf()
+      const sources = await desktopCapturer.getSources({ types, thumbnailSize: { width: 160, height: 90 } })
+      if (picker !== owner || !trusted(event) || !live()) return null
+      invalidate()
+      // Displays changed while enumerating: these IDs may already be remapped.
+      if (picker.revision !== revision) return picker.choices === undefined ? 'changed' : null
+      if (picker.choices !== choices) return null
+      const list = displays()
+      const items = []
+      for (const video of sources) {
+        const kind = types.find(type => video.id.startsWith(`${type}:`))
+        if (!kind || (kind === 'screen' && !mapped(video, list))) continue
+        const key = randomUUID()
+        choices.set(key, video)
+        const item = { key, kind, label: video.name.slice(0, 200), preview: video.thumbnail.toDataURL() }
+        if (kind === 'screen') item.display = describe(video, list)
+        items.push(item)
+      }
+      if (picker.source !== 'screen') picker.layout = undefined
+      return items
+    }
+    if (op !== 'grant' || !picker.source || arg.source !== picker.source ||
+        typeof arg.audio !== 'boolean' || typeof arg.key !== 'string') return null
+    if (picker.source === 'camera') {
+      // Electron supplies media types, not device IDs, to the permission hook.
+      // The trusted renderer requests this Chromium ID with an exact constraint.
+      if (arg.audio || !/^[0-9a-f]{64}$/.test(arg.key)) return null
+      picker.choices = undefined
+    } else {
+      if ((arg.audio && !systemAudio) || !picker.choices?.has(arg.key)) return null
+      const chosen = picker.choices.get(arg.key)
+      picker.choices = undefined
+      picker.state = 'granting'
+      const still = await confirm(chosen, picker.source).catch(() => undefined)
+      if (picker !== owner || !trusted(event) || !live()) return null
+      invalidate()
+      if (picker.state === 'stale') return 'changed'
+      if (picker.state !== 'granting') return null
+      if (!still && picker.source === 'screen') {
+        picker.layout = ''
+        invalidate()
+        return 'changed'
+      }
+      if (!still) {
+        // The window closed. Its key is spent; the user picks from a fresh list.
+        picker.state = 'choosing'
+        return 'gone'
+      }
+      picker.video = still
+    }
+    picker.audio = arg.audio
+    picker.state = 'armed'
+    clearTimeout(picker.timer)
+    picker.timer = setTimeout(expire, 10000)
+    return true
+  })
+
+  contents.on('did-start-navigation', reset)
+  contents.on('render-process-gone', reset)
+  contents.once('destroyed', () => {
+    reset()
+    for (const name of displayEvents) screen.removeListener(name, invalidate)
+    ipcMain.removeHandler('capture')
+  })
+  return { reset }
+}

@@ -1,0 +1,38 @@
+{
+  "name": "soundstage-ts6",
+  "productName": "Soundstage",
+  "desktopName": "io.github.soundstage_ts6.Soundstage.desktop",
+  "description": "An independent desktop client for TeamSpeak 6 servers",
+  "version": "0.1.2-alpha.2",
+  "author": "Soundstage contributors",
+  "license": "MIT",
+  "engines": { "node": ">=22.12.0" },
+  "private": true,
+  "type": "module",
+  "main": "main.mjs",
+  "scripts": {
+    "start": "electron .",
+    "windows": "electron-builder --win nsis portable --x64 --publish never",
+    "linux": "node scripts/linux.mjs"
+  },
+  "dependencies": { "@honeybbq/teamspeak": "1.0.0-beta.33" },
+  "devDependencies": { "electron": "45.7.0", "electron-builder": "26.18.0" },
+  "build": {
+    "appId": "io.github.soundstage_ts6.Soundstage",
+
+    "directories": { "output": "release" },
+    "files": ["main.mjs", "preload.cjs", "session.mjs", "streams.mjs", "capture-policy.mjs", "detached.mjs", "browser-viewer.mjs", "channel-files.mjs", "identity-store.mjs", "moderation.mjs", "server-admin.mjs", "ui/**/*"],
+    "linux": {
+      "category": "Network;Chat",
+      "icon": "assets/icon.png",
+      "syncDesktopName": true,
+      "executableArgs": [],
+      "extraFiles": [{ "from": "scripts/AppRun", "to": "AppRun" }],
+      "extraResources": [{ "from": "assets/icon.png", "to": "icon.png" }]
+    },
+    "afterPack": "./scripts/windows-payload.cjs",
+    "win": { "signExecutable": false, "icon": "assets/icon.ico", "publish": null },
+    "nsis": { "script": "installer.nsi", "artifactName": "Soundstage-${version}-Setup-${arch}.${ext}", "oneClick": false, "perMachine": false, "packElevateHelper": false },
+    "portable": { "artifactName": "Soundstage-${version}-Portable-${arch}.${ext}", "unpackDirName": true }
+  }
+}

@@ -1,0 +1,7 @@
+#!/bin/sh
+# Never substitute an unsandboxed launch on desktops without user namespaces.
+set -eu
+root=$(dirname "$(readlink -f "$0")")
+export XDG_DATA_DIRS="$root/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+export LD_LIBRARY_PATH="$root/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+exec "$root/soundstage-ts6" "$@"

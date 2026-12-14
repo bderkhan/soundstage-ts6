@@ -1,0 +1,88 @@
+/* The connection desk and the call rail share the same destination marks. */
+#welcome{height:100vh;display:grid;place-items:safe center;overflow:auto;background:#1e1f22;color:#f2f3f5;--soft:#c3c7d0;padding:20px}
+.serverDesk{width:min(860px,100%);display:grid;grid-template-columns:minmax(0,1fr) minmax(390px,52%);border-radius:16px;overflow:hidden;box-shadow:0 16px 48px #0003}
+.serverShelf{padding:34px 28px;min-width:0;background:#282a2f;display:flex;flex-direction:column}
+.serverShelf .brand{margin-inline:6px;font-size:22px}
+#intro{margin:auto 6px}
+#wave{display:block;width:100%;margin:16px 0 30px}
+.serverShelf h2{font-size:18px;letter-spacing:-.3px}
+#intro p{max-width:34ch;margin-bottom:0}
+#login{background:#313338;padding:32px 38px;min-width:0}
+#login h1{font-size:26px;letter-spacing:-.7px}
+#login label{color:#e1e4ea;font-size:13px}
+#login input:not([type=checkbox]){border-radius:6px;color:white;background:#1e1f22;border-color:#787c86;caret-color:var(--mint)}
+#login input::placeholder{color:#aeb3bd}
+#login .remember{display:flex;align-items:center;gap:9px;font-weight:500;cursor:pointer;min-height:24px;margin-bottom:0}
+.remember input{flex:none;inline-size:17px;block-size:17px;margin:0;accent-color:#5865f2;cursor:pointer}
+#connect{width:100%;margin:18px 0 12px;padding:13px;background:#505cdb;color:white;border-radius:6px;font-size:15px}
+#connect:hover{background:#4550c6}
+#login small{font-size:12px}
+#loginError{color:#ffabb0;margin:10px 0 0;font-size:13px}
+#loginError:empty{margin:0}
+/* Secondary start actions: identity status and Voice settings share one row of matching chips. */
+.startTools{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:14px}
+.startTools>button{min-height:30px;margin:0}
+#voiceSettingsOpen{display:flex;align-items:center;gap:7px;padding:7px 12px;border-radius:999px;background:#2b2d31;color:#dbdee1;font-size:12px;font-weight:600}
+#voiceSettingsOpen:hover{background:#393c43}
+#voiceSettingsOpen .icon{flex:none;width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#welcome :focus-visible,#serverConfirm :focus-visible,main nav button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+#welcome ::selection{background:#454fc5;color:white}
+#bookmarks{margin-top:36px;display:flex;flex-direction:column;min-height:0;flex:1}
+#savedTitle{margin:0 6px 12px}
+#savedServers,#serverRail{overflow-y:auto;overscroll-behavior:contain}
+#savedServers{height:0;flex:1;min-height:112px;contain:size;padding:4px;scroll-padding:4px;margin-inline:-4px;scrollbar-width:thin;scrollbar-color:#626570 transparent}
+.savedRow{display:flex;align-items:center;gap:4px;margin-bottom:6px}
+.savedRow button,#newServer{background:none}
+.savedRow button:first-child,#newServer{display:flex;align-items:center;gap:12px;text-align:start;padding:10px 8px;min-width:0;flex:1;overflow-wrap:anywhere}
+.savedRow bdi{display:block;font-variant-numeric:tabular-nums}
+.savedRow bdi+bdi{font-size:13px;font-weight:400;color:#c9cdd7;margin-top:2px}
+.savedRow button:last-child{color:#ced1da;padding:9px 7px;font-size:12px;font-weight:500}
+.savedRow button:hover,#newServer:hover{background:#36393f}
+.savedRow button[aria-pressed=true]{background:#424665;box-shadow:inset 0 0 0 1px #8992ff}
+.savedRow button:last-child:hover{color:#ffb1b6;background:#53363c}
+#newServer{margin-top:12px;flex:none;color:var(--mint);gap:22px;padding:12px 18px}
+.plus{display:grid;place-items:center;width:20px;height:20px;flex:none}
+.plus:before,.plus:after{content:'';grid-area:1/1;width:18px;height:2px;background:currentColor;border-radius:2px}
+.plus:after{transform:rotate(90deg)}
+#serverConfirm{width:min(420px,90vw);background:#313338;padding:24px;border:0;border-radius:12px;color:#f2f3f5;overscroll-behavior:contain}
+#serverConfirm h2{font-size:22px}
+#serverConfirm p{margin:12px 0;color:#cad0d9;overflow-wrap:anywhere}
+#serverConfirm #confirmDetail{color:#f2f3f5;font-weight:600}
+#serverConfirm>div{display:flex;justify-content:end;gap:10px;margin-top:24px}
+#cancelServer{background:#484c56}#cancelServer:hover{background:#575c67}
+#confirmServer{background:#b52c3a}#confirmServer:hover{background:#a12531}
+
+main nav{min-height:0;padding-bottom:12px}
+main nav>*{flex:none}
+#serverRail{display:flex;flex-direction:column;align-items:center;gap:10px;flex:0 1 auto;width:100%;min-height:0;scroll-padding-block:4px}
+#serverRail:empty{display:none}
+#serverRail::-webkit-scrollbar{width:4px}
+#serverRail::-webkit-scrollbar-thumb{background:#626570;border-radius:2px}
+.serverMark,main nav .serverMark,#addServer{display:grid;place-items:center;width:48px;height:48px;flex:none;border-radius:50%;font-size:13px;font-weight:700;font-variant-numeric:tabular-nums;padding:0;letter-spacing:-.3px}
+.savedRow .serverMark{width:40px;height:40px;font-size:11px}
+.serverMark.tint0{--disc:#3b426e;--ink:#e1e5ff}
+.serverMark.tint1{--disc:#633652;--ink:#ffdfeb}
+.serverMark.tint2{--disc:#2a505d;--ink:#c1f2ff}
+.serverMark.tint3{--disc:#533b71;--ink:#eedcff}
+.serverMark.tint4{--disc:#265247;--ink:#c1ffdf}
+.serverMark,main nav .serverMark{background:var(--disc);color:var(--ink)}
+main #badge.serverMark{background:#505cdb;color:white;font-size:13px}
+#addServer{background:var(--surface);color:var(--green)}
+#addServer:hover{background:var(--green);color:var(--rail);border-radius:15px}
+#serverRail button:is(:hover,:focus-visible){background:#505cdb;color:white;border-radius:15px}
+main nav button:focus-visible{outline-color:white;outline-offset:-2px}
+/* Rail pill: a short white bar on hover or keyboard focus; the current server keeps the tall one. */
+#home,#serverRail button{position:relative}
+#home:before,#serverRail button:before{content:'';position:absolute;left:calc(24px - var(--servers)/2);top:50%;width:4px;height:0;transform:translateY(-50%);border-radius:0 4px 4px 0;background:white;pointer-events:none}
+:is(#home,#serverRail button):is(:hover,:focus-visible):before{height:20px}
+#serverTip{position:fixed;inset-inline-start:calc(var(--servers) + 6px);background:#101113;color:white;padding:9px 12px;font-weight:600;font-size:14px;border-radius:7px;box-shadow:0 4px 12px #0004;max-width:360px;overflow-wrap:anywhere;z-index:5;pointer-events:none}
+@media(prefers-reduced-motion:no-preference){#serverRail button,#addServer{transition:border-radius .14s ease-out,background-color .14s}}
+@media(max-width:900px){#login{padding-inline:26px}.serverShelf{padding-inline:20px}}
+@media(max-height:640px){
+  #welcome{padding-block:12px}#login,.serverShelf{padding-block:22px}#login label{margin-top:12px}
+  #login input:not([type=checkbox]){padding:9px 11px}#connect{margin:13px 0 9px;padding:11px}#bookmarks{margin-top:26px}
+}
+@media(max-width:720px){
+  .serverDesk{grid-template-columns:minmax(0,1fr);max-width:460px}.serverShelf,#login{padding:20px}
+  #intro{display:none}#bookmarks{margin-top:16px}#savedServers{max-height:160px;flex:auto;height:auto;contain:none}
+}

@@ -1,0 +1,82 @@
+#sidebar{position:relative}
+#sidebar>#server{padding-right:48px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#serverTools{position:absolute;top:8px;right:8px;width:32px;height:32px;padding:6px;display:grid;place-items:center;background:transparent;color:#b5bac1;border-radius:6px;z-index:2}
+#serverTools:hover{background:#3f4147;color:white}
+#serverTools .icon,#adminDialog .icon{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+
+#adminDialog{width:min(760px,calc(100vw - 24px));height:min(640px,calc(100vh - 24px));max-height:calc(100vh - 24px);padding:0;border:0;border-radius:12px;background:#313338;color:#f2f3f5;overflow:hidden;overscroll-behavior:contain}
+#adminDialog[open]{display:flex;flex-direction:column}
+#adminDialog .adminHead{display:flex;align-items:start;justify-content:space-between;gap:12px;padding:18px 20px 10px}
+#adminDialog h2{font-size:20px;letter-spacing:-.3px}
+#adminServer{display:block;color:#b5bac1;font-size:13px;margin-top:2px;overflow-wrap:anywhere}
+#adminDialog .adminClose{width:32px;height:32px;flex:none;border-radius:6px;background:transparent;color:#b5bac1;font-size:22px;line-height:1;padding:0}
+#adminDialog .adminClose:hover{background:#3f4147;color:white}
+#adminDialog [role=tablist]{display:flex;gap:4px;padding:0 16px;border-bottom:1px solid #3f4147;overflow-x:auto;flex:none}
+#adminDialog [role=tab]{background:transparent;color:#b5bac1;font-size:14px;font-weight:600;padding:9px 12px 10px;border-radius:6px 6px 0 0;border-bottom:2px solid transparent;white-space:nowrap}
+#adminDialog [role=tab]:hover{color:#f2f3f5;background:#383a40}
+#adminDialog [role=tab][aria-selected=true]{color:white;border-bottom-color:#5865f2}
+#adminDialog :focus-visible,#adminConfirm :focus-visible{outline:2px solid #aab4ff;outline-offset:1px}
+#adminDialog .adminPanel{flex:1;min-height:0;overflow:auto;padding:14px 20px 20px}
+#adminDialog .adminPanel:focus-visible{outline-offset:-3px}
+#adminDialog .adminPanel[aria-busy=true]{cursor:progress}
+#adminDialog .adminTools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:10px}
+:is(#adminDialog,#adminConfirm) button:not([role=tab],.adminClose){padding:7px 14px;border-radius:4px;background:#4e5058;color:white;font-size:14px;font-weight:500}
+:is(#adminDialog,#adminConfirm) button:not([role=tab],.adminClose):hover{background:#6d6f78}
+:is(#adminDialog,#adminConfirm) button:disabled{opacity:.6;cursor:not-allowed}
+:is(#adminDialog,#adminConfirm) button.primary{background:#5865f2}
+:is(#adminDialog,#adminConfirm) button.primary:hover{background:#4752c4}
+:is(#adminDialog,#adminConfirm) button.danger,#adminDialog .adminUnban:hover{background:#da373c}
+:is(#adminDialog,#adminConfirm) button.danger:hover{background:#a12828}
+#adminDialog .adminStatus{margin:0 0 0 4px;color:#b5bac1;font-size:13px}
+.adminError:not(:empty){color:#ffa4af;font-size:14px;margin:10px 0;padding:10px 12px;background:#3e2427;border-radius:6px;overflow-wrap:anywhere}
+#adminDialog .adminDone:not(:empty){color:#d8ffef;font-size:14px;margin:10px 0;padding:10px 12px;background:#1e3b31;border-radius:6px}
+#adminDialog .adminHint{color:#a7adb8;font-size:12px;margin:6px 0}
+#adminDialog .adminMeta{color:#a7adb8;font-size:12px}
+#adminDialog .adminEmpty{color:#b5bac1;font-size:14px;list-style:none;padding:12px 0}
+
+#adminDialog .adminForm{background:#2b2d31;border-radius:8px;padding:12px 14px;margin:0 0 12px}
+#adminDialog .adminForm label{display:block;font-size:12px;color:#c4c9d4;text-transform:uppercase;letter-spacing:.4px;font-weight:650;margin-top:8px}
+#adminDialog .adminForm :is(input,select){display:block;width:100%;margin-top:6px;padding:8px 10px;font:inherit;font-size:14px;text-transform:none;letter-spacing:0;color:#f2f3f5;background:#1e1f22;border:1px solid #1e1f22;border-radius:6px}
+#adminDialog .adminRow{display:grid;grid-template-columns:minmax(120px,180px) minmax(0,1fr);gap:10px}
+#adminDialog #adminKeyForm{max-width:480px}
+.adminButtons{display:flex;justify-content:end;gap:10px;margin-top:12px}
+
+#adminDialog .adminBans{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+#adminDialog .adminBan{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr) auto;gap:6px 14px;align-items:start;background:#2b2d31;border-radius:8px;padding:10px 12px;font-size:14px}
+#adminDialog .adminBan .adminKey{display:inline-block;min-width:84px;margin-right:6px;color:#a7adb8;font-size:12px;font-weight:600}
+#adminDialog .adminTarget .adminKey{display:block;min-width:0;margin:0 0 1px}
+#adminDialog .adminValue{font-family:ui-monospace,monospace;font-size:13px;overflow-wrap:anywhere;word-break:break-all}
+#adminDialog .adminTarget,#adminDialog .adminFacts{min-width:0;display:flex;flex-direction:column;gap:3px;overflow-wrap:anywhere}
+#adminDialog .adminUnban{align-self:center}
+
+#adminDialog .adminColumns{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:0 20px}
+#adminDialog h3{font-size:12px;text-transform:uppercase;letter-spacing:.4px;color:#c4c9d4;margin:14px 0 6px}
+#adminDialog .adminGroupList{list-style:none;margin:0;padding:0}
+#adminDialog .adminGroupList li{display:flex;justify-content:space-between;gap:10px;padding:6px 8px;border-radius:4px;font-size:14px}
+#adminDialog .adminGroupList li:nth-child(odd){background:#2b2d31}
+#adminDialog .adminGroupName{overflow-wrap:anywhere}
+#adminDialog details{margin-top:6px;font-size:13px;color:#b5bac1}
+#adminDialog summary{cursor:pointer;padding:4px 0}
+#adminDialog .adminPeople{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+#adminDialog .adminPeople li{display:grid;grid-template-columns:minmax(110px,180px) minmax(0,1fr);gap:2px 12px;padding:8px 10px;background:#2b2d31;border-radius:6px;font-size:14px}
+#adminDialog .adminPeople .adminMeta{grid-column:2}
+#adminDialog .adminPerson{display:flex;align-items:center;gap:6px;min-width:0;font-weight:600;overflow-wrap:anywhere}
+#adminDialog .adminYou{font-size:11px;font-weight:700;color:#c9cdfb;background:#3c4270;border-radius:4px;padding:1px 5px}
+#adminDialog .adminChips{display:flex;flex-wrap:wrap;gap:4px}
+#adminDialog .adminChip{font-size:12px;font-weight:600;background:#404249;color:#e4e6ea;border-radius:10px;padding:2px 8px}
+
+#adminConfirm{width:min(420px,calc(100vw - 24px));background:#313338;color:#f2f3f5;padding:22px 24px;border:0;border-top:4px solid #da373c;border-radius:12px}
+#adminConfirm h2{font-size:20px}
+#adminConfirm p{margin:10px 0;color:#cad0d9;overflow-wrap:anywhere}
+#adminConfirm bdi{font-family:ui-monospace,monospace;color:#f2f3f5}
+
+@media (max-width:700px){
+  #adminDialog .adminBan{grid-template-columns:minmax(0,1fr)}
+  #adminDialog .adminUnban{justify-self:start}
+  #adminDialog .adminPeople li{grid-template-columns:minmax(0,1fr)}
+  #adminDialog .adminPeople .adminMeta{grid-column:1}
+}
+@media (max-height:620px){
+  #adminDialog .adminHead{padding:12px 16px 6px}
+  #adminDialog .adminPanel{padding:10px 16px 14px}
+}

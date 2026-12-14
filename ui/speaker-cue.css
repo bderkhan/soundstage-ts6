@@ -1,0 +1,14 @@
+/* Persistent paused-speaker cue (ui/speaker-cue.js). Amber, not the red used
+   for disconnect, mute and deafen, so it never reads as a lost connection. */
+main .speakerCue{display:flex;align-items:center;justify-content:flex-start;gap:7px;min-height:30px;padding:5px 10px;border-radius:6px;background:#3d321a;color:#fbd38a;font-size:13px;font-weight:600;white-space:nowrap}
+main .speakerCue:hover{background:#4d3e1e;color:#ffe2ab}
+main .speakerCue .icon{width:16px;height:16px;flex:none}
+main .speakerCue span{overflow:hidden;text-overflow:ellipsis;min-width:0}
+#speakerCue{width:calc(100% - 16px);margin:8px 8px 0}
+/* Call bar copy only while the dock is hidden. */
+#callBar{position:relative}
+#callBar #callSpeakerCue{position:absolute;left:12px;top:50%;transform:translateY(-50%);width:auto;height:auto;max-width:calc(50% - 150px);border-radius:6px;background:#3d321a;color:#fbd38a}
+#callBar #callSpeakerCue:hover{background:#4d3e1e}
+main:not(.wideCall) #callSpeakerCue{display:none}
+/* Beside docked chat the bar is narrow: keep the amber icon, name and title. */
+@container theater (width < 680px){#callBar #callSpeakerCue{padding-inline:8px}#callSpeakerCue span{display:none}}
