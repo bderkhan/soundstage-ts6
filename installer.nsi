@@ -197,6 +197,8 @@ FunctionEnd
 Section "Install"
   ${If} $launch == 1
     DetailPrint "Installing v${VERSION}. ${PRODUCT_NAME} reopens when it's done."
+    ; Keep that line: later file operations go to the hidden list only.
+    SetDetailsPrint listonly
   ${EndIf}
   !insertmacro BeginChange install
   !insertmacro StagePayload
