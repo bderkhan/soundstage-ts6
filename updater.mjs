@@ -14,13 +14,14 @@
 // run (automated offline tests) without changing it. The page never supplies
 // a URL or a path: this module owns the release address, file names and
 // locations, and touches nothing else in userData.
-import {app, ipcMain, shell} from 'electron'
+import {app, BrowserWindow, ipcMain, shell} from 'electron'
 import https from 'node:https'
 import http from 'node:http'
 import {createHash, randomBytes} from 'node:crypto'
 import {spawn} from 'node:child_process'
 import {constants, createReadStream, existsSync, lstatSync, promises as fsp, readFileSync, rmSync} from 'node:fs'
 import {basename, dirname, extname, isAbsolute, join} from 'node:path'
+import {pathToFileURL} from 'node:url'
 import {requestInstanceLock} from './protocol-handler.mjs'
 
 const RELEASES='https://api.github.com/repos/bderkhan/soundstage-ts6/releases?per_page=10'
@@ -213,13 +214,34 @@ export async function applyStagedUpdate({background=false,invite=false}={}) {
     const stat=await fsp.lstat(file)
     if (!stat.isFile() || stat.size!==m.size || await sha256(file)!==m.sha256) throw Error('changed')
   } catch { await dropStage(); return false }
+  let splash
   try {
     await writeJson(join(stageDir(),MANIFEST),{v:1,version:m.version,name:m.name,sha256:m.sha256,size:m.size,attempts:m.attempts+1})
+    splash=await showSplash(m.version)
     // The installer shows its own progress window, closes it and opens
     // Soundstage again (/LAUNCH); it waits for this process to exit.
     await launch(file,['/LAUNCH'])
+    // Long enough to read; then this process exits so the files are free.
+    await new Promise(resolve=>setTimeout(resolve,1500))
     return true
-  } catch { return false }
+  } catch {
+    if (splash && !splash.isDestroyed()) splash.destroy()
+    return false
+  }
+}
+// The On Air "Updating vA to vB" card (ui/update-splash.html): local page,
+// sandboxed, no preload, no navigation.
+async function showSplash(to) {
+  const splash=new BrowserWindow({width:420,height:252,frame:false,resizable:false,maximizable:false,minimizable:false,fullscreenable:false,
+    show:false,center:true,title:'Updating Soundstage',backgroundColor:'#0b1526',
+    webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}})
+  splash.webContents.on('will-navigate',e=>e.preventDefault())
+  splash.webContents.setWindowOpenHandler(()=>({action:'deny'}))
+  splash.once('ready-to-show',()=>{ if (!splash.isDestroyed()) splash.show() })
+  const url=pathToFileURL(join(import.meta.dirname,'ui/update-splash.html'))
+  url.search=new URLSearchParams({from:version,to}).toString()
+  await splash.loadURL(url.href).catch(()=>{})
+  return splash
 }
 // Publish under the release name without replacing anything already there.
 async function publish(temp,dir,name) {
