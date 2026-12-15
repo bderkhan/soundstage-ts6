@@ -12,7 +12,7 @@ Windows and Linux x64 · Open-source community alpha · MIT license
 
 </div>
 
-![Soundstage On Air in a voice call: a game stream as the large program picture with a white name plate, a code editor and a music studio stream beside it, and the header tally rack showing a red Clip 3:00 bug for the replay buffer and a red NOVA bug because an AI agent hears the channel](docs/screenshots/hero-on-air.png)
+![Soundstage On Air in a voice lobby: server rail on the left, collapsible voice channels with active speaking indicators and the bottom-left voice dock, channel chat in the center, and the online member list on the right](docs/screenshots/hero-lobby.png)
 
 > [!NOTE]
 > Soundstage is an independent, open-source community project. It is not affiliated with or endorsed by TeamSpeak Systems or Discord. It is alpha software: read [Alpha status](#alpha-status) before you rely on it.
@@ -52,6 +52,12 @@ Verify your download before running it:
 2. Choose a nickname, enter the server password if needed, and click **Connect**. You join ready to talk on voice activity (enable **Join servers muted** in Voice settings if you prefer starting muted).
 3. Press **Ctrl+K** to jump channels, click **Voice Connected** to expand the stage, or open **Voice settings**, **Identity**, or **Clip editor** right from the start screen before connecting.
 
+<details>
+<summary>Blank first-run screen (empty fields, nothing remembered, zero background connections)</summary>
+<br>
+<img src="docs/screenshots/first-run.png" alt="Blank first-run connection screen with empty fields, an unchecked Remember option, and Identity, Voice settings, Updates and Clip editor buttons">
+</details>
+
 ---
 
 ## Screenshots
@@ -59,32 +65,32 @@ Verify your download before running it:
 <table>
   <tr>
     <td width="50%" valign="top">
+      <img src="docs/screenshots/hero-on-air.png" alt="Soundstage On Air in a multi-stream call: a game stream as the large program picture with a white name plate, a code editor and a music studio stream beside it, and the header tally rack showing Clip 3:00 and NOVA bugs">
+      <p><b>Simultaneous 4K multi-streaming &amp; On Air tally.</b> Watch multiple streams at once in Grid, Spotlight, or Freeform Canvas with per-stream audio, pop-outs, and honest header tally indicators for recording and AI presence.</p>
+    </td>
+    <td width="50%" valign="top">
       <img src="docs/screenshots/soundboard-on-air.png" alt="Onyx true-black theme in a call with the Soundboard cart wall docked under the stage. The Countdown cart is playing to the channel in red with a countdown and progress bar, Stop all is red, and the header shows Board, Clip 3:00 and NOVA tally bugs">
       <p><b>Soundboard, on air.</b> Your own sounds, stored on your PC and sorted into categories. A cart turns red while it plays to the channel, and the header tally shows Board. Channel and Just me levels are separate. Shown in Onyx, the true-black theme.</p>
     </td>
+  </tr>
+  <tr>
     <td width="50%" valign="top">
       <img src="docs/screenshots/media-files-viewer.png" alt="Files tab of the side column listing 681 MB of channel files, largest first, with a kind meter and filters, while a channel video plays on the stage with Back to live stream, Edit a copy, Save to this PC and Delete from server">
       <p><b>Channel files and viewer.</b> See what takes space in a channel and sort it largest first. Play a file on the stage while the live stream keeps going in the multiview, one click from Back to live stream.</p>
     </td>
-  </tr>
-  <tr>
     <td width="50%" valign="top">
       <img src="docs/screenshots/editor-rundown.png" alt="Clip editor building a six-section montage from two recordings: program monitor, overview waveform with In and Out, a Rundown list with thumbnails and a proportional program strip">
       <p><b>Clip editor.</b> Mark In and Out, press Enter, and build a montage in the Rundown from several recordings. Reorder with drag or Alt+arrow keys, then save as H.265 where the PC supports it.</p>
     </td>
+  </tr>
+  <tr>
     <td width="50%" valign="top">
       <img src="docs/screenshots/ai-agents-studio.png" alt="Settings, AI agents: an agent named Nova with voice and text, a tested key, and a preview of how the channel sees it, with HEARS and AI bugs and the plain-text join notice">
       <p><b>AI agents, bring your own key.</b> Set up an agent with your own provider or a local server. The preview shows exactly what the channel will see: an AI label, a Hears bug while it listens, and a plain join notice.</p>
     </td>
-  </tr>
-  <tr>
     <td width="50%" valign="top">
       <img src="docs/screenshots/clip-that-ash.png" alt="Ash light theme, Settings, Clip That turned on: a 3:00 replay length, a full level meter, Voice and video from the stream you watch with party chat included, and a memory meter at 37 MB of a 1 GB limit">
       <p><b>Clip That, in memory only.</b> Keep the last 15 seconds to 8 minutes and save a clip after the moment happens. The buffer never touches your SSD. Shown in Ash, the light theme for bright rooms.</p>
-    </td>
-    <td width="50%" valign="top">
-      <img src="docs/screenshots/first-run.png" alt="Blank first-run connection screen with empty fields, an unchecked Remember option, and Identity, Voice settings, Updates and Clip editor buttons">
-      <p><b>First run.</b> Empty fields and nothing remembered. Nothing connects until you press Connect.</p>
     </td>
   </tr>
 </table>
