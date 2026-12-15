@@ -201,16 +201,38 @@ export function installServerClipsAdmin({trusted,session,userData}) {
     return {state:{admin:!!own,...describe(g,fresh.row,srv.groups[g.id],own ?? {})},read:fresh}
   }
 
+  // Reads share one request per session and group: a second 'state' while
+  // one is in flight gets the same answer (never a "still working" error,
+  // which the page could read as "not an admin"). A read waits for a change
+  // in progress, so it never reports half-written rows.
+  const reading=new WeakMap(), writing=new WeakMap()
+  function sharedState(s,arg) {
+    const key=sgidText(arg?.sgid) ? arg.sgid : ''
+    let flights=reading.get(s)
+    if (!flights) reading.set(s,flights=new Map())
+    let flight=flights.get(key)
+    if (!flight) {
+      flight=(async()=>{
+        await writing.get(s)?.catch(()=>{})
+        if (!s.live) return {error:'Not connected.'}
+        try { return {value:await state(s,arg)} } catch (err) { return {error:explain(err)} }
+      })().finally(()=>{ if (flights.get(key)===flight) flights.delete(key) })
+      flights.set(key,flight)
+    }
+    return flight
+  }
   async function handle(e,op,arg) {
     if (!trusted(e)) return {error:'Unavailable'}
     const s=session()
     if (!s?.live) return {error:'Not connected.'}
+    if (op==='state') return sharedState(s,arg)
     if (busy.has(s)) return {error:'Still working on the previous change.'}
     busy.add(s)
+    let done
+    writing.set(s,new Promise(r=>{done=r}))
     try {
       let out
       switch (op) {
-        case 'state': return {value:await state(s,arg)}
         case 'enable': out=await enable(s,arg?.sgid,'share'); break
         case 'disable': out=await disable(s,arg?.sgid,'share'); break
         case 'setDelete': out=arg?.on===true ? await enable(s,arg?.sgid,'delete') : arg?.on===false ? await disable(s,arg?.sgid,'delete') : null; break
@@ -222,7 +244,7 @@ export function installServerClipsAdmin({trusted,session,userData}) {
       const {read:_read,...rest}=out
       return {value:rest}
     } catch (err) { return {error:explain(err)} }
-    finally { busy.delete(s) }
+    finally { busy.delete(s); writing.delete(s); done() }
   }
   return {handle,activity:serverClipsActivity}
 }

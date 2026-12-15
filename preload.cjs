@@ -124,6 +124,8 @@ const serverClips = gated('server-clips', ['state','enable','disable','setDelete
 // syncEleven reach the network, all behind a gesture.
 const AI_GESTURE = ['save','delete','setKey','pasteKey','removeKey','test','models','voices','summon','syncEleven','resetUsage','identityUpgrade']
 const ai = gated('ai', [...AI_GESTURE,'state','dismiss','control','ask','limits'], AI_GESTURE)
+// Saved server passwords (server-passwords.mjs): state is free, removal needs a gesture.
+const serverPasswords = gated('server-passwords', ['state','remove','forget-all'], ['remove','forget-all'])
 // Main -> page events for these namespaces (trusted page only, sent by main).
 const events = (channel, fn) => { if (typeof fn==='function') ipcRenderer.on(channel,(_,...values) => fn(...values)) }
 function confirmedLink(href) {
@@ -145,10 +147,16 @@ if (main) contextBridge.exposeInMainWorld('stage', {
     return ipcRenderer.invoke('channel-files',op,scope,ref,password)
   },
   // Metadata only. File dialogs and every identity change need a live user gesture.
+  // Reading the official TeamSpeak client's identities (read-only) and the
+  // TeamSpeak .ini export happen only on a click, like every other change.
   identity: (op,arg) => {
-    if (['export','import','import-confirm','reset','create','rename','set-default','delete','upgrade'].includes(op) && !navigator.userActivation.isActive) return Promise.resolve({error:'Select the button again to continue.'})
+    if (['export','import','import-confirm','reset','create','rename','set-default','delete','upgrade','scan-teamspeak','import-teamspeak','export-ini'].includes(op) && !navigator.userActivation.isActive) return Promise.resolve({error:'Select the button again to continue.'})
     return ipcRenderer.invoke('identity',op,arg)
   },
+  // Saved server passwords: booleans only ever come back. Removing needs a
+  // live gesture (Forget, untick Remember, Remove saved password, address
+  // change); saving happens in main after a successful connect or join.
+  serverPasswords: (op,arg) => serverPasswords(op,arg),
   // Avatars: images arrive as checked data: URLs. Upload (native picker in the
   // main process) and Remove need a live user gesture; the page never names a path.
   avatar: (op,arg) => {

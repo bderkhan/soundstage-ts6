@@ -8,7 +8,9 @@ import {createServers} from './servers.js'
 import {createMediaLibrary} from './media-library.js'
 import {createClipAsk} from './clip-access.js'
 import {richMessage} from './rich-message.js'
-import {createChannelTree,endpoint} from './channel-tree.js'
+import {createChannelTree} from './channel-tree.js'
+import {endpoint} from './endpoint.js'
+import {createBecomeAdmin,roleOf} from './become-admin.js'
 import {createIdentity} from './identity.js'
 import {chimes} from './chimes.js'
 import {createChatExtras} from './chat-extras.js'
@@ -70,7 +72,9 @@ const desktop=createDesktop({api,$,warn,act:{
     if(idle.clearAutoAway()) return
     void api.request('away',{away:!me.isAway,message:''}).then(err=>{ if(err) warn(err) })
   },
-  disconnect:()=>{ if(state) $('leave').click() },
+  // The tray's Disconnect is an explicit choice: it disconnects (#leave is
+  // Leave voice now, which keeps you on the server).
+  disconnect:()=>{ if(state) void disconnect() },
 }})
 const identity=createIdentity({api,openers:[$('identityOpen'),$('identitySettings')]})
 // The user menu (right-click / Shift+F10 on anyone) reaches back into the
@@ -85,12 +89,52 @@ const moderation=createModeration({api,select:id=>select(id),onPoke:()=>chimes.p
   whisper:()=>whisper,
   avatar:(name,p)=>avatar(name,p),
   invite:channel=>invites.open(channel),
+  // Voice and connection (Browse, Leave voice, Disconnect) and your own
+  // admin tools: the menus act through the same paths as the buttons.
+  inVoice:()=>inVoice,
+  joinVoice:c=>joinVoiceAt(c),
+  moveOnly:c=>void join(c.id,{saved:c.locked}),
+  leaveVoice:()=>void leaveVoice(),
+  disconnect:()=>askDisconnect(),
+  becomeAdmin:from=>becomeAdmin.open(from),
+  role:p=>roleOf(state,p),
+  profile:()=>userPop.open(),
+  nickname:()=>userPop.openNickname(),
+  identity:from=>identity.open(from),
+  serverTools:()=>admin.open(),
+  mute:()=>$('mic').click(),
+  deafen:()=>$('ears').click(),
+  muted:()=>!!voice?.muted,
+  deaf:()=>!!voice?.deaf,
+  offline:p=>offlineTo(p),
+  savedPassword:()=>servers.hasPassword(servers.current),
+  forgetPassword:()=>servers.forgetPassword(servers.current).then(ok=>{ if(ok) moderation.say('Saved password removed for this server.') }),
 }})
 const admin=createServerAdmin({api})
 // First-connect ask for admins (ui/clip-access.js, contract §7.3).
 const clipAsk=createClipAsk({api,warn,openTools:()=>admin.openTab('clips'),server:()=>servers.current?.address || state?.server || '',serverName:()=>state?.server || ''})
 const avatars=createAvatars({api})
-createOfflineMessages({api})
+const offline=createOfflineMessages({api})
+// "Send offline message…" from the user menu: the inbox's own form, with
+// this person chosen (their real server nickname, as the form lists them).
+function offlineTo(p){
+  offline.open()
+  const form=document.getElementById('inboxForm')
+  if(form?.hidden) document.getElementById('inboxCompose')?.click()
+  const to=document.getElementById('inboxTo'), option=to && [...to.options].find(o=>o.text===p.name)
+  if(option){ to.value=option.value; to.dispatchEvent(new Event('change')); document.getElementById('inboxSubject')?.focus() }
+}
+// Your role (\"You: Guest\") and the one place to become admin: privilege
+// key, your identity from the official TeamSpeak client, or ask an admin.
+const becomeAdmin=createBecomeAdmin({api,hooks:{
+  state:()=>state,
+  identityInfo:()=>identity.info,
+  refreshIdentity:()=>identity.refresh(),
+  reconnectAs:(id,label)=>void reconnectAs(id,label),
+  preconnect:key=>{ $('privilegeKey').value=key; $('moreOptions').open=true },
+  say:text=>moderation.say(text),
+}})
+$('becomeAdminConnect').onclick=()=>becomeAdmin.open($('becomeAdminConnect'))
 // Invite people (beside the server name), Join from a ts3server:// link
 // (joinInvite below), the server's banner/host button/host message, and the
 // Settings > Account and app rows for profile, link handler, banners, icons.
@@ -124,8 +168,12 @@ for(let i=0;i<72;i++) {
 }
 let state, voice, room, alertTimeout, lockedChannel, previous, busy=false, unmuting=false
 let expanded=false, pendingJoin=null, selection=0
-// The Voice of a connection that should go live once (see joinLive).
+// The Voice of a connection that joins voice once its first roster is in
+// ("Join voice right away", see autoVoice).
 let joining=null
+// Browse (connected, sound off) vs in voice. Every connection starts in
+// Browse; joinVoice()/leaveVoice() switch, the server enforces it.
+let inVoice=false, voiceBusy=false
 let sideChat=false, sideFiles=false, call
 // Set once the soundboard exists (see panels(), D7).
 let boardShown=()=>!$('soundboard').hidden, closeBoard=()=>{}
@@ -163,8 +211,14 @@ mountEmoji($('composer'),$('text'),$('messages'))
 // Discord order: Files, message, Emoji, Send. Send is addressed by its id.
 $('composer').append($('send'))
 $('attach').onclick=()=>$('files').click()
-for (const id of ['leave','hangup']) glyph($(id),'phone','Disconnect from server')
+// Leave voice (dock and call bar) keeps you on the server; Disconnect is its
+// own control (dock, server menu, rail menu, tray).
+for (const id of ['leave','hangup']) glyph($(id),'phone','Leave voice. You stay on the server.')
 for (const [id,target] of Object.entries({home:'prefs',callMic:'mic',callAudio:'ears',callWhisper:'whisper',hangup:'leave'})) $(id).onclick=()=>$(target).click()
+const disconnectBtn=el('button','','dockDisconnect'); disconnectBtn.id='disconnectBtn'; disconnectBtn.type='button'
+glyph(disconnectBtn,'unplug','Disconnect from the server')
+$('leave').after(disconnectBtn)
+disconnectBtn.onclick=()=>askDisconnect()
 $('toggleChannels').prepend(icon('down'))
 // Updates: start screen and Settings open the dialog; while connected a newer
 // release shows only as a dot on the rail, settings gear, and Account tab.
@@ -288,7 +342,8 @@ $('chatView').onclick=()=>{
 $('closeChat').onclick=()=>$('chatView').click()
 // One header row with a ⋯ overflow and a fit ladder (ui/call-header.js, D1).
 mountCallHeader({$,main})
-$('connection').onclick=()=>{if(room!==state.channel) select(state.channel);callView(true)}
+// In voice: show the call. In Browse: the chat of the channel you are listed in.
+$('connection').onclick=()=>{if(room!==state.channel) select(state.channel);if(inVoice) callView(true)}
 $('liveCount').onclick=()=>$('connection').click()
 $('badge').onclick=()=>select(state.channel)
 const history=new Map(), threads=new Map(), unread=new Set(), timers=new Map(), counts=new Map()
@@ -341,6 +396,8 @@ function reset(){
   state=previous=room=null
   pendingJoin=null; selection++
   joining=null
+  inVoice=voiceBusy=false; lockedThen=null
+  becomeAdmin.close()
   // Release a microphone test and a recording before their voice context goes.
   micTest.stop()
   recorder.reset()
@@ -360,12 +417,12 @@ function reset(){
   lockedChannel=null
   $('chatView').classList.remove('unread')
   $('notice').hidden=true
-  for (const id of ['filter','text','key','password']) $(id).value=''
+  for (const id of ['filter','text','key','password','privilegeKey']) $(id).value=''
   for (const id of ['messages','channels','people','stage','dms']) $(id).replaceChildren()
   document.querySelectorAll('dialog[open]').forEach(d=>d.close('cancel'))
   main.hidden=true; $('welcome').hidden=false
 }
-const servers=createServers({el,disconnect,warn,identities:identity})
+const servers=createServers({el,disconnect,warn,identities:identity,passwords:api.serverPasswords})
 const tree=createChannelTree({choose,renderPeer,openChat:()=>openChannelChat(),drop:dropMember})
 // Clip editor (ui/editor/): opens over the app from the start screen, the
 // channel header or window.soundstageEditor.open({handleId, name}) (Clip That,
@@ -386,7 +443,8 @@ window.soundstageEditor=Object.freeze({open:arg=>editor.open(arg)})
 const diag=createDiagnostics({request:api.request,state:()=>state,whisperKey:()=>whisper.key,closeOthers:()=>userPop.close()})
 // Bottom-left user card on #me; only one dock popover (it or Connection info) at a time.
 const userPop=createUserPop({api,state:()=>state,avatar,server:()=>servers.current?.label,warn,
-  closeOthers:()=>diag.closeInfo(),openSettings:()=>$('prefs').click(),openSheet:()=>diag.openSheet(),openIdentity:from=>identity.open(from)})
+  closeOthers:()=>diag.closeInfo(),openSettings:()=>$('prefs').click(),openSheet:()=>diag.openSheet(),openIdentity:from=>identity.open(from),
+  role:p=>roleOf(state,p),becomeAdmin:from=>becomeAdmin.open(from)})
 editor.shortcuts(document.querySelector('#shortcuts .ssKeys'))
 // Ctrl+F in the visible conversation.
 const search=createChatSearch({$,current:()=>({state,room}),visible:()=>!main.hidden && !$('conversation').hidden})
@@ -444,12 +502,34 @@ $('login').onsubmit=async e=>{
   if(voice || $('connect').disabled || $('welcome').hidden) return
   const record=servers.read(), save=$('remember').checked
   if(!record) return
-  const {address,nickname,identityId}=record
+  const {address,nickname,identityId,defaultChannel}=record
   await start(record,save,()=>{
-    const request=api.request('connect',{address,nickname,password:$('password').value,identityId:identityId||undefined})
-    $('password').value=''
+    // Main uses the saved password for this address when the field is
+    // empty, and saves a typed one (encrypted) only after the server
+    // accepted it and only with Remember ticked. The privilege key is used
+    // once at join and never kept.
+    const request=api.request('connect',{address,nickname,password:$('password').value,identityId:identityId||undefined,
+      remember:save,useSaved:true,defaultChannel:defaultChannel||undefined,privilegeKey:$('privilegeKey').value.trim()||undefined})
+    $('password').value=''; $('privilegeKey').value=''
     return request
   })
+}
+// Reconnect to the current server as another saved identity (Become admin).
+async function reconnectAs(id,label){
+  const record=servers.current
+  if(!state || !record){
+    // Not connected: the Connect form's identity picker takes it.
+    servers.setIdentity(null,id)
+    $('loginError').textContent=`Connect uses ${label} now.`
+    $('connect').focus()
+    return
+  }
+  const next=servers.setIdentity(record,id)
+  await disconnect()
+  if(state || voice) return
+  servers.show(next)
+  $('loginError').textContent=`Connecting as ${label}…`
+  await start(next,servers.isSaved(next),()=>api.request('connect',{address:next.address,nickname:next.nickname,password:'',identityId:id,useSaved:true,defaultChannel:next.defaultChannel||undefined}))
 }
 // A ts3server:// invite (ui/invites.js). Join runs the same start-up as
 // Connect, through invite('join') so the link's passwords stay in main.
@@ -488,7 +568,10 @@ async function start(record,save,send){
     void output.check()
     // Collapsed channels saved for this server come back with its tree.
     void tree.server(record.address)
+    // The default channel goes with the connect request (you land there,
+    // voice off); the first roster only checks you did.
     autoJoin=record.defaultChannel?{name:record.defaultChannel,voice}:null
+    inVoice=false
     reply=await send()
     error=typeof reply==='string' ? reply : reply?.error ?? (reply?.confirm ? 'Disconnect from the current server first.' : null)
   } catch {error='Unable to initialize the desktop client.'}
@@ -498,33 +581,91 @@ async function start(record,save,send){
     // Host message mode 3: the server's message as a dialog, a short line here.
     $('loginError').textContent=branding.hostMessageQuit(error,record.label || record.address) ? 'The server closed the connection and showed a message.' : error
     $('password').focus()
+    // A typed password that failed is not saved; the form still says what is.
+    void servers.refreshSaved()
   }else if(voice){
     servers.connected(record,save)
     main.focus()
     defaultChannel()
-    // The handshake always joins muted; a lost microphone stays lost until
-    // chosen again. Then go live on voice activity unless the user chose to
-    // join servers muted.
+    // Browse by default: connected, listed, sound off. "Join voice right
+    // away" joins voice once the first roster is in (see autoVoice).
     const v=voice
     if(input.ready) await input.check()
     if(v!==voice) return
-    if(prefs.get('joinMuted')){ if(!input.ready) warn(micLost()) }
-    else { joining=v; void joinLive() }
+    if(prefs.get('connectMode')==='voice'){ joining=v; void autoVoice() }
+    else moderation.say('Connected with voice off. Pick a channel to join voice.')
   }
 }
-// Unmute once per connection, after the first roster arrives. Never after a
-// lost or refused microphone, never over a user's own mute or deafen in the
-// meantime; any failure leaves you muted and connected with a notice.
-const joinNotice='Microphone unavailable — joined muted. Check Voice settings.'
-async function joinLive(){
+async function autoVoice(){
   const v=voice
   if(!v || joining!==v || !state) return
   joining=null
-  if(!v.muted || v.deaf || busy) return
+  await joinVoice()
+}
+// Join voice where you are: hardware on (the server starts sending voice),
+// then go live on voice activity unless "Join voice muted". A lost or
+// refused microphone leaves you in voice, muted, with a notice.
+const joinNotice='Microphone unavailable — joined muted. Check Voice settings.'
+async function joinVoice(){
+  const v=voice
+  if(!v || !state || inVoice || voiceBusy) return
+  voiceBusy=true; controls()
+  let error
+  try { error=await api.request('voice',{on:true,deaf:false}) } catch { error='Could not join voice.' }
+  finally { voiceBusy=false }
+  if(v!==voice) return
+  if(error){ controls(); return warn(error) }
+  inVoice=true; v.muted=true; v.deaf=false
+  call?.setDeaf(false)
+  controls(); render()
+  if(prefs.get('joinMuted')){ if(!input.ready) warn(micLost()); return }
   if(!input.ready) return warn(joinNotice)
   await audio(false,false,joinNotice)
   // Access refused (or the device vanished) while opening it: input is now lost.
   if(v===voice && v.muted && !input.ready) warn(joinNotice)
+}
+// A channel row, menu or Join voice button: move there if needed, then join voice.
+async function joinVoiceAt(c){
+  if(!state) return
+  if(c && c.id!==state.channel){
+    // A password prompt (when needed) joins voice after its own join.
+    const moved=await join(c.id,{saved:c.locked,then:()=>joinVoice()})
+    if(!moved) return
+  }
+  await joinVoice()
+}
+// Leave voice: microphone off, the server stops sending voice, you stay on
+// the server and in the channel (or move to this server's "When I leave
+// voice, go to" channel). Recording, whisper and shares end first.
+async function leaveVoice(){
+  const v=voice
+  if(!v || !state || !inVoice || voiceBusy) return
+  if(recorder.active){ await recorder.finish('Recording stopped: you left voice.'); if(v!==voice) return }
+  voiceBusy=true
+  cancelUnmute()
+  whisper.end()
+  v.stop(); v.muted=true; v.releaseAll()
+  chimes.stop()
+  controls()
+  let error
+  try { error=await api.request('voice',{on:false}) } catch { error='Could not leave voice.' }
+  finally { voiceBusy=false }
+  if(v!==voice) return
+  if(error){ controls(); return warn(error) }
+  inVoice=false; v.deaf=false
+  callView(false)
+  controls(); render()
+  const to=servers.current?.leaveChannel, folded=to?.toLocaleLowerCase()
+  const ch=to && (state.channels.find(c=>c.name===to) ?? state.channels.find(c=>c.name.toLocaleLowerCase()===folded))
+  if(ch && ch.id!==state.channel) void join(ch.id,{saved:ch.locked})
+  moderation.say(ch && ch.id!==state.channel ? `You left voice. Moving you to ${ch.name}.` : 'You left voice. You’re still on the server.')
+}
+// Disconnect, asked first while it would cut something off (voice, a
+// recording); otherwise at once. Never the default of Leave voice.
+function askDisconnect(){
+  if(!state) return
+  if(inVoice || recorder.active) servers.confirmDisconnect(state.server,()=>void disconnect())
+  else void disconnect()
 }
 async function disconnect(next){
   if(!state || $('welcome').inert) return
@@ -542,7 +683,8 @@ async function disconnect(next){
     $('connect').textContent='Restart required'
   }
 }
-$('leave').onclick=()=>disconnect()
+// #leave (dock) and #hangup (call bar): Join voice while browsing, Leave voice while in it.
+$('leave').onclick=()=>{ if(inVoice) void leaveVoice(); else void joinVoice() }
 function select(id){
   selection++
   // Preserve the outgoing channel on a forced move, never an invalidated DM.
@@ -641,15 +783,24 @@ function pauseChat(reason){
   $('messages').replaceChildren(el('h2','Sending paused'),el('p',reason+' Select a channel or member to start a new message.'))
   warn(reason)
 }
-async function join(id,password=''){
-  if(pendingJoin) return
+// Move to a channel (voice stays as it is). {password, remember} from the
+// password prompt; {saved:true} tries this server's saved channel password
+// first and opens the prompt when none is saved (or it was refused).
+// Resolves true once the server accepted the move.
+async function join(id,{password='',remember=false,saved=false,then=null}={}){
+  if(pendingJoin) return false
   const request=pendingJoin={id,selection}
   try {
     // A recording covers one channel: save it before switching.
     if(recorder.active) await recorder.finish('Recording stopped: you switched channels.')
-    const error=await api.request('join',{id,password})
-    if(error) warn(error)
-    else if(pendingJoin===request && selection===request.selection){
+    const reply=await api.request('join',{id,password,remember:!!password && remember,saved:!password && saved})
+    if(reply?.needPassword){
+      if(pendingJoin===request) pendingJoin=null
+      askChannelPassword(id,reply.refused,then)
+      return false
+    }
+    if(reply){ warn(typeof reply==='string'?reply:'Could not join that channel.'); return false }
+    if(pendingJoin===request && selection===request.selection){
       // The move acknowledgement can arrive before the roster notification.
       if(state?.channel===id) select(id)
       else {
@@ -657,11 +808,12 @@ async function join(id,password=''){
         setTimeout(()=>{if(pendingJoin===request) pendingJoin=null},4000)
       }
     }
+    return true
   } finally { if(pendingJoin===request && !request.waiting) pendingJoin=null }
 }
-// A saved (or typed) default channel: joined once per connection through
-// join(), only when it exists, is not password-locked and is not already
-// your channel. Otherwise you stay where the server put you, with a note.
+// The default channel was sent with the connect request (no visible move;
+// its saved password too). The first roster only says when you landed
+// somewhere else: it does not exist, or its password is needed.
 let autoJoin=null
 function defaultChannel(){
   const want=autoJoin
@@ -670,33 +822,65 @@ function defaultChannel(){
   const name=want.name, folded=name.toLocaleLowerCase()
   const exact=state.channels.find(c=>c.name===name), loose=state.channels.filter(c=>c.name.toLocaleLowerCase()===folded)
   const ch=exact || (loose.length===1?loose[0]:null)
-  if(!ch) return warn(`Default channel “${name}” isn’t on this server. You stayed in ${channelName()}.`,true)
+  if(!ch) return warn(`Default channel “${name}” isn’t on this server. You’re in ${channelName()}.`,true)
   if(ch.id===state.channel) return
-  if(ch.locked) return warn(`Default channel “${ch.name}” needs a password. You stayed in ${channelName()}; select it to enter the password.`,true)
+  if(ch.locked) return warn(`Default channel “${ch.name}” needs a password. You’re in ${channelName()}; select it to enter the password.`,true)
   void join(ch.id)
 }
+// The channel password prompt, with an opt-in "Remember this channel's
+// password" (saved encrypted, only after the server accepted it). `then`
+// runs after a successful join (join voice there).
+let lockedThen=null
+function askChannelPassword(id,refused,then){
+  lockedChannel=id; lockedThen=then
+  const note=$('keyNote')
+  note.hidden=!refused
+  note.textContent=refused?'The saved password for this channel was refused. Enter the new one.':''
+  // Remember is offered for a saved server (its passwords live with it).
+  $('keyRememberRow').hidden=!servers.isSaved(servers.current)
+  $('keyRemember').checked=false
+  $('locked').showModal()
+}
 $('locked').onclose=()=>{
-  if(lockedChannel && $('locked').returnValue==='join') void join(lockedChannel,$('key').value)
-  $('key').value=''; $('locked').returnValue='cancel'
+  const id=lockedChannel, then=lockedThen
+  lockedChannel=null; lockedThen=null
+  if(id && $('locked').returnValue==='join'){
+    const password=$('key').value, remember=$('keyRemember').checked
+    void join(id,{password,remember}).then(ok=>{ if(ok && then) void then() })
+  }
+  $('key').value=''; $('keyRemember').checked=false; $('locked').returnValue='cancel'
 }
 // Not a submit button, so Enter in the password field submits Join.
 $('keyCancel').onclick=()=>$('locked').close('cancel')
+// A channel row: in voice, switch channel; in Browse, join voice there
+// (or only move, when "Clicking a channel joins voice" is off). Your own
+// channel opens its chat in voice, joins voice in Browse.
 function choose(c){
-  if(c.id===state.channel) select(c.id)
-  else if(c.locked) {lockedChannel=c.id;$('locked').showModal()}
-  else void join(c.id)
+  const voiceThere=!inVoice && prefs.get('clickJoins')
+  if(c.id===state.channel){
+    if(voiceThere) void joinVoice()
+    else select(c.id)
+    return
+  }
+  const then=voiceThere?()=>joinVoice():null
+  void join(c.id,{saved:c.locked,then}).then(ok=>{ if(ok && then) void then() })
 }
 function renderPeer(group,p,c){
   const person=button(shown(p),()=>{
     if(p.id===state.self) return $('connection').click()
     const key='dm:'+p.id;threads.set(key,p.name);select(key)
   })
+  // Sound off (TeamSpeak's own Browse: no input and no output hardware):
+  // listed in the channel, hears and says nothing.
+  const away=p.id===state.self ? !inVoice : p.inputHardware===false && p.outputHardware===false
   person.id='participant'+p.id;person.classList.add('participant')
-  person.title=p.id===state.self?`${p.name} (you) · Show call`:`Message ${shown(p)}`
-  person.setAttribute('aria-label',person.title+(p.deaf?', deafened':p.muted?', muted':''))
+  person.classList.toggle('notInVoice',away)
+  person.title=p.id===state.self?`${p.name} (you) · ${inVoice?'Show call':'Not in voice'}`:`Message ${shown(p)}`+(away?' · Not in voice':'')
+  person.setAttribute('aria-label',person.title+(away?'':p.deaf?', deafened':p.muted?', muted':''))
   if(p.id!==state.self) userNotes.paint(person,p)
   person.prepend(avatar(p.name,p))
-  if(p.muted || p.deaf) person.append(icon(p.deaf?'headphoneOff':'mute'))
+  if(away) person.append(icon('speakerOff'))
+  else if(p.muted || p.deaf) person.append(icon(p.deaf?'headphoneOff':'mute'))
   badges(person,p)
   tsBadges(person,p); phonetic(person,p)
   if(p.id!==state.self) pro.markLocal(person,p)
@@ -747,6 +931,17 @@ function render(){
   $('welcome').hidden=true; main.hidden=false
   $('server').textContent=state.server; $('server').title=state.version
   serverHeader($('server'),state)
+  // Your role, always in view ("You: Guest"). Not an admin: it opens
+  // Become admin; an admin: your profile.
+  const role=roleOf(state)
+  if(role){
+    const chip=el('button',`You: ${role.text}`,'roleChip'+(role.admin?' admin':''))
+    chip.id='roleChip'; chip.type='button'
+    chip.title=role.admin?`${state.server} gives you: ${role.text}`:`${state.server} treats you as ${role.text}. Become admin…`
+    chip.setAttribute('aria-haspopup','dialog')
+    chip.onclick=e=>{ e.stopPropagation(); if(role.admin) userPop.open(); else becomeAdmin.open(chip) }
+    $('server').append(chip)
+  }
   const ch=state.channels.find(c=>c.id===state.channel)
   $('where').textContent=ch?.name || 'Voice'
   $('call').hidden=room!==state.channel
@@ -880,15 +1075,25 @@ $('composer').onsubmit=async e=>{
   }else if(target==='server' && room==='server') hideDenied()
 }
 function controls(){
-  const label=!voice.muted?'Mute':unmuting?'Cancel unmute':input.ready?'Unmute':'Microphone lost · choose one in Voice settings'
+  // Browse: microphone and sound are off at the server; these wait for Join voice.
+  const gate=!inVoice
+  const label=gate?'Join voice to use this':!voice.muted?'Mute':unmuting?'Cancel unmute':input.ready?'Unmute':'Microphone lost · choose one in Voice settings'
   for(const id of ['mic','callMic']){
-    glyph($(id),voice.muted?'mute':'mic',label);$(id).disabled=(busy && !unmuting) || voice.deaf
+    glyph($(id),voice.muted?'mute':'mic',label);$(id).disabled=gate || (busy && !unmuting) || voice.deaf
     $(id).classList.toggle('off',voice.muted)
   }
   for(const id of ['ears','callAudio']){
-    glyph($(id),voice.deaf?'headphoneOff':'headphones',voice.deaf?'Undeafen':'Deafen');$(id).disabled=busy
+    glyph($(id),voice.deaf?'headphoneOff':'headphones',gate?'Join voice to use this':voice.deaf?'Undeafen':'Deafen');$(id).disabled=gate || busy
     $(id).classList.toggle('off',voice.deaf)
   }
+  // One voice button: Join voice while browsing, Leave voice while in it.
+  for(const id of ['leave','hangup']){
+    glyph($(id),gate?'headphones':'phone',gate?'Join voice here':'Leave voice. You stay on the server.')
+    $(id).disabled=voiceBusy
+    $(id).classList.toggle('joinVoice',gate)
+  }
+  for(const id of ['record','callRecord']) if($(id) && gate && !recorder.active){ $(id).disabled=true; $(id).title='Join voice to use this' }
+  else if($(id) && !gate && $(id).title==='Join voice to use this'){ $(id).disabled=false; $(id).removeAttribute('title') }
   micCue(!input.ready,input.chosen.label)
   tally.mic({muted:voice.muted,deaf:voice.deaf,unmuting,lost:!input.ready,disabled:$('mic').disabled})
   desktop.status({connected:!!state,muted:voice.muted,deaf:voice.deaf,away:!!state?.people.find(p=>p.id===state.self)?.isAway,micLocked:$('mic').disabled,busy})
@@ -961,8 +1166,8 @@ function dropMic(reason){
   if(!v) return
   v.stop(); cancelUnmute(); v.cancelled=true
   warn(reason)
-  // Before the first roster the server already has us muted.
-  if(busy || !state) controls()
+  // Before the first roster (and in Browse) the server already has us muted.
+  if(busy || !state || !inVoice) controls()
   else void audio(true,v.deaf)
 }
 input.onlost=()=>{
@@ -1136,11 +1341,17 @@ $('threshold').value=prefs.get('threshold')
 $('mode').onchange=()=>prefs.set({mode:$('mode').value})
 $('threshold').onchange=()=>prefs.set({threshold:$('threshold').value})
 function joinHint(){
-  $('joinHint').textContent=prefs.get('joinMuted')?"You'll join muted. Passwords are never saved.":'Voice active on join (change in Voice settings). Passwords are never saved.'
+  $('joinHint').textContent=prefs.get('connectMode')==='voice'
+    ? (prefs.get('joinMuted')?'You’ll join voice muted right away (change in Voice settings).':'You’ll join voice right away (change in Voice settings).')
+    : 'You’ll arrive with voice off. Pick a channel to join.'
 }
 $('joinMuted').checked=prefs.get('joinMuted')
+$('connectMode').value=prefs.get('connectMode')
+$('clickJoins').checked=prefs.get('clickJoins')
 joinHint()
 $('joinMuted').onchange=()=>{ prefs.set({joinMuted:$('joinMuted').checked}); joinHint() }
+$('connectMode').onchange=()=>{ prefs.set({connectMode:$('connectMode').value}); joinHint() }
+$('clickJoins').onchange=()=>prefs.set({clickJoins:$('clickJoins').checked})
 // A saved device is only a hint: it applies at startup when present and before
 // any choice or loss in this run. A missing device leaves System default and
 // keeps the hint; a device lost later stays lost until chosen again.
@@ -1191,6 +1402,13 @@ api.listen((kind,value)=>{
   if(kind==='connectionInfo'){diag.receive(value);return}
   if(kind==='voice'){voice.receive(whisper.receive(value)); pro.heard(value); return}
   if(kind==='composing'){extras.composing(value); return}
+  // Your own server groups changed (privilege key, an admin): the role line,
+  // Become admin and the clip-access ask follow; the roster carries the rest.
+  if(kind==='selfGroups'){
+    if(value.added) moderation.say('Your server groups changed. Your new rights apply now.')
+    userPop.update(); becomeAdmin.refresh(); clipAsk.connected(); render()
+    return
+  }
   if(kind==='state'){
     const first=!state, changed=state?.channel!==value.channel, wasChannel=room===state?.channel
     let lostRecipient=false
@@ -1206,8 +1424,10 @@ api.listen((kind,value)=>{
     avatars.update(state)
     // Saved per-user volume for everyone new to this connection (by UID).
     pro.roster(state)
-    // Connected before the first roster: go live once it is shown.
-    if(first && joining===voice) queueMicrotask(()=>void joinLive())
+    // "Join voice right away": join once the first roster is shown.
+    if(first && joining===voice) queueMicrotask(()=>void autoVoice())
+    // Main's word on Browse vs voice wins (a failed switch, a reconnect).
+    if(!voiceBusy && inVoice!==!value.browsing){ inVoice=!value.browsing; if(!inVoice) callView(false); controls() }
     userPop.update()
     whisper.update(state)
     idle.update()
@@ -1220,8 +1440,8 @@ api.listen((kind,value)=>{
       pro.called(call)
     }
     const key=JSON.stringify([state.server,state.channel,state.channels,state.people,state.fileScope])
-    $('ping').replaceChildren(icon('bars'),'Voice Connected')
-    $('connection').title=state.ping!=null?Math.round(state.ping)+' ms · Show call':'Show call'
+    $('ping').replaceChildren(icon('bars'),inVoice?'Voice Connected':'Connected · voice off')
+    $('connection').title=(state.ping!=null?Math.round(state.ping)+' ms · ':'')+(inVoice?'Show call':'Show channel chat')
     if(previous===key) return
     previous=key
     if(lostRecipient) return pauseChat('The private recipient left or changed identity.')

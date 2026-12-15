@@ -1,25 +1,16 @@
+// Compare destinations, not server names (shared with main, which keys saved
+// passwords the same way and never takes a key from this page).
+import {endpoint} from './endpoint.js'
 const $=id=>document.getElementById(id)
 const storageKey='soundstage.servers.v1'
-// Optional per-server fields, saved only with "Remember" (never a password):
-// label, a friendly alias shown instead of the address; defaultChannel, a
-// channel name joined once after connecting when it exists and is open;
-// identityId, the saved identity this server connects with (none = Default).
+// Optional per-server fields, saved only with "Remember" (never a password;
+// the password goes to main's encrypted server-passwords.bin instead):
+// label, a friendly alias shown instead of the address; defaultChannel, the
+// channel you land in (sent at connect, voice off); leaveChannel, where Leave
+// voice takes you (empty = stay in the channel); identityId, the saved
+// identity this server connects with (none = Default).
 const LABEL_MAX=40, CHANNEL_MAX=40, IDENTITY=/^[0-9a-f]{16}$/
-
-// Compare destinations, not server names. Keep the original spelling for the SDK
-// (notably, an omitted port and a raw IPv6 literal). Never parse URL credentials.
-function endpoint(address){
-  if(!address || address.length>256 || /[\s\p{Cc}\p{Bidi_Control}/?#@\\<>]/u.test(address)) return
-  const parts=address.match(/^(?:\[([^\[\]]+)\]|([^:\[\]]+))(?::(\d+))?$/)
-  const port=Number(parts?.[3]??9987)
-  if(port<1 || port>65535) return
-  let host=parts?.[1]??parts?.[2]??address
-  if(host.includes(':')){
-    try {host=new URL(`http://[${host}]`).hostname} catch {return}
-  }else if(!parts) return
-  else host=host.toLowerCase().replace(/\.$/,'')
-  if(host) return `${host}:${port}`
-}
+const SAVED_PLACEHOLDER='Saved password · type to replace', EMPTY_PLACEHOLDER='If required'
 // An optional text field: trimmed, bounded, no control or direction characters.
 // undefined = invalid; '' = not set.
 function optional(value,max){
@@ -32,8 +23,8 @@ function optional(value,max){
 export const serverName=record=>record?.label || record?.key || ''
 
 function store(list){
-  if(list.length) localStorage.setItem(storageKey,JSON.stringify(list.map(({address,nickname,label,defaultChannel,identityId})=>({address,nickname,
-    ...(label?{label}:{}),...(defaultChannel?{defaultChannel}:{}),...(identityId?{identityId}:{})}))))
+  if(list.length) localStorage.setItem(storageKey,JSON.stringify(list.map(({address,nickname,label,defaultChannel,leaveChannel,identityId})=>({address,nickname,
+    ...(label?{label}:{}),...(defaultChannel?{defaultChannel}:{}),...(leaveChannel?{leaveChannel}:{}),...(identityId?{identityId}:{})}))))
   else localStorage.removeItem(storageKey)
   for(const key of ['address','nickname','remember']) localStorage.removeItem(key)
 }
@@ -48,8 +39,9 @@ function load(){
     const address=row.address.trim(), nickname=row.nickname.trim(), key=endpoint(address)
     // Older bookmarks have neither field; a damaged field is dropped, not the server.
     const label=optional(row.label,LABEL_MAX)??'', defaultChannel=optional(row.defaultChannel,CHANNEL_MAX)??''
+    const leaveChannel=optional(row.leaveChannel,CHANNEL_MAX)??''
     const identityId=typeof row.identityId==='string' && IDENTITY.test(row.identityId)?row.identityId:''
-    if(key && nickname && nickname.length<=30 && !saved.has(key)) saved.set(key,{address,nickname,key,label,defaultChannel,identityId})
+    if(key && nickname && nickname.length<=30 && !saved.has(key)) saved.set(key,{address,nickname,key,label,defaultChannel,leaveChannel,identityId})
   }
   const list=[...saved.values()]
   if(data || ['address','nickname','remember'].some(k=>localStorage.getItem(k)!==null)) store(list)
@@ -67,13 +59,61 @@ function mark(node,key,label=''){
   node.className='serverMark tint'+(Array.from(key).reduce((n,c)=>n*31+c.codePointAt(0)>>>0,0)%5)
 }
 
-export function createServers({el,disconnect,warn,identities}){
+// passwords: api.serverPasswords (main answers booleans only).
+export function createServers({el,disconnect,warn,identities,passwords}){
   const address=$('address'), nick=$('nick'), password=$('password'), remember=$('remember')
-  const alias=$('alias'), channel=$('defaultChannel'), more=$('moreOptions')
+  const alias=$('alias'), channel=$('defaultChannel'), leaveTo=$('leaveChannel'), more=$('moreOptions')
   const picker=$('serverIdentity'), pickerNote=$('serverIdentityNote')
   const rail=$('serverRail'), nav=rail.closest('nav'), list=$('savedServers'), dialog=$('serverConfirm'), tip=$('serverTip')
   let saved=[], selected, current, unavailable=false, editing=null, wanted=''
   try {saved=load()} catch {unavailable=true}
+
+  // ---- Saved passwords: which saved servers have one (booleans from main),
+  // and how they are protected (for the Remember copy). Never the password.
+  const withPassword=new Set()
+  let protection=null, turn=0
+  async function refreshSaved(){
+    if(!passwords) return
+    const mine=++turn, rows=saved.slice()
+    let r
+    try { r=await passwords('state',{addresses:rows.map(s=>s.address)}) } catch { r=null }
+    if(mine!==turn || !r?.value) return
+    withPassword.clear()
+    rows.forEach((s,i)=>{ if(r.value.saved[i]) withPassword.add(s.key) })
+    protection=r.value
+    rememberCopy()
+    if(!editing && !$('welcome').hidden) bookmarks()
+    placeholder()
+  }
+  const hasPassword=record=>!!record && withPassword.has(record.key)
+  function placeholder(){
+    const on=hasPassword(selected) && endpoint(address.value.trim())===selected.key
+    password.placeholder=on?SAVED_PLACEHOLDER:EMPTY_PLACEHOLDER
+    password.dataset.saved=on?'1':''
+    const forgetPw=$('forgetPassword')
+    if(forgetPw) forgetPw.hidden=!on
+  }
+  // Honest Remember copy: what is saved, and how it is protected here.
+  function rememberCopy(){
+    const note=$('rememberNote')
+    if(!note) return
+    const by=protection?.by
+    note.textContent=protection?.locked ? protection.lockNote
+      : by==='windows' ? 'The password is encrypted by Windows for your account on this PC.'
+      : by==='keychain' ? 'The password is encrypted by your Keychain on this PC.'
+      : by==='keyring' ? 'The password is encrypted by your system keyring on this PC.'
+      : by==='session' ? (protection?.note || 'No system keyring: the password is kept for this session only.')
+      : 'The password is saved encrypted on this PC, never in plain text.'
+  }
+  async function removePassword(record){
+    if(!passwords || !record) return true
+    let r
+    try { r=await passwords('remove',{address:record.address}) } catch { r={error:'Saved passwords are unavailable right now.'} }
+    if(r?.error){ warn(r.error); return false }
+    withPassword.delete(record.key)
+    placeholder()
+    return true
+  }
 
   // Identity picker: "Default (<name>)" plus every saved identity, safe
   // metadata only. A server bound to an identity that no longer exists
@@ -118,10 +158,11 @@ export function createServers({el,disconnect,warn,identities}){
     nick.value=record?.nickname??''
     alias.value=record?.label??''
     channel.value=record?.defaultChannel??''
+    if(leaveTo) leaveTo.value=record?.leaveChannel??''
     wanted=record?.identityId??''
     showPicker()
     // The extra fields stay folded away unless this server uses them.
-    more.open=!!(record?.label || record?.defaultChannel)
+    more.open=!!(record?.label || record?.defaultChannel || record?.leaveChannel)
   }
   function pressed(){
     for(const row of list.children) row.querySelector('.savedPick')?.setAttribute('aria-pressed',String(row.record===selected))
@@ -133,8 +174,10 @@ export function createServers({el,disconnect,warn,identities}){
     remember.disabled=unavailable
     $('loginError').textContent=unavailable?'Saved servers unavailable. You can still connect without saving.':''
     pressed()
+    placeholder()
     for(const row of list.children) if(row.record===record) row.scrollIntoView({block:'nearest'})
-    if(!$('welcome').inert) (record?password:address).focus()
+    // A saved password means Connect is one press: focus it.
+    if(!$('welcome').inert) (record?(hasPassword(record)?$('connect'):password):address).focus()
   }
   function changeAddress(){
     password.value=''
@@ -142,16 +185,24 @@ export function createServers({el,disconnect,warn,identities}){
       if(nick.value===selected.nickname) nick.value=''
       if(alias.value===selected.label) alias.value=''
       if(channel.value===selected.defaultChannel) channel.value=''
+      if(leaveTo && leaveTo.value===selected.leaveChannel) leaveTo.value=''
       if(wanted===selected.identityId){ wanted=''; showPicker() }
       selected=null
       pressed()
     }
     remember.checked=false
+    placeholder()
   }
   address.oninput=changeAddress
   address.onchange=()=>{password.value=''}
   $('newServer').onclick=()=>choose(null)
   $('login').oninput=()=>{if(!unavailable) $('loginError').textContent=''}
+  // "Remove saved password" beside the password field (saved servers only).
+  const forgetPw=$('forgetPassword')
+  if(forgetPw) forgetPw.onclick=async()=>{
+    if(!selected) return
+    if(await removePassword(selected)){ $('loginError').textContent=''; password.focus(); refreshSaved() }
+  }
 
   function confirm(title,detail,effect,action,accept){
     tip.hidden=true
@@ -169,8 +220,10 @@ export function createServers({el,disconnect,warn,identities}){
   $('cancelServer').onclick=()=>dialog.close()
   const described=record=>record.label?`${record.label} (${record.key})`:record.key
   function forget(record){
-    confirm('Forget this server?',described(record),'Remove its address, nickname, alias and default channel from this device.','Forget',()=>{
+    confirm('Forget this server?',described(record),`Remove its address, nickname, alias and default channel${hasPassword(record)?', and its saved password,':''} from this device.`,'Forget',()=>{
       if(!update(saved.filter(s=>s!==record))) return
+      // The saved password (and any channel passwords) go with it.
+      void removePassword(record)
       bookmarks()
       choose(record===selected?null:selected)
     })
@@ -197,7 +250,8 @@ export function createServers({el,disconnect,warn,identities}){
     const [aliasLabel,aliasInput]=field('Server alias',record.label,{maxLength:LABEL_MAX,placeholder:'Optional, e.g. Squad TS',id:'editAlias'})
     const [addressLabel,addressInput]=field('Server address',record.address,{maxLength:256,required:true,id:'editAddress'})
     const [nickLabel,nickInput]=field('Nickname',record.nickname,{maxLength:30,minLength:3,required:true,id:'editNick'})
-    const [channelLabel,channelInput]=field('Default channel',record.defaultChannel,{maxLength:CHANNEL_MAX,placeholder:'Optional, joined after connecting',id:'editChannel'})
+    const [channelLabel,channelInput]=field('Default channel',record.defaultChannel,{maxLength:CHANNEL_MAX,placeholder:'Optional, you land there with voice off',id:'editChannel'})
+    const [leaveLabel,leaveInput]=field('When I leave voice, go to',record.leaveChannel ?? '',{maxLength:CHANNEL_MAX,placeholder:'Optional, e.g. AFK (empty = stay)',id:'editLeave'})
     const identityLabel=el('label','Identity','savedEditField'), identitySelect=el('select')
     identitySelect.id='editIdentity'
     const gone=options(identitySelect,record.identityId)
@@ -207,7 +261,14 @@ export function createServers({el,disconnect,warn,identities}){
     const actions=el('div','','savedEditActions'), cancel=el('button','Cancel'), save=el('button','Save','primary')
     cancel.type='button'; save.type='submit'; save.id='editSave'
     actions.append(cancel,save)
-    form.append(aliasLabel,addressLabel,nickLabel,channelLabel,identityLabel,error,actions)
+    // The saved password: shown as saved, removable here.
+    const pwRow=el('div','','savedEditPassword')
+    if(hasPassword(record)){
+      const drop=el('button','Remove saved password','savedEditDrop'); drop.type='button'; drop.id='editDropPassword'
+      pwRow.append(el('span','Password saved, encrypted on this PC.'),drop)
+      drop.onclick=async()=>{ if(await removePassword(record)){ pwRow.replaceChildren(el('span','No saved password.')); refreshSaved() } }
+    }else pwRow.append(el('span','No saved password. Connect with Remember ticked to save one.'))
+    form.append(aliasLabel,addressLabel,nickLabel,channelLabel,leaveLabel,identityLabel,pwRow,error,actions)
     row.replaceChildren(form)
     row.classList.add('editing')
     const close=focusRecord=>{
@@ -223,15 +284,20 @@ export function createServers({el,disconnect,warn,identities}){
       e.preventDefault()
       const nextAddress=addressInput.value.trim(), key=endpoint(nextAddress), nickname=nickInput.value.trim()
       const label=optional(aliasInput.value,LABEL_MAX), defaultChannel=optional(channelInput.value,CHANNEL_MAX)
+      const leaveChannel=optional(leaveInput.value,CHANNEL_MAX)
       const problem=!key?[addressInput,'Enter a host or IP with an optional port (1–65535).']
         :nickname.length<3 || nickname.length>30?[nickInput,'Use 3 to 30 characters for your nickname.']
         :label===undefined?[aliasInput,'Use up to 40 plain characters for the alias.']
         :defaultChannel===undefined?[channelInput,'Use up to 40 plain characters for the channel name.']
+        :leaveChannel===undefined?[leaveInput,'Use up to 40 plain characters for the channel name.']
         :saved.some(s=>s!==record && s.key===key)?[addressInput,'Another saved server already uses this address.']:null
       if(problem){ error.textContent=problem[1]; problem[0].focus(); return }
       // Identities not loaded yet: keep the saved choice as it was.
       const identityId=known()?identitySelect.value:record.identityId
-      const next={address:nextAddress,nickname,key,label,defaultChannel,identityId}
+      const next={address:nextAddress,nickname,key,label,defaultChannel,leaveChannel,identityId}
+      // A different address is a different destination: its password is
+      // never sent there, so the old one is removed (this Save is the gesture).
+      if(key!==record.key && hasPassword(record)) void removePassword(record)
       if(!update(saved.map(s=>s===record?next:s))){ error.textContent='Could not save. Check local storage and try again.'; return }
       if(selected===record){
         selected=next
@@ -258,7 +324,13 @@ export function createServers({el,disconnect,warn,identities}){
       const detail=[record.label?record.key:'',record.nickname,record.defaultChannel?'#'+record.defaultChannel:'',bound?'as '+bound:''].filter(Boolean).join(' · ')
       label.append(el('bdi',serverName(record)),el('bdi',detail))
       pick.append(badge,label)
-      pick.title=described(record)+(record.defaultChannel?` · joins #${record.defaultChannel} after connecting`:'')+(bound?` · connects as ${bound}`:'')
+      // A small "password saved" mark: one press connects.
+      if(hasPassword(record)){
+        const mark=el('span','Password saved','savedMark')
+        mark.title='Password saved, encrypted on this PC'
+        pick.append(mark)
+      }
+      pick.title=described(record)+(record.defaultChannel?` · lands in #${record.defaultChannel} with voice off`:'')+(bound?` · connects as ${bound}`:'')+(hasPassword(record)?' · password saved':'')
       pick.setAttribute('aria-pressed',String(record===selected))
       pick.onclick=()=>choose(record)
       const change=el('button','Edit','savedEditButton')
@@ -310,7 +382,7 @@ export function createServers({el,disconnect,warn,identities}){
   function connected(record,save){
     current=record
     nav.inert=false
-    if(save) update([record,...saved.filter(s=>s.key!==record.key)])
+    if(save){ update([record,...saved.filter(s=>s.key!==record.key)]); void refreshSaved() }
     mark($('badge'),record.key,record.label)
     tooltip($('badge'),`Connected to ${described(record)} · Show channel chat`)
     rail.replaceChildren()
@@ -332,23 +404,48 @@ export function createServers({el,disconnect,warn,identities}){
     rail.replaceChildren()
     bookmarks()
     choose(record)
+    void refreshSaved()
   }
   show()
-  return {show,connected,get current(){return current},read(){
+  // Disconnect, asked first only while it would cut something off (voice,
+  // a recording, a share): Cancel is focused.
+  function confirmDisconnect(name,accept){
+    confirm(`Disconnect from ${name}?`,'Voice, chat and any recording stop.','You can reconnect from the start screen.'+(hasPassword(current)?' Your password is saved, so it takes one click.':''),'Disconnect',accept)
+  }
+  return {show,connected,confirmDisconnect,refreshSaved,get current(){return current},
+    // Booleans only: whether this record has a saved password.
+    hasPassword:record=>hasPassword(record),
+    isSaved:record=>!!record && saved.some(s=>s.key===record.key),
+    forgetPassword:record=>removePassword(record).then(ok=>{ if(ok) void refreshSaved(); return ok }),
+    // Use another identity for this server (Become admin, Reconnect as …):
+    // a saved server keeps the choice; the form shows it either way.
+    setIdentity(record,identityId){
+      // Not connected: the Connect form's identity picker takes it (and a
+      // saved server keeps it once you connect with Remember).
+      if(!current){ wanted=identityId; showPicker(); if(selected?.key===record?.key) selected={...selected,identityId} }
+      if(!record) return record
+      const next={...record,identityId}
+      if(saved.some(s=>s.key===record.key)) update(saved.map(s=>s.key===record.key?next:s))
+      if(current?.key===record.key) current=next
+      return next
+    },
+    read(){
     const key=endpoint(address.value.trim()), nickname=nick.value.trim()
     const label=optional(alias.value,LABEL_MAX), defaultChannel=optional(channel.value,CHANNEL_MAX)
+    const leaveChannel=leaveTo ? optional(leaveTo.value,CHANNEL_MAX) : ''
     const problem=!key?[address,'Enter a host or IP with an optional port (1–65535).']
       :nickname.length<3?[nick,'Use at least three characters for your nickname.']
       :label===undefined?[alias,'Use up to 40 plain characters for the server alias.']
-      :defaultChannel===undefined?[channel,'Use up to 40 plain characters for the default channel.']:null
+      :defaultChannel===undefined?[channel,'Use up to 40 plain characters for the default channel.']
+      :leaveChannel===undefined?[leaveTo,'Use up to 40 plain characters for the channel name.']:null
     if(problem){
       $('loginError').textContent=problem[1]
-      if(problem[0]===alias || problem[0]===channel) more.open=true
+      if(problem[0]===alias || problem[0]===channel || problem[0]===leaveTo) more.open=true
       problem[0].focus()
       return
     }
     // '' = Default. A deleted identity already shows (and connects as) Default.
     const identityId=known()?picker.value:wanted
-    return {address:address.value.trim(),nickname,key,label,defaultChannel,identityId}
+    return {address:address.value.trim(),nickname,key,label,defaultChannel,leaveChannel,identityId}
   }}
 }

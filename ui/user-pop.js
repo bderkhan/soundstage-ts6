@@ -35,7 +35,9 @@ function nicknameError(error,name){
   return error
 }
 
-export function createUserPop({api,state,avatar,server,closeOthers,openSettings,openSheet,openIdentity,warn}){
+// role(person): {text, admin} from your announced server groups (ui/become-admin.js).
+// becomeAdmin(from): the Become admin sheet.
+export function createUserPop({api,state,avatar,server,closeOthers,openSettings,openSheet,openIdentity,warn,role,becomeAdmin}){
   const me=document.getElementById('me')
   const pop=el('section','','upPop'); pop.id='userPop'
   pop.setAttribute('popover','manual'); pop.setAttribute('role','dialog'); pop.setAttribute('aria-labelledby','upName')
@@ -45,7 +47,7 @@ export function createUserPop({api,state,avatar,server,closeOthers,openSettings,
   const name=el('h3','','upName'); name.id='upName'
   const presence=el('p','','upPresence'); presence.id='upPresence'
   const facts=el('dl','','upFacts'), fact={}
-  for(const [key,label] of [['connection','Connection'],['server','Server'],['channel','Channel'],['uid','TS6 UID']]){
+  for(const [key,label] of [['connection','Connection'],['server','Server'],['role','Your role'],['channel','Channel'],['uid','TS6 UID']]){
     const dd=el('dd','—'); dd.id='upFact-'+key; fact[key]=dd
     facts.append(el('dt',label),dd)
   }
@@ -82,7 +84,9 @@ export function createUserPop({api,state,avatar,server,closeOthers,openSettings,
   const identity=button('upIdentity','Identity & Security','shield','upAction')
   const sheet=button('upShortcuts','Shortcuts','keys','upAction'); sheet.setAttribute('aria-label','Keyboard shortcuts')
   const voice=button('upVoice','Voice settings','settings','upAction')
-  tools.append(copy,identity,sheet,voice)
+  // Not an admin here: the one place to fix it (privilege key, your TeamSpeak identity, ask an admin).
+  const admin=button('upBecomeAdmin','Become admin…','shield','upAction'); admin.setAttribute('aria-haspopup','dialog'); admin.hidden=true
+  tools.append(admin,copy,identity,sheet,voice)
   const status=el('p','','upStatus'); status.id='upStatus'; status.setAttribute('role','status')
   card.append(name,presence,facts,statusBox,nickBox,tools,status)
   pop.append(banner,face,card)
@@ -118,9 +122,14 @@ export function createUserPop({api,state,avatar,server,closeOthers,openSettings,
     presence.textContent=p.isAway?('Away'+(p.awayMessage?` — ${p.awayMessage}`:'')):'Online'
     presence.classList.toggle('away',!!p.isAway)
     const ch=s.channels.find(c=>c.id===s.channel)
-    fact.connection.textContent='Voice connected'+(s.ping!=null?` · ${Math.round(s.ping)} ms`:'')+(p.deaf?' · Deafened':p.muted?' · Muted':'')
+    fact.connection.textContent=(s.browsing?'Connected · voice off':'Voice connected')+(s.ping!=null?` · ${Math.round(s.ping)} ms`:'')+(s.browsing?'':p.deaf?' · Deafened':p.muted?' · Muted':'')
     fact.server.textContent=server() || s.server
     fact.server.title=s.server
+    // What the server sees: your server groups, by name.
+    const r=role?.(p)
+    fact.role.textContent=r?.text ?? '—'
+    fact.role.title=r?`${s.server} gives this identity: ${r.text}`:''
+    admin.hidden=!becomeAdmin || !!r?.admin
     fact.channel.textContent=ch?.name || '—'
     fact.uid.textContent=uid?uid.slice(0,10)+'…':'—'
     fact.uid.title=uid
@@ -260,8 +269,11 @@ export function createUserPop({api,state,avatar,server,closeOthers,openSettings,
   },true)
   addEventListener('resize',()=>{ if(isOpen()) place() })
 
+  admin.onclick=()=>{ hide(); becomeAdmin?.(me) }
   return {
     open, close:hide,
+    // Right-click yourself > Change nickname…: the card, straight to the form.
+    openNickname(){ if(!state()) return; if(!isOpen()) open(); showNick() },
     get isOpen(){return isOpen()},
     update(){ if(isOpen()) render() },
     // The dock button itself: name and status for pointer and screen reader.

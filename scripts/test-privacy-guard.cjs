@@ -88,7 +88,8 @@ const SAMPLES = {
 }
 const FORBIDDEN = ['AGENTS.md', 'SOUL.md', 'CLAUDE.md', 'PLAN.md', 'STATUS.md', 'DOCS.md', 'MEMORY.md', 'USER.md', 'SETUP_STATE.md',
   '.cursorrules', '.cursor/rules.mdc', '.claude/settings.json', '.hermes/config.yaml', 'lane.brief.md', 'work/plans/x/plan.md',
-  'identity.bin', 'identities.bin', 'ai-agents.bin', 'server.pem', 'tls.key', '.env', '.env.local']
+  'identity.bin', 'identities.bin', 'ai-agents.bin', 'server-passwords.bin', 'server-passwords-unreadable-1765000000000.bin',
+  'server.pem', 'tls.key', '.env', '.env.local']
 
 async function main () {
   await test('forbiddenReason: names, dirs, patterns, any case, either separator', () => {

@@ -250,6 +250,9 @@ export function createInvites() {
   }
 
   return {
+    // Your own server groups changed (privilege key, an admin): a refusal
+    // remembered for temporary invites no longer holds; ask the server again.
+    groupsChanged(s) { if (s) tempDenied.delete(s) },
     // second-instance: show the window, then offer exactly one strict link.
     secondInstance(argv) {
       if (!ctx) { deferred = pickUrl(argv); return 'deferred' }

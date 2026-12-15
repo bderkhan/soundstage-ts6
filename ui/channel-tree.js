@@ -43,7 +43,9 @@ function readCollapsed(){
   return null
 }
 const idsOf=entry=>Array.isArray(entry?.ids) ? entry.ids.filter(id=>typeof id==='string' && CHANNEL_ID.test(id)).slice(0,MAX_IDS) : []
-// One spelling per server: lower case, default voice port 9987 added.
+// One spelling per server: lower case, default voice port 9987 added. Kept
+// as it was (not ui/endpoint.js): saved collapse keys are hashes of this
+// exact spelling.
 export function endpoint(address){
   let a=String(address ?? '').trim().toLowerCase()
   if(/:\d{1,5}$/.test(a) && (a.startsWith('[') || a.split(':').length===2)) return a

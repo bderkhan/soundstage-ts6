@@ -25,7 +25,7 @@ const SAFE_INFO = ['activeId', 'cap', 'connected', 'defaultId', 'identities', 'l
 // Per identity in the list: the same rule, no key material.
 const SAFE_ENTRY = ['id', 'inUse', 'isDefault', 'label', 'level', 'uid', 'uid3']
 // Every identity change and file dialog is refused without a live user gesture.
-const IDENTITY_CHANGES = ['create', 'rename', 'set-default', 'delete', 'upgrade', 'export', 'import', 'import-confirm', 'reset']
+const IDENTITY_CHANGES = ['create', 'rename', 'set-default', 'delete', 'upgrade', 'export', 'import', 'import-confirm', 'reset', 'scan-teamspeak', 'import-teamspeak', 'export-ini']
 const UNSANDBOXED = ['--no-sandbox', '--disable-seccomp-filter-sandbox', '--disable-namespace-sandbox', '--disable-setuid-sandbox']
 const $ = id => `document.getElementById(${JSON.stringify(id)})`
 // Checks after the walkthrough are collected, so one run reports every failure.
@@ -335,12 +335,14 @@ async function exercise(page) {
   return {r, seen}
 }
 
-// "Join servers muted" preference: off by default, set through Voice
+// "Join voice muted" preference: off by default, set through Voice
 // settings like a user, kept across reloads, and unreadable or wrong-typed
 // storage falls back to off. Counts getUserMedia from the start of every
-// document: the welcome screen must never open the microphone.
-const JOIN_LIVE_HINT = 'Voice active on join (change in Voice settings). Passwords are never saved.'
-const JOIN_MUTED_HINT = "You'll join muted. Passwords are never saved."
+// document: the welcome screen must never open the microphone. Connecting
+// starts in Browse (voice off) by default, so the start-screen hint names
+// Browse whether or not voice joins muted.
+const JOIN_LIVE_HINT = 'You’ll arrive with voice off. Pick a channel to join.'
+const JOIN_MUTED_HINT = JOIN_LIVE_HINT
 const CAPTURE_COUNTER = `(() => {
   const proto = MediaDevices.prototype, capture = proto.getUserMedia
   window.smokeDocumentCaptures = 0
@@ -422,7 +424,7 @@ function check({r, seen}, secrets) {
   expect.equal(r.identityClosed, 'identityOpen', 'focus returns to the Identity button')
   const s = r.settings
   expect.ok(s.open && s.focusInside && s.inputs >= 1 && s.outputs >= 1 && s.chip.startsWith('Identity · ') && s.warnings === 0, 'Voice settings')
-  expect.deepEqual(s.joinMuted, {checked: false, label: 'Join servers mutedStart muted whenever you connect to a server. Off by default.'}, 'Join servers muted setting, off by default')
+  expect.deepEqual(s.joinMuted, {checked: false, label: 'Join voice mutedStart muted whenever you join voice. Off by default.'}, 'Join voice muted setting, off by default')
   expect.deepEqual({micTest: s.micTest, meter: s.meter, captures: s.captures, processing: s.processing}, {micTest: 'false', meter: false, captures: 0,
     processing: {noiseSuppression: 'standard', echoCancellation: true, autoGainControl: true}}, 'Voice settings opens without a microphone test; default processing')
   expect.equal(s.status, 'Applies when your microphone is on or while testing.', 'processing status idle without a capture')
@@ -699,7 +701,7 @@ async function inProcess(profile) {
   await reload()
   expect.deepEqual(await page.eval(voice), {mode: 'ptt', threshold: '37', noise: 'ai-balanced', echo: false, gain: false}, 'voice prefs persisted across reload')
   const stored = JSON.parse(await page.eval(`localStorage.getItem('soundstage.prefs.v1')`))
-  expect.deepEqual(Object.keys(stored).sort(), ['autoGainControl', 'echoCancellation', 'input', 'joinMuted', 'members', 'mode', 'noiseSuppression', 'output', 'threshold', 'v'], 'prefs keys match allowlist')
+  expect.deepEqual(Object.keys(stored).sort(), ['autoGainControl', 'clickJoins', 'connectMode', 'echoCancellation', 'input', 'joinMuted', 'members', 'mode', 'noiseSuppression', 'output', 'threshold', 'v'], 'prefs keys match allowlist')
   await page.eval(`localStorage.setItem('soundstage.prefs.v1', '{"v":1,"mode":')`)
   await reload()
   expect.deepEqual(await page.eval(voice), {mode: 'vad', threshold: '12', noise: 'standard', echo: true, gain: true}, 'corrupt prefs fall back to defaults')

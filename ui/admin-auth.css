@@ -1,0 +1,64 @@
+/* Wave 027 admin-auth: role chip, Become admin sheet, saved-password marks,
+   Browse ("not in voice") peers, quick group lists in menus, TeamSpeak
+   identity list. On Air tokens only; no left-edge bars, no colour literals. */
+
+/* ---- Role chip beside the server name ("You: Guest") */
+#server .roleChip{display:inline-flex;align-items:center;height:var(--oa-bug);margin-inline-start:8px;padding:0 8px;border:0;border-radius:var(--oa-r-bug);
+  background:var(--oa-attn);color:var(--oa-attn-ink);font:inherit;font-size:var(--oa-t-12);font-weight:700;font-stretch:var(--oa-w-cnd);letter-spacing:.04em;
+  text-transform:uppercase;white-space:nowrap;max-inline-size:14em;overflow:hidden;text-overflow:ellipsis;cursor:pointer;vertical-align:middle}
+#server .roleChip.admin{background:var(--oa-s3);color:var(--oa-ink2)}
+#server .roleChip:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+
+/* ---- Become admin sheet */
+.baSheet{inline-size:min(560px,calc(100vw - 32px));max-block-size:calc(100vh - 48px);overflow:auto;padding:20px;border:1px solid var(--oa-edge);
+  border-radius:var(--oa-r-pop);background:var(--oa-s1);color:var(--oa-ink)}
+.baSheet::backdrop{background:var(--oa-scrim)}
+.baHead{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.baHead h2{margin:0;font-size:var(--oa-t-20)}
+.baClose{inline-size:var(--oa-ctl);block-size:var(--oa-ctl);border:0;border-radius:var(--oa-r-ctl);background:transparent;color:var(--oa-ink2);font-size:var(--oa-t-20);cursor:pointer}
+.baClose:is(:hover,:focus-visible){background:var(--oa-s3);color:var(--oa-ink)}
+.baLead{color:var(--oa-ink2);margin:8px 0 16px}
+.baWay{padding:12px;margin-block-end:12px;border:1px solid var(--oa-rule);border-radius:var(--oa-r-ctl);background:var(--oa-s2)}
+.baWay h3{margin:0 0 4px;font-size:var(--oa-t-15)}
+.baRow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-block-start:8px}
+.baRow input{flex:1 1 14em;min-inline-size:0}
+.baHint{display:block;color:var(--oa-ink3);font-size:var(--oa-t-13);margin:4px 0 0}
+.baNote,.baStatus{min-block-size:1em;margin:8px 0 0;color:var(--oa-ink2);font-size:var(--oa-t-13)}
+.baFound{display:grid;gap:6px;margin-block-start:8px}
+.baItem,.idTsItem{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px;border-radius:var(--oa-r-ctl);background:var(--oa-s3)}
+.baItemText,.idTsText{display:grid;min-inline-size:0}
+.baItemText small,.idTsText small{color:var(--oa-ink3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.baConfirm{margin-block-start:8px;padding:8px;border-radius:var(--oa-r-ctl);background:var(--oa-s3)}
+
+/* ---- Identity & Security: TeamSpeak identities found on this PC */
+.idTsList{display:grid;gap:6px;margin-block-start:8px}
+
+/* ---- Connect form: saved password */
+#password[data-saved="1"]::placeholder{color:var(--oa-ink2)}
+.aaLink{justify-self:start;padding:0;border:0;background:transparent;color:var(--oa-ink2);font:inherit;font-size:var(--oa-t-13);text-decoration:underline;cursor:pointer}
+.aaLink:is(:hover,:focus-visible){color:var(--oa-ink)}
+.aaNote{display:block;color:var(--oa-ink3);font-size:var(--oa-t-12)}
+.aaCheck{display:flex;align-items:center;gap:6px;margin-block:8px;color:var(--oa-ink2);font-size:var(--oa-t-13)}
+.savedMark{flex:none;margin-inline-start:auto;padding:0 6px;border-radius:var(--oa-r-bug);background:var(--oa-s3);color:var(--oa-ink3);
+  font-size:var(--oa-t-12);font-weight:700;font-stretch:var(--oa-w-cnd);letter-spacing:.04em;text-transform:uppercase;white-space:nowrap}
+.savedEditPassword{display:flex;flex-wrap:wrap;align-items:center;gap:8px;color:var(--oa-ink2);font-size:var(--oa-t-13)}
+
+/* ---- Browse: people (and you) with sound off */
+#channels .participant.notInVoice{color:var(--oa-ink3)}
+#channels .participant.notInVoice img,#channels .participant.notInVoice .avatar{opacity:.6}
+#leave.joinVoice,#hangup.joinVoice{background:var(--oa-s3);color:var(--oa-ink)}
+/* Disconnect sits beside Leave voice in the dock, sized like it. */
+#disconnectBtn{flex:none;width:var(--oa-ctl);height:var(--oa-ctl);padding:7px;border:0;border-radius:var(--oa-r-ctl);background:transparent;color:var(--oa-ink2);cursor:pointer}
+#disconnectBtn:is(:hover,:focus-visible){background:var(--oa-s3);color:var(--oa-ink)}
+#sidebar.apNarrow #disconnectBtn{width:28px;height:28px;padding:5px}
+
+/* ---- Quick group lists inside a right-click menu */
+#modMenu .umBranch::after{content:"›";float:inline-end;margin-inline-start:12px;color:var(--oa-ink3)}
+#modMenu .umBranch[aria-expanded="true"]::after{content:"⌄"}
+#modMenu .umSub{display:grid;gap:2px;padding-inline-start:12px;margin-block:2px}
+#modMenu .umSub[hidden]{display:none}
+#modMenu [role=menuitemradio]{display:flex;align-items:center;justify-content:space-between;gap:12px;background:transparent;color:var(--oa-ink);
+  text-align:start;font-size:14px;padding:7px 9px;border:0;border-radius:var(--oa-r-ctl)}
+#modMenu [role=menuitemradio]:is(:hover,:focus){background:var(--oa-s3);outline:none}
+#modMenu [role=menuitemradio]:focus-visible{box-shadow:inset 0 0 0 2px var(--oa-focus)}
+#modMenu [role=menuitemradio][aria-checked="true"]{font-weight:700}

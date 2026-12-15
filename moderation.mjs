@@ -33,14 +33,17 @@ function parentOf(session,id) {
 }
 // Same binding as private messages: a numeric client ID is only this person
 // while the roster reference, unique ID and nickname still match.
-function memberOf(session,{client,ref}) {
+// Yourself is allowed only where TeamSpeak allows it too (your own info and
+// groups: an admin may change their own; the server decides).
+function memberOf(session,{client,ref},{self=false}={}) {
   const c=session.client
   if (!Number.isSafeInteger(client) || typeof ref!=='string') throw new Refused('Invalid member.')
   const current=c.view.client(client), known=session.recipients.get(client)
   if (!current || !known || known.ref!==ref || known.uid!==current.uid || known.name!==current.nickname) throw new Refused('That person left or changed identity. Nothing was sent.')
-  if (client===c.clientID) throw new Refused('Choose someone else.')
+  if (client===c.clientID && !self) throw new Refused('Choose someone else.')
   return current
 }
+const SELF={self:true}
 const occupants=(session,id)=>[...session.client.view.clients.values()].filter(p=>p.channelID===id).length
 
 // ---- User menu helpers. Only plain strings and numbers go to the renderer.
@@ -63,7 +66,7 @@ function groupOf(list,id,label) {
 }
 // Re-check after a slow request: the answer must still be about this person.
 function stillSame(session,arg,p) {
-  const now=memberOf(session,arg)
+  const now=memberOf(session,arg,SELF)
   if (now.uid!==p.uid || now.databaseID!==p.databaseID) throw new Refused('That person left or changed identity.')
   return now
 }
@@ -77,7 +80,59 @@ const operations={
     const live=c.view.channel(ch.id) ?? ch
     return {id, name:live.name, topic:live.topic, description, descriptionError, locked:live.hasPassword,
       lifetime:lifetime(live), isDefault:live.isDefault, maxClients:live.maxClients, parent:String(live.parentID),
+      maxUnlimited:live.isMaxClientsUnlimited===true || !(Number.isFinite(live.maxClients) && live.maxClients>=0),
+      neededTalkPower:Number.isFinite(live.neededTalkPower) ? live.neededTalkPower : 0,
       occupants:occupants(session,ch.id), children:c.view.children(ch.id).length}
+  },
+  // ---- Channel quick settings (right-click). Each is one channeledit the
+  // server checks; the channel is named by ID and the name shown.
+  async makeDefault(session,{channel:id,name}) {
+    const ch=channelOf(session,id,name)
+    if (ch.isDefault) throw new Refused(`${ch.name} is already the default channel.`)
+    if (!ch.isPermanent) throw new Refused(plain[ErrorCode.ChannelDefaultRequirePermanent])
+    await editChannel(session.client,ch.id,{isDefault:true},COMMAND)
+    return {name:short(ch.name,60)}
+  },
+  async neededTalkPower(session,{channel:id,name,value}) {
+    const ch=channelOf(session,id,name)
+    if (!Number.isInteger(value) || value<0 || value>1000000) throw new Refused('Enter a talk power from 0 to 1,000,000.')
+    await editChannel(session.client,ch.id,{neededTalkPower:value},COMMAND)
+    return {name:short(ch.name,60),value}
+  },
+  // value -1 = unlimited.
+  async maxClients(session,{channel:id,name,value}) {
+    const ch=channelOf(session,id,name)
+    if (!Number.isInteger(value) || value<-1 || value>10000) throw new Refused('Enter a limit from 0 to 10,000, or choose Unlimited.')
+    await editChannel(session.client,ch.id,value===-1 ? {isMaxClientsUnlimited:true} : {maxClients:value,isMaxClientsUnlimited:false},COMMAND)
+    return {name:short(ch.name,60),value}
+  },
+  // Everyone in your channel (or `from`) moves to `channel`, one server-checked
+  // move at a time, waiting out anti-flood (524) within a 30 s budget. You stay.
+  async moveAll(session,{channel:id,name,from}) {
+    const c=session.client, ch=channelOf(session,id,name)
+    const source=from===undefined ? c.channelID : channelOf(session,from).id
+    if (source===ch.id) throw new Refused('Choose another channel than the one they are in.')
+    const people=[...c.view.clients.values()].filter(p=>p.channelID===source && p.id!==c.clientID && p.type===0).slice(0,64)
+    if (!people.length) throw new Refused('Nobody else is in that channel.')
+    const password=session.secrets().channelPasswords.get(String(ch.id)) || undefined
+    const deadline=Date.now()+30000, moved=[], failed=[]
+    for (const p of people) {
+      for (;;) {
+        if (!session.live) throw new NotConnectedError()
+        const now=c.view.client(p.id)
+        if (!now || now.uid!==p.uid || now.channelID!==source) break
+        try { await moveClient(c,p.id,ch.id,{...COMMAND,password}); moved.push(short(p.nickname,60)); break }
+        catch (err) {
+          const wait=floodWaitMs(err)
+          if (wait!==undefined && Date.now()+wait+250<deadline) { await new Promise(r=>setTimeout(r,wait+250)); continue }
+          failed.push({name:short(p.nickname,60),error:explain(err)})
+          // A permission refusal will refuse everyone else too.
+          if (err?.code===ErrorCode.PermissionsClientInsufficient || wait!==undefined) return {moved,failed,stopped:true,name:short(ch.name,60)}
+          break
+        }
+      }
+    }
+    return {moved,failed,stopped:false,name:short(ch.name,60)}
   },
   async create(session,arg) {
     const name=text(arg.name,'channel name',40,{required:true}).trim()
@@ -150,7 +205,7 @@ const operations={
   },
   // Live details for the User Info card and Manage Groups.
   async userInfo(session,arg) {
-    const c=session.client, p=memberOf(session,arg)
+    const c=session.client, p=memberOf(session,arg,SELF)
     const props=await getClientProperties(c,p.id,COMMAND)
     let groups=null, groupsError=null
     try { groups=await getServerGroupsByClient(c,p.databaseID,COMMAND) }
@@ -176,7 +231,9 @@ const operations={
     }
   },
   async setServerGroup(session,arg) {
-    const c=session.client, p=memberOf(session,arg)
+    // Yourself too: an admin may drop or add their own groups. The page asks
+    // before you remove one of your own (you may not get it back).
+    const c=session.client, p=memberOf(session,arg,SELF)
     if (typeof arg.member!=='boolean') throw new Refused('Invalid request.')
     const group=groupOf((await groupLists(c,COMMAND)).server,arg.group,'server group')
     stillSame(session,arg,p)
@@ -190,12 +247,42 @@ const operations={
   },
   // The channel group of this person in the channel they are in now.
   async setChannelGroup(session,arg) {
-    const c=session.client, p=memberOf(session,arg)
+    const c=session.client, p=memberOf(session,arg,SELF)
     const group=groupOf((await groupLists(c,COMMAND)).channel,arg.group,'channel group')
     const now=stillSame(session,arg,p)
     if (typeof arg.channel==='string' && arg.channel!==String(now.channelID)) throw new Refused(`${now.nickname} moved to another channel. Review and try again.`)
     await setClientChannelGroup(c,group.id,now.channelID,now.databaseID,COMMAND)
     return {group:String(group.id),name:short(group.name,60)}
+  },
+  // Quick group ticks for the user menu: the regular groups the view holds
+  // (no clientinfo request) and the person's announced memberships.
+  async groupChoices(session,arg) {
+    const c=session.client, p=memberOf(session,arg,SELF), lists=await groupLists(c,COMMAND)
+    const now=stillSame(session,arg,p), mine=new Set((now.serverGroups ?? []).map(String))
+    const cg=now.channelGroupID===undefined ? '' : String(now.channelGroupID)
+    const sort=list=>[...list].sort((a,b)=>(Number(a.sortID)||0)-(Number(b.sortID)||0) || Number(a.id-b.id))
+    return {
+      server:sort(lists.server.filter(g=>g.type===GroupType.Regular)).slice(0,64).map(g=>({id:String(g.id),name:short(g.name,60),member:mine.has(String(g.id))})),
+      channel:sort(lists.channel.filter(g=>g.type===GroupType.Regular)).slice(0,64).map(g=>({id:String(g.id),name:short(g.name,60),current:String(g.id)===cg})),
+      channelID:String(now.channelID), channelName:short(c.view.channel(now.channelID)?.name ?? '',60), self:now.id===c.clientID,
+    }
+  },
+  // Talk power override (client_is_talker): lets them speak in a channel
+  // that needs more talk power than they have.
+  async setTalker(session,arg) {
+    const p=memberOf(session,arg)
+    if (typeof arg.talker!=='boolean') throw new Refused('Invalid request.')
+    await editClient(session.client,p.id,{isTalker:arg.talker},COMMAND)
+    return {name:short(p.nickname,60),talker:arg.talker}
+  },
+  // Someone into the channel you are in (a channel password you joined with
+  // is reused; the server checks the move).
+  async moveHere(session,arg) {
+    const c=session.client, p=memberOf(session,arg)
+    if (p.channelID===c.channelID) throw new Refused(`${p.nickname} is already in your channel.`)
+    const password=session.secrets().channelPasswords.get(String(c.channelID)) || undefined
+    await moveClient(c,p.id,c.channelID,{...COMMAND,password})
+    return {name:short(p.nickname,60),channel:short(c.view.channel(c.channelID)?.name ?? '',60)}
   },
   // Your own phonetic nickname and description as the server has them (the
   // view carries no description), for the profile editor.

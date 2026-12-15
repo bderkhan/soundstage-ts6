@@ -405,5 +405,8 @@ export function installMediaLibrary({win,trusted,session,userData}) {
       }
     } catch (err) { return {error:err instanceof FileNotice ? err.message : message(err)} }
   }
-  return {handle,reset,sweep,activity:()=>({...activity,tokens:tokens.size,previews:scope?.previews.size ?? 0})}
+  // Your own server groups changed: delete refusals remembered per channel
+  // no longer hold; the next attempt asks the server again.
+  function groupsChanged(s){ if (scope?.session===s) scope.denied.clear() }
+  return {handle,reset,sweep,groupsChanged,activity:()=>({...activity,tokens:tokens.size,previews:scope?.previews.size ?? 0})}
 }

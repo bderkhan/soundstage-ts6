@@ -32,7 +32,10 @@ export function createIdentity({api,openers}) {
         make('div',{id:'identityList',className:'idList',role:'listbox','aria-label':'Your identities'}),
         make('div',{id:'identityTools',className:'idTools'},
           make('button',{type:'button',id:'identityReset'},'New identity…'),
-          make('button',{type:'button',id:'identityImport'},'Import as new…'))),
+          make('button',{type:'button',id:'identityImport'},'Import as new…'),
+          // The official TeamSpeak client on this PC, read only on this click.
+          make('button',{type:'button',id:'identityFromTs'},'From TeamSpeak…')),
+        make('div',{id:'identityTsList',className:'idTsList',role:'list',hidden:true})),
       make('section',{id:'identityDetails',className:'idDetail','aria-labelledby':'identityName'},
         make('div',{className:'idDetailHead'},make('h3',{id:'identityName'}),make('span',{id:'identityPills',className:'idPills'})),
         make('label',{htmlFor:'identityLabel'},'Name'),
@@ -53,6 +56,7 @@ export function createIdentity({api,openers}) {
           make('button',{type:'button',id:'identityCancel'},'Cancel upgrade')),
         make('div',{id:'identityActions',className:'idActions'},
           make('button',{type:'button',id:'identityExport'},'Export…'),
+          make('button',{type:'button',id:'identityExportIni'},'Export for TeamSpeak (.ini)…'),
           make('button',{type:'button',id:'identityDelete',className:'idDanger','aria-describedby':'identityDeleteHint'},'Delete identity…')),
         make('p',{id:'identityDeleteHint',className:'idSub'}))),
     make('p',{id:'identityNote',className:'idNote',role:'status'}),
@@ -129,8 +133,8 @@ export function createIdentity({api,openers}) {
     const full=items.length>=(info.max ?? Infinity)
     $('identityReset').textContent=locked?'Use a new identity…':'New identity…'
     $('identityImport').textContent=locked?'Import…':'Import as new…'
-    for (const id of ['identityReset','identityImport','identityRetry']) $(id).disabled=busy
-    if(full && !locked) $('identityReset').disabled=$('identityImport').disabled=true
+    for (const id of ['identityReset','identityImport','identityRetry','identityFromTs']) $(id).disabled=busy
+    if(full && !locked) $('identityReset').disabled=$('identityImport').disabled=$('identityFromTs').disabled=true
     $('identityTools').title=full && !locked?`Up to ${info.max} identities. Delete one to add another.`:''
     const i=current()
     if(!i) return
@@ -156,7 +160,7 @@ export function createIdentity({api,openers}) {
     $('identityProgress').hidden=!mine
     $('identityCancel').disabled=!!upgrading?.cancelling
     $('identityCancel').textContent=upgrading?.cancelling?'Cancelling…':'Cancel upgrade'
-    $('identityExport').disabled=busy
+    $('identityExport').disabled=$('identityExportIni').disabled=busy
     const only=items.length<2, why=only?'Your only identity can’t be deleted. Create or import another one first.':i.inUse?'In use by this connection. Disconnect to delete it.':''
     $('identityDelete').disabled=busy || !!why
     $('identityDelete').title=why
@@ -317,6 +321,70 @@ export function createIdentity({api,openers}) {
         return r?.exported?{...r,done:`Exported “${i.label}” to ${r.exported}. Keep this file private.`}:r?.cancelled?{...r,done:'Export cancelled.'}:r
       },
     })
+  }
+  // The TeamSpeak 6 / 3 format: the official client imports it (Identities,
+  // Import). Same private key, so servers see the same user.
+  $('identityExportIni').onclick=()=>{
+    const i=current()
+    if(!i) return
+    confirm({
+      from:$('identityExportIni'),
+      title:`Export “${i.label}” for TeamSpeak?`,
+      text:'Writes a .ini file the official TeamSpeak client can import. It contains this identity’s private key: anyone who has it can join servers as you, with your groups. Store it somewhere private.',
+      detail:`TeamSpeak 6 ID ${i.uid}`,
+      go:'Choose location…',
+      run:async()=>{
+        const r=await api.identity('export-ini',{id:i.id})
+        return r?.exported?{...r,done:`Exported “${i.label}” to ${r.exported}. Import it in TeamSpeak, then keep the file private.`}:r?.cancelled?{...r,done:'Export cancelled.'}:r
+      },
+    })
+  }
+  // Identities of the official TeamSpeak client on this PC: read-only, on
+  // this click; one Import per identity, then the usual confirmation.
+  const tsList=$('identityTsList')
+  function tsConfirm(from,c){
+    confirm({
+      from,
+      title:info?.locked?'Use this TeamSpeak identity?':'Import from TeamSpeak',
+      text:'Adds your TeamSpeak identity here, encrypted on this PC. Servers that know you in TeamSpeak (your groups, admin rights) see the same user. TeamSpeak’s own settings are not changed.',
+      detail:`TeamSpeak 6 ID ${c.uid} · level ${c.level}`,
+      go:info?.locked?'Use identity':'Add identity',
+      name:c.label,
+      replace:null,
+      run:async()=>{
+        const r=await api.identity('import-confirm',{label:$('identityConfirmLabel').value.trim(),mode:'new'})
+        if(r?.imported){ tsList.hidden=true; tsList.replaceChildren() }
+        return r?.imported?{...r,select:r.imported,done:'TeamSpeak identity imported. Choose it per saved server, or make it your default.'}:r
+      },
+      cancel:()=>void api.identity('import-cancel'),
+    })
+  }
+  $('identityFromTs').onclick=async()=>{
+    note('')
+    const from=$('identityFromTs')
+    from.disabled=true; tsList.hidden=true; tsList.replaceChildren()
+    let r
+    try { r=await api.identity('scan-teamspeak') } catch { r={error:'Identity action failed. Nothing was changed.'} } finally { from.disabled=false }
+    if(r?.error) return note(r.error,true)
+    const t=r?.teamspeak
+    if(!t?.installed) return note('TeamSpeak isn’t set up for this user on this PC. In TeamSpeak, export your identity as a .ini file and use Import as new…',true)
+    if(!t.found.length) return note([...(t.notes ?? []),'No identities found in TeamSpeak on this PC.'].join(' '),true)
+    note([`Found ${t.found.length} in TeamSpeak.`,...(t.notes ?? [])].join(' '))
+    for(const f of t.found){
+      const pick=make('button',{type:'button',disabled:!!f.savedAs},f.savedAs?'Already here':'Import')
+      pick.onclick=async()=>{
+        pick.disabled=true
+        let q
+        try { q=await api.identity('import-teamspeak',{pick:f.pick}) } catch { q={error:'Identity action failed. Nothing was changed.'} }
+        pick.disabled=false
+        if(q?.error) return note(q.error,true)
+        if(q?.confirm) tsConfirm(pick,q.confirm)
+      }
+      const detail=[f.nickname && `as ${f.nickname}`,`${f.uid.slice(0,10)}…`,`level ${f.level}`,f.savedAs && `saved here as “${f.savedAs}”`].filter(Boolean).join(' · ')
+      tsList.append(make('div',{className:'idTsItem',role:'listitem'},make('span',{className:'idTsText'},make('strong',{},f.label),make('small',{className:'idSub'},detail)),pick))
+    }
+    tsList.hidden=false
+    tsList.querySelector('button:not(:disabled)')?.focus()
   }
   $('identityDelete').onclick=()=>{
     const i=current()

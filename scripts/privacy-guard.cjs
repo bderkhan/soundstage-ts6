@@ -23,12 +23,13 @@ const path = require('node:path')
 
 const MAX_TEXT = 2 * 1024 * 1024
 const FORBIDDEN_NAMES = new Set(['agents.md', 'soul.md', 'claude.md', 'plan.md', 'status.md', 'docs.md', 'memory.md',
-  'user.md', 'setup_state.md', '.cursorrules', 'identity.bin', 'identities.bin', 'ai-agents.bin'])
+  'user.md', 'setup_state.md', '.cursorrules', 'identity.bin', 'identities.bin', 'ai-agents.bin', 'server-passwords.bin'])
 const FORBIDDEN_DIRS = new Set(['.cursor', '.claude', '.hermes'])
 const FORBIDDEN_PATTERNS = [
   [/\.brief\.md$/i, '*.brief.md'],
   [/\.pem$/i, '*.pem'],
   [/\.key$/i, '*.key'],
+  [/^server-passwords-unreadable-.*\.bin$/i, 'server-passwords-unreadable-*.bin'],
   [/^\.env/i, '.env*']
 ]
 // Third-party files that would otherwise trip a name rule: exact path + sha256.

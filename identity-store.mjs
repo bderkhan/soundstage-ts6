@@ -14,6 +14,9 @@ import {UIDAlgorithm} from '@honeybbq/teamspeak'
 import {constants, promises as fs} from 'node:fs'
 import {randomBytes} from 'node:crypto'
 import {basename, dirname, join, resolve} from 'node:path'
+// TeamSpeak 3/6 .ini files and the official TeamSpeak 6 client's settings.db
+// (read-only, on a user click): private keys stay in this process.
+import {readTeamSpeakIdentity, scanTeamSpeak, teamSpeakIni, ImportRefused} from './identity-import-ts.mjs'
 
 const START_LEVEL = 10
 // Each level doubles the expected work; 32 is hours at most on a desktop CPU.
@@ -293,23 +296,81 @@ export function createIdentityStore() {
     return {exported: basename(filePath), id: e.id}
   }
 
+  // Holds one chosen key until import-confirm (or expiry), then the same
+  // confirmation as a file import: safe metadata only.
+  function offer(key, suggested) {
+    const twin = entries.find(e => uid(e.key) === uid(key))
+    if (twin) refuse(`That identity is already saved here as “${twin.label}”.`)
+    pending = {key, expires: performance.now() + IMPORT_WINDOW}
+    // Room for unique()'s " 2" suffix within LABEL_MAX.
+    const name = cleanLabel([...String(suggested ?? '').trim()].slice(0, LABEL_MAX - 4).join(''))
+    return {confirm: {uid: uid(key), uid3: key.uid(UIDAlgorithm.SHA1), level: key.securityLevel(), saved: mode === 'encrypted',
+      locked: !!locked, label: locked ? (name ?? 'Default') : unique(name ?? 'Imported')}}
+  }
   async function importFrom(win) {
     if (!locked) room()
     const {canceled, filePaths} = await dialog.showOpenDialog(win, {
       title: 'Import identity',
       buttonLabel: 'Import',
-      filters: [{name: 'Soundstage identity', extensions: ['key', 'txt']}, {name: 'All files', extensions: ['*']}],
+      filters: [{name: 'Identity (Soundstage .key, TeamSpeak .ini)', extensions: ['key', 'ini', 'txt']}, {name: 'All files', extensions: ['*']}],
       properties: ['openFile', 'dontAddToRecent'],
     })
     if (canceled || filePaths?.length !== 1) return {cancelled: true}
-    let key
-    try { key = parseIdentity((await readBounded(filePaths[0])).toString('utf8').trim()) }
+    let text
+    try { text = (await readBounded(filePaths[0])).toString('utf8') }
     catch (error) { refuse(error instanceof Refusal ? error.message : 'That file is not a valid TeamSpeak identity.') }
-    const twin = entries.find(e => uid(e.key) === uid(key))
-    if (twin) refuse(`That identity is already saved here as “${twin.label}”.`)
-    pending = {key, expires: performance.now() + IMPORT_WINDOW}
-    return {confirm: {uid: uid(key), uid3: key.uid(UIDAlgorithm.SHA1), level: key.securityLevel(), saved: mode === 'encrypted',
-      locked: !!locked, label: locked ? 'Default' : unique('Imported')}}
+    // Soundstage's own export first, then a TeamSpeak 3/6 .ini (or its value).
+    let key, suggested
+    try { key = parseIdentity(text.trim()) } catch {
+      try { const ts = readTeamSpeakIdentity(text); key = ts.key; suggested = ts.label && ts.label !== 'Default' ? ts.label : ts.nickname || 'TeamSpeak' }
+      catch (error) { refuse(error instanceof ImportRefused ? error.message : 'That file is not a valid TeamSpeak identity.') }
+    }
+    return offer(key, suggested)
+  }
+
+  // The official TeamSpeak 6 client on this PC, read on the user's click.
+  // Keys stay in `scanned` (main only, 2 min); the page gets picks.
+  let scanned = null
+  async function scan() {
+    const {found, notes, installed} = await scanTeamSpeak(app.getPath('appData'))
+    scanned = {list: found.map((f, i) => ({...f, pick: `${i}-${randomBytes(6).toString('hex')}`})), expires: performance.now() + IMPORT_WINDOW}
+    const dupes = id => entries.find(e => uid(e.key) === id)
+    return {teamspeak: {installed, notes: notes.slice(0, 4), found: scanned.list.map(f => {
+      const id = uid(f.key), twin = locked ? undefined : dupes(id)
+      return {pick: f.pick, label: f.label || 'Identity', nickname: f.nickname, profile: f.profile, uid: id, uid3: f.key.uid(UIDAlgorithm.SHA1),
+        level: f.key.securityLevel(), savedAs: twin?.label ?? null}
+    })}}
+  }
+  function importScanned(arg) {
+    if (!locked) room()
+    const list = scanned && performance.now() <= scanned.expires ? scanned.list : null
+    const f = list && typeof arg?.pick === 'string' ? list.find(x => x.pick === arg.pick) : undefined
+    if (!f) { scanned = null; refuse('That list expired. Look for TeamSpeak identities again.') }
+    const named = f.label && f.label !== 'Default' ? f.label : f.nickname ? `${f.nickname} (TeamSpeak)` : 'TeamSpeak'
+    return offer(f.key, named)
+  }
+
+  // A .ini the official TeamSpeak 6 (or 3) client imports. Contains the
+  // private key: written 0600 from a native Save dialog, read back.
+  async function exportIni(win, arg) {
+    const e = entry(arg?.id), key = e.key
+    const {canceled, filePath} = await dialog.showSaveDialog(win, {
+      title: `Export “${e.label}” for TeamSpeak — contains its private key`,
+      defaultPath: join(app.getPath('documents'), `teamspeak-identity${slug(e.label) ? '-' + slug(e.label) : ''}.ini`),
+      buttonLabel: 'Export',
+      message: 'Import this file in TeamSpeak (Identities, Import). Anyone with it can use this identity.',
+      filters: [{name: 'TeamSpeak identity', extensions: ['ini']}, {name: 'All files', extensions: ['*']}],
+      properties: ['showOverwriteConfirmation', 'createDirectory'],
+    })
+    if (canceled || !filePath) return {cancelled: true}
+    if (dirname(resolve(filePath)) === resolve(dirname(storeFile()))) refuse('Choose a location outside the Soundstage profile folder.')
+    if (await exists(filePath) && (await fs.lstat(filePath)).isDirectory()) refuse('Choose a file name, not a folder.')
+    let text
+    try { text = teamSpeakIni(key, {label: e.label, nickname: typeof arg?.nickname === 'string' ? arg.nickname.slice(0, 30) : ''}) } catch { refuse('This identity could not be written in TeamSpeak’s format.') }
+    try { await replaceFile(filePath, text) } catch { refuse('Could not write the identity file there. Choose another location.') }
+    try { if (uid(readTeamSpeakIdentity((await readBounded(filePath)).toString('utf8')).key) !== uid(key)) throw Error('mismatch') }
+    catch { await fs.rm(filePath, {force: true}); refuse('The exported file could not be verified and was removed. Try another location.') }
+    return {exported: basename(filePath), id: e.id}
   }
   // mode 'new' (default) adds it under its own name; 'replace' swaps the key of
   // the chosen identity, keeping its name unless a new one is given. While
@@ -371,6 +432,7 @@ export function createIdentityStore() {
     abort() {
       upgrade?.controller.abort()
       pending = undefined
+      scanned = null
     },
     install({win, trusted, busy}) {
       ipcMain.handle('identity', async (e, op, arg) => {
@@ -389,6 +451,11 @@ export function createIdentityStore() {
           else if (op === 'export') result = await exclusive(() => exportTo(win, arg))
           else if (op === 'import') result = await exclusive(() => importFrom(win))
           else if (op === 'import-confirm') result = await exclusive(() => importConfirm(arg, busy))
+          // The official TeamSpeak client on this PC (read-only, on a click),
+          // then one of the identities it holds; and a TeamSpeak .ini export.
+          else if (op === 'scan-teamspeak') result = await exclusive(() => scan())
+          else if (op === 'import-teamspeak') result = await exclusive(async () => importScanned(arg))
+          else if (op === 'export-ini') result = await exclusive(() => exportIni(win, arg))
           else if (op === 'reset') {
             // "Use a new identity…" from a lock: a fresh default replaces the locked list.
             if (arg?.confirm !== true) refuse('Confirm before replacing your identity.')

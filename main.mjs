@@ -45,6 +45,12 @@ import {installServerClipsAdmin} from './server-clips-admin.mjs'
 let mediaIO, mediaLibrary
 import {installClips} from './clips.mjs' // [lane-clips]
 let clips // [lane-clips]
+// [lane-admin-auth] Saved server (and opt-in channel) passwords, encrypted,
+// main process only; endpoints computed here, never taken from the page.
+import {createServerPasswords} from './server-passwords.mjs'
+import {endpoint} from './ui/endpoint.js'
+const passwords=createServerPasswords()
+let activeAddress=null
 
 // [lane-A] One Soundstage per profile (userData; set --user-data-dir or
 // app.setPath('userData') before this module loads to run another). A second
@@ -113,6 +119,7 @@ async function leave() {
   generation++
   const previous=active
   active=undefined
+  activeAddress=null
   // The overlay window and its global shortcut exist only while connected.
   overlay?.close()
   // Global hotkeys are registered only while connected.
@@ -146,18 +153,35 @@ async function connect(options) {
     // The saved server's identity when it still exists, otherwise the default.
     const attempt=generation, id=await identity.get(options?.identityId)
     if (generation!==attempt || win.isDestroyed()) throw Error('Cancelled')
+    // [lane-admin-auth] The page sends {address, nickname, password,
+    // identityId, remember, useSaved, defaultChannel, privilegeKey}. An empty
+    // password with useSaved uses the one saved for this endpoint; a typed
+    // one is saved only after the server accepted it and only with remember.
+    // Invites never set useSaved. The privilege key is used once, RAM only.
+    const address=typeof options?.address==='string' ? options.address : ''
+    const typed=typeof options?.password==='string' ? options.password : ''
+    const saved=options?.useSaved===true && !typed && endpoint(address) ? await passwords.lookup(address).catch(()=>null) : null
+    const defaultChannel=typeof options?.defaultChannel==='string' ? options.defaultChannel.trim().slice(0,40) : ''
+    const defaultChannelPassword=defaultChannel && options?.useSaved===true ? await passwords.defaultChannelPassword(address,defaultChannel).catch(()=>'') : ''
+    const settings={address,nickname:options?.nickname,password:typed || saved?.password || '',
+      defaultChannel:defaultChannel || undefined,defaultChannelPassword:defaultChannelPassword || undefined,
+      privilegeKey:typeof options?.privilegeKey==='string' ? options.privilegeKey : undefined}
+    if (generation!==attempt || win.isDestroyed()) throw Error('Cancelled')
     let channel
-    const s=new Session(id,options,(kind,value)=>{
+    const s=new Session(id,settings,(kind,value)=>{
       if (s!==active || win.isDestroyed() || win.webContents.getURL()!==page) return
       if (kind==='state') {
         if (channel && channel!==value.channel) resetMedia('channel')
         channel=value.channel
         value.fileScope=files.bind(s)
       }
+      // Promoted or demoted: refusals cached for this session start over.
+      if (kind==='selfGroups') { invites.groupsChanged(s); mediaLibrary?.groupsChanged(s) }
       win.webContents.send('update',kind,value)
       if (kind==='ended') void leave()
     })
     active=s
+    activeAddress=address
     // [lane-connect] Wave 026 per-session hooks before start(): e.g. [lane-ai]
     // s.isOwnCompanion=id=>ai.companionIds(s).has(id). Secrets stay in the
     // session (s.secrets(), main only); never copy them to the renderer.
@@ -168,9 +192,44 @@ async function connect(options) {
       const send=s.send.bind(s)
       s.send=bytes=>{ try { aiRuntime.ownVoice(s,bytes) } catch { /* never blocks voice */ } return send(bytes) }
     }
-    try { await s.start() } catch(e) { if (active===s) await leave(); throw e }
-    if (active===s) { overlay.sync(); desktop.sync() }
+    try { await s.start() } catch(e) {
+      if (active===s) await leave()
+      // Which password the server refused: the saved one is kept (the next
+      // success with a typed one replaces it), never deleted by itself.
+      if (e && typeof e==='object') { e.savedPassword=!typed && !!saved?.password; e.defaultChannelPassword=!!defaultChannelPassword }
+      throw e
+    }
+    if (active===s) {
+      overlay.sync(); desktop.sync()
+      if (options?.remember===true && typed) await passwords.remember(address,typed).catch(()=>{})
+    }
   } finally { connecting=false }
+}
+// [lane-admin-auth] Join a channel. With {saved:true} and no typed password,
+// a channel password saved for this server is tried; none saved answers
+// {needPassword:true} without asking the server. A typed password is saved
+// after the server accepted it, only with {remember:true}.
+async function joinChannel(arg) {
+  const s=active, id=typeof arg?.id==='string' && /^\d{1,20}$/.test(arg.id) ? arg.id : null
+  if (!s?.live || !id) throw Error('Invalid request')
+  const typed=typeof arg.password==='string' ? arg.password.slice(0,512) : ''
+  const locked=!!s.client.view.channel(BigInt(id))?.hasPassword
+  let password=typed, usedSaved=false
+  if (!typed && locked && arg.saved===true) {
+    password=await passwords.channelPassword(activeAddress,id).catch(()=>'')
+    usedSaved=!!password
+    if (!password) return {needPassword:true}
+  }
+  try { await s.action('join',{id,password}) }
+  catch (err) {
+    if (err?.code===781 && usedSaved) return {needPassword:true,refused:true}
+    throw err
+  }
+  if (typed && arg.remember===true && active===s) {
+    const name=s.client.view.channel(BigInt(id))?.name ?? ''
+    await passwords.rememberChannel(activeAddress,id,name,typed).catch(()=>{})
+  }
+  return null
 }
 const errors={513:'Nickname is taken.',519:'Identity not accepted.',781:'Incorrect channel password.',1028:'Incorrect server password.',2568:'Permission denied.'}
 // A refused connection names its cause and wait; never retried automatically.
@@ -194,6 +253,14 @@ ipcMain.handle('action',async(e,kind,arg)=>{
   try {
     if (kind==='connect') await connect(arg)
     else if (kind==='disconnect') await leave()
+    // [lane-admin-auth] Join a channel (saved channel password on request),
+    // or join/leave voice while staying connected. Leaving voice ends local
+    // recording, shares and pop-outs at once, as a channel change does.
+    else if (kind==='join' && active) return await joinChannel(arg)
+    else if (kind==='voice' && active) {
+      if (arg?.on===false) resetMedia('voice')
+      await active.action('voice',arg)
+    }
     else if (kind==='moderation') return await moderate(active,arg)
     else if (kind==='serverAdmin') return await administer(active,arg)
     else if (kind==='inbox') return await offlineMessages(active,arg)
@@ -206,6 +273,11 @@ ipcMain.handle('action',async(e,kind,arg)=>{
     if (err instanceof HostMessageQuit) return `The server closed the connection with this message: ${plain(err.text,300) || '(no text)'}`
     // Anti-flood (524) on any other request names the server's wait.
     if (kind!=='connect' && floodWaitMs(err)!==undefined) return `TeamSpeak is limiting requests from this client. Try again in ${Math.max(1,Math.ceil(floodWaitMs(err)/1000))} s.`
+    // [lane-admin-auth] A saved password the server refused stays saved
+    // until a typed one succeeds (or you remove it).
+    if (kind==='connect' && err?.code===1028 && err.savedPassword) return 'The saved password was refused. Enter the new one.'
+    if (kind==='connect' && err?.code===781 && err.defaultChannelPassword) return 'The saved password for your default channel was refused. Remove the saved password for this server, then connect again.'
+    if (err?.message==='Not in voice') return 'Join voice to use this.'
     return errors[err.code] || (kind==='connect' && refusal(err)) || (err.message==='Identity locked' ? 'Your saved identity is locked. Open Identity to recover it.' : kind==='connect' ? 'Connection failed. Check server, password and nickname.' : 'Request failed. Check permissions and connection.')
   }
 })
@@ -217,7 +289,7 @@ ipcMain.handle('whisper',(e,op,targets)=>{
   if (!trusted(e)) return {error:'Unavailable'}
   if (!active?.live) return {error:'Not connected.'}
   try { return {value:active.whisper(op,targets)} }
-  catch (err) { return {error:err.message==='No whisper targets' ? 'Nobody on your whisper list is available.' : 'Whisper failed. Check permissions and connection.'} }
+  catch (err) { return {error:err.message==='No whisper targets' ? 'Nobody on your whisper list is available.' : err.message==='Not in voice' ? 'Join voice to whisper.' : 'Whisper failed. Check permissions and connection.'} }
 })
 // Chat links: only a canonical http(s) address without credentials, after the
 // renderer's confirmation dialog. Handed to the OS browser; never loaded here.
@@ -318,6 +390,9 @@ async function openWindow() {
   browserViewer=installBrowserViewer({win,trusted,isLive:()=>!!active?.live})
   files=installChannelFiles({win,trusted})
   identity.install({win,trusted,busy:()=>connecting || !!active})
+  // [lane-admin-auth] The page asks booleans only ({saved:true} per address)
+  // and removes entries on a gesture; nothing is read before it asks.
+  passwords.install({trusted})
   overlay=installOverlay({win,trusted,isLive:()=>!!active?.live,hotkeyChanged:()=>desktop?.sync()})
   // Tray, minimize to tray, global hotkeys, launch on login: all off by default.
   // Quit from the tray disconnects first, then quits.

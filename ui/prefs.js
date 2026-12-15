@@ -1,14 +1,19 @@
 // Non-secret user preferences on this device: transmit mode, voice activation
-// threshold, whether to join servers muted, member list visibility, audio
+// threshold, whether to join voice muted, Browse or voice on connect, member list visibility, audio
 // device hints and microphone processing (noise suppression mode, echo
 // cancellation, auto gain). Never server addresses, nicknames, passwords, keys
 // or session state. Every field is validated on read and write; storage that
 // is unavailable, full or corrupt falls back to defaults and never throws.
 const storageEntry='soundstage.prefs.v1'
-// joinMuted false: connect ready to talk on voice activity (the default).
+// joinMuted false: joining voice goes live on voice activity (the default).
+// connectMode 'browse' (default): connect with voice off (TeamSpeak lists you
+// in a channel with sound off) and join by clicking a channel; 'voice' joins
+// voice right away. clickJoins true: clicking a channel while browsing joins
+// voice there; false moves you and stays in Browse.
 // 'standard' adds no delay; the AI modes add 18.7 ms (see noise-filter.js).
 const SUPPRESSION=['off','standard','ai-fast','ai-balanced']
-export const defaults=Object.freeze({mode:'vad',threshold:12,joinMuted:false,members:true,input:null,output:null,noiseSuppression:'standard',echoCancellation:true,autoGainControl:true})
+const CONNECT_MODES=['browse','voice']
+export const defaults=Object.freeze({mode:'vad',threshold:12,joinMuted:false,members:true,input:null,output:null,noiseSuppression:'standard',echoCancellation:true,autoGainControl:true,connectMode:'browse',clickJoins:true})
 function device(value){
   if(!value || typeof value!=='object') return null
   const {id,label}=value
@@ -30,7 +35,9 @@ function clean(value){
     output:device(v.output),
     noiseSuppression:SUPPRESSION.includes(v.noiseSuppression) ? v.noiseSuppression : defaults.noiseSuppression,
     echoCancellation:flag(v.echoCancellation,defaults.echoCancellation),
-    autoGainControl:flag(v.autoGainControl,defaults.autoGainControl)
+    autoGainControl:flag(v.autoGainControl,defaults.autoGainControl),
+    connectMode:CONNECT_MODES.includes(v.connectMode) ? v.connectMode : defaults.connectMode,
+    clickJoins:flag(v.clickJoins,defaults.clickJoins)
   }
 }
 function read(){

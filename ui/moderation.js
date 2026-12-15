@@ -106,31 +106,49 @@ export function createModeration({api,select,onPoke,user={}}){
       const id=Number(person.id.replace(/^(participant|member|tile)/,''))
       const p=state.people.find(p=>p.id===id)
       if(!p) return null
-      return p.id===state.self ? {self:true} : {person:{id:p.id,ref:p.ref,name:p.name,channel:p.channel,uid:p.uid ?? ''},row:person}
+      // Yourself: your own menu (nickname, voice, groups, Become admin, Disconnect).
+      return {person:{id:p.id,ref:p.ref,name:p.name,channel:p.channel,uid:p.uid ?? ''},row:person,self:p.id===state.self}
     }
     const row=node.closest('#channels .channelGroup > button.item')
     if(row){
       const groups=[...document.querySelectorAll('#channels .channelGroup')], c=state.channels[groups.indexOf(row.parentElement)]
       // The tree renders the same preorder; refuse if it is out of step.
       if(!c || groups.length!==state.channels.length || row.querySelector('.channelName')?.textContent!==c.name) return null
-      return {channel:{id:c.id,name:c.name},row}
+      return {channel:{id:c.id,name:c.name,locked:!!c.locked},row}
     }
     if(node.closest('#server')) return {server:true,row:$('server')}
+    // Empty space in the channel tree.
+    const tree=node.closest('#channels')
+    if(tree && !node.closest('button,a,input,[role=treeitem]')) return {empty:true,row:tree}
     return null
   }
+  // Items that apply (null = separator), without doubled or edge separators.
+  const keep=list=>list.filter(x=>x===null || !!x).filter((x,i,a)=>x!==null || (i>0 && a[i-1]!==null && i<a.length-1))
+  const inVoice=()=>user.inVoice?.() ?? true
+  const myRole=()=>user.role?.() ?? null
   function items(t){
     if(t.channel){
-      const c=t.channel, parent=parents().get(c.id)
-      return [
+      const c=t.channel, parent=parents().get(c.id), mine=c.id===state.channel
+      const live=state.channels.find(x=>x.id===c.id)
+      const others=state.people.filter(p=>p.channel===state.channel && p.id!==state.self).length
+      return keep([
+        // Join voice here (Browse, or another channel), or switch while in voice.
+        !mine && inVoice() && ['Switch to this channel',()=>user.moveOnly?.(c)],
+        (!mine || !inVoice()) && ['Join voice here',()=>user.joinVoice?.(c)],
+        !mine && !inVoice() && ['Move here without voice',()=>user.moveOnly?.(c)],
         ['Channel info',()=>info(c)],
         user.invite && ['Invite to this channel…',()=>user.invite(c.id)],null,
+        !mine && others && ['Move everyone from my channel here…',()=>moveAll(c)],
+        !live?.isDefault && ['Make default channel',()=>makeDefault(c)],
+        ['Needed talk power…',()=>talkPower(c)],
+        ['Max clients…',()=>maxClients(c)],null,
         ['Create channel…',()=>create(parent)],
         ['Create sub-channel…',()=>create(c.id)],
         ['Edit channel…',()=>edit(c)],
         ['Channel icon…',()=>openIconPicker({kind:'channel',id:c.id,name:c.name,icon:c.icon})],
         ['Move channel…',()=>relocate(c)],null,
         ['Delete channel…',()=>remove(c),'danger'],
-      ].filter(x=>x!==false && x!==undefined)
+      ])
     }
     if(t.person){
       const p=t.person
@@ -142,15 +160,85 @@ export function createModeration({api,select,onPoke,user={}}){
         ['Ban…',()=>ban(p),'danger'],
       ]
     }
-    if(t.server) return [
+    if(t.server){
+      const role=myRole()
+      return keep([
+        user.serverTools && ['Server tools…',()=>user.serverTools()],
+        role && !role.admin && user.becomeAdmin && ['Become admin…',()=>user.becomeAdmin($('server'))],
+        user.invite && ['Invite people…',()=>user.invite()],
+        ['Create channel…',()=>create('0')],null,
+        ['Server icon…',()=>openIconPicker({kind:'server',name:state.server,icon:state.serverIcon})],
+        ['Group icons…',()=>openGroupIcons()],
+        ['Complaints…',()=>openComplaints()],null,
+        inVoice() && user.leaveVoice && ['Leave voice',()=>user.leaveVoice()],
+        user.savedPassword?.() && ['Forget saved password',()=>void user.forgetPassword?.()],
+        user.disconnect && ['Disconnect',()=>user.disconnect(),'danger'],
+      ])
+    }
+    if(t.empty) return keep([
+      ['Create channel…',()=>create('0')],
       user.invite && ['Invite people…',()=>user.invite()],
-      ['Create channel…',()=>create('0')],null,
-      ['Server icon…',()=>openIconPicker({kind:'server',name:state.server,icon:state.serverIcon})],
-      ['Group icons…',()=>openGroupIcons()],
-      ['Complaints…',()=>openComplaints()],
-    ].filter(x=>x!==false && x!==undefined)
+    ])
     return []
   }
+  // ---- Quick group lists inside a menu ("Server Groups ▸"): expand in
+  // place, one tick per group, each tick one server-checked change.
+  // Removing one of your own admin groups asks first.
+  function groupBranch(menu,p,kind){
+    const head=el('button',{type:'button',role:'menuitem',tabindex:'-1',class:'umBranch','aria-expanded':'false',
+      text:kind==='server'?'Server Groups':'Channel Group'})
+    const box=el('div',{class:'umSub',role:'group','aria-label':kind==='server'?'Server groups':'Channel group',hidden:true})
+    let loaded=false, loading=false
+    async function load(){
+      if(loading) return
+      loading=true
+      box.replaceChildren(el('p',{class:'umNote',text:'Loading groups…'}))
+      const r=await request({op:'groupChoices',client:p.id,ref:p.ref})
+      loading=false
+      if(!menu.isConnected) return
+      if(r.error){ box.replaceChildren(el('p',{class:'umNote',text:r.error})); return }
+      loaded=true
+      const d=r.value, list=kind==='server'?d.server:d.channel
+      if(!list.length){ box.replaceChildren(el('p',{class:'umNote',text:'No groups are listed.'})); return }
+      box.replaceChildren(...list.map(g=>{
+        const on=kind==='server'?g.member:g.current
+        const b=el('button',{type:'button',role:kind==='server'?'menuitemcheckbox':'menuitemradio',tabindex:'-1',class:'umCheck','aria-checked':String(on)},
+          el('bdi',{text:g.name}),el('span',{class:'umBox','aria-hidden':'true'}))
+        b.onclick=()=>{
+          if(kind==='channel' && on) return
+          const act=()=>{ closeMenu(true); void quickGroup(p,kind,g,!on,d) }
+          // Your own admin group: you may not be able to get it back.
+          if(kind==='server' && on && d.self && /admin/i.test(g.name)) { closeMenu(true); confirmSelfRemoval(p,g,()=>void quickGroup(p,kind,g,false,d)) }
+          else act()
+        }
+        return b
+      }))
+    }
+    head.onclick=()=>{
+      const open=box.hidden
+      box.hidden=!open; head.setAttribute('aria-expanded',String(open))
+      if(open && !loaded) void load()
+      if(open) box.querySelector('button')?.focus()
+    }
+    head.onkeydown=e=>{
+      if(e.key==='ArrowRight' && box.hidden){ e.preventDefault(); e.stopPropagation(); head.click() }
+      else if(e.key==='ArrowLeft' && !box.hidden){ e.preventDefault(); e.stopPropagation(); head.click(); head.focus() }
+    }
+    menu.append(head,box)
+  }
+  async function quickGroup(p,kind,g,on,d){
+    const r=kind==='server'
+      ? await request({op:'setServerGroup',client:p.id,ref:p.ref,group:g.id,member:on})
+      : await request({op:'setChannelGroup',client:p.id,ref:p.ref,group:g.id,channel:d.channelID})
+    if(r.error) return alertBox('Group not changed',r.error)
+    say(kind==='server' ? `${on?'Added':'Removed'} ${d.self?'you':p.name} ${on?'to':'from'} ${g.name}.` : `${d.self?'Your':p.name+'’s'} channel group: ${g.name}.`)
+  }
+  function confirmSelfRemoval(p,g,run){
+    open({title:`Remove yourself from ${g.name}?`,lead:'You may lose the rights you need to add it back. Another admin or a privilege key can restore it.',
+      submit:`Remove me from ${g.name}`,tone:'danger',target:{person:p},
+      run:async()=>{ await run(); return {} }})
+  }
+  function alertBox(title,text){ notice(title,[el('p',{text})]) }
 
   // ---- User menu: header, volume, Mute for me, then actions
   const livePerson=p=>state?.people.find(x=>x.id===p.id && x.ref===p.ref)
@@ -200,7 +288,15 @@ export function createModeration({api,select,onPoke,user={}}){
     menu.append(sep())
     add(['User Info…',()=>userInfo(p)])
     if(validUid(p.uid)) add(['Edit Alias & Note…',()=>userInfo(p,{edit:true})])
+    groupBranch(menu,p,'server')
+    groupBranch(menu,p,'channel')
     add(['Manage Groups…',()=>manageGroups(p)])
+    // Where they are, talk power, and a message for later.
+    const here=livePerson(p)
+    if(here && here.channel!==state.channel) add(['Move to my channel',()=>void moveHere(p)])
+    add([here?.isTalker?'Revoke talk power':'Give talk power',()=>void setTalker(p,!here?.isTalker)])
+    if(user.offline) add(['Send offline message…',()=>user.offline(p)])
+    menu.append(sep())
     // Always the real server nickname, never a local alias.
     add(['Copy Nickname',()=>copied(p.name,'nickname')])
     if(p.uid) add(['Copy TS6 UID',()=>copied(p.uid,'TS6 UID')])
@@ -236,6 +332,87 @@ export function createModeration({api,select,onPoke,user={}}){
     if(!p.uid){ slider.disabled=mute.disabled=true; note.textContent='Volume unavailable: no TeamSpeak identity reported.' }
     refresh()
     menu.refresh=refresh
+  }
+  // ---- Your own menu: who the server sees, voice, groups, Become admin,
+  // Disconnect. Group changes on yourself go to the server like anyone's;
+  // removing your own admin group asks first.
+  function selfMenu(menu,t){
+    const p=t.person, add=item=>addItem(menu,item,t), role=myRole()
+    const headAvatar=user.avatar?.(p.name,livePerson(p) ?? p) ?? avatar(p.name,'umAvatar')
+    headAvatar.classList.add('umAvatar')
+    const pill=el('span',{class:'umPill '+(role?.admin?'online':'local'),text:role?`You: ${role.text}`:'You'})
+    menu.append(el('div',{class:'umHead'},headAvatar,el('div',{class:'umWho'},el('bdi',{class:'umName',text:p.name}),el('span',{class:'umPills'},pill))),sep())
+    menu.setAttribute('aria-label',`Your actions, ${p.name}`)
+    if(role && !role.admin && user.becomeAdmin) add(['Become admin…',()=>user.becomeAdmin(t.row)])
+    user.nickname && add(['Change nickname…',()=>user.nickname()])
+    user.profile && add(['Your profile',()=>user.profile()])
+    menu.append(sep())
+    if(inVoice()){
+      user.mute && add([user.muted?.()?'Unmute microphone':'Mute microphone',()=>user.mute()])
+      user.deafen && add([user.deaf?.()?'Undeafen':'Deafen',()=>user.deafen()])
+      user.leaveVoice && add(['Leave voice',()=>user.leaveVoice()])
+    }else user.joinVoice && add(['Join voice here',()=>user.joinVoice(null)])
+    menu.append(sep())
+    groupBranch(menu,p,'server')
+    groupBranch(menu,p,'channel')
+    add(['User Info…',()=>userInfo(p)])
+    if(p.uid) add(['Copy TS6 UID',()=>copied(p.uid,'TS6 UID')])
+    user.identity && add(['Identity & Security…',()=>user.identity(t.row)])
+    menu.append(sep())
+    user.disconnect && add(['Disconnect',()=>user.disconnect(),'danger'])
+  }
+  async function moveHere(p){
+    const r=await request({op:'moveHere',client:p.id,ref:p.ref})
+    if(r.error) alertBox(`Could not move ${p.name}`,r.error)
+    else say(`Moved ${r.value.name} to ${r.value.channel}.`)
+  }
+  async function setTalker(p,talker){
+    const r=await request({op:'setTalker',client:p.id,ref:p.ref,talker})
+    if(r.error) alertBox('Talk power not changed',r.error)
+    else say(talker?`${r.value.name} can talk in any channel now.`:`${r.value.name}’s talk power override was removed.`)
+  }
+  // ---- Channel quick settings
+  async function makeDefault(c){
+    const r=await request({op:'makeDefault',channel:c.id,name:c.name})
+    if(r.error) alertBox('Default channel not changed',r.error)
+    else say(`${r.value.name} is now the default channel.`)
+  }
+  async function talkPower(c){
+    const live=await request({op:'inspect',channel:c.id})
+    const value=el('input',{id:'modTalkPower',type:'number',min:'0',max:'1000000',step:'1',required:true,value:String(live.value?.neededTalkPower ?? 0)})
+    open({title:`Needed talk power · ${c.name}`,lead:'People need at least this talk power to speak here. 0 lets everyone talk.',submit:'Save',target:{channel:c},
+      fields:[field('Needed talk power',value)],
+      run:async()=>{
+        const r=await request({op:'neededTalkPower',channel:c.id,name:c.name,value:Number(value.value)})
+        return r.error?r:{done:`${r.value.name}: needed talk power ${r.value.value}.`}
+      }})
+  }
+  async function maxClients(c){
+    const live=await request({op:'inspect',channel:c.id})
+    const unlimited=el('input',{type:'checkbox',id:'modUnlimited',checked:live.value?.maxUnlimited ?? true})
+    const value=el('input',{id:'modMaxClients',type:'number',min:'0',max:'10000',step:'1',value:String(live.value?.maxUnlimited===false ? live.value.maxClients : 10)})
+    const sync=()=>{ value.disabled=unlimited.checked }
+    unlimited.onchange=sync; sync()
+    open({title:`Max clients · ${c.name}`,lead:'How many people may be in this channel at once.',submit:'Save',target:{channel:c},
+      fields:[el('label',{class:'modCheck'},unlimited,el('span',{text:'Unlimited'})),field('Max clients',value)],
+      run:async()=>{
+        const n=unlimited.checked?-1:Number(value.value)
+        const r=await request({op:'maxClients',channel:c.id,name:c.name,value:n})
+        return r.error?r:{done:`${r.value.name}: ${n===-1?'no limit':`up to ${n}`}.`}
+      }})
+  }
+  function moveAll(c){
+    const here=state.channels.find(x=>x.id===state.channel)
+    const count=state.people.filter(p=>p.channel===state.channel && p.id!==state.self).length
+    open({title:`Move everyone to ${c.name}?`,lead:`${count} ${count===1?'person':'people'} in ${here?.name ?? 'your channel'} move to ${c.name}. You stay where you are.`,
+      submit:'Move everyone',target:{channel:c},
+      run:async()=>{
+        const r=await request({op:'moveAll',channel:c.id,name:c.name})
+        if(r.error) return r
+        const {moved,failed,stopped}=r.value
+        if(!moved.length && failed.length) return {error:failed[0].error}
+        return {done:`Moved ${moved.length} to ${r.value.name}.`+(failed.length?` ${failed.length} not moved${stopped?' (the server refused)':''}.`:'')}
+      }})
   }
   // A server-side mute (Mute for me) ends once the volume is raised above 0
   // again, from the menu or the member list. Answers the refusal, if any.
@@ -294,7 +471,8 @@ export function createModeration({api,select,onPoke,user={}}){
     menu=el('div',{id:'modMenu',role:'menu','aria-label':`Actions for ${label}`})
     menu.target=t
     invoker=t.row
-    if(t.person){ menu.classList.add('userMenu'); userMenu(menu,t) }
+    if(t.self){ menu.classList.add('userMenu'); selfMenu(menu,t) }
+    else if(t.person){ menu.classList.add('userMenu'); userMenu(menu,t) }
     else for(const item of items(t)) addItem(menu,item,t)
     document.body.append(menu)
     // Inside the window at any size; a menu taller than the window scrolls.
@@ -306,7 +484,7 @@ export function createModeration({api,select,onPoke,user={}}){
       // Up/Down always move between items, also from the volume slider
       // (Left/Right, PageUp/PageDown still change it).
       // The slider comes first (Home), then its Reset, then the items.
-      const list=[menu.querySelector('.umSlider'),menu.querySelector('.umReset'),...menu.querySelectorAll('[role=menuitem],[role=menuitemcheckbox]')].filter(n=>n && !n.disabled && !n.hidden), i=list.indexOf(document.activeElement)
+      const list=[menu.querySelector('.umSlider'),menu.querySelector('.umReset'),...menu.querySelectorAll('[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio]')].filter(n=>n && !n.disabled && !n.closest('[hidden]')), i=list.indexOf(document.activeElement)
       let next
       if(e.key==='ArrowDown') next=list[(i+1)%list.length]
       else if(e.key==='ArrowUp') next=list[(i-1+list.length)%list.length]
@@ -323,7 +501,6 @@ export function createModeration({api,select,onPoke,user={}}){
     const t=targetOf(e.target)
     if(!t) return
     e.preventDefault();e.stopPropagation()
-    if(t.self) return
     const r=t.row.getBoundingClientRect()
     const pointer=e.clientX>=r.left && e.clientX<=r.right && e.clientY>=r.top && e.clientY<=r.bottom
     openMenu(t,pointer?e.clientX:r.left+12,pointer?e.clientY:r.bottom+2)
@@ -513,7 +690,7 @@ export function createModeration({api,select,onPoke,user={}}){
     if(mine!==turn || !dialog.open) return
     if(r.error){active.error.textContent=r.error;active.send.disabled=true;return}
     const d=r.value, have=new Set(d.serverGroups.map(g=>g.id))
-    let channelGroup=d.channelGroup?.id ?? ''
+    let channelGroup=d.channelGroup?.id ?? '', confirmed=''
     const boxes=d.allServerGroups.map(g=>{
       const box=el('input',{type:'checkbox',value:g.id,checked:have.has(g.id)})
       return {g,box,label:el('label',{class:'modCheck'},box,el('bdi',{text:g.name}))}
@@ -528,6 +705,12 @@ export function createModeration({api,select,onPoke,user={}}){
       run:async()=>{
         const changes=boxes.filter(b=>b.box.checked!==have.has(b.g.id)), moveGroup=cg.value && cg.value!==channelGroup
         check(changes.length || moveGroup,'Nothing changed.')
+        // Removing your own admin group: you may not get it back. Ask once.
+        const risky=p.id===state?.self && changes.filter(b=>!b.box.checked && /admin/i.test(b.g.name)).map(b=>b.g.name)
+        if(risky?.length && confirmed!==risky.join('\n')){
+          confirmed=risky.join('\n')
+          return {error:`This removes you from ${risky.join(', ')}. You may lose the rights to add it back. Press Save changes again to confirm.`}
+        }
         const done=[], fail=error=>({error:done.length?`${done.join(' ')} Then: ${error}`:error})
         for(const {g,box} of changes){
           const r=await request({op:'setServerGroup',client:p.id,ref:p.ref,group:g.id,member:box.checked})

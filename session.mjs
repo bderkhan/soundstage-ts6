@@ -52,14 +52,26 @@ export class Session {
   #serverPassword = ''
   // Channel id (string) -> the password a successful join used.
   #channelPasswords = new Map()
-  constructor(identity, {address, nickname, password}, emit) {
+  constructor(identity, {address, nickname, password, defaultChannel, defaultChannelPassword, privilegeKey}, emit) {
     // Let the SDK validate hostnames, IP literals and optional ports, including [IPv6]:port.
     if (typeof address !== 'string' || !address.trim() || address.length > 256 || typeof nickname !== 'string' || !nickname.trim() || nickname.length > 30 || typeof password !== 'string') throw Error('Invalid settings')
-    this.client = new Client(identity, address, nickname.trim(), { serverPassword: password, nicknameLookup: false })
+    // clientinit extras: land in a channel by name (or "/<cid>") without a
+    // visible move, its password, and a privilege key used once at join
+    // (RAM only; the SDK sends it on the first successful connection only).
+    const channel = typeof defaultChannel === 'string' && defaultChannel.trim() && defaultChannel.length <= 64 && !/[\p{Cc}\p{Bidi_Control}]/u.test(defaultChannel) ? defaultChannel.trim() : undefined
+    const channelPassword = channel && typeof defaultChannelPassword === 'string' && defaultChannelPassword && defaultChannelPassword.length <= 512 ? defaultChannelPassword : undefined
+    const token = typeof privilegeKey === 'string' && privilegeKey.trim() && privilegeKey.trim().length <= 256 && !/[\s\x00-\x1f\x7f]/.test(privilegeKey.trim()) ? privilegeKey.trim() : undefined
+    this.client = new Client(identity, address, nickname.trim(), { serverPassword: password, nicknameLookup: false,
+      defaultChannel: channel, defaultChannelPassword: channelPassword, privilegeKey: token })
     this.#serverPassword = password
     this.emit = emit
     this.muted = true
     this.deaf = false
+    // Browse: connected and listed in a channel with sound off (no input or
+    // output hardware, input muted). The server then sends no voice to this
+    // client and drops any it sends (beta15: 0/50 frames both ways). Every
+    // connection starts here; action('voice', {on:true}) joins voice.
+    this.browsing = true
     this.abort = new AbortController()
     this.recipients = new Map()
     // Client IDs this session asked the server to stop sending voice from
@@ -107,8 +119,16 @@ export class Session {
     c.on('clientLeave', ({clientID}) => { this.recipients.delete(clientID); this.composed?.delete(clientID); this.localMuted.delete(clientID) })
     c.on('viewChanged', () => { if (this.live) this.snapshot() })
     c.on('voiceData', ({clientID, codec, data, seq, whisper}) => {
-      if (this.live && !this.deaf && (codec === 4 || codec === 5)) this.emit('voice', {clientID, data, seq, whisper: !!whisper})
+      if (this.live && !this.deaf && !this.browsing && (codec === 4 || codec === 5)) this.emit('voice', {clientID, data, seq, whisper: !!whisper})
     })
+    // Your own server groups changed (a privilege key, an admin, yourself):
+    // main clears cached refusals (invites, media), the page re-reads what
+    // depends on your rights. The roster follows through viewChanged.
+    const groups = added => ({clientID, groupID}) => {
+      if (this.live && clientID === c.clientID) this.emit('selfGroups', {added, group: String(groupID)})
+    }
+    c.on('clientServerGroupAdded', groups(true))
+    c.on('clientServerGroupRemoved', groups(false))
     c.on('textMessage', m => {
       const own = m.invokerID === c.clientID
       const room = m.targetMode === 1 ? `dm:${own ? m.targetID : m.invokerID}` : m.targetMode === 2 ? String(c.channelID) : 'server'
@@ -131,10 +151,11 @@ export class Session {
       await c.disconnect().catch(() => {})
       throw quit
     }
-    // Always join muted: nothing is sent before the renderer has a working
-    // microphone. It then unmutes (voice activity) unless the user chose
-    // "Join servers muted" (ui/app.js joinLive).
-    await paced(() => updateClient(c, {isInputMuted:true, isOutputMuted:false, hasOutputHardware:true}, {signal}))
+    // Always start in Browse: sound off in place. The SDK's clientinit
+    // announces hardware on; this first clientupdate turns it off before any
+    // voice could flow (none is sent before the page joins voice). Joining
+    // voice is action('voice', {on:true}) (ui/app.js joinVoice).
+    await paced(() => updateClient(c, {isInputMuted:true, isOutputMuted:false, hasInputHardware:false, hasOutputHardware:false}, {signal}))
     // Some servers allow the current room only; a flood refusal is not that.
     await paced(() => subscribeAllChannels(c,{signal})).catch(error => { if (floodWaitMs(error) !== undefined) throw error })
     signal.throwIfAborted()
@@ -175,6 +196,8 @@ export class Session {
       return {id:p.id, ref:recipient.ref, uid:typeof p.uid==='string' ? p.uid.slice(0,64) : '', name:p.nickname, channel:String(p.channelID), muted:p.isInputMuted, deaf:p.isOutputMuted,
         isAway:!!p.isAway, awayMessage:p.isAway ? String(p.awayMessage ?? '').slice(0,160) : '', isPrioritySpeaker:!!p.isPrioritySpeaker,
         isChannelCommander:!!p.isChannelCommander, isTalker:!!p.isTalker, isRecording:!!p.isRecording,
+        // Hardware off = "not in voice" (TeamSpeak's own Browse state). Unknown counts as on.
+        inputHardware:p.hasInputHardware !== false, outputHardware:p.hasOutputHardware !== false,
         talkPower:Number.isFinite(p.talkPower) ? p.talkPower : undefined,
         // client_flag_avatar: the announced avatar hash ('' for none). The image
         // itself is fetched only on request (avatars.mjs).
@@ -188,6 +211,8 @@ export class Session {
         ai:typeof p.metaData === 'string' && p.metaData.includes(AI_MARKER), ownAi:this.ownCompanion(p.id)}
     })
     const state = {server:v.server.name, version:c.serverCapabilities.version, self:c.clientID, channel:String(c.channelID), channels, people, ping:c.roundTrip?.meanMs,
+      // This connection: Browse (sound off) or in voice.
+      browsing:this.browsing,
       serverIcon:iconId(v.server.iconID), branding:this.branding(), groupTableHash:this.groupTableHash}
     // The group table (names and icons for badges) only when it changed.
     const table = this.groupTable()
@@ -248,7 +273,47 @@ export class Session {
       ;(this.composed ??= new Map()).set(id, now)
       return sendChatComposing(c,id)
     }
+    // Join or leave voice without leaving the server (Browse). One
+    // clientupdate carries the hardware and mute flags; joining always
+    // starts with the microphone muted (the page unmutes through 'audio').
+    // Leaving ends speech first, blocks voice at once, and drops every
+    // recording owner (the flag clears in the same update), like a
+    // disconnect does. One short anti-flood wait (524) is honoured in place.
+    if (kind === 'voice' && typeof arg?.on === 'boolean') {
+      const on = arg.on, turn = this.audioTurn = (this.audioTurn ?? 0) + 1
+      this.unmuting?.abort()
+      const update = on ? {isInputMuted:true, isOutputMuted:!!arg.deaf, hasInputHardware:true, hasOutputHardware:true}
+        : {isInputMuted:true, isOutputMuted:false, hasInputHardware:false, hasOutputHardware:false}
+      if (!on) {
+        this.send(new Uint8Array())
+        this.muted = true
+        this.browsing = true
+        this.whispering = false
+        if (this.recordingOwners.size || this.recordSent !== false) {
+          this.recordingOwners.clear()
+          this.recording = this.flagged = this.flagConfirmed = false
+          this.recordTurn = (this.recordTurn ?? 0) + 1
+          this.recordSent = false
+          update.isRecording = false
+        }
+      }
+      const signal = this.abort.signal
+      try { await updateClient(c, update, {signal}) } catch (error) {
+        const wait = floodWaitMs(error)
+        if (wait === undefined || wait > 6000) throw error
+        await delay(wait + FLOOD_MARGIN, undefined, {signal})
+        if (!this.live) throw Error('Offline')
+        await updateClient(c, update, {signal})
+      }
+      if (turn !== this.audioTurn) return
+      if (on) { this.browsing = false; this.muted = true; this.deaf = !!arg.deaf }
+      else this.deaf = false
+      if (this.live) this.snapshot()
+      return
+    }
     if (kind === 'audio') {
+      // Not in voice: nothing to mute or unmute (join voice first).
+      if (this.browsing) throw Error('Not in voice')
       const muted = arg.muted !== false || !!arg.deaf, turn = this.audioTurn = (this.audioTurn ?? 0) + 1
       if (muted) {this.send(new Uint8Array()); this.muted = true}
       this.deaf = !!arg.deaf
@@ -281,6 +346,8 @@ export class Session {
     const recording = kind === 'recording' ? recordingRequest(arg) : null
     if (recording) {
       const {owner, active} = recording, owners = this.recordingOwners
+      // Recording covers voice: Browse has none to record.
+      if (active && this.browsing) throw Error('Not in voice')
       if (active) owners.add(owner); else owners.delete(owner)
       const want = owners.size > 0
       if (!want) this.recording = false
@@ -362,6 +429,9 @@ export class Session {
   send(bytes) {
     if (bytes instanceof Uint8Array && bytes.length > MAX_VOICE_FRAME_SIZE) { this.droppedVoiceFrames++; return }
     if (!this.live || this.muted || this.deaf || !(bytes instanceof Uint8Array)) return
+    // Browse: an end-of-speech frame may still close speech that was in
+    // progress when voice was left; nothing else goes out.
+    if (this.browsing && bytes.length) return
     if (this.whispering || performance.now() < this.whisperQuiet) return
     const c=this.client, codec=c.view.channel(c.channelID)?.codec
     if (codec===4 || codec===5) c.sendVoice(bytes, codec)
@@ -387,6 +457,7 @@ export class Session {
     if (!this.live) throw Error('Offline')
     const t=this.whisperTargets(list), any=t.clients.length || t.channels.length
     if (op==='start') {
+      if (this.browsing) throw Error('Not in voice')
       if (!any) throw Error('No whisper targets')
       // End any channel speech in progress before the whisper begins.
       if (!this.whispering) this.send(new Uint8Array())
@@ -403,7 +474,7 @@ export class Session {
   }
   sendWhisper(bytes, list) {
     if (bytes instanceof Uint8Array && bytes.length > MAX_VOICE_FRAME_SIZE) { this.droppedVoiceFrames++; return }
-    if (!this.live || !this.whispering || this.muted || this.deaf || !(bytes instanceof Uint8Array)) return
+    if (!this.live || this.browsing || !this.whispering || this.muted || this.deaf || !(bytes instanceof Uint8Array)) return
     const t=this.whisperTargets(list)
     if (t.clients.length || t.channels.length) this.whisperFrame(bytes, t)
   }

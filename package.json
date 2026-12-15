@@ -44,6 +44,8 @@
       "browser-viewer.mjs",
       "channel-files.mjs",
       "identity-store.mjs",
+      "identity-import-ts.mjs",
+      "server-passwords.mjs",
       "moderation.mjs",
       "server-admin.mjs",
       "avatars.mjs",
