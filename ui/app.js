@@ -835,6 +835,8 @@ async function start(record,save,send,{muted=false}={}){
     void servers.refreshSaved()
   }else if(voice){
     servers.connected(record,save)
+    // The first roster may have rendered before the shell knew the server.
+    if(state) servers.where(state.channels.find(c=>c.id===state.channel)?.name ?? '')
     main.focus()
     defaultChannel()
     // Browse by default: connected, listed, sound off. "Join voice right

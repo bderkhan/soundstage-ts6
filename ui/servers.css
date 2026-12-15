@@ -85,6 +85,12 @@ dialog.sh-dlg--sm{width:min(420px,calc(100vw - 32px))}
 .sh-dlglead[hidden]{display:none}
 .sh-dlgform{display:flex;flex-direction:column;gap:16px;min-width:0}
 .sh-dlg .oa-icbtn .ic{width:18px;height:18px}
+/* A tall form (More options open on a short window) scrolls; its buttons stay
+   in reach at the bottom of the dialog. */
+dialog.sh-dlg{scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent}
+dialog.sh-dlg{padding-bottom:0}
+dialog.sh-dlg .sh-actions{position:sticky;bottom:0;z-index:1;padding-block:10px 18px;background:var(--oa-s1)}
+@media (max-height:640px){dialog.sh-dlg .sh-actions{padding-block:8px 12px}}
 @media (max-height:640px){.sh-dlgform{gap:12px}}
 
 /* ---- Popovers: server menu and the switch question. */

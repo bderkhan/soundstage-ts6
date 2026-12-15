@@ -682,6 +682,9 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
   function renderRail(){
     const list=[...saved]
     if(current && !isSaved(current)) list.push(current)
+    // A new server being joined (or asking for its password) shows at the end
+    // until it is saved, so the rail always says what is happening.
+    if(target && (phase==='connecting' || phase==='ask') && !isSaved(target) && target.key!==current?.key) list.push(target)
     const had=rail.contains(document.activeElement) ? document.activeElement.dataset.key : undefined
     const buttons=list.map(record=>{
       const b=el('button',initials(record.key,record.label),'sh-srv '+tintOf(record.key))
@@ -766,11 +769,15 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
       drag.b.classList.add('is-drag')
       drag.slot=el('div','','sh-slot'); drag.slot.setAttribute('aria-hidden','true')
     }
+    // Measure without the slot (it shifts the discs below it), then place it.
+    drag.slot.remove()
     const discs=railButtons().filter(b=>b.record && isSaved(b.record))
     let to=discs.length
     for(const [n,d] of discs.entries()){ const r=d.getBoundingClientRect(); if(e.clientY<r.top+r.height/2){ to=n; break } }
     drag.to=to
-    rail.insertBefore(drag.slot,discs[to] ?? addBtn)
+    // Never on an edge of the dragged disc itself (dropping there moves nothing).
+    const at=discs.indexOf(drag.b)
+    if(to!==at && to!==at+1) rail.insertBefore(drag.slot,discs[to] ?? addBtn)
   })
   function endDrag(apply){
     const d=drag
