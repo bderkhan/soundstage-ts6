@@ -22,6 +22,11 @@
 // moment in your own voice); the page decides what to save. Detection only:
 // no transcript exists anywhere.
 //
+//   ai    (ai-runtime.mjs, main only) packets a voice AI agent's own
+//         connection received, while that agent is in group mode: its
+//         "<name>, stop" words (and, with hybrid gating, "hey <name>"), so
+//         the agent can be stopped by voice even when its provider never
+//         interrupts. Never AIs, never whispers, only allowed speakers.
 // Crash policy: an unexpected exit restarts it once, silently. If that
 // restart fails, or it exits again within 60 s, it stays down ('stopped')
 // until the page asks again; voice, calls and the replay buffer are untouched.
@@ -43,15 +48,22 @@ export function installClipEars({win, trusted, session}) {
   let proc = null, state = 'off', reason = '', stopping = null
   let restartedAt = 0, silent = false, readyTimer = 0, boardUntil = 0, board = false
   let channel = null, metricsAt = null
+  // AI agents in group mode (ai-runtime.mjs): agentId -> {n, wake, stop}.
+  // Their keywords keep the process running; nothing else about Clip That changes.
+  const aiWant = new Map(), aiHits = new Set(), aiStates = new Set()
+  let aiSeq = 0, aiKeywords = {ok: [], failed: []}
   const send = ev => { if (!win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send('clip-ears-event', ev) }
-  const view = () => ({state, reason, running: !!proc, testing: testing > 0})
+  // forAi: the process runs (also) for AI agents' wake/stop words.
+  const view = () => ({state, reason, running: !!proc, testing: testing > 0, forAi: aiWant.size > 0})
   function setState(next, why = '') {
     if (state === next && reason === why) return
     state = next; reason = why
     send({t: 'state', ...view()})
+    for (const fn of aiStates) { try { fn(state, reason) } catch { /* listener */ } }
   }
-  const needed = () => (want.armed && (want.phrase || want.moments)) || testing > 0
-  const configure = () => proc?.postMessage({t: 'config', phrase: (want.armed && want.phrase) || testing > 0, moments: want.armed && want.moments, sensitivity: want.sensitivity})
+  const needed = () => (want.armed && (want.phrase || want.moments)) || testing > 0 || aiWant.size > 0
+  const configure = () => proc?.postMessage({t: 'config', phrase: (want.armed && want.phrase) || testing > 0, moments: want.armed && want.moments, sensitivity: want.sensitivity,
+    ai: [...aiWant.values()].map(({n, wake, stop}) => ({n, wake, stop}))})
 
   function start() {
     if (proc) return
@@ -73,6 +85,7 @@ export function installClipEars({win, trusted, session}) {
       else if (m.t === 'hit') hit(m)
       else if (m.t === 'mark' && m.who === 'self' && want.armed && want.moments && testing === 0) { activity.marks++; send({t: 'mark', at: Number(m.at) || Date.now(), jump: Number(m.jump) || 0}) }
       else if (m.t === 'spotter') send({t: 'spotter', level: m.level, ms: m.ms})
+      else if (m.t === 'ai-keywords') aiKeywords = {ok: Array.isArray(m.ok) ? m.ok : [], failed: Array.isArray(m.failed) ? m.failed : []}
     })
     child.on('exit', code => {
       if (proc !== child) return
@@ -107,6 +120,17 @@ export function installClipEars({win, trusted, session}) {
     if (!proc) start(); else configure()
   }
   function hit(m) {
+    const ai = /^a(\d+):(\d+)$/.exec(m.who ?? '')
+    if (ai) {
+      const tag = /^ai_(\d+)_(wake|stop)$/.exec(m.keyword ?? '')
+      const entry = [...aiWant.entries()].find(([, w]) => String(w.n) === ai[1])
+      if (!tag || tag[1] !== ai[1] || !entry) return
+      activity.hits++
+      const event = {agentId: entry[0], clid: Number(ai[2]), kind: tag[2], at: Number(m.at) || Date.now(), sent: m.sent ?? null}
+      for (const fn of aiHits) { try { fn(event) } catch { /* listener */ } }
+      return
+    }
+    if (m.keyword !== undefined && m.keyword !== 'clip_that') return
     if (m.who === 'test') {
       if (testing === 0) return
       activity.hits++
@@ -235,5 +259,37 @@ export function installClipEars({win, trusted, session}) {
       default: return {error: 'Unavailable'}
     }
   }
-  return {handle, own, peer, reset, activity: () => ({...activity, running: !!proc, state})}
+  // ---- AI agents (main process only; ai-runtime.mjs) ----
+  // configure(agentId, {wake:[phrases], stop:[phrases]} | null): the
+  //   agent's keywords (null removes them; the process stops when nothing
+  //   needs it). feed(agentId, clid, opus|null): a packet the agent's own
+  //   connection received (null = end of speech). onHit(fn): {agentId,
+  //   clid, kind:'wake'|'stop', at}. onState(fn): (state, reason).
+  // Nothing is transcribed; no audio leaves the PC.
+  const ai = {
+    configure(agentId, words) {
+      const before = aiWant.get(agentId)
+      if (!words) { if (!before) return; aiWant.delete(agentId) }
+      else {
+        const clean = list => (Array.isArray(list) ? list : []).filter(p => typeof p === 'string' && p.trim() && p.length <= 64).slice(0, 6)
+        const next = {n: before?.n ?? aiSeq++ % 1000, wake: clean(words.wake), stop: clean(words.stop)}
+        if (before && JSON.stringify(before) === JSON.stringify(next)) return
+        aiWant.set(agentId, next)
+      }
+      if (state === 'stopped' || state === 'failed') { if (aiWant.size) { restartedAt = 0; state = 'off' } }
+      sync()
+    },
+    feed(agentId, clid, data) {
+      const w = aiWant.get(agentId)
+      if (!w || !proc || state !== 'listening' || !Number.isInteger(clid)) return
+      tee(`a${w.n}:${clid}`, data instanceof Uint8Array ? data : null)
+    },
+    onHit(fn) { aiHits.add(fn); return () => aiHits.delete(fn) },
+    onState(fn) { aiStates.add(fn); return () => aiStates.delete(fn) },
+    get state() { return state },
+    get ready() { return !!proc && state === 'listening' },
+    // Which agents' names this model could not spell (non-Latin letters).
+    unsupported: agentId => { const w = aiWant.get(agentId); return !!w && aiKeywords.failed.includes(w.n) },
+  }
+  return {handle, own, peer, reset, ai, activity: () => ({...activity, running: !!proc, state})}
 }

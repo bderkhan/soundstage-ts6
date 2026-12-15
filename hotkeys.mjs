@@ -21,14 +21,16 @@ import {createPortalShortcuts, portalTrigger} from './portal-shortcuts.mjs'
 // delivered down gets its release. Nothing runs on a fresh profile.
 export const HOLDS = ['ptt', 'ptw']
 export const SLOTS = Array.from({length: 24}, (_, i) => 'sb' + (i + 1))
-export const PRESSES = ['clip', 'clipKeep', 'sbStop', 'mute', 'deafen', 'away', ...SLOTS]
+export const PRESSES = ['clip', 'clipKeep', 'sbStop', 'mute', 'deafen', 'away', 'aiToggle', ...SLOTS]
 export const ACTIONS = [...HOLDS, ...PRESSES]
 const DESKTOP = ['mute', 'deafen', 'away']
-const NAMES = {ptt: 'Push to talk', ptw: 'Push to whisper', clip: 'Clip That', clipKeep: 'Keep the last clip off chat', sbStop: 'Stop all sounds', mute: 'Toggle mute', deafen: 'Toggle deafen', away: 'Toggle away'}
+// Presses main handles itself (onPress); the page gets no hotkey event for them.
+const MAIN = ['aiToggle']
+const NAMES = {ptt: 'Push to talk', ptw: 'Push to whisper', clip: 'Clip That', clipKeep: 'Keep the last clip off chat', sbStop: 'Stop all sounds', mute: 'Toggle mute', deafen: 'Toggle deafen', away: 'Toggle away', aiToggle: 'Pause/Play my AI agents'}
 const nameOf = action => NAMES[action] ?? `Soundboard slot ${action.slice(2)}`
 // Stable portal ids: binding never changes the set (sb1..sb12 only, to keep
 // the desktop's dialog short).
-const PORTAL_IDS = ['ptt', 'ptw', 'clip', 'clipKeep', 'sbStop', 'mute', 'deafen', 'away', ...SLOTS.slice(0, 12)]
+const PORTAL_IDS = ['ptt', 'ptw', 'clip', 'clipKeep', 'sbStop', 'mute', 'deafen', 'away', 'aiToggle', ...SLOTS.slice(0, 12)]
 export const APP_ID = 'io.github.soundstage_ts6.Soundstage'
 
 // DOM KeyboardEvent.code -> libuiohook key code (from uiohook-napi's
@@ -98,7 +100,7 @@ export const waylandSession = (env = process.env, platform = process.platform) =
 const totals = {workersStarted: 0, workers: 0, workerMessages: 0, workerErrors: 0, portalSessions: 0, portalOpen: 0, delivered: 0}
 export const activity = () => ({...totals})
 
-export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () => ''}) {
+export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () => '', onPress = null}) {
   const wayland = waylandSession()
   const supported = process.platform === 'win32' || process.platform === 'linux'
   let config = cleanConfig({}), pageSuspended = false, desktopSuspended = false, desktopChanged = () => {}, locked = false, stopping = false
@@ -149,6 +151,7 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
     }
     if (!down || recorderOpen() || locked || !isLive()) return
     if (DESKTOP.includes(action)) desktop?.press(action)
+    else if (MAIN.includes(action)) { totals.delivered++; try { onPress?.(action) } catch { /* a press never throws into the hook */ } }
     else send({action, down: true})
   }
   // Every hold the engine delivered gets its release now (source: one or all).

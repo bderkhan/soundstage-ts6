@@ -9,6 +9,10 @@
 //   - "Mark big moments" on your own voice only: a voiced loudness jump
 //     against your own running level (plain signal processing).
 // It posts {t:'hit'} / {t:'mark'} events and its own load/usage numbers.
+// AI agents (ai-runtime.mjs via clip-ears.mjs) add their own keywords while
+// a voice agent is in group mode: "hey/ok <name>", "<name>" (hybrid wake)
+// and "<name> stop", "stop <name>" (stop phrases), spotted on the audio that
+// agent's own TeamSpeak connection already received ("a<n>:<clid>" streams).
 // Audio exists here only as a few hundred milliseconds of working memory per
 // speaker; nothing is stored, logged or sent anywhere. This process has no
 // network code: the modules that could open a socket are refused below,
@@ -64,14 +68,85 @@ try {
   post({t: 'failed', where: 'load', message: String(e?.message ?? e).slice(0, 200)})
 }
 
+// ------------------------------------------------- AI agent keywords
+// Open vocabulary: an agent's name becomes BPE pieces of this model's own
+// tokens.txt (A-Z and ', word starts marked ▁), no training. Two
+// segmentations per phrase (fewest pieces, and greedy longest-first, which
+// is closer to how the model's BPE splits) raise recall; both share a tag.
+let vocab = null
+function pieces() {
+  if (vocab) return vocab
+  vocab = new Set()
+  try {
+    for (const line of readFileSync(MODEL.tokens, 'utf8').split('\n')) {
+      const piece = line.split(' ')[0]
+      if (piece && !piece.startsWith('<')) vocab.add(piece)
+    }
+  } catch { /* no tokens: no AI keywords */ }
+  return vocab
+}
+function segment(word, greedy) {
+  const v = pieces(), target = '▁' + word, n = target.length
+  if (greedy) {
+    const out = []
+    for (let i = 0; i < n;) {
+      let j = Math.min(n, i + 16)
+      while (j > i && !v.has(target.slice(i, j))) j--
+      if (j === i) return null
+      out.push(target.slice(i, j)); i = j
+    }
+    return out
+  }
+  const best = Array(n + 1).fill(null)
+  best[0] = []
+  for (let i = 0; i < n; i++) {
+    if (!best[i]) continue
+    for (let j = i + 1; j <= Math.min(n, i + 16); j++) {
+      const p = target.slice(i, j)
+      if (v.has(p) && (!best[j] || best[j].length > best[i].length + 1)) best[j] = [...best[i], p]
+    }
+  }
+  return best[n]
+}
+// "hey Nova" -> ['▁HE Y ▁NO V A', ...] (null when a word can't be spelled).
+function spell(phrase) {
+  const words = String(phrase).toUpperCase().replace(/[^A-Z' ]+/g, ' ').trim().split(/\s+/).filter(Boolean)
+  if (!words.length || words.length > 4) return null
+  const out = new Set()
+  for (const greedy of [false, true]) {
+    const parts = words.map(w => segment(w, greedy))
+    if (parts.some(p => !p)) return null
+    out.add(parts.flat().join(' '))
+  }
+  return [...out]
+}
+const AI_SCORE = 1.5, AI_THRESHOLD = 0.25
+function aiLines(list) {
+  const lines = [], ok = [], failed = []
+  for (const a of list) {
+    let good = true
+    for (const [kind, phrases] of [['wake', a.wake], ['stop', a.stop]]) {
+      for (const phrase of phrases ?? []) {
+        const spelled = spell(phrase)
+        if (!spelled) { good = false; continue }
+        for (const s of spelled) lines.push(`${s} :${AI_SCORE} #${AI_THRESHOLD} @ai_${a.n}_${kind}`)
+      }
+    }
+    ;(good ? ok : failed).push(a.n)
+  }
+  return {lines, ok, failed}
+}
+
 // ---------------------------------------------------------------- spotter
-let kws = null, level = null
-function spotter(want) {
-  if (want === level && kws) return true
+let kws = null, spotterKey = null, level = null
+function spotter(want, ai = []) {
+  const {lines, ok, failed} = aiLines(ai)
+  const key = want || lines.length ? JSON.stringify([want, lines]) : null
+  if (key === spotterKey && (kws || !key)) return true
   for (const s of speakers.values()) { s.st?.free(); s.st = null }
   try { kws?.free() } catch { /* freed */ }
-  kws = null; level = null
-  if (!want) return true
+  kws = null; level = null; spotterKey = null
+  if (!key) return true
   const {score, threshold} = LEVELS[want] ?? LEVELS.medium
   const started = performance.now()
   try {
@@ -80,10 +155,12 @@ function spotter(want) {
       modelConfig: {transducer: {encoder: MODEL.encoder, decoder: MODEL.decoder, joiner: MODEL.joiner},
         tokens: MODEL.tokens, provider: 'cpu', modelType: '', numThreads: 1, debug: 0, modelingUnit: 'bpe', bpeVocab: ''},
       maxActivePaths: 4, numTrailingBlanks: 1, keywordsScore: score, keywordsThreshold: threshold,
-      keywords: `▁C LI P ▁THAT :${score} #${threshold} @clip_that`,
+      keywords: [...(want ? [`▁C LI P ▁THAT :${score} #${threshold} @clip_that`] : []), ...lines].join('\n'),
     })
-    level = want
+    level = want || 'medium'
+    spotterKey = key
     post({t: 'spotter', level, ms: Math.round(performance.now() - started)})
+    if (ai.length) post({t: 'ai-keywords', ok, failed})
     return true
   } catch (e) {
     kws = null
@@ -177,15 +254,20 @@ function drop(who) {
   try { s.st?.free() } catch { /* freed */ }
   try { s.dec.free() } catch { /* freed */ }
 }
+// AI streams are "a<n>:<clid>" (agent n hearing a peer on its own
+// connection): they only ever report that agent's own tags; every other
+// stream only "clip that".
 function listen(who, s, pcm, m) {
-  if (kws && config.phrase) {
+  const agent = /^a(\d+):/.exec(who)?.[1]
+  if (kws && (agent !== undefined || config.phrase)) {
     s.st ??= kws.createStream()
     s.st.acceptWaveform(RATE, pcm)
     while (kws.isReady(s.st)) {
       kws.decode(s.st)
       const r = kws.getResult(s.st)
       if (r.keyword) {
-        post({t: 'hit', who, at: Date.now(), sent: m.sent ?? null, level})
+        const tag = /^ai_(\d+)_(wake|stop)$/.exec(r.keyword)
+        if (agent !== undefined ? tag?.[1] === agent : r.keyword === 'clip_that') post({t: 'hit', who, keyword: r.keyword, at: Date.now(), sent: m.sent ?? null, level})
         kws.reset(s.st)
       }
     }
@@ -238,8 +320,11 @@ port.on('message', ({data: m}) => {
       break
     case 'end': drop(String(m.who)); break
     case 'config': {
-      config = {phrase: m.phrase === true, moments: m.moments === true, sensitivity: LEVELS[m.sensitivity] ? m.sensitivity : 'medium'}
-      if (sherpa) spotter(config.phrase ? config.sensitivity : null)
+      const ai = Array.isArray(m.ai) ? m.ai.filter(a => Number.isInteger(a?.n) && a.n >= 0 && a.n < 1000).slice(0, 8).map(a => ({n: a.n,
+        wake: (Array.isArray(a.wake) ? a.wake : []).filter(p => typeof p === 'string' && p.length <= 64).slice(0, 6),
+        stop: (Array.isArray(a.stop) ? a.stop : []).filter(p => typeof p === 'string' && p.length <= 64).slice(0, 6)})) : []
+      config = {phrase: m.phrase === true, moments: m.moments === true, sensitivity: LEVELS[m.sensitivity] ? m.sensitivity : 'medium', ai}
+      if (sherpa) spotter(config.phrase ? config.sensitivity : null, ai)
       if (!config.moments) for (const s of speakers.values()) s.moments = null
       break
     }

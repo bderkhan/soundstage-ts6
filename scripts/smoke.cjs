@@ -521,9 +521,9 @@ function check({r, seen}, secrets) {
   // Source runs and the portable build say why startup is unavailable; installed builds have no note.
   expect.ok(startupNote === '' || /^Not available (when running from source|in the portable app|in this copy of Soundstage)\./.test(startupNote), `startup availability note (${startupNote})`)
   expect.match(version ?? '', /^Soundstage \S+, .+\. Not checked yet\.$/, 'version line, nothing checked')
-  expect.deepEqual(r.keybinds, {global: 'false', name: 'Global keys', groups: ['Talking', 'Your voice state', 'Clips and sounds'],
-    rows: [['ptt', 'Not set'], ['ptw', 'Not set'], ['mute', 'Not set'], ['deafen', 'Not set'], ['away', 'Not set'], ['clip', 'Not set'], ['clipKeep', 'Not set'], ['sbStop', 'Not set']], traySummary: false, stored: null},
-  'Keybinds: one Global keys master (off), three groups, every key unset, nothing stored')
+  expect.deepEqual(r.keybinds, {global: 'false', name: 'Global keys', groups: ['Talking', 'Your voice state', 'Clips and sounds', 'AI agents'],
+    rows: [['ptt', 'Not set'], ['ptw', 'Not set'], ['mute', 'Not set'], ['deafen', 'Not set'], ['away', 'Not set'], ['clip', 'Not set'], ['clipKeep', 'Not set'], ['sbStop', 'Not set'], ['aiToggle', 'Not set']], traySummary: false, stored: null},
+  'Keybinds: one Global keys master (off), four groups, every key unset, nothing stored')
   expect.deepEqual(r.pro, PRO_DEFAULTS, 'pro voice & audio defaults shown; nothing stored')
   expect.deepEqual(r.searchAudit?.missing, [], 'every Settings search anchor resolves in the live DOM')
   expect.deepEqual({...r.searchRun, after: undefined}, {before: r.searchRun.after, after: undefined, expanded: 'true', results: true}, 'settings search shows results and stores nothing')

@@ -1,44 +1,87 @@
-// Speech-to-speech over the OpenAI Realtime (GA) protocol, used for OpenAI
-// and xAI Grok Voice (OpenAI-compatible). Manual turns only: TeamSpeak's own
-// talk edges decide when a turn ends, so audio is attributed to one speaker
-// and nothing is answered unless the runtime commits it.
+// Speech-to-speech over the OpenAI Realtime (GA) protocol family: OpenAI,
+// xAI Grok Voice, ElevenLabs Realtime, Azure OpenAI, OpenRouter Realtime and
+// any custom wss:// endpoint that speaks it. Manual turns only
+// (turn_detection null): TeamSpeak's own talk edges decide when a turn ends,
+// so audio is attributed to one speaker, the provider never interrupts a
+// reply by itself (the manual-turn equivalent of interrupt_response:false),
+// and nothing is answered unless the runtime asks for it.
 //
-// Voice adapter shape (shared with elevenlabs.mjs and pipeline.mjs):
+// Voice adapter shape (shared with gemini-live.mjs and pipeline.mjs):
 //   adapter.rateIn / rateOut          PCM sample rates (s16 mono)
+//   adapter.ready                     resolves once the session is configured
 //   adapter.append(int16)             caller's audio for the current turn
-//   adapter.commit({speaker})         end the turn and ask for a reply
-//   adapter.ask(text, {speaker})      a typed question, answered aloud
-//   adapter.cancel({playedMs})        barge-in: stop and truncate the reply
-//   adapter.close()                   close(1000); idempotent
+//   adapter.commit({speaker, respond, group})  end the turn; respond:false
+//                                     keeps it as context only (the runtime
+//                                     may still call respond() later)
+//   adapter.respond({group})          ask for a reply to what was committed
+//   adapter.ask(text, {speaker, group}) a typed question, answered aloud
+//   adapter.cancel({playedMs})        barge-in / stop: stop and truncate
+//   adapter.setInstructions(text)     new instructions mid-session (0 gap)
+//   adapter.close()                   close(1000); idempotent, no 'closed' retry
+//   adapter.hears                     'transcript' when the provider reports
+//                                     what it heard ('heard' events), else null
+//   adapter.resume                    {kind, id} for a native resume, or null
 // Callbacks: onAudio(int16, rate), onText(text, final), onEvent(kind, value)
-// with kinds 'done' (reply finished), 'usage' {usd?, audioIn, audioOut, tokens},
-// 'error' (fixed message), 'closed' (fixed kind or null).
+// with kinds 'done' (reply finished), 'usage' {audioIn, audioOut, tokens,
+// minutes}, 'heard' {text} (provider input transcription), 'resume'
+// {kind, id}, 'error' (fixed message), 'closed' (fixed kind or null).
+//
+// desc (built per provider): {url, headers, rateIn, rateOut, model, session
+// (the session.update message), update(instructions) -> message, transcribe
+// (bool: session asks for input transcription), maxOutput (bool: the
+// response cap field is accepted), resume ({kind:'xai', id}|null), probe}.
 import {ProviderError, closeKind, socket} from './endpoints.mjs'
 
 const b64 = int16 => Buffer.from(int16.buffer, int16.byteOffset, int16.byteLength).toString('base64')
 export const pcmFrom64 = text => { const raw = Buffer.from(text, 'base64'); return new Int16Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + (raw.length & ~1))) }
+// A group reply stays short: ~12 s of speech is ~240 audio tokens out (1 per
+// 50 ms) plus its transcript; this hard cap sits above the spoken target.
+export const GROUP_MAX_OUTPUT = 400
+const READY_MS = 2500
 
-export async function openWithProbe(t, url, options, probe) {
+// A refused WebSocket upgrade has no readable status: one models request
+// with the same key tells a bad key or quota from an outage, and a model the
+// key's own list does not offer from both (rolled back by the runtime).
+export async function openWithProbe(t, url, options, probe, model) {
   try { return await socket(t, url, options) } catch (error) {
-    // A refused WebSocket upgrade has no readable status: one models request
-    // with the same key tells a bad key or a quota from an outage.
     if (options.signal?.aborted || !(error instanceof ProviderError) || error.kind !== 'down' || !probe) throw error
-    await probe().catch(probeError => { if (probeError instanceof ProviderError && probeError.kind !== 'bad') throw probeError })
+    let list = null
+    try { list = await probe() } catch (probeError) { if (probeError instanceof ProviderError && probeError.kind !== 'bad') throw probeError }
+    if (model && Array.isArray(list) && list.length && !list.some(m => (typeof m === 'string' ? m : m?.id) === model)) throw new ProviderError(t.provider, 'notFound')
     throw error
   }
 }
 
+const errorKind = code => /model|not[_ ]?found|unknown/i.test(code) ? 'notFound' : /rate|quota|insufficient|limit/i.test(code) ? 'rate' : /auth|key|permission|unauthori/i.test(code) ? 'auth' : 'request'
+
 export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}) {
-  const ws = await openWithProbe(t, desc.url, {headers: desc.headers, signal}, desc.probe)
-  let closed = false, responding = false, itemId = null, inSamples = 0, outSamples = 0, transcript = ''
+  const ws = await openWithProbe(t, desc.url, {headers: desc.headers, signal}, desc.probe, desc.model)
+  let closed = false, responding = false, pending = false, itemId = null, inSamples = 0, outSamples = 0, transcript = '', configured = false
+  let conversationId = null, resumeChecked = false, seeded = false
+  const tags = [], items = new Map()
   const send = message => { if (!closed && ws.readyState === 1) ws.send(JSON.stringify(message)) }
+  // Native resume asked for but not confirmed: carry the conversation as text.
+  const seedNow = () => { if (!seeded && desc.seedInstructions && desc.update) { seeded = true; send(desc.update(desc.seedInstructions)) } }
   const close = (code = 1000) => {
     if (closed) return
     closed = true
     try { ws.close(code) } catch {}
   }
+  let settle
+  const ready = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => done(), READY_MS)
+    settle = error => { clearTimeout(timer); settle = () => {}; if (error) reject(error); else resolve() }
+    const done = () => settle()
+  })
+  ready.catch(() => {})
   signal?.addEventListener('abort', () => close(), {once: true})
-  ws.addEventListener('close', event => { const kind = closeKind(event.code); closed = true; onEvent('closed', kind) })
+  ws.addEventListener('close', event => {
+    const kind = closeKind(event.code)
+    closed = true
+    // Refused before the session was configured: a bad model, key or quota.
+    settle(new ProviderError(t.provider, kind === 'refused' ? 'refused' : kind === 'rate' ? 'rate' : kind ? 'down' : 'request'))
+    onEvent('closed', kind)
+  })
   ws.addEventListener('message', ({data}) => {
     if (typeof data !== 'string') {
       // Binary transport (xAI): raw PCM at the output rate.
@@ -49,7 +92,21 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
     let event
     try { event = JSON.parse(data) } catch { return }
     switch (event?.type) {
-      case 'response.created': responding = true; transcript = ''; break
+      case 'session.created': case 'session.updated':
+        if (event.type === 'session.updated' || !desc.session) { configured = true; settle() }
+        break
+      case 'conversation.created': {
+        // xAI session resumption: the server-assigned id (30-minute window).
+        const id = typeof event.conversation?.id === 'string' ? event.conversation.id.slice(0, 128) : null
+        if (id && desc.resume !== undefined) {
+          const resumed = !!desc.resume?.id && desc.resume.id === id
+          conversationId = id
+          if (desc.resume?.id) { resumeChecked = true; if (!resumed) seedNow() }
+          onEvent('resume', {kind: 'xai', id, resumed})
+        }
+        break
+      }
+      case 'response.created': responding = true; pending = false; transcript = ''; break
       case 'response.output_item.added': if (typeof event.item?.id === 'string') itemId = event.item.id; break
       case 'response.output_audio.delta': case 'response.audio.delta':
         if (responding && typeof event.delta === 'string') { const pcm = pcmFrom64(event.delta); outSamples += pcm.length; onAudio(pcm, desc.rateOut) }
@@ -57,9 +114,23 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
       case 'response.output_audio_transcript.delta': case 'response.audio_transcript.delta': case 'response.output_text.delta':
         if (typeof event.delta === 'string') { transcript += event.delta; onText(event.delta, false) }
         break
+      case 'input_audio_buffer.committed':
+        // Which committed turn became which item (for its transcript below).
+        if (typeof event.item_id === 'string' && tags.length) items.set(event.item_id, tags.shift())
+        break
+      case 'conversation.item.input_audio_transcription.completed': {
+        // What the provider heard (its own transcription of the committed
+        // turn), with the caller's tag for that turn.
+        if (typeof event.transcript !== 'string') break
+        const known = items.has(event.item_id)
+        const tag = known ? items.get(event.item_id) : tags.shift()
+        items.delete(event.item_id)
+        onEvent('heard', {text: event.transcript.slice(0, 4000), tag})
+        break
+      }
       case 'response.done': {
         const wasResponding = responding
-        responding = false
+        responding = false; pending = false
         const u = event.response?.usage
         onEvent('usage', {audioIn: inSamples / desc.rateIn, audioOut: outSamples / desc.rateOut, tokens: u ? {
           audioIn: u.input_token_details?.audio_tokens ?? 0, textIn: u.input_token_details?.text_tokens ?? 0,
@@ -71,41 +142,56 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
       }
       case 'error': {
         const code = String(event.error?.code ?? event.error?.type ?? '')
-        // Cancelling with nothing to cancel is harmless; anything else is reported.
-        if (/no_active_response|response_cancel_not_active|cancel/i.test(code)) break
-        onEvent('error', new ProviderError(t.provider, /rate|quota|insufficient/i.test(code) ? 'rate' : /auth|key|permission/i.test(code) ? 'auth' : 'request').message)
-        if (responding) { responding = false; onEvent('done', {status: 'failed'}) }
+        // Cancelling with nothing to cancel, or a reply already running, is harmless.
+        if (/no_active_response|response_cancel_not_active|cancel|already_has_active_response/i.test(code)) break
+        const error = new ProviderError(t.provider, errorKind(code))
+        if (!configured) settle(error)
+        onEvent('error', error.message)
+        if (responding || pending) { responding = false; pending = false; onEvent('done', {status: 'failed'}) }
         break
       }
     }
   })
-  send(desc.session)
+  if (desc.session) send(desc.session); else settle()
+  const reply = group => {
+    pending = true
+    send(group && desc.maxOutput ? {type: 'response.create', response: {max_output_tokens: GROUP_MAX_OUTPUT}} : {type: 'response.create'})
+  }
+  await ready
+  if (desc.resume?.id && !resumeChecked) seedNow()
   return {
     rateIn: desc.rateIn, rateOut: desc.rateOut,
+    ready: Promise.resolve(),
+    hears: desc.transcribe ? 'transcript' : null,
+    get resume() { return conversationId ? {kind: 'xai', id: conversationId} : null },
     get speaking() { return responding },
+    get busy() { return responding || pending },
     append(int16) {
       if (!int16.length) return
       inSamples += int16.length
       send({type: 'input_audio_buffer.append', audio: b64(int16)})
     },
-    // respond:false keeps the turn as context only (Local Assistant hearing the channel).
-    commit({speaker, respond = true} = {}) {
+    commit({speaker, respond = true, group = false, tag} = {}) {
       if (speaker) send({type: 'conversation.item.create', item: {type: 'message', role: 'user', content: [{type: 'input_text', text: `[Speaker: ${speaker}]`}]}})
+      if (desc.transcribe) { tags.push(tag ?? null); if (tags.length > 32) tags.shift(); if (items.size > 64) items.delete(items.keys().next().value) }
       send({type: 'input_audio_buffer.commit'})
-      if (respond) send({type: 'response.create'})
+      if (respond) reply(group)
     },
+    respond({group = false} = {}) { if (!responding && !pending) reply(group) },
     discard() { send({type: 'input_audio_buffer.clear'}) },
-    ask(text, {speaker} = {}) {
+    ask(text, {speaker, group = false} = {}) {
       send({type: 'conversation.item.create', item: {type: 'message', role: 'user', content: [{type: 'input_text', text: speaker ? `${speaker}: ${text}` : text}]}})
-      send({type: 'response.create'})
+      reply(group)
     },
     cancel({playedMs = 0} = {}) {
-      const wasResponding = responding
-      responding = false
+      const wasResponding = responding || pending
+      responding = false; pending = false
       send({type: 'response.cancel'})
       if (itemId) send({type: 'conversation.item.truncate', item_id: itemId, content_index: 0, audio_end_ms: Math.max(0, Math.round(playedMs))})
       return wasResponding
     },
+    // A room note (1:1 <-> group) rides along with the instructions.
+    setInstructions(text, note) { if (desc.update) send(desc.update(note ? `${text}\n${note}` : text)) },
     close,
     get closed() { return closed },
   }

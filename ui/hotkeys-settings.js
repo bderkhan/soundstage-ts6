@@ -483,3 +483,13 @@ export function mountKeybinds({whisperKey=()=>null,desktop=null}={}){
     if(at>=0 && !list.some(r=>r.action===row.action)) list.splice(at+1,0,row)
   }
 }
+
+// [lane-ai-v2] design-ai-v2-027 §4.1: "Pause/Play my AI agents", a press key
+// (not set by default) in its own group after Clips and sounds. Any of your
+// agents here that hears pauses them all; otherwise they all play.
+{
+  const row={action:'aiToggle',name:'Pause/Play my AI agents',kind:'press',detail:'Pauses your AI agents in this channel, or plays them again. Paused agents send nothing.'}
+  NAMES.aiToggle=row.name
+  if(typeof GROUPS!=='undefined' && !GROUPS.some(g=>g.id==='ai')) GROUPS.push({id:'ai',name:'AI agents',rows:[row]})
+  if(!ROWS.some(r=>r.action===row.action)) ROWS.push(row)
+}

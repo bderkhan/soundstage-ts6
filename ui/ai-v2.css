@@ -1,0 +1,259 @@
+/* Soundstage AI Agents v2 (design-ai-v2-027): one-click Pause/Play, the
+   cascading right-click AI menu, and the 2026+ model / cost-saver settings.
+   Ship as ui/ai-v2.css, linked after moderation.css and ai-agents.css.
+
+   State is carried by attributes, not by new DOM, so the same rules cover the
+   tree row (.participant), the member row (#people .item), the stage tile,
+   the rack bug and the Local Assistant drawer header:
+     data-ai="own" | "other"                    who controls it
+     data-ai-state="live" | "speaking" | "paused" | "held" | "switching"
+     data-ai-why="budget" | "limit" | "moved" | "error"   (held only, copy hook)
+   Tally colours keep On Air D2: red = audio goes to a third party (live,
+   speaking), green = voice (speaking ring), amber = needs you (held),
+   neutral = paused by you or switching ($0, nothing is sent).
+   Every value is a token. No colour literals, blur, glow or one-edge stripes. */
+
+/* ---------- Shared glyph masks (filled pause/play: the only filled glyphs, as in the clip card) ---------- */
+:root{
+  --av-pause:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='6' y='5' width='4' height='14' rx='1'/%3E%3Crect x='14' y='5' width='4' height='14' rx='1'/%3E%3C/svg%3E");
+  --av-play:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 5.5a1.5 1.5 0 0 1 2.3-1.3l10 6.5a1.5 1.5 0 0 1 0 2.6l-10 6.5A1.5 1.5 0 0 1 7 18.5z'/%3E%3C/svg%3E");
+  --av-switch:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8M21 3v5h-5M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16M8 16H3v5'/%3E%3C/svg%3E");
+}
+
+/* ---------- Avatar: a paused or held AI shows the pause glyph instead of its initials ---------- */
+[data-ai-state=paused] :is(.oa-av,.avatar.aiAvatar,.aiMono),
+[data-ai-state=held] :is(.oa-av,.avatar.aiAvatar,.aiMono),
+[data-ai-state=switching] :is(.oa-av,.avatar.aiAvatar,.aiMono){font-size:0!important;position:relative}
+/* !important: the glyph must win over every avatar size rule in the app (incl. #stage .tile). */
+[data-ai-state] :is(.oa-av,.avatar.aiAvatar,.aiMono)::after{content:none}
+[data-ai-state=paused] :is(.oa-av,.avatar.aiAvatar,.aiMono)::after,
+[data-ai-state=held] :is(.oa-av,.avatar.aiAvatar,.aiMono)::after,
+[data-ai-state=switching] :is(.oa-av,.avatar.aiAvatar,.aiMono)::after{content:"";position:absolute;inset:22%;background:currentColor;-webkit-mask:var(--av-pause) center/contain no-repeat;mask:var(--av-pause) center/contain no-repeat}
+[data-ai-state=switching] :is(.oa-av,.avatar.aiAvatar,.aiMono)::after{-webkit-mask-image:var(--av-switch);mask-image:var(--av-switch);inset:24%}
+/* Held needs you: the ring turns amber (text tone, so it reads on s0-s3 and in Ash). */
+[data-ai-state=held] :is(.oa-av.is-ai,.avatar.aiAvatar){color:var(--oa-attn-text);box-shadow:inset 0 0 0 1.5px var(--oa-attn-text)}
+.oa-wallzone [data-ai-state=held] .oa-av.is-ai,[data-ai-state=held].oa-tile .oa-av.is-ai{color:var(--oa-attn);box-shadow:inset 0 0 0 2px var(--oa-attn)}
+
+/* ---------- Row tails: tree row and member row ---------- */
+/* .av-state sits where the Hears bug sits; it is text, not a bug (D6: bugs are live states only). */
+.av-state{display:inline-flex;align-items:center;gap:4px;flex:none;font-size:var(--oa-t-12);font-weight:600;color:var(--oa-ink3);white-space:nowrap;line-height:1}
+.av-state .ic,.av-state .icon,.av-state svg{width:14px;height:14px;flex:none}
+[data-ai-state=held] .av-state{color:var(--oa-attn-text)}
+/* The action cue: what a click will do. Only on your own agent, on hover or keyboard focus. */
+.av-act{display:none;place-items:center;flex:none;width:24px;height:24px;border-radius:var(--oa-r-ctl);background:var(--oa-s4);color:var(--oa-ink)}
+.av-act .ic,.av-act .icon,.av-act svg{width:14px;height:14px;fill:currentColor;stroke:none}
+[data-ai=own]:is(:hover,:focus-visible,:focus-within,.is-hover) .av-act{display:grid}
+[data-ai=own][data-ai-state=switching] .av-act{display:none}
+/* In the narrow tree the cue replaces the state text on hover (the avatar glyph keeps the state;
+   the Hears bug never hides, it is the honesty signal). */
+:is(.oa-peer,.participant)[data-ai=own]:is(:hover,:focus-visible,:focus-within,.is-hover) .av-state{display:none}
+[data-ai-state=paused] .av-state :is(.ic,.icon,svg){fill:currentColor;stroke:none}
+[data-ai=own]{cursor:pointer}
+[data-ai=own][data-ai-state=switching]{cursor:progress}
+/* Speaking keeps the On Air speaking treatment (green ring, bold name); paused names step back. */
+[data-ai-state=paused]>.lbl,[data-ai-state=switching]>.lbl{color:var(--oa-ink2)}
+
+/* Member list (People column) second line */
+.av-sub-line{display:block;font-size:var(--oa-t-12);color:var(--oa-ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:400}
+[data-ai-state=held] .av-sub-line{color:var(--oa-attn-text)}
+
+/* ---------- Tally rack bug ---------- */
+/* Live and speaking stay .is-rec (red). Held is .is-attn. Paused and switching are the outlined slot below. */
+.oa-bug.av-paused{box-shadow:inset 0 0 0 1.5px var(--oa-edge);color:var(--oa-ink2);background:transparent}
+.oa-rack .oa-bug.av-paused:hover{background:var(--oa-s3);color:var(--oa-ink)}
+.oa-bug.av-paused .ic,.oa-bug.av-paused .icon,.oa-bug.av-paused svg{fill:currentColor;stroke:none}
+.oa-bug[aria-busy=true]{cursor:progress}
+.oa-rack .oa-bug[data-ai]:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+
+/* ---------- Stage tile ---------- */
+.av-tilemid{display:grid;justify-items:center;gap:10px;max-width:calc(100% - 24px)}
+.av-tilenote{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:var(--oa-wall-ink2);text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.av-tilenote:empty{display:none}
+[data-ai-state=held] .av-tilenote{color:var(--oa-attn)}
+/* Hover/focus cue on your own tile: a solid scrim key in the top-left HUD corner (no blur). */
+.av-cue{position:absolute;left:8px;top:8px;display:none;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:var(--oa-r-ctl);background:var(--oa-scrim);color:var(--oa-wall-ink);font-size:13px;font-weight:600;white-space:nowrap}
+.av-cue .ic,.av-cue .icon,.av-cue svg{width:14px;height:14px;fill:currentColor;stroke:none}
+.oa-tile[data-ai=own]:is(:hover,:focus-visible,.is-hover) .av-cue{display:inline-flex}
+.oa-tile[data-ai=own][data-ai-state=switching] .av-cue{display:none}
+.oa-tile[data-ai=own]:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:-2px}
+
+/* ---------- Local Assistant drawer header ---------- */
+.av-dhead{display:flex;align-items:center;gap:10px;padding:10px 10px 10px 12px;box-shadow:inset 0 -1px 0 var(--oa-rule)}
+.av-dhead .aiMono{width:32px;height:32px;border-radius:var(--oa-r-bug);font-size:15px}
+.av-dtitle{display:grid;flex:1;min-width:0;line-height:1.25}
+.av-dtitle b{font-size:var(--oa-t-17);font-stretch:var(--oa-w-cnd);font-weight:700}
+.av-dstate{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--oa-ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.av-lamp{width:8px;height:8px;border-radius:50%;flex:none;background:var(--oa-rec)}
+[data-ai-state=paused] .av-lamp,[data-ai-state=switching] .av-lamp{background:var(--oa-ink3)}
+[data-ai-state=held] .av-lamp{background:var(--oa-attn)}
+[data-ai-state=held] .av-dstate{color:var(--oa-attn-text)}
+.av-pp{flex:none}
+.av-pp .ic,.av-pp .icon,.av-pp svg{fill:currentColor;stroke:none}
+
+/* ---------- The AI menu (#modMenu.aiMenu) and its submenus (.av-sub) ---------- */
+#modMenu.aiMenu{width:300px;max-width:min(300px,calc(100vw - 8px))}
+.av-sub{position:fixed;z-index:51;width:320px;max-width:calc(100vw - 8px);max-height:calc(100vh - 8px);overflow-y:auto;overscroll-behavior:contain;padding:6px;background:var(--oa-s1);color:var(--oa-ink);border-radius:var(--oa-r-pop);box-shadow:0 0 0 1px var(--oa-edge);display:flex;flex-direction:column;scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent}
+.av-sub>*{flex:none}
+.av-sub.is-narrow{width:260px}
+.av-sub [role=separator]{height:1px;background:var(--oa-rule);margin:4px 6px;flex:none}
+
+/* Header: who, state, provider and model, spend today */
+.av-hd{display:grid;grid-template-columns:36px minmax(0,1fr);gap:10px;align-items:start;padding:6px 8px 8px}
+.av-hd .oa-av,.av-hd .avatar{width:36px;height:36px;font-size:13px}
+.av-who{display:grid;gap:3px;min-width:0}
+.av-name{display:flex;align-items:center;gap:6px;min-width:0}
+.av-name b{font-size:15px;font-weight:700;color:var(--oa-ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.av-name .oa-bug{flex:none}
+.av-meta{font-size:12.5px;color:var(--oa-ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.av-meta.is-3{color:var(--oa-ink3);font-variant-numeric:tabular-nums}
+.av-meta.is-attn{color:var(--oa-attn-text);white-space:normal}
+.av-ro{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--oa-ink3)}
+.av-ro .ic,.av-ro .icon,.av-ro svg{width:14px;height:14px;flex:none}
+
+/* Items: icon | label | current value | chevron */
+:is(#modMenu,.av-sub) .av-item{display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-items:center;column-gap:10px;min-height:32px;padding:0 9px;background:transparent;color:var(--oa-ink);text-align:start;font-size:14px;font-weight:500;border-radius:var(--oa-r-ctl);white-space:nowrap;overflow:hidden;flex:none;width:100%}
+:is(#modMenu,.av-sub) .av-item.has-sub{grid-template-columns:18px minmax(0,1fr) auto 14px}
+:is(#modMenu,.av-sub) .av-item>.ic,:is(#modMenu,.av-sub) .av-item>.icon,:is(#modMenu,.av-sub) .av-item>svg:first-child{width:16px;height:16px;color:var(--oa-ink2)}
+:is(#modMenu,.av-sub) .av-item>.lbl{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.av-val{font-size:12.5px;color:var(--oa-ink3);overflow:hidden;text-overflow:ellipsis;max-width:132px;min-width:0;font-weight:500}
+.av-chev{width:14px;height:14px;color:var(--oa-ink3)}
+:is(#modMenu,.av-sub) .av-item:is(:hover,:focus,.is-hover),:is(#modMenu,.av-sub) .av-item[aria-expanded=true]{background:var(--oa-s3);color:var(--oa-ink);outline:none}
+:is(#modMenu,.av-sub) .av-item:is(:hover,:focus,.is-hover) .av-val,:is(#modMenu,.av-sub) .av-item[aria-expanded=true] .av-val{color:var(--oa-ink2)}
+:is(#modMenu,.av-sub) .av-item:focus-visible,:is(#modMenu,.av-sub) .av-item.is-focus{box-shadow:inset 0 0 0 2px var(--oa-focus)}
+:is(#modMenu,.av-sub) .av-item[aria-disabled=true]{opacity:.5;cursor:default}
+/* Pause / Play: the first item, two lines, the only bold item. */
+:is(#modMenu,.av-sub) .av-item.is-primary{grid-template-columns:18px minmax(0,1fr) auto;align-items:start;padding-block:7px;white-space:normal}
+:is(#modMenu,.av-sub) .av-item.is-primary>.ic,:is(#modMenu,.av-sub) .av-item.is-primary>.icon,:is(#modMenu,.av-sub) .av-item.is-primary>svg:first-child{color:var(--oa-ink);fill:currentColor;stroke:none;margin-top:2px}
+.av-item.is-primary b{display:block;font-weight:700}
+.av-item.is-primary small{display:block;font-size:12px;color:var(--oa-ink3);font-weight:500;margin-top:2px;line-height:1.35}
+.av-item .oa-kbd{align-self:center}
+/* Dismiss: neutral, last (D3). The JS confirms nothing; Dismiss is undoable by Add back. */
+:is(#modMenu,.av-sub) .av-item.is-end>.ic,:is(#modMenu,.av-sub) .av-item.is-end>svg:first-child{color:var(--oa-ink2)}
+
+/* Choice rows inside submenus: radio / checkbox, one or two lines */
+:is(#modMenu,.av-sub) .av-opt{display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-items:start;column-gap:10px;padding:6px 9px;background:transparent;color:var(--oa-ink);text-align:start;font-size:14px;font-weight:500;border-radius:var(--oa-r-ctl);flex:none;width:100%;min-height:32px}
+:is(#modMenu,.av-sub) .av-opt:is(:hover,:focus,.is-hover){background:var(--oa-s3);outline:none}
+:is(#modMenu,.av-sub) .av-opt:focus-visible,:is(#modMenu,.av-sub) .av-opt.is-focus{box-shadow:inset 0 0 0 2px var(--oa-focus)}
+:is(#modMenu,.av-sub) .av-opt[aria-disabled=true]{opacity:.5;cursor:default}
+.av-opt>.av-mark{width:16px;height:16px;margin-top:2px;display:grid;place-items:center;color:var(--oa-ink)}
+.av-opt>.av-mark .ic,.av-opt>.av-mark svg{width:16px;height:16px;stroke-width:2.5;visibility:hidden}
+.av-opt[aria-checked=true]>.av-mark .ic,.av-opt[aria-checked=true]>.av-mark svg{visibility:visible}
+.av-opt>.av-mark.is-box{border-radius:var(--oa-r-bug);box-shadow:inset 0 0 0 1.5px var(--oa-edge)}
+.av-opt[aria-checked=true]>.av-mark.is-box{background:var(--oa-plate);color:var(--oa-plate-ink);box-shadow:none}
+.av-opt[aria-checked=true]>.av-mark.is-box .ic,.av-opt[aria-checked=true]>.av-mark.is-box svg{width:12px;height:12px;stroke-width:3}
+.av-opt-t{display:grid;gap:1px;min-width:0}
+.av-opt-t b{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.av-opt[aria-checked=true] .av-opt-t b{font-weight:700}
+.av-opt-t small{font-size:12px;color:var(--oa-ink3);line-height:1.35;white-space:normal}
+.av-opt-t small.is-attn{color:var(--oa-attn-text)}
+.av-opt-t small .ic,.av-opt-t small svg{width:12px;height:12px;vertical-align:-2px;margin-inline-end:3px}
+.av-opt-end{font-size:12px;color:var(--oa-ink3);white-space:nowrap;padding-top:2px;font-variant-numeric:tabular-nums}
+.av-opt.is-mono .av-opt-t b{font-variant-numeric:tabular-nums}
+
+/* Submenu furniture */
+.av-grp{display:flex;align-items:center;gap:8px;padding:8px 9px 3px;font-size:12px;font-weight:600;color:var(--oa-ink3);white-space:nowrap}
+.av-grp>span{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.av-grp .oa-btn{margin-left:auto}
+.av-subhd{display:grid;gap:2px;padding:6px 9px 6px}
+.av-subhd b{font-size:13.5px;font-weight:600;color:var(--oa-ink)}
+.av-subhd small{font-size:12px;color:var(--oa-ink3)}
+.av-subhd .av-refresh{display:flex;align-items:center;gap:8px}
+.av-hint{padding:6px 9px 4px;font-size:12px;line-height:1.4;color:var(--oa-ink3)}
+.av-hint b{color:var(--oa-ink2);font-weight:600}
+/* Drill-in fallback: when there is no room beside the menu, the submenu takes the menu's place. */
+:is(#modMenu,.av-sub) .av-back{display:flex;align-items:center;gap:6px;min-height:32px;padding:0 9px;font-size:13.5px;font-weight:600;color:var(--oa-ink);background:transparent;border-radius:var(--oa-r-ctl);width:100%;flex:none}
+:is(#modMenu,.av-sub) .av-back:is(:hover,:focus){background:var(--oa-s3);outline:none}
+.av-back .ic,.av-back svg{width:16px;height:16px;color:var(--oa-ink2)}
+.av-sub:not(.is-drill)>.av-backwrap{display:none}
+.av-sub.is-drill{z-index:52}
+#modMenu.aiMenu.is-covered{visibility:hidden}
+.av-chev{display:grid;place-items:center;width:14px;height:14px;color:var(--oa-ink3)}
+.av-chev svg,.av-chev .icon{width:14px;height:14px}
+/* Wide windows list every item; short ones (<= 700 px) fold the utilities into "More".
+   The open-menu code builds both and must skip items with no client rects when moving focus. */
+#modMenu.aiMenu .av-short-only{display:none}
+@media (max-height:700px){
+  #modMenu.aiMenu .av-wide-only{display:none}
+  #modMenu.aiMenu .av-short-only:not([role=separator]){display:grid}
+  #modMenu.aiMenu [role=separator].av-short-only{display:block}
+}
+
+/* Short windows (840x570, Windows 150 %): 28 px rows, and Volume/Info/utility items
+   fold into "More" (the JS decides; CSS only tightens). */
+@media (max-height:700px){
+  :is(#modMenu,.av-sub) :is(.av-item,.av-back){min-height:28px;font-size:13.5px}
+  :is(#modMenu,.av-sub) .av-opt{padding:4px 9px;min-height:28px;font-size:13.5px}
+  :is(#modMenu,.av-sub) .av-item.is-primary{padding-block:5px}
+  .av-hd{padding:4px 8px 6px}
+  .av-grp{padding-top:6px}
+  #modMenu.aiMenu [role=separator],.av-sub [role=separator]{margin:3px 6px}
+}
+
+/* ---------- Other people's AI: read-only header, then the normal user menu ---------- */
+.av-hd.is-other .av-meta{white-space:normal}
+
+/* ---------- "Treat as bot" on a normal user menu ---------- */
+#modMenu .umCheck.av-bot{align-items:flex-start;padding-block:6px}
+#modMenu .umCheck.av-bot>span:first-child{display:grid;gap:1px;min-width:0;white-space:normal}
+#modMenu .umCheck.av-bot small{font-size:12px;color:var(--oa-ink3);font-weight:500;line-height:1.35}
+#modMenu .umCheck.av-bot .umBox{margin-top:2px}
+
+/* ---------- Settings -> AI agents: voice engine, model picker, group chat, cost saver ---------- */
+.av-sec{display:grid;gap:12px;padding-top:16px;box-shadow:inset 0 1px 0 var(--oa-rule);min-width:0}
+.av-sec>h4{margin:0;font-size:var(--oa-t-17);font-stretch:var(--oa-w-cnd);font-weight:700;color:var(--oa-ink);display:flex;align-items:baseline;gap:10px}
+.av-sec>h4 small{font-stretch:100%;font-size:12.5px;font-weight:400;color:var(--oa-ink3)}
+.av-sec>p.oa-hint{margin-top:-6px}
+.av-flabel{display:block;font-size:12.5px;font-weight:500;color:var(--oa-ink2);margin-bottom:6px}
+/* Provider presets: a radiogroup of rows, selected = fill + ink ring (same as the agent list). */
+/* One line per preset (name, key, cost) so the hourly costs line up as a comparison column. */
+.av-prov{display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
+.av-pv{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:12px;min-height:38px;padding:4px 12px;border-radius:var(--oa-r-bug);background:var(--oa-s2);color:var(--oa-ink);text-align:start;min-width:0}
+.av-pv>span:first-child{display:flex;align-items:baseline;gap:10px;min-width:0}
+.av-pv>span:first-child>b{flex:none}
+.av-pv>span:first-child>small{min-width:0}
+.av-pv:hover{background:var(--oa-s3)}
+.av-pv[aria-checked=true]{background:var(--oa-s3);box-shadow:inset 0 0 0 1.5px var(--oa-ink)}
+.av-pv:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+.av-pv b{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+.av-pv small{display:block;font-size:12px;color:var(--oa-ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.av-pv>span{min-width:0}
+.av-pv .oa-bug{grid-column:2;grid-row:1}
+/* Estimated cost of a group hour (engine-supplied), right-aligned so the presets compare at a glance. */
+.av-cost{font-size:12.5px;font-weight:600;color:var(--oa-ink2);font-variant-numeric:tabular-nums;white-space:nowrap}
+.av-cost:empty{display:none}
+/* Model picker: a field button that opens an inline listbox (same rows as the menu). */
+.av-pick{display:grid;grid-template-columns:minmax(0,1fr) auto 16px;align-items:center;column-gap:10px;width:100%;min-height:44px;padding:5px 10px 5px 12px;border-radius:var(--oa-r-ctl);background:var(--oa-s2);box-shadow:inset 0 0 0 1px var(--oa-edge);color:var(--oa-ink);text-align:start}
+.av-pick[aria-expanded=true]{box-shadow:inset 0 0 0 2px var(--oa-focus)}
+.av-pick b{display:block;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.av-pick small{display:block;font-size:12px;color:var(--oa-ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.av-pick>span{min-width:0}
+.av-pick .ic,.av-pick svg{width:16px;height:16px;color:var(--oa-ink2)}
+.av-list{display:flex;flex-direction:column;gap:1px;padding:6px;margin-top:6px;border-radius:var(--oa-r-pop);background:var(--oa-s1);box-shadow:inset 0 0 0 1px var(--oa-edge);max-height:320px;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent}
+.av-list>*{flex:none}
+.av-list .av-opt{display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-items:start;column-gap:10px;padding:6px 9px;border-radius:var(--oa-r-ctl);text-align:start;font-size:14px;color:var(--oa-ink);background:transparent;width:100%}
+.av-list .av-opt:hover,.av-list .av-opt.is-hover{background:var(--oa-s3)}
+.av-list [role=separator]{height:1px;background:var(--oa-rule);margin:4px 6px}
+.av-custom{display:flex;gap:6px;align-items:center;padding:4px 6px 2px}
+.av-custom>.oa-input,.av-custom>input{flex:1;min-width:0;height:32px}
+/* Group chat and cost-saver option lists: rows, not cards. */
+.av-opts{display:grid;gap:2px}
+.av-opts .av-opt{display:grid;grid-template-columns:18px minmax(0,1fr);column-gap:10px;padding:8px 10px;border-radius:var(--oa-r-ctl);text-align:start;background:transparent;color:var(--oa-ink);font-size:14px;align-items:start;width:100%}
+.av-opts .av-opt:hover{background:var(--oa-s2)}
+.av-opts .av-opt[role=radio][aria-checked=true]{background:var(--oa-s2)}
+.av-opts .av-opt>.oa-radio,.av-opts .av-opt>.oa-check{margin-top:2px}
+.av-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 16px;align-items:start;padding:10px 0;box-shadow:inset 0 -1px 0 var(--oa-rule)}
+.av-row:last-child{box-shadow:none}
+.av-row b{display:block;font-size:14px;font-weight:600}
+.av-row .oa-hint{display:block;margin-top:2px;max-width:62ch}
+.av-row>.av-ctl{display:flex;align-items:center;gap:8px}
+.av-row>.av-ctl>.oa-input,.av-row>.av-ctl>input{width:84px;height:32px;text-align:end;font-variant-numeric:tabular-nums}
+.av-spend{display:grid;gap:6px;padding:12px;border-radius:var(--oa-r-bug);background:var(--oa-s2);font-size:13px;color:var(--oa-ink2)}
+.av-spend .aiCostRow b{font-variant-numeric:tabular-nums}
+.av-now{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--oa-ink2)}
+:root[data-theme=ash] :is(.av-pv,.av-spend){background:var(--oa-s1);box-shadow:inset 0 0 0 1px var(--oa-rule)}
+:root[data-theme=ash] .av-pv:hover{background:var(--oa-s3)}
+:root[data-theme=ash] .av-pv[aria-checked=true]{background:var(--oa-s3);box-shadow:inset 0 0 0 1.5px var(--oa-ink)}
+:root[data-theme=onyx] :is(.av-pv,.av-spend){box-shadow:inset 0 0 0 1px var(--oa-rule)}
+:root[data-theme=onyx] .av-pv[aria-checked=true]{box-shadow:inset 0 0 0 1.5px var(--oa-ink)}
+:root[data-theme=onyx] .av-opts .av-opt[role=radio][aria-checked=true]{box-shadow:inset 0 0 0 1px var(--oa-rule)}
+@media (max-width:760px){.av-pv>span:first-child{display:grid;gap:0}}

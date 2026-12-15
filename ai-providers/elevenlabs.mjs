@@ -1,20 +1,51 @@
-// ElevenLabs: key test, models, voices, private Agents ("Conversational AI")
-// create/update and conversations over a signed URL, Scribe realtime STT and
-// multi-context TTS over WebSocket. 48 kHz PCM end to end (pcm_48000), so
-// nothing is resampled against TeamSpeak's 48 kHz Opus.
+// ElevenLabs: key test, models + catalog, voices, Eleven Realtime voice
+// sessions (OpenAI Realtime protocol, realtime.mjs; no hosted agent), Scribe
+// v3 realtime STT and multi-context TTS (eleven_v4_turbo) over WebSocket at
+// 48 kHz (pcm_48000), so pipeline audio is not resampled against
+// TeamSpeak's 48 kHz Opus. The legacy private Agents path (syncAgent,
+// createConvai over a signed URL) stays for the syncEleven op only.
 // The key goes in the xi-api-key header only; the conversation socket uses
 // the documented signed URL, accepted only on this credential's own host.
 import {ProviderError, closeKind, fail, json, request} from './endpoints.mjs'
 import {openWithProbe, pcmFrom64} from './realtime.mjs'
+import {gaSession, gaUpdate} from './openai.mjs'
 
 const auth = key => ({'xi-api-key': key})
 const b64 = int16 => Buffer.from(int16.buffer, int16.byteOffset, int16.byteLength).toString('base64')
 const RATE = 48000, FORMAT = 'pcm_48000'
+// Eleven Realtime (2026-10-20): the OpenAI Realtime GA wire protocol at
+// /v1/convai/realtime, no hosted agent. The key goes in xi-api-key; the
+// model is chosen with session.model (the server ignores ?model=).
+export const REALTIME_MODELS = Object.freeze(['eleven_realtime_v1_mini', 'eleven_realtime_v1_max'])
+export const STT_LIVE = 'scribe_v3_live', STT_BATCH = 'scribe_v3', TTS = 'eleven_v4_turbo'
 
-export async function models({t, key, signal}) {
+async function rawModels({t, key, signal}) {
   const body = await json(t, `${t.http}/v1/models`, {headers: auth(key), signal})
-  const list = Array.isArray(body) ? body : fail(t.provider, 'bad')
-  return list.map(m => typeof m?.model_id === 'string' ? m.model_id.slice(0, 128) : null).filter(Boolean)
+  return Array.isArray(body) ? body.filter(m => typeof m?.model_id === 'string') : fail(t.provider, 'bad')
+}
+export async function models({t, key, signal}) {
+  return (await rawModels({t, key, signal})).map(m => m.model_id.slice(0, 128))
+}
+export async function catalog({t, key, signal}) {
+  const out = REALTIME_MODELS.map(id => ({id, kind: 'realtime', protocol: 'openai-realtime'}))
+  for (const m of await rawModels({t, key, signal})) {
+    const id = m.model_id.slice(0, 128)
+    if (out.some(x => x.id === id)) continue
+    if (/^scribe/i.test(id)) out.push({id, kind: 'stt'})
+    else if (m.can_do_text_to_speech !== false && /^eleven_/i.test(id) && !/realtime|music|sts|ttv/i.test(id)) out.push({id, kind: 'tts', ...(/flash_v2|turbo_v2|multilingual_v1|monolingual/i.test(id) ? {legacy: true} : {})})
+  }
+  for (const id of [STT_LIVE, STT_BATCH]) if (!out.some(x => x.id === id)) out.push({id, kind: 'stt'})
+  return out
+}
+export function realtime({t, key, model, voice, instructions}) {
+  return {
+    url: `${t.ws}/v1/convai/realtime`,
+    headers: auth(key), model,
+    rateIn: 24000, rateOut: 24000,
+    session: gaSession({instructions, voice, model, transcribeModel: STT_LIVE}),
+    update: gaUpdate, transcribe: true, maxOutput: true,
+    probe: null,
+  }
 }
 // The scope agents need: listing agents (a TTS-only key fails here).
 export async function scope({t, key, signal}) {
@@ -122,7 +153,7 @@ export async function createConvai({t, key, agentId, signal, onAudio, onText, on
 }
 
 // Scribe realtime STT, manual commit (TeamSpeak's end of speech).
-export async function openScribe({t, key, model = 'scribe_v2_realtime', signal, onTranscript, onEvent}) {
+export async function openScribe({t, key, model = STT_LIVE, signal, onTranscript, onEvent}) {
   const url = `${t.ws}/v1/speech-to-text/realtime?model_id=${encodeURIComponent(model)}&audio_format=${FORMAT}&commit_strategy=manual`
   const ws = await openWithProbe(t, url, {headers: auth(key), signal}, () => models({t, key}))
   let closed = false
@@ -146,7 +177,7 @@ export async function openScribe({t, key, model = 'scribe_v2_realtime', signal, 
 
 // Multi-context TTS: one socket, one context per reply; barge-in closes the
 // context and its late audio is dropped.
-export async function openTts({t, key, voiceId, model = 'eleven_flash_v2_5', signal, onAudio, onEvent}) {
+export async function openTts({t, key, voiceId, model = TTS, signal, onAudio, onEvent}) {
   const url = `${t.ws}/v1/text-to-speech/${encodeURIComponent(voiceId)}/multi-stream-input?model_id=${encodeURIComponent(model)}&output_format=${FORMAT}`
   const ws = await openWithProbe(t, url, {headers: auth(key), signal}, () => models({t, key}))
   let closed = false, chars = 0
@@ -180,7 +211,7 @@ export async function openTts({t, key, voiceId, model = 'eleven_flash_v2_5', sig
 }
 
 // Batch STT (wake-word gatekeeper with an ElevenLabs key): multipart WAV.
-export async function transcribe({t, key, model = 'scribe_v2', pcm, rate, signal}) {
+export async function transcribe({t, key, model = STT_BATCH, pcm, rate, signal}) {
   const {wav} = await import('./openai.mjs')
   const form = new FormData()
   form.append('model_id', model)

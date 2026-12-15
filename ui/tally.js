@@ -8,7 +8,8 @@
 //   slot  'mic' | 'board' | 'clip' | 'moments' | 'rec' | 'ai' | 'safe'
 //   state null/false hides the slot (mic always shows), or
 //     {tone:'off'|'live'|'rec'|'attn'|'plate', text, short?, label?, icon?,
-//      title?, disabled?, action?(event), className?, aria?:{'aria-*': value|null}}
+//      title?, disabled?, action?(event), className?, aria?:{'aria-*': value|null},
+//      data?:{'data-*': value|null}, menu?(event) (right-click / Shift+F10)}
 //   'ai' takes an array of such states, one per agent present (any owner);
 //   four or more collapse into one "AI n hear" bug with a menu.
 // Buttons are built once per slot and updated in place (attributes, one text
@@ -36,6 +37,13 @@ function make(slot){
   button.addEventListener('click',e=>{
     const entry=slots.get(slot)?.find(x=>x.button===button)
     entry?.state?.action?.(e)
+  })
+  // Optional right-click / Shift+F10 / Menu key (the AI slot's own menu).
+  button.addEventListener('contextmenu',e=>{
+    const entry=slots.get(slot)?.find(x=>x.button===button)
+    if(typeof entry?.state?.menu!=='function') return
+    e.preventDefault(); e.stopPropagation()
+    entry.state.menu(e)
   })
   return {button,long,short,state:null}
 }
@@ -66,6 +74,12 @@ function paint(entry,state){
     if(v===null || v===undefined) button.removeAttribute(k)
     else if(button.getAttribute(k)!==String(v)) button.setAttribute(k,String(v))
   }
+  // State hooks for the slot's CSS (e.g. data-ai / data-ai-state); names
+  // that were set before and are missing now are removed.
+  const data=Object.fromEntries(Object.entries(state.data??{}).filter(([k,v])=>/^data-[a-z-]+$/.test(k) && v!==null && v!==undefined).map(([k,v])=>[k,String(v)]))
+  for(const k of entry.data??[]) if(!(k in data)) button.removeAttribute(k)
+  for(const [k,v] of Object.entries(data)) if(button.getAttribute(k)!==v) button.setAttribute(k,v)
+  entry.data=Object.keys(data)
 }
 // Keep DOM order fixed (ORDER, then agents in the order given) without
 // moving nodes that are already in place.
@@ -99,8 +113,10 @@ function set(slot,state){
   if(slot==='ai' && list.length>3){
     const all=list
     aiMenu(all)
-    list=[{tone:'rec',icon:'bot',text:`AI ${all.length} hear`,short:`AI ${all.length}`,
-      label:`${all.length} AI agents hear this channel: ${all.map(s=>s.text).join(', ')}`,
+    // Paused agents keep their slot (design-ai-v2-027 §3), so count who hears.
+    const hear=all.filter(s=>s.tone==='rec').length
+    list=[{tone:hear?'rec':'off',icon:'bot',text:hear===all.length?`AI ${all.length} hear`:`AI ${all.length}`,short:`AI ${all.length}`,
+      label:`${all.length} AI agents in this channel, ${hear} hear it: ${all.map(s=>s.text).join(', ')}`,
       action:e=>{ menu.showPopover?.({source:e.currentTarget}) }}]
   }else if(slot==='ai' && menu){ menu.remove(); menu=null }
   const have=slots.get(slot)||[]

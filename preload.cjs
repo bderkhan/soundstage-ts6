@@ -147,9 +147,13 @@ const editorWindow = gated('editor', ['state','open','feed'], [])
 // Admin clip sharing: reading is free, every change is one admin click.
 const serverClips = gated('server-clips', ['state','enable','disable','setDelete','setQuota','dismiss'], ['enable','disable','setDelete','setQuota','dismiss'])
 // BYOK AI agents (pattern of updater/sounds). Only summon/test/models/voices/
-// syncEleven reach the network, all behind a gesture.
-const AI_GESTURE = ['save','delete','setKey','pasteKey','removeKey','test','models','voices','summon','syncEleven','resetUsage','identityUpgrade']
-const ai = gated('ai', [...AI_GESTURE,'state','dismiss','control','ask','limits'], AI_GESTURE)
+// catalog/syncEleven reach the network, all behind a gesture.
+const AI_GESTURE = ['save','delete','setKey','pasteKey','removeKey','test','models','voices','catalog','summon','syncEleven','resetUsage','identityUpgrade']
+const aiGated = gated('ai', [...AI_GESTURE,'state','dismiss','control','ask','limits'], AI_GESTURE)
+// Live control: pause/play/toggle/stop/return/post work without a gesture
+// (global keys, the tally); a control that SAVES a setting needs one.
+const AI_SAVING = ['model','voice','credential','triggers','audience','mode','channelSwitch','followUpSec','groupGate','groupMode','reset','treatAsBot']
+const ai = (op,arg) => op==='control' && AI_SAVING.includes(arg?.action) && !navigator.userActivation.isActive ? Promise.resolve({error:GESTURE}) : aiGated(op,arg)
 // Saved server passwords (server-passwords.mjs): state is free, removal needs a gesture.
 const serverPasswords = gated('server-passwords', ['state','remove','forget-all'], ['remove','forget-all'])
 // Main -> page events for these namespaces (trusted page only, sent by main).

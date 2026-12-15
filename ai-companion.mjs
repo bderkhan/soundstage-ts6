@@ -51,7 +51,9 @@ export function joinText({name, nick, owner, provider, voice, triggers}) {
     ? `${nick} joined for ${owner}. Direct messages to it are sent to ${provider}. It does not hear voice.`
     : `${nick} joined for ${owner}. Messages in this channel that mention @${name} are sent to ${provider}. It does not hear voice.`
 }
-export const leaveText = nick => `${nick} left. It no longer hears this channel.`
+export const leaveText = (nick, why) => why === 'empty' ? `${nick} left (no one listening). It no longer hears this channel.` : `${nick} left. It no longer hears this channel.`
+export const providerText = (nick, provider) => `${nick} now uses ${provider}. What it hears in this channel is sent to ${provider} while it is here.`
+const describe = (owner, provider, voice) => `AI agent of ${owner}, provider: ${provider}. ${voice ? 'Voice and chat' : 'Chat addressed to it'} in this channel is processed by ${provider} while it is here.`
 
 // BBCode tags TeamSpeak clients render (links, images, colours, layout).
 const BBCODE = /\[\/?(?:b|i|u|s|url|img|color|size|quote|code|list|\*|left|right|center|justify|hr|table|tr|td|th|time|spoiler|h\d)(?:=[^\]]*)?\]/gi
@@ -143,12 +145,15 @@ export class Companion {
     // then); text agents join input-muted. One update, then the flag.
     await paced(() => updateClient(this.c, {isInputMuted: !this.voice, hasInputHardware: this.voice, isOutputMuted: false, hasOutputHardware: true, nicknamePhonetic: this.agent.name.slice(0, 30)}, {signal}))
     // Best effort: guests often may not edit their own description (2568).
-    editClient(this.c, this.c.clientID, {description: `AI agent of ${this.ownerNick}, provider: ${this.providerName}. ${this.voice ? 'Voice and chat' : 'Chat addressed to it'} in this channel is processed by ${this.providerName} while it is here.`}, {signal}).catch(() => {})
+    editClient(this.c, this.c.clientID, {description: describe(this.ownerNick, this.providerName, this.voice)}, {signal}).catch(() => {})
     return this.c
   }
   wire() {
     const c = this.c
     c.on('textMessage', m => { if (!this.left) this.emit('text', m) })
+    // Who is in its channel changed (enter, leave, move, away, deafen,
+    // hardware): the runtime recounts listeners. One event per batch.
+    c.on('viewChanged', () => { if (!this.left && c.status === 'connected') this.emit('roster', null) })
     c.on('voiceData', v => { if (!this.left) this.emit('voice', v) })
     c.on('kicked', k => { if (!this.left) this.emit('kicked', {reason: k.reason, by: String(k.invokerName ?? '').slice(0, 30), message: String(k.reasonMessage ?? '').slice(0, 120)}) })
     c.on('clientMoved', m => { if (!this.left && m.clientID === c.clientID && m.reason !== 4) this.emit('moved', {channelID: m.targetChannelID, by: String(m.invokerName ?? '').slice(0, 30), self: !m.invokerName || m.invokerUID === c.uid}) })
@@ -159,6 +164,29 @@ export class Companion {
     if (!this.live || this.recording === on) return
     await this.paced(() => updateClient(this.c, {isRecording: on}, {signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(4000)])}))
     this.recording = on
+  }
+  // Pause/Play in ONE clientupdate. Paused = TeamSpeak's own Browse state
+  // (no input or output hardware: the server sends it 0 voice frames) plus
+  // Away "Paused" and the recording flag off, honest in every client. Play
+  // turns hardware and the recording flag on before any provider session
+  // opens, so audio never reaches a provider without the flag.
+  async setPresence({paused}) {
+    if (!this.live) return
+    const update = paused
+      ? {isRecording: false, hasInputHardware: false, hasOutputHardware: false, isAway: true, awayMessage: 'Paused'}
+      : {isRecording: this.voice, hasInputHardware: this.voice, hasOutputHardware: true, isInputMuted: !this.voice, isAway: false, awayMessage: ''}
+    await this.paced(() => updateClient(this.c, update, {signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(4000)])}))
+    this.recording = !paused && this.voice
+    this.paused = !!paused
+  }
+  // Voice mode changed live (voice <-> text): hardware follows on the next Play.
+  setVoice(on) { this.voice = !!on }
+  // A live provider change: a one-line honest channel notice and description.
+  async providerChanged(providerName) {
+    if (!this.live || providerName === this.providerName) return
+    this.providerName = providerName
+    editClient(this.c, this.c.clientID, {description: describe(this.ownerNick, providerName, this.voice)}).catch(() => {})
+    if (this.chatAllowed) await sendChannelMessage(this.c, providerText(this.nickname, providerName)).catch(() => {})
   }
   talkPowerOk() {
     const v = this.c.view, self = v.client(this.c.clientID), ch = v.channel(this.c.channelID)
@@ -261,7 +289,7 @@ export class Companion {
   // Bounded: recording flag off (≤ 1.2 s), the leave notice (≤ 0.8 s, only
   // after a posted join notice and only while still connected), then the
   // goodbye (≤ 1.2 s).
-  async leave(reason = 'AI agent left with its owner', {notice = false} = {}) {
+  async leave(reason = 'AI agent left with its owner', {notice = false, why} = {}) {
     if (this.left && !this.c) return
     const wasLeft = this.left
     this.left = true
@@ -270,7 +298,7 @@ export class Companion {
     const c = this.c
     if (!c || wasLeft) return
     if (this.recording) { this.recording = false; await updateClient(c, {isRecording: false}, {signal: AbortSignal.timeout(1200)}).catch(() => {}) }
-    if (notice && this.announced && this.chatAllowed && c.status === 'connected') await sendChannelMessage(c, leaveText(this.nickname), {signal: AbortSignal.timeout(800)}).catch(() => {})
+    if (notice && this.announced && this.chatAllowed && c.status === 'connected') await sendChannelMessage(c, leaveText(this.nickname, why), {signal: AbortSignal.timeout(800)}).catch(() => {})
     await c.disconnect({reasonMessage: reason.slice(0, 80), signal: AbortSignal.timeout(1200)}).catch(() => {})
   }
 }

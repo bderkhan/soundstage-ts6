@@ -13,11 +13,12 @@ import {UIDAlgorithm} from '@honeybbq/teamspeak'
 import {constants, promises as fs} from 'node:fs'
 import {randomBytes} from 'node:crypto'
 import {basename, dirname, join} from 'node:path'
-import {customBase} from './ai-providers/endpoints.mjs'
-import {DEFAULTS, PROVIDERS} from './ai-providers/index.mjs'
+import {customBase, customRealtime} from './ai-providers/endpoints.mjs'
+import {DEFAULTS, PROVIDERS, ROLES, VOICE_PREFERENCE, VOICE_PROVIDERS} from './ai-providers/index.mjs'
 
 const MAX_FILE = 1024 * 1024
-const MAX_AGENTS = 64, MAX_CREDENTIALS = 32, MAX_INSTRUCTIONS = 8000
+const MAX_AGENTS = 64, MAX_CREDENTIALS = 32, MAX_INSTRUCTIONS = 8000, MAX_BOTS = 256
+const UID = /^[A-Za-z0-9+/=_-]{8,64}$/
 const START_LEVEL = 10
 const UPGRADE_CAP = Math.min(32, MAX_SECURITY_LEVEL)
 const ID = /^[ac]_[0-9a-f]{16}$/
@@ -79,7 +80,9 @@ const hint = key => key ? key.slice(-4) : ''
 export function createAgentStore() {
   let data = empty(), mode, reason, locked, lockedFile, loading, dirty = false, usageTimer = null, task = null, upgrade = null
   const file = () => join(app.getPath('userData'), 'ai-agents.bin')
-  function empty() { return {v: 1, credentials: [], agents: [], globalLimits: {monthlyUSD: 20, maxCompanions: 3}, usage: {}} }
+  // bots: TeamSpeak UIDs the owner marked "Treat as bot" (never counted as a
+  // listener for the empty-channel rule). Local only, never sent anywhere.
+  function empty() { return {v: 1, credentials: [], agents: [], globalLimits: {monthlyUSD: 20, maxCompanions: 3}, usage: {}, bots: []} }
   function storage() {
     const available = safeStorage.isEncryptionAvailable()
     if (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text') return ['memory-only', 'basic']
@@ -116,6 +119,7 @@ export function createAgentStore() {
     for (const c of d.credentials) if (!ID.test(c?.id) || !PROVIDERS.includes(c.provider) || typeof c.key !== 'string') throw Error('credential')
     d.globalLimits ??= {monthlyUSD: 20, maxCompanions: 3}
     d.usage ??= {}
+    d.bots = Array.isArray(d.bots) ? d.bots.filter(u => typeof u === 'string' && UID.test(u)).slice(0, MAX_BOTS) : []
     return d
   }
   // Encrypt, prove it decrypts to the same text, then atomically replace.
@@ -159,7 +163,17 @@ export function createAgentStore() {
     const {companion, ...rest} = structuredClone(a)
     return {...rest, companion: {...identityInfo(a), nickFormat: companion.nickFormat}}
   }
-  const safeCredential = c => ({id: c.id, provider: c.provider, label: c.label, baseURL: c.baseURL ?? null, region: c.region ?? null, version: c.version ?? null, hint: c.hint, hasKey: !!c.key, addedAt: c.addedAt})
+  const safeCredential = c => ({id: c.id, provider: c.provider, label: c.label, baseURL: c.baseURL ?? null, region: c.region ?? null, version: c.version ?? null, hint: c.hint, hasKey: !!c.key, addedAt: c.addedAt,
+    realtimeURL: c.realtimeURL ?? null, protocol: c.protocol ?? null, authStyle: c.authStyle ?? null, authName: c.authName ?? null, sampleRate: c.sampleRate ?? null, transcribeModel: c.transcribeModel ?? null})
+  // The key a new voice agent starts with: OpenAI when several could (owner,
+  // 2026-12-14), else the user's own voice-capable key.
+  function preferredVoice() {
+    for (const p of VOICE_PREFERENCE) {
+      const c = data.credentials.find(x => x.provider === p && (p !== 'compat' || x.realtimeURL))
+      if (c) return {credentialId: c.id, provider: p === 'compat' ? 'custom-realtime' : p, model: DEFAULTS[p === 'compat' ? 'custom-realtime' : p]?.realtime ?? ''}
+    }
+    return null
+  }
   function usageOf(agentId) {
     const m = data.usage[month()]?.[agentId]
     return {monthUSD: m?.usd ?? 0, todayUSD: m?.days?.[day()] ?? 0, minutes: m?.minutes ?? 0, replies: m?.replies ?? 0}
@@ -170,7 +184,9 @@ export function createAgentStore() {
       agents: locked ? [] : data.agents.map(a => ({...safeAgent(a), usage: usageOf(a.id)})),
       credentials: locked ? [] : data.credentials.map(safeCredential),
       globalLimits: {...data.globalLimits}, monthUSD: Object.values(data.usage[month()] ?? {}).reduce((s, u) => s + (u.usd ?? 0), 0),
-      max: {agents: MAX_AGENTS, credentials: MAX_CREDENTIALS, instructions: MAX_INSTRUCTIONS},
+      max: {agents: MAX_AGENTS, credentials: MAX_CREDENTIALS, instructions: MAX_INSTRUCTIONS, bots: MAX_BOTS},
+      bots: locked ? [] : [...data.bots],
+      voiceDefault: locked ? null : preferredVoice(),
     }
   }
 
@@ -188,25 +204,36 @@ export function createAgentStore() {
     const instructions = typeof input.instructions === 'string' ? input.instructions.replace(/\0/g, '') : (before?.instructions ?? '')
     if (instructions.length > MAX_INSTRUCTIONS) refuse(`Keep instructions under ${MAX_INSTRUCTIONS} characters.`)
     const t = input.text ?? before?.text ?? {}
-    const textCred = credentialRef(t.credentialId, ['openai', 'xai', 'anthropic', 'compat'], 'text replies')
+    const textCred = credentialRef(t.credentialId, ROLES.text, 'text replies')
     const tp = textCred && data.credentials.find(c => c.id === textCred).provider
     const v = input.voice ?? before?.voice ?? {}
-    const vp = pick(v.provider, ['openai', 'xai', 'elevenlabs', 'pipeline'], 'openai')
-    const voiceCred = vp === 'pipeline' ? null : credentialRef(v.credentialId, [vp], 'voice')
+    // The voice engine: as chosen, else what the chosen key drives, else the
+    // preferred key's (OpenAI first when several could).
+    const keyed = typeof v.credentialId === 'string' && data.credentials.find(c => c.id === v.credentialId)
+    const inferred = keyed ? (keyed.provider === 'compat' ? 'custom-realtime' : keyed.provider) : preferredVoice()?.provider ?? 'openai'
+    const vp = pick(v.provider, VOICE_PROVIDERS, VOICE_PROVIDERS.includes(inferred) ? inferred : 'openai')
+    const voiceCredId = v.credentialId ?? (v.provider === undefined && !before ? preferredVoice()?.credentialId : undefined)
+    const voiceCred = vp === 'pipeline' ? null : credentialRef(voiceCredId, [vp === 'custom-realtime' ? 'compat' : vp], 'voice')
+    if (vp === 'custom-realtime' && voiceCred && !data.credentials.find(c => c.id === voiceCred).realtimeURL) refuse('That custom endpoint has no realtime address. Add one to the key first.')
     const stt = v.stt ?? {}, tts = v.tts ?? {}
-    const sttCred = credentialRef(stt.credentialId, ['elevenlabs', 'openai', 'compat'], 'speech recognition')
-    const ttsCred = credentialRef(tts.credentialId, ['elevenlabs', 'openai', 'compat'], 'speech')
+    const sttCred = credentialRef(stt.credentialId, ROLES.stt, 'speech recognition')
+    const ttsCred = credentialRef(tts.credentialId, ROLES.tts, 'speech')
     if (mode !== 'text') {
       if (vp === 'pipeline' && (!textCred || !sttCred || !ttsCred)) refuse('A pipeline voice agent needs a text key, a speech recognition key and a speech key.')
       if (vp !== 'pipeline' && !voiceCred) refuse('Choose an API key for the voice provider.')
     }
     if ((mode === 'text' || mode === 'voice+text') && !textCred) refuse('Choose an API key for text replies.')
+    const textModel = model(t.model, DEFAULTS[tp]?.text ?? '')
+    if (textCred && !textModel && (mode !== 'voice' || vp === 'pipeline')) refuse('Choose a text model for this key.')
+    const voiceModel = model(v.model, DEFAULTS[vp]?.realtime ?? '')
+    if (mode !== 'text' && vp !== 'pipeline' && !voiceModel) refuse('Choose a voice model for this key.')
     const triggers = input.triggers ?? before?.triggers ?? {}
     const wake = typeof triggers.wakeWord === 'string' ? triggers.wakeWord.trim() : ''
     if (wake && ([...wake].length > 24 || BAD_TEXT.test(wake) || !/^[\p{L}\p{N}' -]+$/u.test(wake))) refuse('Use letters only for the wake word.')
-    // Speech-to-speech + wake word: a local gatekeeper STT decides which
-    // utterances reach the voice provider, so it needs its own STT key.
-    if (mode !== 'text' && vp !== 'pipeline' && wake && triggers.open !== true && !sttCred) refuse('A wake word needs a speech recognition key: it decides which speech is sent to the voice provider. Add one, or use Push-to-Ask.')
+    // The wake word / name is no longer checked by a cloud speech-to-text
+    // gate: group mode uses the provider itself, or Clip Ears on this PC.
+    const follow = input.followUpSec ?? before?.followUpSec
+    if (follow !== undefined && follow !== null && !(Number.isFinite(follow) && follow >= 0 && follow <= 8)) refuse('The follow-up window is 0 to 8 seconds.')
     const allow = Array.isArray(input.allowUIDs) ? input.allowUIDs : before?.allowUIDs ?? []
     if (allow.length > 64 || allow.some(u => typeof u !== 'string' || !/^[A-Za-z0-9+/=_-]{8,64}$/.test(u))) refuse('The allow list holds up to 64 TeamSpeak identities.')
     const limits = input.limits ?? before?.limits ?? {}
@@ -215,8 +242,8 @@ export function createAgentStore() {
     return {
       id: before?.id ?? newId('a'), name: name(input.name ?? before?.name), color, mode,
       engine: mode === 'text' ? 'text' : vp === 'pipeline' ? 'pipeline' : 'realtime',
-      text: {credentialId: textCred, model: model(t.model, DEFAULTS[tp]?.text ?? ''), maxTokens: Math.round(num(t.maxTokens, 16, 4000, 400)), temperature: num(t.temperature, 0, 2, 0.7), api: pick(t.api, ['responses', 'chat'], tp === 'compat' ? 'chat' : 'responses')},
-      voice: {provider: vp, credentialId: voiceCred, model: model(v.model, DEFAULTS[vp]?.realtime ?? ''), voice: voiceId(v.voice, DEFAULTS[vp]?.voice ?? ''),
+      text: {credentialId: textCred, model: textModel, maxTokens: Math.round(num(t.maxTokens, 16, 4000, 400)), temperature: num(t.temperature, 0, 2, 0.7), api: pick(t.api, ['responses', 'chat'], tp === 'compat' || tp === 'google' ? 'chat' : 'responses')},
+      voice: {provider: vp, credentialId: voiceCred, model: voiceModel, voice: voiceId(v.voice, DEFAULTS[vp]?.voice ?? ''),
         elevenAgentId: before?.voice?.elevenAgentId ?? null, elevenSynced: before?.voice?.elevenSynced ?? null,
         stt: {credentialId: sttCred, model: model(stt.model, '')}, tts: {credentialId: ttsCred, voice: voiceId(tts.voice, ''), model: model(tts.model, '')}},
       instructions, verbosity: pick(input.verbosity, ['short', 'normal', 'detailed'], before?.verbosity ?? 'short'),
@@ -224,6 +251,16 @@ export function createAgentStore() {
       audience: pick(input.audience, ['owner', 'everyone', 'allowlist'], before?.audience ?? 'owner'), allowUIDs: [...new Set(allow)],
       aiToAi: {enabled: bool(ai.enabled, false), turnCap: Math.round(num(ai.turnCap, 1, 10, 4))},
       channelSwitch: pick(input.channelSwitch, ['follow', 'stay', 'dismiss'], before?.channelSwitch ?? 'follow'),
+      // Group chat (owner, 2026-12-14): adaptive = 1 present human talks
+      // freely, 2+ = group mode (answers its name, short replies, floor held
+      // while it speaks). groupGate 'provider' (default) lets the voice
+      // provider hear the room and decide, with "<name>, stop" spotted on
+      // this PC; 'hybrid' wakes on the name locally (Clip Ears) and sends
+      // only addressed turns. followUpSec: the asker may continue without
+      // the name for this long after a reply.
+      groupMode: pick(input.groupMode, ['adaptive', 'always'], before?.groupMode ?? 'adaptive'),
+      groupGate: pick(input.groupGate, ['provider', 'hybrid'], before?.groupGate ?? 'provider'),
+      followUpSec: Number.isFinite(follow) ? Math.round(follow * 2) / 2 : 4,
       allowLinks: bool(input.allowLinks, before?.allowLinks ?? false),
       limits: {sessionUSD: num(limits.sessionUSD, 0.01, 100, 1), dailyUSD: num(limits.dailyUSD, 0.01, 500, 2), sessionMinutes: Math.round(num(limits.sessionMinutes, 1, 60, 15)),
         repliesPerMin: Math.round(num(limits.repliesPerMin, 1, 30, 6)), idleMinutes: Math.round(num(limits.idleMinutes, 1, 120, 10))},
@@ -256,6 +293,27 @@ export function createAgentStore() {
       return {deleted: id}
     })
   }
+  // One live change from the right-click menu: merged over the saved agent
+  // and validated like a full save (so it sticks as the new default).
+  async function patchAgent(id, patch) {
+    const before = data.agents.find(a => a.id === id) ?? refuse('That agent no longer exists.')
+    const {companion, ...base} = structuredClone(before)
+    void companion
+    return saveAgent({...base, ...patch, id, nickFormat: before.companion.nickFormat})
+  }
+  // "Treat as bot" by TeamSpeak UID (never counted as a listener).
+  async function setBot(uid, on) {
+    return exclusive(async () => {
+      if (typeof uid !== 'string' || !UID.test(uid)) refuse('That is not a TeamSpeak identity.')
+      const has = data.bots.includes(uid)
+      if (has === !!on) return {bots: [...data.bots]}
+      if (on && data.bots.length >= MAX_BOTS) refuse(`Soundstage keeps up to ${MAX_BOTS} bots. Remove one first.`)
+      const next = clone()
+      next.bots = on ? [...next.bots, uid] : next.bots.filter(u => u !== uid)
+      await commit(next)
+      return {bots: [...next.bots]}
+    })
+  }
   async function setElevenAgent(id, elevenAgentId) {
     const next = clone(), a = next.agents.find(x => x.id === id)
     if (!a) refuse('That agent no longer exists.')
@@ -275,6 +333,20 @@ export function createAgentStore() {
       const c = {id: before?.id ?? newId('c'), provider, label: label(arg?.label, before?.label ?? provider), key: k, hint: hint(k), addedAt: Date.now()}
       if (provider === 'compat') {
         try { c.baseURL = customBase(arg?.baseURL ?? before?.baseURL) } catch (error) { refuse(error.message) }
+        // Optional custom realtime voice endpoint (OpenAI-Realtime or Gemini
+        // Live protocol). '' removes it; undefined keeps the saved one.
+        const rt = arg?.realtimeURL === undefined ? before?.realtimeURL : arg.realtimeURL
+        if (rt) {
+          try { c.realtimeURL = customRealtime(rt) } catch (error) { refuse(error.message) }
+          c.protocol = pick(arg?.protocol, ['openai-realtime', 'gemini-live'], before?.protocol ?? 'openai-realtime')
+          c.authStyle = pick(arg?.authStyle, ['bearer', 'header', 'query'], before?.authStyle ?? 'bearer')
+          const authName = arg?.authName ?? before?.authName
+          if (authName !== undefined && authName !== null && authName !== '' && (typeof authName !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(authName) || /^(host|origin|cookie|content-|connection|upgrade|sec-)/i.test(authName))) refuse('Use a plain header or parameter name (letters, digits, - and _).')
+          if (c.authStyle !== 'bearer') c.authName = authName || (c.authStyle === 'header' ? 'api-key' : 'key')
+          c.sampleRate = [16000, 24000, 48000].includes(arg?.sampleRate) ? arg.sampleRate : before?.sampleRate ?? (c.protocol === 'gemini-live' ? 16000 : 24000)
+          const tm = model(arg?.transcribeModel === undefined ? before?.transcribeModel : arg.transcribeModel, '')
+          if (tm) c.transcribeModel = tm
+        }
       }
       if (provider === 'elevenlabs') c.region = pick(arg?.region, ['default', 'us', 'eu'], before?.region ?? 'default')
       if (provider === 'anthropic') c.version = pick(arg?.version, ['2023-06-01', '2026-10-21'], before?.version ?? '2023-06-01')
@@ -371,7 +443,8 @@ export function createAgentStore() {
   }
 
   return {
-    ready, state, saveAgent, deleteAgent, setElevenAgent, setKey, removeKey, withKey, addUsage, flush, monthUSD, usageOf, resetUsage, setLimits, upgradeIdentity, reset,
+    ready, state, saveAgent, patchAgent, setBot, deleteAgent, setElevenAgent, setKey, removeKey, withKey, addUsage, flush, monthUSD, usageOf, resetUsage, setLimits, upgradeIdentity, reset,
+    isBot: uid => typeof uid === 'string' && data.bots.includes(uid),
     get mode() { return mode },
     get locked() { return !!locked },
     hasAgents: () => !locked && data.agents.length > 0,

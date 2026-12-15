@@ -9,20 +9,57 @@
 // clipboard. The typed fallback (data-sensitive="ai-key") is sent once and
 // cleared before the answer returns; answers carry a 4-character hint only.
 // DOM is built with createElement/textContent only.
-import {icon,glyph} from './icons.js'
+import {icon,glyph,retarget} from './icons.js'
 import {tally} from './tally.js'
 import {output} from './output.js'
 import {registerDecorator} from './rich-message.js'
 import {ptt} from './diagnostics.js'
+// [lane-ai-v2] the cascading AI menu, its dialog, and the Pause/Play key.
+import {registerMenuSection,openPersonMenu,openSectionMenu,closeMenus,promptText} from './moderation.js'
+import {hotkeys} from './hotkeys.js'
 
-const PROVIDERS=['openai','xai','elevenlabs','anthropic','compat']
-const PROVIDER_NAME={openai:'OpenAI',xai:'xAI Grok',elevenlabs:'ElevenLabs',anthropic:'Anthropic Claude',compat:'Custom (OpenAI-compatible)'}
+// Saved keys (credentials) by provider. OpenRouter Realtime, Azure OpenAI and
+// any other wss:// realtime address are 'compat' keys with a realtimeURL.
+const PROVIDERS=['openai','google','xai','elevenlabs','anthropic','cartesia','compat']
+const PROVIDER_NAME={openai:'OpenAI',google:'Google Gemini',xai:'xAI Grok',elevenlabs:'ElevenLabs',anthropic:'Anthropic Claude',cartesia:'Cartesia',compat:'Custom (OpenAI-compatible)'}
 // The provider name as the engine writes it into the join notice (NAMES in
 // ai-providers/endpoints.mjs, "The" lowered mid-sentence).
-const WIRE_NAME={openai:'OpenAI',xai:'xAI',elevenlabs:'ElevenLabs',anthropic:'Anthropic',compat:'a custom address'}
-const VOICE_NAME={openai:'OpenAI Realtime',xai:'xAI Grok Voice',elevenlabs:'ElevenLabs Agent'}
-const TEXT_KINDS=['openai','xai','anthropic','compat'], STT_KINDS=['elevenlabs','openai','compat'], TTS_KINDS=['elevenlabs','openai','compat']
-const DEFAULT_MODEL={text:{openai:'gpt-6-luna',xai:'grok-4.7',anthropic:'claude-haiku-5-5'},realtime:{openai:'gpt-realtime-2.1-mini',xai:'grok-voice-3.0'},voice:{openai:'marin',xai:'eve'}}
+const WIRE_NAME={openai:'OpenAI',google:'Google',xai:'xAI',elevenlabs:'ElevenLabs',anthropic:'Anthropic',cartesia:'Cartesia',compat:'a custom address','custom-realtime':'a custom address'}
+// Realtime voice engines (agent.voice.provider), 2026+ (ai-agents-v2-027 §4
+// Option B): OpenAI Realtime, Gemini Live, xAI Grok Voice, ElevenLabs
+// Realtime (no hosted agent), and 'custom-realtime' (a compat key's wss://
+// address speaking the OpenAI Realtime or Gemini Live protocol).
+const REALTIME=['openai','google','xai','elevenlabs','custom-realtime']
+const VOICE_NAME={openai:'OpenAI Realtime',google:'Google Gemini Live',xai:'xAI Grok Voice',elevenlabs:'ElevenLabs Realtime','custom-realtime':'Custom realtime'}
+const TEXT_KINDS=['openai','google','xai','anthropic','compat'], STT_KINDS=['elevenlabs','openai','cartesia','compat'], TTS_KINDS=['elevenlabs','openai','cartesia','compat']
+// Shown when an agent leaves its model empty (the engine fills the same; no
+// gpt-4o anything: those shut down in January 2027).
+const DEFAULT_MODEL={text:{openai:'gpt-6-luna',xai:'grok-4.7',anthropic:'claude-haiku-5-5'},
+  realtime:{openai:'gpt-realtime-2.1-mini',google:'gemini-4-live',xai:'grok-voice-latest',elevenlabs:'eleven_realtime_v1_mini'},voice:{openai:'marin',xai:'eve'}}
+// Settings -> AI agents, Voice engine: one row per preset (design §7).
+const PRESETS=[
+  {id:'openai',name:'OpenAI',provider:'openai'},
+  {id:'google',name:'Google Gemini Live',provider:'google'},
+  {id:'xai',name:'xAI Grok Voice',provider:'xai'},
+  {id:'elevenlabs',name:'ElevenLabs Realtime',provider:'elevenlabs'},
+  {id:'openrouter',name:'OpenRouter Realtime',provider:'custom-realtime',preset:'openrouter',hint:'Many providers, one key'},
+  {id:'azure',name:'Azure OpenAI',provider:'custom-realtime',preset:'azure',hint:'Your Azure resource'},
+  {id:'custom',name:'Custom realtime',provider:'custom-realtime',preset:'custom',hint:'Your own wss:// address'},
+  {id:'pipeline',name:'Pipeline',provider:'pipeline',hint:'Any text model, with speech'},
+]
+// One line per key in the menu's API key list (design §4.5).
+const KEY_LINE={openai:'OpenAI · Realtime and GPT-Live',google:'Google Gemini Live',xai:'xAI Grok Voice',elevenlabs:'ElevenLabs Realtime',
+  openrouter:'OpenRouter Realtime · many providers',azure:'Azure OpenAI Realtime',custom:'Custom realtime address (wss://)'}
+// Preset realtime addresses for compat keys (the user still pastes the key).
+// Same values as the engine's REALTIME_PRESETS (ai-providers/compat.mjs);
+// Azure's <resource> must be replaced by the user (the engine refuses it as is).
+const COMPAT_PRESET={openrouter:{label:'OpenRouter',baseURL:'https://openrouter.ai/api/v1',realtimeURL:'wss://openrouter.ai/api/alpha/realtime',protocol:'openai-realtime',authStyle:'bearer',sampleRate:24000},
+  azure:{label:'Azure OpenAI',baseURL:'https://<resource>.openai.azure.com/openai/v1',realtimeURL:'wss://<resource>.openai.azure.com/openai/v1/realtime',protocol:'openai-realtime',authStyle:'header',authName:'api-key',sampleRate:24000}}
+const OPENAI_VOICES=['marin','cedar','alloy','ash','ballad','coral','echo','sage','shimmer','verse']
+const MODEL_ID=/^[\w.:/@+-]{1,128}$/, VOICE_ID=/^[\w.-]{1,64}$/
+// Paused, needs you (amber): the engine's pause reasons that are not yours.
+const HELD=['budget','limit','moved','error']
+const TREAT_STORE='soundstage.aiTreatAsBot.v1'
 const MAX_INSTRUCTIONS=8000
 // Push-to-Ask bindings, per agent id, this PC only (key names like "F8").
 const ASK_STORE='soundstage.aiAskKeys.v1'
@@ -71,6 +108,116 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
   const nickOf=a=>a.companion?.nickFormat==='prefix'?`[AI] ${a.name}`:`${a.name} [AI]`
   const hearing=l=>!!l && l.voice && l.recording && !l.paused && l.state!=='joining' && l.state!=='error'
 
+  // ---------- AI Agents v2 state (design-ai-v2-027 §3) ----------
+  // The runtime's pause reason: {why:'owner'|'empty'|'budget'|'limit'|
+  // 'moved'|'error', since, message, by?} (engine v2), or the 026 message
+  // string, read as well as it can be.
+  function pauseOf(l){
+    const p=l?.paused
+    if(p && typeof p==='object') return {why:String(p.why||'owner'),message:String(p.message||''),by:p.by?String(p.by):'',since:p.since}
+    if(typeof p==='string' && p){
+      const why=/moved by/i.test(p)?'moved':/session (time )?limit|minutes/i.test(p)?'limit':/budget|limit|spend|\$/i.test(p)?'budget':/error|stopped answering|failed|did ?n.t accept/i.test(p)?'error':'owner'
+      return {why,message:p,by:/moved by (.+?)(?:\.|$)/i.exec(p)?.[1] ?? ''}
+    }
+    return l?.state==='paused'?{why:'owner',message:String(l.message||''),by:''}:null
+  }
+  // live | speaking | paused | held | switching (+ why), from a live summary.
+  function viewOf(l){
+    if(!l) return null
+    if(l.state==='switching' || l.state==='reconnecting' || l.switching) return {state:'switching',retry:l.state==='reconnecting',to:l.switching?.model || l.switchingTo || ''}
+    if(l.state==='joining') return {state:'switching',joining:true}
+    const p=pauseOf(l)
+    if(p) return HELD.includes(p.why)?{state:'held',why:p.why,p}:{state:'paused',why:p.why,p}
+    if(l.state==='error') return {state:'held',why:'error',p:{why:'error',message:String(l.message||''),by:''}}
+    if(l.state==='speaking') return {state:'speaking'}
+    return {state:'live'}
+  }
+  const HELD_TAIL={budget:'Limit',limit:'Time limit',moved:'Moved',error:'Error'}
+  // The reason in full (People sub-line, tile note, titles; contract §3.2).
+  function heldReason(v,a){
+    if(v.why==='budget') return "Today's limit reached"
+    if(v.why==='limit') return 'Session time limit reached'
+    if(v.why==='moved') return v.p?.by?`Moved by ${v.p.by}`:'Moved to another channel'
+    return v.p?.message || `${providerName(a)} stopped answering`
+  }
+  // The provider as people know it ("OpenAI", "Google"), for this agent's voice.
+  function providerName(a){
+    const vp=a?.voice?.provider
+    if(a?.mode==='text' || vp==='pipeline') { const c=credById(a?.text?.credentialId); return c?(c.provider==='compat'?c.label||'Custom address':WIRE_NAME[c.provider]):'Pipeline' }
+    if(vp==='custom-realtime'){ const c=credById(a.voice.credentialId); return c?.label || 'Custom realtime' }
+    return WIRE_NAME[vp] || 'the AI provider'
+  }
+  const modelOf=a=>{
+    if(!a) return ''
+    if(a.mode==='text' || a.voice?.provider==='pipeline') return a.text?.model || DEFAULT_MODEL.text[credById(a.text?.credentialId)?.provider] || ''
+    return a.voice?.model || DEFAULT_MODEL.realtime[a.voice?.provider] || ''
+  }
+  const voiceOf=a=>a?.voice?.provider==='pipeline'?(a.voice?.tts?.voice||''):(a?.voice?.voice || DEFAULT_MODEL.voice[a?.voice?.provider] || '')
+  const cap=s=>String(s||'').replace(/^./,c=>c.toUpperCase())
+  // A compat key with a realtime address drives 'custom-realtime'; which preset.
+  const keyKind=c=>!c?null:c.provider==='compat'?(c.realtimeURL || c.protocol?'custom-realtime':'compat'):c.provider
+  const compatPreset=c=>c?.preset && KEY_LINE[c.preset] ? c.preset : /openrouter\.ai/i.test(c?.realtimeURL||'')?'openrouter':/\.openai\.azure\.com/i.test(c?.realtimeURL||'')?'azure':'custom'
+  const voiceCapable=c=>REALTIME.includes(keyKind(c))
+  // Group chat settings, with the owner's defaults: provider gate, finish
+  // its answer, 4 s follow-up, adaptive 1:1, short answers. The engine stores
+  // groupGate / followUpSec / groupMode ('adaptive'|'always') on the agent;
+  // the draft keeps them together in d.group (UI only).
+  function groupOf(a){
+    const g=a?.group && typeof a.group==='object'?a.group:{}
+    const sec=Number.isFinite(g.followUpSec)?g.followUpSec:Number.isFinite(a?.followUpSec)?a.followUpSec:4
+    const adaptive=g.adaptive ?? (a?.groupMode?a.groupMode!=='always':a?.adaptive)
+    return {gate:(g.gate ?? a?.groupGate)==='hybrid'?'hybrid':'provider',bargeIn:(g.bargeIn ?? a?.bargeIn)==='anyone'?'anyone':'finish',
+      followUpSec:Math.max(0,Math.min(8,Math.round(sec*2)/2)),adaptive:adaptive!==false,shortReplies:(g.shortReplies ?? a?.shortReplies)!==false}
+  }
+  const onEmptyOf=a=>(a?.onEmpty==='pause'?'pause':'leave')
+  // Listens to: its name (local wake word) | Push-to-Ask only | everything.
+  const listenOf=a=>{ const t=a?.triggers||{}; return t.open?'open':(t.wakeWord||'').trim()?'name':'ptt' }
+  const LISTEN_TEXT={name:'Its name',ptt:'Push-to-Ask',open:'Everything'}
+  const WHO_TEXT={everyone:'Everyone here',owner:'Only me',allowlist:'Chosen people'}
+  const MODE_TEXT={'voice+text':'Voice and text',voice:'Voice only',text:'Text only'}
+  // Spend today for one agent (engine usage ledger).
+  const todayUSD=id=>+(agentById(id)?.usage?.todayUSD ?? 0) || 0
+  // A date-only string ("2027-06-01") is a calendar day: shown as-is (UTC),
+  // not shifted into the previous day west of Greenwich.
+  const dateText=v=>{
+    const dayOnly=typeof v==='string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
+    const t=typeof v==='number'?(v<1e12?v*1000:v):Date.parse(v)
+    return Number.isFinite(t)?new Date(t).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric',...(dayOnly?{timeZone:'UTC'}:{})}):''
+  }
+
+  // "Treat as bot" (design §8.2): UIDs your agents never count as listening.
+  // On this PC only: the engine stores the list (state().bots, used by its
+  // presence count) and this page keeps a copy in localStorage, so the
+  // choice survives an engine without the list and is pushed back to one
+  // that lost it.
+  const UID_RE=/^[A-Za-z0-9+/=_-]{8,64}$/
+  function localBots(){ try { const v=JSON.parse(localStorage.getItem(TREAT_STORE)||'[]'); return new Set(Array.isArray(v)?v.filter(u=>typeof u==='string' && UID_RE.test(u)).slice(0,256):[]) } catch { return new Set() } }
+  function saveLocalBots(set){ if(set.size) localStorage.setItem(TREAT_STORE,JSON.stringify([...set].slice(0,256))); else localStorage.removeItem(TREAT_STORE) }
+  const treated=()=>Array.isArray(snap.bots)?new Set(snap.bots.filter(u=>typeof u==='string')):localBots()
+  async function setTreated(uid,on){
+    const set=localBots()
+    if(on) set.add(uid); else set.delete(uid)
+    saveLocalBots(set)
+    const r=await call('control',{action:'treatAsBot',uid,on})
+    if(Array.isArray(r?.bots)) snap.bots=r.bots
+    else if(r?.error && r.error!=='Unavailable') warn(r.error)
+    paint()
+  }
+  // After each snapshot: mirror the engine's list here, and hand the engine
+  // any UID only this page still has (once per UID per run).
+  const botsPushed=new Set()
+  function syncTreated(){
+    if(!Array.isArray(snap.bots)) return
+    const mine=localBots(), theirs=new Set(snap.bots)
+    let changed=false
+    for(const u of theirs) if(UID_RE.test(u) && !mine.has(u)){ mine.add(u); changed=true }
+    if(changed) saveLocalBots(mine)
+    for(const u of mine) if(!theirs.has(u) && !botsPushed.has(u)){
+      botsPushed.add(u)
+      void call('control',{action:'treatAsBot',uid:u,on:true}).then(r=>{ if(Array.isArray(r?.bots)){ snap.bots=r.bots; paint() } })
+    }
+  }
+
   function applySnapshot(next){
     if(!next || typeof next!=='object' || next.error) return
     snap={...snap,...next}
@@ -82,6 +229,8 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     }
     for(const id of [...live.keys()]) if(!seen.has(id)) live.delete(id)
     for(const id of [...lines.keys()]) if(!live.has(id) && !agentById(id)) lines.delete(id)
+    if(snap.agents.length) syncTreated()
+    watchHeld()
     paint()
   }
   let refreshing=null, again=false
@@ -104,8 +253,13 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     if(kind==='status'){
       if(value.state==='dismissed'){
         // The engine forgets the conversation on dismiss; so does the page.
+        const was=live.get(id)
         live.delete(id); player.stop(id); lines.delete(id)
-        if(value.message) warn(value.message)
+        // Nobody was listening (design §5): no error, an Add back toast once
+        // you listen again. Other dismissals keep their message.
+        const empty=value.why==='empty' || value.reason==='empty' || /no one listening|nobody (in voice )?was listening/i.test(value.message||'')
+        if(empty && was) leftEmpty(id,was)
+        else if(value.message) warn(value.message)
         if(drawer.agent===id) drawer.close()
       }else if(value.state==='error' && !live.has(id)){
         // The summon reply (which also carries `upgrade`) may land before or
@@ -122,10 +276,13 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
           l.until=value.state==='joining' && value.seconds>0 ? Date.now()+value.seconds*1000 : null
           if(l.until) countdown()
           l.speaker=value.speaker ?? null
-          if(value.state==='paused') { l.paused=value.message||l.paused||'Paused'; l.recording=false }
-          else if(value.state==='live') l.paused=null
+          // Engine v2 sends the structured reason; the 026 engine a message.
+          if(value.state==='paused') { l.paused=value.paused ?? (value.message||l.paused||'Paused'); l.recording=false }
+          else if(['live','listening','thinking','speaking'].includes(value.state)) l.paused=null
+          l.switching=value.state==='switching'?(value.switching ?? {model:value.model ?? '',provider:value.provider ?? ''}):null
         }
         if(value.bargeIn) player.stop(id)
+        watchHeld()
       }
       paint(); refreshSoon(); return
     }
@@ -142,9 +299,11 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     if(!a) return ''
     if(a.mode==='text'){ const c=credById(a.text?.credentialId); return c?`${c.provider==='compat'?c.label||'Custom address':PROVIDER_NAME[c.provider]}, text only`:'Text only, no key yet' }
     if(a.voice?.provider==='pipeline'){ const c=credById(a.text?.credentialId); return `${c?PROVIDER_NAME[c.provider]:'Pipeline'} with speech` }
+    if(a.voice?.provider==='custom-realtime'){ const c=credById(a.voice.credentialId); return c?`${c.label}, realtime`:'Custom realtime' }
     return VOICE_NAME[a.voice?.provider] || 'Voice'
   }
   // The provider the engine names in the join notice (ai-runtime summonCompanion).
+  // Custom addresses are never named by URL (design §5.4).
   function wireProvider(a){
     const p=a.mode==='text' || a.voice?.provider==='pipeline' ? credById(a.text?.credentialId)?.provider : a.voice?.provider
     return WIRE_NAME[p] || 'the AI provider'
@@ -152,7 +311,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
   // A sentence of who receives the audio, for tooltips and the tile sub-line.
   function viaName(a){
     const p=a.mode==='text' || a.voice?.provider==='pipeline' ? credById(a.text?.credentialId)?.provider : a.voice?.provider
-    return p==='compat'?'a custom address':WIRE_NAME[p] || 'an AI provider'
+    return p==='compat' || p==='custom-realtime'?'a custom address':WIRE_NAME[p] || 'an AI provider'
   }
   // The join notice exactly as ai-companion.mjs joinText() posts it
   // (contract §7.3): [bold lead sentence, rest]. The ask sentence names only
@@ -217,7 +376,13 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       case 'listening': return l.speaker?`Listening to ${l.speaker}`:'Listening'
       case 'thinking': return 'Thinking'
       case 'speaking': return 'Speaking'
-      case 'paused': return l.paused || l.message || 'Paused'
+      case 'paused': {
+        const v=viewOf(l)
+        if(v?.state==='held') return `Paused: ${heldReason(v,agentById(l.agentId))}`
+        return v?.why==='empty'?'Paused · nobody is listening':'Paused · costs nothing'
+      }
+      case 'switching': return l.switching?.model?`Switching to ${l.switching.model}`:'Switching'
+      case 'reconnecting': return 'Retrying'
       case 'error': return l.message || 'Something went wrong'
       default:
         if(l.mode==='local') return l.voice?'Listening privately for you':'Ready, only for you'
@@ -263,27 +428,16 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     update()
   }
   // The roster can render before the engine reports a companion's client id
-  // (or after it left): bring owner controls on rendered rows/tiles in step.
+  // (or after it left), and engine states change without a roster render:
+  // bring the rendered rows and tiles in step (attributes and tails, in place).
   function rosterControls(){
     const s=state()
     if(!s) return
     for(const p of s.people){
-      if(!p.ai || !p.ownAi) continue
-      const row=$('participant'+p.id), tileNode=$('tile'+p.id), l=ownLive(p)
-      const peerBox=row?.parentElement?.classList.contains('voicePeer') ? row.parentElement : null
-      const want=l?`${l.agentId}|${l.paused||''}`:''
-      for(const [host,cls,after] of [[peerBox,'aiOwn',row],[tileNode,'aiHud',null]]){
-        if(!host) continue
-        const old=host.querySelector(':scope>.'+cls)
-        if((old?.dataset.key||'')===want) continue
-        old?.remove()
-        if(!l) continue
-        const box=ownControls(p,cls)
-        box.dataset.key=want
-        if(after){ host.classList.add('aiOwnPeer'); after.after(box) } else host.append(box)
-      }
-      const sub=tileNode?.querySelector('.aiTileSub'), a=l && agentById(l.agentId)
-      if(sub && a) setText(sub,`Agent of ${ownerName()||'you'}, via ${viaName(a)}`)
+      if(!p.ai){ if(p.id!==s.self) for(const n of [$('participant'+p.id),$('member'+p.id)]) if(n) markBot(n,p); continue }
+      for(const n of [$('participant'+p.id),$('member'+p.id)]) if(n) decorateRow(n,p)
+      const t=$('tile'+p.id)
+      if(t) decorateTile(t,p)
     }
   }
   function paintStudio(){
@@ -324,7 +478,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     // agents the empty card carries it instead.
     const keys=btn(`API keys${snap.credentials.length?` (${snap.credentials.length})`:''}`,'oa-btn--quiet aiKeysBtn',()=>showKeys(),{ic:'key-round','aria-pressed':String(studio.view==='keys'),id:'aiKeysOpen'})
     const store=snap.storage==='memory-only'?h('div',{class:'oa-note aiStore',role:'note'},icon('circle-alert'),h('div',null,h('b',{text:'Memory only. '}),snap.reason||'')):null
-    const sentence=h('p',{class:'aiProviders',text:'OpenAI, xAI Grok, ElevenLabs, Anthropic Claude, or any OpenAI-compatible address (Ollama, LM Studio, OpenRouter).'})
+    const sentence=h('p',{class:'aiProviders',text:'OpenAI, Google Gemini, xAI Grok, ElevenLabs, Anthropic Claude, OpenRouter, Azure OpenAI, or any OpenAI-compatible address (Ollama, LM Studio).'})
     const focused=list.contains(document.activeElement) && document.activeElement?.dataset.agent
     const none=!snap.agents.length && !studio.selected && studio.view==='agent'
     const top=$('aiNewAgent'); if(top) top.hidden=none
@@ -366,7 +520,10 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
   // ---------- draft (the editor's working copy) ----------
   function fresh(){
     const firstOf=kinds=>snap.credentials.find(c=>kinds.includes(c.provider))?.id ?? null
-    const voiceKey=firstOf(['openai'])
+    // The voice key: OpenAI when there is one (the owner's default), else
+    // the first key that can talk (Gemini Live, Grok Voice, a wss:// address).
+    const voiceCred=snap.credentials.find(c=>c.provider==='openai') ?? snap.credentials.find(voiceCapable)
+    const voiceKey=voiceCred?.id ?? null, voiceProv=voiceCred?keyKind(voiceCred):'openai'
     // A new voice agent answers its name out of the box: Wake word is on and
     // follows the name until the wake word field is edited (wakeAuto). The
     // speech recognition key a Realtime wake word needs defaults to the
@@ -374,9 +531,10 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     // default stays off instead of blocking Save (wakeDefault).
     return {id:undefined,name:'',nickFormat:'suffix',mode:voiceKey?'voice':'text',
       text:{credentialId:firstOf(TEXT_KINDS),model:'',api:'responses'},
-      voice:{provider:'openai',credentialId:voiceKey,model:'',voice:'',stt:{credentialId:voiceKey,model:''},tts:{credentialId:null,voice:'',model:''}},
+      voice:{provider:voiceProv,credentialId:voiceKey,model:'',voice:'',stt:{credentialId:voiceCred?.provider==='openai'?voiceKey:firstOf(STT_KINDS),model:''},tts:{credentialId:null,voice:'',model:''}},
       instructions:'',verbosity:'short',triggers:{mention:true,wakeWord:'',pushToAsk:true,open:false},audience:'owner',allowUIDs:[],
       aiToAi:{enabled:false,turnCap:4},channelSwitch:'follow',allowLinks:false,limits:{sessionUSD:1,dailyUSD:2,sessionMinutes:15,repliesPerMin:6,idleMinutes:10},
+      group:groupOf(null),onEmpty:'leave',
       wakeOn:true,wakeAuto:true,wakeDefault:true,dirty:false}
   }
   // A saved agent loads exactly as stored: an empty wake word stays off.
@@ -384,6 +542,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     const d=structuredClone(a)
     return {...fresh(),...d,nickFormat:a.companion?.nickFormat||'suffix',text:{...fresh().text,...d.text},voice:{...fresh().voice,...d.voice,stt:{...fresh().voice.stt,...d.voice?.stt},tts:{...fresh().voice.tts,...d.voice?.tts}},
       triggers:{...fresh().triggers,...d.triggers},aiToAi:{...fresh().aiToAi,...d.aiToAi},limits:{...fresh().limits,...d.limits},
+      group:groupOf(a),onEmpty:onEmptyOf(a),
       wakeOn:!!a.triggers?.wakeWord,wakeAuto:false,wakeDefault:false,dirty:false}
   }
   // The wake word as it will be saved ('' = off). Realtime voice decides it
@@ -403,12 +562,19 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
   function payload(d){
     const vp=d.voice.provider, text=d.mode!=='voice' || vp==='pipeline'
     const okCred=(id,kinds)=>{ const c=credById(id); return c && kinds.includes(c.provider) ? c.id : null }
+    // A realtime voice key matches by what it drives (a compat key with a
+    // wss:// address drives 'custom-realtime').
+    const okVoice=id=>{ const c=credById(id); return c && keyKind(c)===vp ? c.id : null }
+    const g=groupOf(d)
     return {id:d.id,name:d.name.trim(),nickFormat:d.nickFormat,mode:d.mode,color:undefined,
       text:{credentialId:okCred(d.text.credentialId,TEXT_KINDS),model:text?d.text.model.trim():'',api:credById(d.text.credentialId)?.provider==='compat'?'chat':d.text.api||'responses',maxTokens:d.text.maxTokens,temperature:d.text.temperature},
-      voice:{provider:vp,credentialId:vp==='pipeline'?null:okCred(d.voice.credentialId,[vp]),model:d.voice.model.trim(),voice:d.voice.voice.trim(),
+      voice:{provider:vp,credentialId:vp==='pipeline'?null:okVoice(d.voice.credentialId),model:d.voice.model.trim(),voice:d.voice.voice.trim(),
         stt:{credentialId:okCred(d.voice.stt.credentialId,STT_KINDS),model:d.voice.stt.model.trim()},tts:{credentialId:okCred(d.voice.tts.credentialId,TTS_KINDS),voice:d.voice.tts.voice.trim(),model:d.voice.tts.model.trim()}},
       instructions:d.instructions,verbosity:d.verbosity,triggers:triggersOf(d),audience:d.audience,allowUIDs:d.allowUIDs,
-      aiToAi:d.aiToAi,channelSwitch:d.channelSwitch,allowLinks:d.allowLinks,limits:d.limits}
+      aiToAi:d.aiToAi,channelSwitch:d.channelSwitch,allowLinks:d.allowLinks,limits:d.limits,
+      // v2 engine store fields (DOCS 3.5); the rest only where it stores them.
+      groupGate:g.gate,followUpSec:g.followUpSec,groupMode:g.adaptive?'adaptive':'always',
+      ...(engineHas('bargeIn')?{bargeIn:g.bargeIn}:{}),...(engineHas('shortReplies')?{shortReplies:g.shortReplies}:{}),...(engineHas('onEmpty')?{onEmpty:onEmptyOf(d)}:{})}
   }
 
   // ---------- form atoms ----------
@@ -505,6 +671,77 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     box.control=sel
     return box
   }
+  // The model field (design §7): the current ID and what it is, opening an
+  // inline listbox with the menu's groups, Refresh, and a custom model ID.
+  function modelPick({id,label,cid,kinds,get,fallback,set}){
+    const title=h('b'), sub=h('small'), chev=icon('chevron-down')
+    const pick=h('button',{type:'button',class:'av-pick',id,'aria-haspopup':'listbox','aria-expanded':'false'},h('span',null,title,sub),h('span'),chev)
+    const list=h('div',{class:'av-list',role:'listbox','aria-label':label,hidden:true,tabIndex:-1})
+    const head=h('b'), when=h('small')
+    const refresh=btn('Refresh','oa-btn--sm oa-btn--quiet',async()=>{ const c=cid(); if(!c) return; refresh.disabled=true; await loadCatalog(c,{refresh:true}); refresh.disabled=false; paintList() },{ic:'refresh-cw'})
+    const custom=h('input',{type:'text',class:'oa-input',maxlength:'128',autocomplete:'off',spellcheck:'false',placeholder:'Custom model ID, e.g. gpt-realtime-3','aria-label':'Custom model ID'})
+    const customErr=h('div',{class:'oa-err',role:'alert',hidden:true})
+    const use=btn('Use','oa-btn--sm',()=>{
+      const v=custom.value.trim()
+      if(!MODEL_ID.test(v)){ customErr.hidden=false; customErr.replaceChildren(icon('circle-alert'),h('span',{text:'Model names use letters, digits and . _ - : / @ + only.'})); return }
+      customErr.hidden=true; custom.value=''; set(v); close()
+    })
+    custom.addEventListener('keydown',e=>{ if(e.key==='Enter'){ e.preventDefault(); use.click() } })
+    const box=h('div',{class:'aiModelPick'},pick,list)
+    box.control=pick
+    const open=()=>!list.hidden
+    function close(){ list.hidden=true; pick.setAttribute('aria-expanded','false'); retarget(chev,'chevron-down') }
+    function opt(m,current){
+      const on=m.id===current
+      const small=h('small',{class:m.shutdown?'is-attn':''},m.shutdown?icon('clock'):null,m.shutdown?`Retires ${dateText(m.shutdown)}`:modelFact(m))
+      const b=h('button',{type:'button',class:'av-opt is-mono',role:'option','aria-selected':String(on),'aria-checked':String(on),tabIndex:-1,
+        on:{click:()=>{ set(m.id===fallback() && !get()?'':m.id); close(); pick.focus() }}},
+        h('span',{class:'av-mark','aria-hidden':'true'},icon('check')),h('span',{class:'av-opt-t'},h('b',{text:m.id}),small))
+      return b
+    }
+    function paintList(){
+      const c=cid(), cat=c && catalogs.get(c), key=credById(c)
+      const current=get()||fallback()
+      setText(head,!c?'Choose an API key first':cat?.at?`${(cat.models||[]).filter(m=>kinds.includes(m.kind)).length} voice models on ${key?.label||'this key'}`:`Voice models on ${key?.label||'this key'}`)
+      setText(when,!c?'':catalogLine(c,kinds))
+      refresh.disabled=!c
+      const rows=c?modelRows(c,kinds,current,()=>{},{allTitle:'All voice models'}):[]
+      list.replaceChildren(h('div',{class:'av-subhd'},head,h('div',{class:'av-refresh'},when,refresh)),
+        ...rows.map(r=>{
+          if(r.node) return r.node
+          const m=(catalogs.get(c)?.models||[]).find(x=>x.id===r.label) ?? {id:r.label,current:true}
+          return opt(m,current)
+        }),
+        h('div',{role:'separator'}),h('div',{class:'av-custom'},custom,use),customErr)
+    }
+    pick.addEventListener('click',async()=>{
+      if(open()) return close()
+      list.hidden=false; pick.setAttribute('aria-expanded','true'); retarget(chev,'chevron-up')
+      paintList()
+      const c=cid()
+      if(c && !catalogs.get(c)?.at){ await loadCatalog(c); box.sync() }
+      ;(list.querySelector('.av-opt[aria-selected=true]') ?? list.querySelector('.av-opt'))?.focus()
+    })
+    list.addEventListener('keydown',e=>{
+      const opts=[...list.querySelectorAll('.av-opt')], i=opts.indexOf(document.activeElement)
+      if(e.key==='Escape'){ e.preventDefault(); e.stopPropagation(); close(); pick.focus(); return }
+      if(i<0) return
+      const next={ArrowDown:i+1,ArrowUp:i-1,Home:0,End:opts.length-1}[e.key]
+      if(next===undefined) return
+      e.preventDefault(); opts[Math.max(0,Math.min(opts.length-1,next))]?.focus()
+    })
+    box.sync=()=>{
+      const current=get()||fallback(), c=cid()
+      const m=c && (catalogs.get(c)?.models||[]).find(x=>x.id===current)
+      setText(title,current||'Default model')
+      const known=!!(c && catalogs.get(c)?.at)
+      setText(sub,m?.shutdown?`Retires ${dateText(m.shutdown)}`:m?modelFact(m):!get()?'The provider default':known?'Custom model ID':'Open to see the live list')
+      sub.classList.toggle('is-attn',!!m?.shutdown)
+      if(open()) paintList()
+    }
+    box.sync()
+    return box
+  }
   function result(node,tone,text){
     node.replaceChildren()
     if(tone==='testing') node.append(h('div',{class:'oa-load'},h('i',{style:{width:'40%'}})),h('div',{class:'oa-hint',text}))
@@ -528,7 +765,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     if(snap.locked){ main.replaceChildren(); return }
     if(!studio.selected){
       main.replaceChildren(h('div',{class:'oa-empty aiEmpty'},h('h3',{text:'No agents yet'}),
-        h('span',{text:'Add an agent with your own key from OpenAI, xAI, ElevenLabs, Anthropic or a local server.'}),
+        h('span',{text:'Add an agent with your own key from OpenAI, Google Gemini, xAI, ElevenLabs, Anthropic, OpenRouter or a local server.'}),
         btn('New agent','oa-btn--primary',()=>startNew(),{ic:'plus',id:'aiNewFirst'})))
       return
     }
@@ -548,13 +785,49 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     const engine=seg('Engine',[['realtime','Realtime'],['pipeline','Pipeline'],['text','Text']],
       ()=>d.mode==='text'?'text':d.voice.provider==='pipeline'?'pipeline':'realtime',
       on(v=>{ if(v==='text') d.mode='text'; else { if(d.mode==='text') d.mode='voice'; d.voice.provider=v==='pipeline'?'pipeline':(d.voice.provider==='pipeline'?'openai':d.voice.provider) } }))
-    // Realtime voice
-    const vprov=h('select',{id:'aiVoiceProvider'},...['openai','xai','elevenlabs'].map(p=>h('option',{value:p,text:VOICE_NAME[p]})))
-    vprov.value=['openai','xai','elevenlabs'].includes(d.voice.provider)?d.voice.provider:'openai'
-    vprov.addEventListener('change',on(()=>{ d.voice.provider=vprov.value; if(credById(d.voice.credentialId)?.provider!==vprov.value) d.voice.credentialId=snap.credentials.find(c=>c.provider===vprov.value)?.id ?? null; d.voice.model=''; d.voice.voice='' }))
-    const vkey=keyPicker(()=>[d.voice.provider],()=>d.voice.credentialId,on(v=>{ d.voice.credentialId=v }),'Voice API key')
-    const vmodelList=h('datalist',{id:nextId('models')})
-    const vmodel=input({id:'aiVoiceModel',list:vmodelList.id,placeholder:'Default model'},()=>d.voice.model,on(v=>{ d.voice.model=v }))
+    // Voice engine (design-ai-v2-027 §7): one row per preset, with the key it
+    // would use and the engine's estimate of a group hour (.av-cost; empty
+    // when the engine gives none, never hard-coded here).
+    const presetOf=()=>{
+      if(d.voice.provider==='pipeline') return 'pipeline'
+      if(d.voice.provider!=='custom-realtime') return d.voice.provider
+      const c=credById(d.voice.credentialId)
+      return c?compatPreset(c):(PRESETS.some(p=>p.preset===d.voice.preset)?d.voice.preset:'custom')
+    }
+    const keyFor=p=>p.provider==='pipeline'?null:snap.credentials.find(c=>keyKind(c)===p.provider && (p.provider!=='custom-realtime' || compatPreset(c)===p.preset)) ?? null
+    const prov=h('div',{class:'av-prov',role:'radiogroup','aria-label':'Provider',id:'aiVoicePreset'})
+    const provRows=PRESETS.map(p=>{
+      const small=h('small'), cost=h('span',{class:'av-cost'})
+      const b=h('button',{type:'button',class:'av-pv',role:'radio','data-v':p.id,on:{click:on(()=>{
+        if(d.mode==='text') d.mode='voice'
+        if(p.provider==='pipeline'){ d.voice.provider='pipeline'; return }
+        const c=keyFor(p)
+        d.voice.provider=p.provider; d.voice.preset=p.preset
+        if(credById(d.voice.credentialId) && keyKind(credById(d.voice.credentialId))===p.provider && (!p.preset || compatPreset(credById(d.voice.credentialId))===p.preset)) return
+        d.voice.credentialId=c?.id ?? null; d.voice.model=''; d.voice.voice=''
+      })}},h('span',null,h('b',{text:p.name}),small),cost)
+      b.paint=()=>{
+        const c=p.provider==='pipeline'?null:(presetOf()===p.id?credById(d.voice.credentialId):null) ?? keyFor(p)
+        setText(small,p.provider==='pipeline'?p.hint:c?`Key: ${c.label}`:p.hint||'No key yet')
+        const est=snap.estimates?.[p.id] ?? snap.estimates?.[p.provider]
+        setText(cost,typeof est==='number'?`${money(est)}/h`:typeof est==='string'?est.slice(0,16):'')
+        const on=presetOf()===p.id
+        b.setAttribute('aria-checked',String(on)); b.tabIndex=on?0:-1
+      }
+      return b
+    })
+    prov.append(...provRows)
+    prov.addEventListener('keydown',e=>{
+      const i=provRows.indexOf(document.activeElement)
+      const next={ArrowDown:i+1,ArrowRight:i+1,ArrowUp:i-1,ArrowLeft:i-1,Home:0,End:provRows.length-1}[e.key]
+      if(next===undefined || i<0) return
+      e.preventDefault(); const b=provRows[(next+provRows.length)%provRows.length]; b.click(); b.focus()
+    })
+    const vkey=keyPicker(()=>d.voice.provider==='custom-realtime'?['compat']:[d.voice.provider],()=>d.voice.credentialId,on(v=>{ d.voice.credentialId=v }),'Voice API key')
+    // Model: a field that opens the live list (Newest / All / Retiring),
+    // Refresh, and a custom model ID (any ID the provider accepts).
+    const vmodel=modelPick({id:'aiVoiceModel',label:'Voice models',cid:()=>d.voice.credentialId,kinds:['realtime','live'],
+      get:()=>d.voice.model,fallback:()=>DEFAULT_MODEL.realtime[d.voice.provider]||'',set:on(v=>{ d.voice.model=v })})
     const vvoiceList=h('datalist',{id:nextId('voices')})
     const vvoice=input({id:'aiVoiceVoice',list:vvoiceList.id,placeholder:'Default voice'},()=>d.voice.voice,on(v=>{ d.voice.voice=v }))
     const fetchModels=(credId,list,note)=>async()=>{
@@ -574,18 +847,8 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       result(note,'ok',`${(r.voices||[]).length} voices listed.`)
     }
     const vnote=h('div',{class:'aiNote',role:'status'})
-    const vmodelBtn=btn('Fetch models','oa-btn--sm',fetchModels(()=>d.voice.credentialId,vmodelList,vnote))
     const vvoiceBtn=btn('Fetch voices','oa-btn--sm',fetchVoices(()=>d.voice.credentialId,vvoiceList,vnote))
-    const eleven=h('div',{class:'aiEleven'})
-    const elevenState=h('span',{class:'oa-hint'})
-    const elevenBtn=btn('Sync with ElevenLabs','oa-btn--sm',async()=>{
-      if(!d.id) return result(vnote,'err','Save the agent first, then sync it.')
-      if(d.dirty) return result(vnote,'err','Save your changes first, then sync.')
-      result(vnote,'testing','Setting up a private ElevenLabs agent')
-      const r=await call('syncEleven',{agentId:d.id})
-      if(r?.error) result(vnote,'err',r.error); else { result(vnote,'ok','Synced. ElevenLabs runs this agent privately for your key.'); await refresh() }
-    })
-    eleven.append(elevenBtn,elevenState)
+    // ElevenLabs is a plain Realtime connection now (no hosted agent to sync).
     // Pipeline: speech recognition and speech keys
     const sttKey=keyPicker(STT_KINDS,()=>d.voice.stt.credentialId,on(v=>{ d.voice.stt.credentialId=v }),'Speech recognition key')
     const sttModel=input({placeholder:'Default'},()=>d.voice.stt.model,on(v=>{ d.voice.stt.model=v }))
@@ -628,6 +891,68 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     const askState=h('div',{class:'oa-hint',role:'status'})
     const tOpen=toggle('Open mic',()=>d.triggers.open,on(v=>{ d.triggers.open=v }),{hint:'Answers everyone it is allowed to hear, without a wake word.'})
     const sw=seg('When you switch channels',[['follow','Follow me'],['stay','Stay'],['dismiss','Leave']],()=>d.channelSwitch,on(v=>{ d.channelSwitch=v }))
+    // In group chat (§6.1; ai-group-turn-research-027 Option B + the owner's
+    // picks: provider gate by default, name + stop, follow-up tunable 0-8 s).
+    const nm=()=>d.name.trim()||'Nova'
+    const grpSet=(key,v)=>{ d.group={...groupOf(d),[key]:v} }
+    const optRows=(label,id,options,get,set)=>{
+      const box=h('div',{class:'av-opts',role:'radiogroup','aria-label':label,id})
+      // options: [value, title, sub, disabled?()]
+      const rows=options.map(([value])=>{
+        const b=h('button',{type:'button',class:'av-opt',role:'radio','data-v':value,on:{click:()=>{ if(!b.disabled) on(()=>set(value))() }}},h('span',{class:'oa-radio','aria-hidden':'true'}),h('span',{class:'av-opt-t'},h('b'),h('small')))
+        return b
+      })
+      box.append(...rows)
+      box.addEventListener('keydown',e=>{
+        const on=rows.filter(b=>!b.disabled), i=on.indexOf(document.activeElement)
+        const next={ArrowDown:i+1,ArrowRight:i+1,ArrowUp:i-1,ArrowLeft:i-1}[e.key]
+        if(next===undefined || i<0) return
+        e.preventDefault(); const b=on[(next+on.length)%on.length]; b.click(); b.focus()
+      })
+      box.paint=()=>rows.forEach((b,i)=>{
+        const [value,title,sub,off]=options[i], on=get()===value
+        setText(b.querySelector('b'),typeof title==='function'?title():title); setText(b.querySelector('small'),typeof sub==='function'?sub():sub)
+        b.setAttribute('aria-checked',String(on)); b.tabIndex=on?0:-1; b.disabled=!!off?.()
+      })
+      return box
+    }
+    const avRow=(title,hint,ctl,id)=>{
+      const t=h('b'), hn=h('span',{class:'oa-hint'})
+      const row=h('div',{class:'av-row',id},h('span',null,t,hn),h('span',{class:'av-ctl'},...[ctl].flat()))
+      row.paint=()=>{ setText(t,typeof title==='function'?title():title); setText(hn,typeof hint==='function'?hint():hint) }
+      return row
+    }
+    const bargeRows=optRows('When someone talks over the agent','aiBargeIn',[
+      ['finish','Finish its answer',()=>`Laughs, coughs and "nice!" don't stop it. "${nm()}, stop", "stop, ${nm()}" or a click on ${nm()} cuts it off. A plain "stop" doesn't, because people say it in games.`],
+      ['anyone','Stop when anyone talks',()=>engineHas('bargeIn')?'Like a one-on-one call, even in a group.':'Not in this version. Alone with you, it already stops when you talk.',()=>!engineHas('bargeIn')]],
+      ()=>groupOf(d).bargeIn,v=>grpSet('bargeIn',v))
+    const gateRows=optRows('Who hears its name','aiGroupGate',[
+      ['provider','The provider hears its name',()=>`Default. The voice model hears the channel and answers to "${nm()}". Your PC still catches "${nm()}, stop".`],
+      ['hybrid','Your PC hears its name first',()=>`Cheapest. Nothing is sent until someone says "${nm()}", then only their question.`]],
+      ()=>groupOf(d).gate,v=>grpSet('gate',v))
+    const follow=seg('Follow-up window',[['0','Off'],['2','2 s'],['4','4 s'],['6','6 s'],['8','8 s']],()=>String(groupOf(d).followUpSec),on(v=>grpSet('followUpSec',+v)))
+    follow.id='aiFollowUp'
+    const followRow=avRow('Follow-up without the name',()=>`After an answer, the person who asked can keep talking to ${nm()} for a moment. Everyone else still says "${nm()}".`,follow)
+    const shortSw=h('button',{type:'button',role:'switch',class:'oa-switch',id:'aiShortAnswers','aria-label':'Short answers in groups',on:{click:on(()=>grpSet('shortReplies',!groupOf(d).shortReplies))}})
+    const shortRow=avRow('Short answers in groups',()=>engineHas('shortReplies')?'One or two sentences, about 12 seconds, then it offers more.':'One or two sentences, about 12 seconds, then it offers more. Always on in this version.',shortSw)
+    const adaptSw=h('button',{type:'button',role:'switch',class:'oa-switch',id:'aiAdaptive','aria-label':"Talk normally when it's just you",on:{click:on(()=>grpSet('adaptive',!groupOf(d).adaptive))}})
+    const adaptRow=avRow("Talk normally when it's just you",'Alone with you, no name needed and you can interrupt it.',adaptSw)
+    // Cost (§6.2): what it listens to, leaving an empty channel, idle pause,
+    // the daily limit, and the spend so far (the runtime's ledger).
+    const listens=seg('Listens to',[['name','Its name'],['ptt','Push-to-Ask'],['open','Everything']],
+      ()=>d.triggers.open?'open':wakeOnOf(d)?'name':'ptt',
+      on(v=>{
+        d.triggers.open=v==='open'
+        if(v==='name'){ d.wakeOn=true; d.wakeDefault=false; if(!d.triggers.wakeWord.trim()){ d.triggers.wakeWord=d.name.trim(); d.wakeAuto=true } }
+        else { d.wakeOn=false; d.triggers.wakeWord=''; d.wakeAuto=false; d.wakeDefault=false }
+        if(v==='ptt') d.triggers.pushToAsk=true
+      }))
+    listens.id='aiListensTo'
+    const listensHint=h('p',{class:'oa-hint'})
+    const leaveSw=h('button',{type:'button',role:'switch',class:'oa-switch',id:'aiLeaveEmpty','aria-label':'Stop and leave when nobody is listening',on:{click:on(()=>{ d.onEmpty=onEmptyOf(d)==='leave'?'pause':'leave' })}})
+    const leaveRow=avRow('Stop and leave when nobody is listening',()=>onEmptyOf(d)==='leave'
+      ?`Nobody else in voice, or everyone left is away or deafened. ${nm()} closes its connection and leaves at once. Bots and AIs don't count.`
+      :`${nm()} pauses instead (costs nothing) and leaves after 10 minutes.`,leaveSw)
     // Guardrails
     const ai2ai=toggle('Answer other AI agents',()=>d.aiToAi.enabled,on(v=>{ d.aiToAi.enabled=v }),{hint:'Off stops two agents talking in a loop.'})
     const cap=number({min:'1',max:'10',step:'1',id:'aiTurnCap'},()=>d.aiToAi.turnCap,on(v=>{ d.aiToAi.turnCap=Math.round(Math.min(10,Math.max(1,v))) }))
@@ -635,9 +960,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     const lim=(key,props,min,max,round)=>number({...props,id:'aiLim'+key},()=>d.limits[key],on(v=>{ d.limits[key]=round?Math.round(Math.min(max,Math.max(min,v))):Math.min(max,Math.max(min,Math.round(v*100)/100)) }))
     const limits=h('div',{class:'aiGrid aiLimits'},
       field('Session budget, $',lim('sessionUSD',{min:'0.01',max:'100',step:'0.5'},0.01,100)),
-      field('Daily budget, $',lim('dailyUSD',{min:'0.01',max:'500',step:'0.5'},0.01,500)),
       field('Most replies a minute',lim('repliesPerMin',{min:'1',max:'30',step:'1'},1,30,true)),
-      field('Leaves when idle for, min',lim('idleMinutes',{min:'1',max:'120',step:'1'},1,120,true)),
       field('Voice session limit, min',lim('sessionMinutes',{min:'1',max:'60',step:'1'},1,60,true)),
       field('Monthly cap, all agents, $',(()=>{
         const n=h('input',{type:'number',min:'0.01',max:'1000',step:'1',id:'aiMonthly',value:String(snap.globalLimits?.monthlyUSD??20)})
@@ -726,12 +1049,17 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     // Sections
     const sec=(title,...kids)=>h('section',{class:'aiSec'},h('h4',{class:'aiSecHead',text:title}),...kids)
     const vkeyField=field('API key',vkey)
-    const voiceRealtime=h('div',{class:'aiGrid'},field('Voice provider',vprov),vkeyField,
-      field('Model',h('div',{class:'aiInline'},vmodel,vmodelBtn,vmodelList)),field('Voice',h('div',{class:'aiInline'},vvoice,vvoiceBtn,vvoiceList)))
+    // Voice engine: presets with their hourly estimate, the key, the live
+    // model list, the voice (design §7 order).
+    const provField=h('div',{class:'is-wide'},h('span',{class:'av-flabel',text:'Provider'}),prov,
+      h('p',{class:'oa-hint',text:'About what an hour costs with four people and ten questions. xAI and ElevenLabs bill every connected minute, so they cost more.'}))
+    const voiceRealtime=h('div',{class:'aiGrid'},vkeyField,
+      field('Model',vmodel,{wide:true}),field('Voice',h('div',{class:'aiInline'},vvoice,vvoiceBtn,vvoiceList)))
     const voicePipeline=h('div',{class:'aiGrid'},field('Speech recognition key',sttKey),field('Speech recognition model',sttModel),
       field('Speech key',ttsKey),field('Speech voice',h('div',{class:'aiInline'},ttsVoice,ttsVoiceBtn,ttsVoiceList)),h('div',{class:'is-wide'},ttsNote))
     const textBlock=h('div',{class:'aiGrid'},field('Text API key',tkey),field('Text model',h('div',{class:'aiInline'},tmodel,tmodelBtn,tmodelList)),h('div',{class:'is-wide'},tnote))
-    const voiceSec=sec('Voice',voiceRealtime,h('div',{class:'is-wide'},vnote),eleven,voicePipeline)
+    const v2sec=(id,title,small,...kids)=>h('section',{class:'aiSec av-sec',id},h('h4',null,title,h('small',{text:small})),...kids)
+    const voiceSec=v2sec('secEngine','Voice engine','Your key, the provider you choose',provField,voiceRealtime,h('div',{class:'is-wide'},vnote),voicePipeline)
     const textSec=sec('Text replies',textBlock)
     const wakeKeyField=field('Speech recognition key',wakeKey)
     const wakeRow=h('div',{class:'aiSub aiWakeRow'},wake,wakeKeyField)
@@ -739,8 +1067,20 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     const listenSec=sec('Who it listens to',audience,answers,allow,
       h('div',{class:'aiToggles'},tMention,tWake,wakeRow,tAsk,askRow,tOpen),
       field('When you switch channels',sw,{id:'aiSwitchField'}))
-    const guardSec=sec('Limits',limits,h('div',{class:'aiToggles'},ai2ai,h('div',{class:'aiSub'},field('Replies in a row to other agents',cap)),links),
+    const groupLead=h('p',{class:'oa-hint'})
+    const groupSec=v2sec('secGroup','In group chat','How it shares the floor',groupLead,bargeRows,
+      h('div',null,h('span',{class:'av-flabel',text:'Who hears its name'}),gateRows),
+      h('div',null,followRow,shortRow,adaptRow))
+    // Daily limit and idle pause live in Cost; the same inputs (and anchors).
+    const idleField=lim('idleMinutes',{min:'1',max:'120',step:'1','aria-label':'Minutes'},1,120,true)
+    const dailyField=lim('dailyUSD',{min:'0.01',max:'500',step:'0.5','aria-label':'Daily limit in dollars'},0.01,500)
+    const idleRow=avRow('Pause when nobody asks for',()=>`The connection closes. Click ${nm()} to play.`,[idleField,h('span',{class:'oa-hint',text:'min'})])
+    const dailyRow=avRow('Daily limit, $',()=>`${nm()} pauses when today's spend reaches it.`,dailyField)
+    const costSec=v2sec('secCost','Cost','Nothing is sent while it is paused or gone',
+      h('div',null,h('span',{class:'av-flabel',text:'Listens to'}),listens,listensHint),
+      h('div',null,leaveRow,idleRow,dailyRow),
       h('p',{class:'oa-hint',text:'Spend is an estimate from list prices. Your provider bills the real amount.'}))
+    const guardSec=sec('Limits',limits,h('div',{class:'aiToggles'},ai2ai,h('div',{class:'aiSub'},field('Replies in a row to other agents',cap)),links))
     const idSec=sec('TeamSpeak identity',h('div',{class:'aiIdRow'},level,field('Upgrade to level',target),upgrade),upNote,
       h('p',{class:'oa-hint',text:'Each agent joins with its own TeamSpeak identity. Some servers need a higher security level.'}))
     const head=h('div',{class:'aiGrid'},
@@ -748,22 +1088,32 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       field('Mode',mode,{id:'aiModeField'}),field('Engine',engine,{id:'aiEngineField'}))
     const instrField=field('Instructions',instr,{hint:h('div',{class:'aiRowEnd'},verbosity,count),wide:true})
     const actions=h('div',{class:'aiActions'},dismiss,h('span',{class:'aiGrow'}),del,save)
-    main.replaceChildren(h('div',{class:'aiEditor',id:'aiEditor'},head,voiceSec,textSec,instrField,listenSec,guardSec,idSec,err,confirmBox,actions,saved))
+    main.replaceChildren(h('div',{class:'aiEditor',id:'aiEditor'},head,voiceSec,textSec,instrField,listenSec,groupSec,costSec,guardSec,idSec,err,confirmBox,actions,saved))
 
     function sync(){
       const a=agentById(d.id), l=live.get(d.id)
       for(const n of [name,vmodel,vvoice,sttModel,ttsVoice,tmodel,wake]) n.sync?.()
-      for(const s of [nick,mode,engine,verbosity,audience,sw]) s.paint()
+      for(const s of [nick,mode,engine,verbosity,audience,sw,follow,listens]) s.paint()
       for(const t of [tMention,tWake,tAsk,tOpen,ai2ai,links]) t.sw.paint()
       for(const k of [vkey,sttKey,ttsKey,tkey,wakeKey]) k.paint()
       const vp=d.voice.provider
-      setText(vkeyField.label,`${PROVIDER_NAME[vp]||'Voice'} API key`)
-      if(vp!=='pipeline' && vprov.value!==vp) vprov.value=vp
+      setText(vkeyField.label,vp==='custom-realtime'?'Realtime address key':`${PROVIDER_NAME[vp]||'Voice'} API key`)
+      for(const r of provRows) r.paint()
       const voiceOn=d.mode!=='text'
       voiceSec.hidden=!voiceOn
       voiceRealtime.hidden=vp==='pipeline'
       voicePipeline.hidden=vp!=='pipeline'
-      eleven.hidden=vp!=='elevenlabs'
+      // v2 group chat and cost
+      const g=groupOf(d), n2=d.name.trim()||'Nova'
+      setText(groupLead,`With two or more people in voice, ${n2} waits for its name and holds the floor while it answers. Alone with you, it talks like a normal call.`)
+      for(const r of [bargeRows,gateRows,followRow,shortRow,adaptRow,leaveRow,idleRow,dailyRow]) r.paint()
+      shortSw.setAttribute('aria-checked',String(g.shortReplies)); adaptSw.setAttribute('aria-checked',String(g.adaptive))
+      leaveSw.setAttribute('aria-checked',String(onEmptyOf(d)==='leave'))
+      // What this engine cannot change is shown as it behaves, not as a switch.
+      shortSw.disabled=!engineHas('shortReplies'); leaveSw.disabled=!engineHas('onEmpty')
+      groupSec.hidden=!voiceOn
+      setText(listensHint,`Its name: your PC listens for "${(d.triggers.wakeWord||'').trim()||n2}" and sends nothing until someone says it, then only that person's question. Everything sends all talk and costs the most.`)
+      listens.parentElement.hidden=!voiceOn
       textSec.hidden=d.mode==='voice' && vp!=='pipeline'
       wakeRow.hidden=!wakeOnOf(d) || !voiceOn
       wakeKeyField.hidden=vp==='pipeline' || !!d.triggers.open
@@ -777,8 +1127,6 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       const bad=d.name && ([...d.name.trim()].length>24 || BAD_NAME.test(d.name))
       name.setAttribute('aria-invalid',String(!!bad)); nameErr.hidden=!bad
       if(bad) nameErr.replaceChildren(icon('circle-alert'),h('span',{text:'Use plain characters, without [ ] or @.'}))
-      // ElevenLabs sync state
-      setText(elevenState,!a?'Save first, then sync.':a.voice?.elevenAgentId?(a.voice.elevenSynced?'Synced with ElevenLabs.':'Changed since the last sync. Sync again.'):'Not set up with ElevenLabs yet.')
       // identity
       setText(level,a?.companion?.level?`Security level ${a.companion.level}`:'Made when you save')
       target.disabled=upgrade.disabled=!a || !!l
@@ -846,9 +1194,25 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     const extraBase=field('Base URL',baseURL,{hint:'https, or http only for this PC or your local network. A key is optional for local servers.'})
     const extraRegion=field('Data region',region)
     const extraVersion=field('API version',version)
+    // A compat key can also drive realtime voice: OpenRouter Realtime, Azure
+    // OpenAI, or any wss:// address speaking the OpenAI Realtime protocol.
+    const kind=h('select',{id:'aiKeyKind'},h('option',{value:'text',text:'Text only (OpenAI-compatible)'}),
+      h('option',{value:'openrouter',text:'OpenRouter Realtime'}),h('option',{value:'azure',text:'Azure OpenAI Realtime'}),h('option',{value:'custom',text:'Custom realtime (wss://)'}))
+    const rtURL=h('input',{type:'url',id:'aiKeyRealtime',placeholder:'wss://',autocomplete:'off',spellcheck:'false','data-sensitive':'address'})
+    const proto=h('select',{id:'aiKeyProtocol'},h('option',{value:'openai-realtime',text:'OpenAI Realtime'}),h('option',{value:'gemini-live',text:'Gemini Live'}))
+    const extraKind=field('Use',kind), extraRt=field('Realtime address',rtURL,{hint:'wss:// (ws:// only on this PC or your network). The address is never shown in chat.'}), extraProto=field('Speaks',proto)
+    kind.addEventListener('change',()=>{
+      const p=COMPAT_PRESET[kind.value]
+      if(p){ if(!baseURL.value || Object.values(COMPAT_PRESET).some(x=>x.baseURL===baseURL.value)) baseURL.value=p.baseURL; rtURL.value=p.realtimeURL; if(!label.value) label.value=p.label }
+      sync()
+    })
+    // Realtime fields the engine's setKey takes (DOCS 3.4): protocol, auth
+    // style and sample rate from the preset; a custom address speaks the
+    // OpenAI Realtime protocol with a Bearer key unless the engine says more.
     const opts=()=>{
-      const p=prov.value
-      return {provider:p,label:label.value.trim()||undefined,baseURL:p==='compat'?baseURL.value.trim():undefined,region:p==='elevenlabs'?region.value:undefined,version:p==='anthropic'?version.value:undefined}
+      const p=prov.value, rt=p==='compat' && kind.value!=='text', pre=COMPAT_PRESET[kind.value] ?? {protocol:proto.value,authStyle:proto.value==='gemini-live'?'header':'bearer',authName:proto.value==='gemini-live'?'x-goog-api-key':undefined}
+      return {provider:p,label:label.value.trim()||undefined,baseURL:p==='compat'?baseURL.value.trim():undefined,region:p==='elevenlabs'?region.value:undefined,version:p==='anthropic'?version.value:undefined,
+        ...(rt?{realtimeURL:rtURL.value.trim(),protocol:pre.protocol,authStyle:pre.authStyle,authName:pre.authName,sampleRate:pre.sampleRate}:{})}
     }
     const after=async r=>{
       if(r?.error) return result(note,'err',r.error)
@@ -858,9 +1222,9 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       // Back to the agent that asked for a key, with it chosen.
       const d=studio.selected && studio.drafts.get(studio.selected)
       if(studio.keyFor && d){
-        const kind=prov.value
-        if(d.mode!=='text' && d.voice.provider===kind && !d.voice.credentialId) d.voice.credentialId=r.id
-        else if(TEXT_KINDS.includes(kind) && !d.text.credentialId) d.text.credentialId=r.id
+        const made=credById(r.id), drives=made?keyKind(made):prov.value
+        if(d.mode!=='text' && d.voice.provider===drives && !d.voice.credentialId) d.voice.credentialId=r.id
+        else if(TEXT_KINDS.includes(prov.value) && !d.text.credentialId) d.text.credentialId=r.id
         d.dirty=true
         studio.view='agent'; studio.keyFor=null; studio.built=null; paintStudio()
       }
@@ -872,11 +1236,13 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       if(!key && prov.value!=='compat') return result(note,'err','Type or paste the API key.')
       after(await call('setKey',{...opts(),key}))
     },{id:'aiSaveTyped'})
-    const sync=()=>{ const p=prov.value; extraBase.hidden=p!=='compat'; extraRegion.hidden=p!=='elevenlabs'; extraVersion.hidden=p!=='anthropic' }
+    function sync(){ const p=prov.value; extraBase.hidden=extraKind.hidden=p!=='compat'; extraRt.hidden=p!=='compat' || kind.value==='text'; extraProto.hidden=p!=='compat' || kind.value!=='custom'; extraRegion.hidden=p!=='elevenlabs'; extraVersion.hidden=p!=='anthropic' }
     prov.addEventListener('change',sync)
+    // Asked for from a preset row (OpenRouter / Azure / Custom realtime).
+    if(studio.keyFor==='compat'){ const d=studio.selected && studio.drafts.get(studio.selected); if(d?.voice?.provider==='custom-realtime' && COMPAT_PRESET[d.voice.preset]){ kind.value=d.voice.preset; kind.dispatchEvent(new Event('change')) } else if(d?.voice?.provider==='custom-realtime'){ kind.value='custom' } }
     sync()
     const add=h('section',{class:'aiSec aiAddKey'},h('h4',{class:'aiSecHead',text:'Add a key'}),
-      h('div',{class:'aiGrid'},field('Provider',prov),field('Name',label),extraBase,extraRegion,extraVersion),
+      h('div',{class:'aiGrid'},field('Provider',prov),field('Name',label),extraKind,extraBase,extraRt,extraProto,extraRegion,extraVersion),
       h('div',{class:'aiActions'},paste),
       // Same storage truth as the line above the list (snap.storage).
       h('div',{class:'aiTyped'},field('Typing instead',typed,{hint:snap.storage==='memory-only'?'Kept in memory only until Soundstage quits; the box empties as soon as you save.':'Saved encrypted on this PC; the box empties as soon as you save.'}),saveTyped),
@@ -910,12 +1276,13 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     const u=saved?.usage||{todayUSD:0,monthUSD:0}
     // Any spend shows at least a sliver of fill (CSSOM width, CSP-safe).
     const day=d.limits.dailyUSD, spent=+u.todayUSD||0, pct=spent>0?Math.min(100,Math.max(2,spent/(day||1)*100)):0
-    const cost=h('div',{class:'aiCost'},
+    const cost=h('div',{class:'aiCost av-spend'},
       h('div',{class:'aiCostRow'},h('span',{text:'Spent today (estimate)'}),h('b',{class:'oa-num',text:`${money(u.todayUSD)} of ${money(day)}`})),
       h('div',{class:'oa-meter',role:'meter','aria-label':'Spent today','aria-valuemin':'0','aria-valuemax':String(day),'aria-valuenow':String(+(u.todayUSD||0).toFixed(2))},h('i',{style:{width:`${+pct.toFixed(2)}%`}})),
       l?h('div',{class:'aiCostRow'},h('span',{text:'This session'}),h('b',{class:'oa-num',text:`${money(l.sessionUSD)} of ${money(d.limits.sessionUSD)}`})):null,
       h('div',{class:'aiCostRow'},h('span',{text:'This month, all agents'}),h('b',{class:'oa-num',text:`${money(snap.monthUSD)} of ${money(snap.globalLimits?.monthlyUSD??20)}`})),
-      h('div',{class:'aiCostRow'},h('span',{text:'Leaves when idle for'}),h('b',{class:'oa-num',text:`${d.limits.idleMinutes} min`})),
+      h('div',{class:'aiCostRow'},h('span',{text:'Pauses when nobody asks for'}),h('b',{class:'oa-num',text:`${d.limits.idleMinutes} min`})),
+      h('div',{class:'aiCostRow'},h('span',{text:'When nobody is listening'}),h('b',{text:onEmptyOf(d)==='leave'?'Leaves at once':'Pauses'})),
       h('div',{class:'aiCostRow'},h('span',{text:'Most replies a minute'}),h('b',{class:'oa-num',text:String(d.limits.repliesPerMin)})),
       saved?btn('Reset usage','oa-btn--sm oa-btn--quiet aiReset',async()=>{ const r=await call('resetUsage',{agentId:saved.id}); if(r?.error) warn(r.error); await refresh() },{id:'aiResetUsage'}):null)
     const status=l?h('div',{class:'aiPvStatus',role:'status'},hearing(l)?h('span',{class:'oa-bug is-rec',text:'Hears'}):null,h('span',{text:statusText(l)})):null
@@ -990,12 +1357,11 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
           btn('Just me','oa-btn--sm aiLocal',()=>summon(a.id,'local'),{disabled:off,title:'Local Assistant: no extra participant. Answers come privately to you.'}))
         if(missingKey(a)) acts.append(h('span',{class:'oa-bug is-attn',text:'No key'}))
       }else{
-        const paused=l.paused||'', speaking=l.state==='speaking'||l.state==='thinking'
-        if(speaking) acts.append(btn('Stop','oa-btn--sm',()=>{ player.stop(a.id); control(a.id,'stop') },{ic:'speakerOff',title:'Stop speaking'}))
-        if(/ is muted\.$/.test(paused)) acts.append(btn('Unmute','oa-btn--sm',()=>control(a.id,'unmute'),{ic:'mic'}))
-        else if(/was moved by/.test(paused)) acts.append(btn('Return','oa-btn--sm',()=>control(a.id,'return'),{title:`Bring ${a.name} back to your channel`}))
-        else if(paused) acts.append(btn('Resume','oa-btn--sm',()=>control(a.id,'resume'),{title:'Starts a new session budget; daily and monthly caps still apply'}))
-        else if(l.voice && l.state!=='joining') acts.append(btn('Mute','oa-btn--sm',()=>control(a.id,'mute'),{ic:'mute',title:`${a.name} stops listening and speaking until unmuted`}))
+        // One Pause / Play (design-ai-v2-027): paused closes the connection.
+        const v=viewOf(l), speaking=l.state==='speaking'||l.state==='thinking'
+        if(speaking) acts.append(btn('Stop','oa-btn--sm',()=>{ player.stop(a.id); void act(a.id,'stop') },{ic:'square',title:'Stop speaking; it keeps listening'}))
+        if(v?.state==='live' || v?.state==='speaking') acts.append(btn('Pause','oa-btn--sm av-pp',()=>void pausePlay(a.id),{ic:'pause',title:`${a.name} closes its connection. Costs nothing.`}))
+        else if(v?.state==='paused' || v?.state==='held') acts.append(btn('Play','oa-btn--sm av-pp',()=>void pausePlay(a.id),{ic:'play',title:v.state==='held'?`Paused: ${heldReason(v,a)}`:`${a.name} opens its connection again`}))
         if(l.mode==='local') acts.append(btn('Open','oa-btn--sm',()=>{ close(); drawer.open(a.id) },{ic:'chat',title:'Private answers'}))
         // While a join waits, Dismiss cancels it.
         acts.append(btn(l.state==='joining'?'Cancel':'Dismiss','oa-btn--outline oa-btn--sm aiDismiss',()=>dismiss(a.id),{ic:l.state==='joining'?'close':'log-out'}))
@@ -1060,47 +1426,674 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
 
   // ---------- roster rows and stage tiles ----------
   const ownLive=p=>[...live.values()].find(l=>l.clientID===p.id && l.mode==='companion')
-  function ownControls(p,cls){
-    const l=ownLive(p)
-    if(!l) return null
-    const a=agentById(l.agentId)
-    const name=a?.name||base(p.name)
-    const paused=l.paused||''
-    const box=h('div',{class:cls,role:'group','aria-label':`${name} controls`,'data-key':`${l.agentId}|${paused}`})
-    const mk=(ic,label,fn)=>h('button',{type:'button',class:'aiCtl',title:label,'aria-label':label,on:{click:e=>{ e.stopPropagation(); fn() }}},icon(ic))
-    box.append(mk('speakerOff',`Stop ${name} speaking`,()=>control(l.agentId,'stop')),
-      / is muted\.$/.test(paused)?mk('mic',`Unmute ${name}`,()=>control(l.agentId,'unmute')):mk('mute',`Mute ${name}`,()=>control(l.agentId,'mute')),
-      mk('log-out',`Dismiss ${name}`,()=>dismiss(l.agentId)))
-    return box
+  // Someone else's agent: its owner and provider, only from its own verified
+  // join / "now uses" notices in chat (chyron(), below); never guessed.
+  const otherInfo=new Map()   // clientId -> {owner, provider}
+  // State hooks on one surface (design §3): data-ai, data-ai-state, data-ai-why.
+  function mark(node,own,v){
+    if(node.dataset.ai!==(own?'own':'other')) node.dataset.ai=own?'own':'other'
+    if(own && v){
+      if(node.dataset.aiState!==v.state) node.dataset.aiState=v.state
+      if(v.state==='held'){ if(node.dataset.aiWhy!==v.why) node.dataset.aiWhy=v.why } else delete node.dataset.aiWhy
+    }else{ delete node.dataset.aiState; delete node.dataset.aiWhy }
+    if(own && v?.state==='switching') node.setAttribute('aria-busy','true'); else node.removeAttribute('aria-busy')
   }
-  // A participant row (tree) or member row: the AI identity bug, an outlined
-  // avatar, and (own agents, tree only) Stop / Mute / Dismiss.
-  function peer(node,p){
-    if(!p?.ai || !node) return
+  // What a click does now, in words (aria-label and title; contract §3.2).
+  function ownLabel(name,v,a){
+    const n=`${name} [AI]`
+    if(v.state==='paused') return `${n}, paused by you. Click to play.`
+    if(v.state==='held') return `${n}, paused: ${heldReason(v,a)}. Click to play.`
+    if(v.state==='switching') return `${n}, ${v.joining?'joining':'switching'}. Wait a moment.`
+    if(v.state==='speaking') return `${n}, speaking. Click to pause.`
+    return `${n}, hears this channel. Click to pause.`
+  }
+  const initials=name=>[...String(name||'?').replace(/\[AI\]/g,'').trim()].slice(0,2).join('').toUpperCase() || '?'
+  // The row tail where the Hears bug sits: the red bug while the server shows
+  // it recording, else a state text (paused / held / switching), else AI.
+  function tailFor(own,v,p){
+    if(own && v && ['paused','held','switching'].includes(v.state)){
+      const ic=v.state==='paused'?'pause':v.state==='held'?'circle-pause':'refresh-cw'
+      const text=v.state==='paused'?'Paused':v.state==='held'?HELD_TAIL[v.why]||'Paused':v.joining?'Joining':v.retry?'Retrying':'Switching'
+      return h('span',{class:'av-state aiTail','data-k':`${v.state}|${text}`},icon(ic),h('span',{text}))
+    }
+    if(p.isRecording) return h('span',{class:'oa-bug is-rec aiBug aiTail','data-k':'rec',text:'Hears',title:'Hears this channel'})
+    if(!own && p.isAway) return h('span',{class:'av-state aiTail','data-k':'away',title:'Paused by its owner'},icon('pause'),h('span',{text:'Paused'}))
+    return h('span',{class:'oa-bug is-plate aiBug aiTail','data-k':'plate',text:'AI',title:'AI agent'})
+  }
+  function subLine(p,l,v,a){
+    if(!l){ const o=otherInfo.get(p.id); return !p.isRecording && p.isAway?'Paused':o?`Agent of ${o.owner} · ${o.provider}`:'AI agent' }
+    if(v.state==='speaking') return 'Speaking'
+    if(v.state==='paused') return v.why==='empty'?'Nobody is listening':'Costs nothing'
+    if(v.state==='held') return heldReason(v,a)
+    if(v.state==='switching') return v.joining?'Joining':v.to?`To ${v.to}`:'Switching'
+    return `Agent of ${ownerName()||'you'} · ${providerName(a)}`
+  }
+  function tileNote(l,v,a){
+    if(v.state==='speaking') return groupOf(a).bargeIn==='finish'?'Speaking · finishes its answer':'Speaking'
+    if(v.state==='paused') return v.why==='empty'?'Paused · nobody is listening':'Paused · costs nothing'
+    if(v.state==='held'){ const r=heldReason(v,a); return `Paused · ${r.charAt(0).toLowerCase()}${r.slice(1)}` }
+    if(v.state==='switching') return v.joining?'Joining':v.to?`Switching to ${v.to}`:v.retry?'Retrying':'Switching'
+    return l.state==='listening' && l.speaker?`Listening to ${l.speaker}`:''
+  }
+  // A participant row (tree) or member row (People): tail, hover key, the
+  // People second line, and on your own agent: click = Pause / Play.
+  function decorateRow(node,p){
+    const l=p.ownAi?ownLive(p):null, own=!!l, v=own?viewOf(l):null, a=own?agentById(l.agentId):null
     node.classList.add('aiPerson')
     node.querySelector(':scope>.avatar')?.classList.add('aiAvatar')
-    const name=[...node.children].find(c=>c.tagName==='SPAN' && !c.classList.contains('avatar'))
-    const bug=h('span',{class:'oa-bug is-plate aiBug',text:'AI',title:'AI agent'})
-    if(name) name.after(bug); else node.append(bug)
-    const label=node.getAttribute('aria-label')
-    if(label && !/AI agent/.test(label)) node.setAttribute('aria-label',label+', AI agent'+(p.isRecording?', hears this channel':''))
-    if(p.ownAi && node.parentElement?.classList.contains('voicePeer')){
-      node.parentElement.classList.add('aiOwnPeer')
-      const box=ownControls(p,'aiOwn')
-      if(box) node.after(box)
+    mark(node,own,v)
+    const want=tailFor(own,v,p), old=node.querySelector(':scope>.aiTail')
+    if(old?.dataset.k!==want.dataset.k){
+      if(old) old.replaceWith(want)
+      else { const name=[...node.children].find(c=>c.tagName==='SPAN' && !c.classList.contains('avatar')); if(name) name.after(want); else node.append(want) }
+    }
+    let key=node.querySelector(':scope>.av-act')
+    if(own){
+      const g=['live','speaking'].includes(v.state)?'pause':'play'
+      if(!key){ key=h('span',{class:'av-act','aria-hidden':'true'},icon(g)); node.append(key) }
+      else retarget(key.firstElementChild,g)
+      const label=ownLabel(a?.name||base(p.name),v,a)
+      if(node.getAttribute('aria-label')!==label) node.setAttribute('aria-label',label)
+      if(node.title!==label) node.title=label
+      // Click / Enter / Space: Pause or Play (Send message is in the menu).
+      node.onclick=e=>{ e.preventDefault(); void pausePlay(l.agentId,node) }
+    }else{
+      key?.remove()
+      const label=node.getAttribute('aria-label')
+      if(label && !/AI agent/.test(label)) node.setAttribute('aria-label',label+', AI agent'+(p.isRecording?', hears this channel':''))
+    }
+    if(node.id.startsWith('member')){
+      const name=[...node.children].find(c=>c.tagName==='SPAN' && !c.classList.contains('avatar') && !c.classList.contains('aiTail') && !c.classList.contains('av-act'))
+      let sub=name?.querySelector(':scope>.av-sub-line')
+      if(name && !sub){ sub=h('span',{class:'av-sub-line'}); name.append(sub) }
+      if(sub) setText(sub,subLine(p,l,v,a))
     }
   }
-  // A stage tile: Hears + AI bugs top-right, outlined avatar, sub-line, and
-  // owner controls (own agents) on hover or focus.
-  function tile(node,label,p){
-    if(!p?.ai || !node) return
+  // A stage tile: avatar + state note centred, Hears / Limit / AI bugs
+  // top-right, the lower-third sub-line, and (own) the click cue top-left.
+  function decorateTile(node,p){
+    const l=p.ownAi?ownLive(p):null, own=!!l, v=own?viewOf(l):null, a=own?agentById(l.agentId):null
     node.classList.add('aiTile')
-    node.querySelector(':scope>.avatar')?.classList.add('aiAvatar')
-    node.append(h('div',{class:'aiTr'},p.isRecording?h('span',{class:'oa-bug is-rec',text:'Hears'}):null,h('span',{class:'oa-bug is-plate',text:'AI'})))
-    const l=p.ownAi && ownLive(p), a=l && agentById(l.agentId)
-    label?.append(h('span',{class:'aiTileSub',text:a?`Agent of ${ownerName()||'you'}, via ${viaName(a)}`:'AI agent'}))
-    const box=p.ownAi?ownControls(p,'aiHud'):null
-    if(box) node.append(box)
+    mark(node,own,v)
+    let mid=node.querySelector(':scope>.av-tilemid')
+    if(!mid){
+      const av=node.querySelector(':scope>.avatar')
+      av?.classList.add('aiAvatar')
+      mid=h('div',{class:'av-tilemid'},av,h('span',{class:'av-tilenote'}))
+      node.prepend(mid)
+    }
+    setText(mid.querySelector('.av-tilenote'),own?tileNote(l,v,a):'')
+    const tr=node.querySelector(':scope>.aiTr') ?? node.appendChild(h('div',{class:'aiTr'}))
+    const k=`${own?v.state+'|'+(v.why||''):'o'}|${!!p.isRecording}`
+    if(tr.dataset.k!==k){
+      tr.dataset.k=k
+      tr.replaceChildren(...[p.isRecording?h('span',{class:'oa-bug is-rec',text:'Hears'}):null,
+        own && v.state==='held'?h('span',{class:'oa-bug is-attn',text:HELD_TAIL[v.why]||'Paused'}):null,
+        h('span',{class:'oa-bug is-plate',text:'AI'})].filter(Boolean))
+    }
+    const label=node.querySelector(':scope>b')
+    let sub=label?.querySelector('.aiTileSub')
+    if(label && !sub){ sub=h('span',{class:'aiTileSub'}); label.append(sub) }
+    if(sub){
+      const o=otherInfo.get(p.id)
+      setText(sub,own?`Agent of ${ownerName()||'you'} · ${['paused','held'].includes(v.state)?'paused':providerName(a)}`:o?`Agent of ${o.owner} · ${o.provider}`:'AI agent')
+    }
+    let cue=node.querySelector(':scope>.av-cue')
+    if(own){
+      const g=['live','speaking'].includes(v.state)?'pause':'play'
+      if(cue?.dataset.k!==g){ const n=h('span',{class:'av-cue','aria-hidden':'true','data-k':g},icon(g),h('span',{text:g==='pause'?'Pause':'Play'})); if(cue) cue.replaceWith(n); else node.append(n) }
+      const lbl=ownLabel(a?.name||base(p.name),v,a)
+      if(node.getAttribute('aria-label')!==lbl) node.setAttribute('aria-label',lbl)
+      if(!node.aiClick){
+        node.aiClick=true
+        const go=()=>{ const q=state()?.people.find(x=>x.id===p.id), ll=q && ownLive(q); if(ll) void pausePlay(ll.agentId,node) }
+        node.addEventListener('click',e=>{ if(!e.target.closest('button,a,input')) go() })
+        node.addEventListener('keydown',e=>{ if((e.key==='Enter' || e.key===' ') && e.target===node && !e.repeat){ e.preventDefault(); go() } })
+      }
+    }else cue?.remove()
+  }
+  // Called by app.js for every rendered row and tile.
+  function peer(node,p){
+    if(!node || !p) return
+    if(p.ai) return decorateRow(node,p)
+    markBot(node,p)
+  }
+  // Treat as bot (design §8.2): a bot glyph on the row, a People sub-line;
+  // in place, so a change shows before the next roster render.
+  function markBot(node,p){
+    const on=snap.agents.length>0 && !!p.uid && treated().has(p.uid)
+    const mark=node.querySelector(':scope>.av-botmark'), note=` · You treat ${p.name} as a bot`
+    if(on===!!mark) return
+    const bare=note.slice(3)
+    if(!on){
+      mark.remove(); node.querySelector('.av-sub-line.av-botline')?.remove()
+      if(node.title===bare) node.title=''
+      else if(node.title.endsWith(note)) node.title=node.title.slice(0,-note.length)
+      return
+    }
+    const bot=icon('bot'); bot.classList.add('av-botmark')
+    node.append(bot)
+    node.title=node.title?node.title+note:bare
+    if(node.id.startsWith('member')){
+      const name=[...node.children].find(c=>c.tagName==='SPAN' && !c.classList.contains('avatar'))
+      name?.append(h('span',{class:'av-sub-line av-botline',text:'Treated as a bot on this PC'}))
+    }
+  }
+  function tile(node,label,p){ if(node && p?.ai) decorateTile(node,p) }
+
+  // ---------- Pause / Play ----------
+  // The 026 engine's actions as a fallback (pause = mute; play = unmute,
+  // return or resume), so every surface works before the v2 engine lands.
+  const LEGACY={pause:()=>'mute',play:v=>v?.why==='moved'?'return':v?.why==='owner'?'unmute':'resume'}
+  async function act(agentId,action,extra={}){
+    const {quiet,...rest}=extra
+    let r=await call('control',{agentId,action,...rest})
+    if(r?.error==='Unavailable' && LEGACY[action]) r=await call('control',{agentId,action:LEGACY[action](viewOf(live.get(agentId))),...rest})
+    if(r?.error && !quiet) warn(r.error)
+    refreshSoon()
+    return r
+  }
+  // One click on your own agent anywhere (§4.1). Switching: nothing. Held:
+  // a Play attempt; if the engine refuses, the menu opens with the reason.
+  async function pausePlay(agentId,from){
+    const l=live.get(agentId), v=viewOf(l)
+    if(!v || v.state==='switching') return null
+    if(v.state==='live' || v.state==='speaking'){ player.stop(agentId); return act(agentId,'pause') }
+    // Moved away by someone: Play brings it back to your channel (engine 'return').
+    const r=await act(agentId,v.why==='moved'?'return':'play',{quiet:v.state==='held'})
+    if(r?.error && v.state==='held') openAgentMenu(agentId,{anchor:from})
+    return r
+  }
+  // The global key (Settings › Keybinds, "Pause/Play my AI agents"): your
+  // agents in this channel; any that hears pauses them all, else all play.
+  // The v2 engine handles the global key itself (aiRuntime.toggleAll); this
+  // covers an in-app trigger: one control for all agents, else per agent.
+  hotkeys.on('aiToggle',async()=>{
+    const r=await call('control',{all:true,action:'toggle'})
+    if(!r?.error){ refreshSoon(); return }
+    const s=state()
+    const mine=[...live.values()].filter(l=>l.mode==='local' || s && s.people.some(p=>p.id===l.clientID && p.channel===s.channel))
+    const views=mine.map(l=>[l,viewOf(l)]).filter(([,v])=>v && v.state!=='switching')
+    const playing=views.filter(([,v])=>v.state==='live' || v.state==='speaking')
+    for(const [l] of playing.length?playing:views) void pausePlay(l.agentId)
+  })
+  // A menu pick: saved to the agent and applied live by the engine, as one
+  // control action in the engine's shape (ai-agents-v2-engine-027 DOCS 3.2,
+  // e.g. {action:'model', model, target?:'text'}). `ctl` null, or an engine
+  // without that action: one save instead (a live agent applies a save at once
+  // on the v2 engine; the 026 engine on its next join).
+  async function choose(agentId,ctl,patch){
+    let r=ctl?await call('control',{agentId,...ctl}):{error:'Unavailable'}
+    if(r?.error==='Unavailable' && patch && agentById(agentId)){
+      const d=fromAgent(agentById(agentId)); patch(d)
+      r=await call('save',payload(d))
+      if(r?.warning) warn(r.warning)
+    }
+    if(r?.error) warn(r.error)
+    refreshSoon()
+    return r
+  }
+  // What this engine stores (older engines lack the newer fields): a control
+  // the engine cannot honour is shown disabled, never as a dead switch.
+  const hasField=(a,k)=>!!a && (Object.prototype.hasOwnProperty.call(a,k) || !!a.group && Object.prototype.hasOwnProperty.call(a.group,k))
+  const engineHas=k=>snap.agents.some(a=>hasField(a,k))
+  // Today's limit reached: raise this agent's daily limit by $1 (a saved
+  // setting, shown as such), then play.
+  async function raiseAndPlay(agentId){
+    const a=agentById(agentId)
+    if(!a) return
+    const d=fromAgent(a); d.limits.dailyUSD=Math.round(((+d.limits.dailyUSD||0)+1)*100)/100
+    const s=await call('save',payload(d))
+    if(s?.error) return warn(s.error)
+    await refresh()
+    return act(agentId,'play')
+  }
+  function openAgentMenu(agentId,{anchor,x,y}={}){
+    const l=live.get(agentId)
+    if(!l) return false
+    const r=anchor?.getBoundingClientRect?.()
+    const at={anchor,x:x ?? (r?r.left:undefined),y:y ?? (r?r.bottom+4:undefined)}
+    if(l.mode==='local' || l.clientID==null) return openSectionMenu(agentSection(agentId,null),at)
+    return openPersonMenu(l.clientID,at)
+  }
+
+  // ---------- the right-click AI menu (design §4.3 - §4.5, §8) ----------
+  registerMenuSection((person,{self})=>{
+    const s=state(), p=!self && person && s?.people.find(q=>q.id===person.id)
+    if(!p) return null
+    const l=p.ai && p.ownAi ? ownLive(p) : null
+    if(l) return agentSection(l.agentId,p)
+    if(p.ai) return {head:otherHead(p)}
+    if(snap.agents.length && /^[A-Za-z0-9+/=_-]{8,64}$/.test(p.uid||'')) return {afterMute:[{node:treatRow(p)}]}
+    return null
+  })
+  function otherHead(p){
+    const o=otherInfo.get(p.id)
+    return h('div',{class:'av-hd is-other'},h('span',{class:'oa-av is-ai','aria-hidden':'true',text:initials(base(p.name))}),
+      h('div',{class:'av-who'},h('div',{class:'av-name'},h('b',{text:p.name}),p.isRecording?h('span',{class:'oa-bug is-rec',text:'Hears'}):h('span',{class:'oa-bug is-plate',text:'AI'})),
+        h('div',{class:'av-meta',text:o?`Agent of ${o.owner} · via ${o.provider}`:'AI agent of someone here'}),
+        h('div',{class:'av-meta is-3',text:p.isRecording?'Hears this channel while it is here':'Paused. It hears nothing now.'}),
+        h('div',{class:'av-ro'},icon('lock'),h('span',{text:o?`Only ${o.owner} can pause or change it.`:'Only its owner can pause or change it.'}))))
+  }
+  function treatRow(p){
+    const b=h('button',{type:'button',role:'menuitemcheckbox',tabindex:'-1',class:'umCheck av-bot','aria-checked':String(treated().has(p.uid))},
+      h('span',null,'Treat as bot',h('small',{text:`Your AI agents don't count ${p.name} as someone listening. Only on this PC.`})),
+      h('span',{class:'umBox','aria-hidden':'true'}))
+    b.addEventListener('click',()=>{ const on=b.getAttribute('aria-checked')!=='true'; b.setAttribute('aria-checked',String(on)); setTreated(p.uid,on) })
+    return b
+  }
+  // The header: who, state, provider · model, spend today (or the reason).
+  function menuHead(agentId){
+    const av=h('span',{class:'oa-av is-ai','aria-hidden':'true'}), nm=h('b'), row=h('div',{class:'av-name'},nm)
+    const meta=h('div',{class:'av-meta'}), meta3=h('div',{class:'av-meta is-3'})
+    const node=h('div',{class:'av-hd'},av,h('div',{class:'av-who'},row,meta,meta3))
+    function paint(){
+      const l=live.get(agentId), a=agentById(agentId)
+      if(!l || !a) return
+      const v=viewOf(l), today=money(todayUSD(agentId)), n=a.name
+      if(node.dataset.aiState!==v.state) node.dataset.aiState=v.state
+      setText(av,initials(n)); av.classList.toggle('is-talk',v.state==='speaking')
+      setText(nm,l.mode==='local'?`${n} · just you`:nickOf(a))
+      const bug=v.state==='held'?['oa-bug is-attn',HELD_TAIL[v.why]||'Paused']:l.recording && ['live','speaking'].includes(v.state)?['oa-bug is-rec','Hears']:null
+      const old=row.querySelector('.oa-bug')
+      if(!bug) old?.remove()
+      else if(!old) row.append(h('span',{class:bug[0],text:bug[1]}))
+      else { if(old.className!==bug[0]) old.className=bug[0]; setText(old,bug[1]) }
+      // The engine's live summary names what is really running (v2).
+      const model=typeof l.model==='string' && l.model?l.model:modelOf(a)
+      setText(meta,`${v.state==='held'?'Paused · ':''}${typeof l.providerName==='string' && l.providerName?l.providerName:providerName(a)}${model?` · ${model}`:''}`)
+      const retiring=typeof l.retires==='string' && l.retires?{shutdown:l.retires}:catalogs.get(a.voice?.provider==='pipeline' || a.mode==='text'?a.text?.credentialId:a.voice?.credentialId)?.models?.find(m=>m.id===model && m.shutdown)
+      const listen=listenOf(a), wake=(a.triggers?.wakeWord||a.name).trim()
+      let third, attn=false
+      if(v.state==='held'){ attn=true; third=v.why==='budget'?`${today} today, your daily limit. Nothing is sent.`:`${heldReason(v,a)}. Nothing is sent.` }
+      else if(v.state==='switching') third=v.joining?'Joining':v.retry?'Retrying':v.to?`Switching to ${v.to}`:'Switching'
+      else if(v.state==='paused') third=v.why==='empty'?(l.mode==='local'?"Stopped: you're not listening. Play when you're back.":'Paused · nobody is listening · $0 now'):'Paused by you · $0 now'
+      else if(v.state==='speaking') third=`Speaking · ${today} today`
+      else if(l.state==='listening' && l.speaker) third=`Listening to ${l.speaker}`
+      else third=`${today} today · ${listen==='name'?`listening for "${wake}"`:listen==='open'?'hears everything':'Push-to-Ask only'}`
+      if(retiring && !attn && v.state!=='switching'){ third=`Retires ${dateText(retiring.shutdown)} · switch it under Model`; attn=true }
+      setText(meta3,third)
+      meta3.className='av-meta '+(attn?'is-attn':'is-3')
+    }
+    return {node,paint}
+  }
+  // The whole menu for one of your agents (p: its TeamSpeak client; null for
+  // the Local Assistant, which has no volume or user info).
+  function agentSection(agentId,p){
+    const a0=agentById(agentId), hd=menuHead(agentId), local=!p
+    const utilities=cls=>[
+      {icon:'scroll-text',label:'Show transcript',className:cls,run:()=>drawer.open(agentId)},
+      {icon:'rotate-ccw',label:'Reset conversation',className:cls,title:'Forgets the conversation; settings stay',run:()=>void act(agentId,'reset')},
+      {icon:'settings',label:'Edit settings…',className:cls,run:()=>openStudio(agentId)},
+      p?{builtin:'sendMessage',className:cls}:null,
+    ].filter(Boolean)
+    const items=[
+      {separator:true},
+      {id:'aiMiPause',primary:true,icon:'pause',label:'Pause',sub:'',run:()=>void menuPlay(agentId)},
+      {id:'aiMiStop',icon:'square',label:'Stop speaking',value:'keeps listening',run:()=>{ player.stop(agentId); void act(agentId,'stop') }},
+      {separator:true},
+      {id:'aiMiModel',icon:'cpu',label:'Model',value:'',submenu:ctx=>modelMenu(agentId,ctx)},
+      {id:'aiMiKey',icon:'key-round',label:'API key',value:'',submenu:()=>keyMenu(agentId)},
+      {id:'aiMiVoice',icon:'audio-waveform',label:'Voice',value:'',submenu:ctx=>voiceMenu(agentId,ctx)},
+      {id:'aiMiGroup',icon:'messages-square',label:'Group chat',value:'',submenu:()=>groupMenu(agentId)},
+      {separator:true},
+      {id:'aiMiListen',icon:'ear',label:'Listens to',value:'',submenu:()=>listenMenu(agentId)},
+      {id:'aiMiWho',icon:'users',label:'Who can ask',value:'',submenu:()=>whoMenu(agentId)},
+      {id:'aiMiMode',icon:'layers',label:'Mode',value:'',submenu:()=>modeMenu(agentId)},
+      {id:'aiMiFollow',icon:'arrow-left-right',label:'When I switch channels',submenu:()=>followMenu(agentId)},
+      {id:'aiMiEmpty',icon:'door-open',label:'When the channel empties',submenu:()=>emptyMenu(agentId)},
+      {separator:true,className:'av-wide-only'},
+      ...utilities('av-wide-only'),
+      ...(p?[{separator:true,className:'av-wide-only'},{builtin:'volume',className:'av-wide-only'},{builtin:'mute',className:'av-wide-only'},{builtin:'userInfo',className:'av-wide-only'}]:[]),
+      // Short windows (max-height 700 px): the rows above fold into More.
+      {id:'aiMiMore',icon:'ellipsis',label:'More',className:'av-short-only',submenu:()=>({label:'More',className:'is-narrow',
+        items:[...utilities(''),...(p?[{separator:true},{builtin:'volume',set:'more'},{builtin:'mute',set:'more'},{builtin:'userInfo'}]:[])]})},
+      {separator:true},
+      {id:'aiMiDismiss',icon:'log-out',label:local?'Dismiss':`Dismiss from ${channelName()||'this channel'}`,className:'is-end',run:()=>void dismiss(agentId)},
+    ]
+    return {replace:true,className:'aiMenu',label:`Actions for ${a0?nickOf(a0):'your agent'}`,backLabel:a0?.name||'Back',head:hd.node,items,
+      update(){
+        const root=hd.node.parentElement, l=live.get(agentId), a=agentById(agentId)
+        if(!root) return
+        if(!l || !a) return void closeMenus()
+        hd.paint()
+        const v=viewOf(l), q=id=>root.querySelector('#'+id)
+        const val=(id,text)=>{ const n=q(id)?.querySelector('.av-val'); if(n) setText(n,text) }
+        const pp=q('aiMiPause')
+        if(pp){
+          const playing=v.state==='live' || v.state==='speaking', more=v.state==='held' && v.why==='budget'
+          retarget(pp.firstElementChild,playing?'pause':'play')
+          const raised=money((+a.limits?.dailyUSD||0)+1)
+          setText(pp.querySelector('b'),playing?'Pause':more?`Play, raise the daily limit to ${raised}`:'Play')
+          setText(pp.querySelector('small'),v.state==='speaking'?'Stops talking and closes the connection.':playing?'Stops listening, even for its name, and closes the connection. Costs nothing.'
+            :more?`Saves ${a.name}'s daily limit as ${raised}. Change it in Settings.`:v.state==='switching'?'Wait a moment.'
+            :v.why==='moved'?'Brings it back to your channel and opens the connection again.':'Opens the connection again and keeps the conversation.')
+          if(v.state==='switching') pp.setAttribute('aria-disabled','true'); else pp.removeAttribute('aria-disabled')
+        }
+        const stop=q('aiMiStop'); if(stop) stop.hidden=v.state!=='speaking'
+        const text=a.mode==='text'
+        val('aiMiModel',modelOf(a)||'Default')
+        val('aiMiKey',keyLabel(a))
+        val('aiMiVoice',text?'No voice':cap(voiceOf(a))||'Default')
+        if(text) q('aiMiVoice')?.setAttribute('aria-disabled','true'); else q('aiMiVoice')?.removeAttribute('aria-disabled')
+        val('aiMiGroup',groupOf(a).bargeIn==='finish'?'Finishes its answer':'Stops when anyone talks')
+        if(l.gateNote) q('aiMiGroup')?.setAttribute('title',l.gateNote==='ears-unavailable'?`Local listening is off: "${a.name}, stop" works by click or key only.`:'This provider does not report what it hears, so your PC hears the name first.')
+        val('aiMiListen',text?'@mentions':LISTEN_TEXT[listenOf(a)])
+        val('aiMiWho',WHO_TEXT[a.audience]||'')
+        val('aiMiMode',MODE_TEXT[a.mode]||'')
+        val('aiMiFollow',a.channelSwitch==='stay'?'Stays':a.channelSwitch==='dismiss'?'Leaves':'Follows')
+        val('aiMiEmpty',onEmptyOf(a)==='leave'?'Leaves':'Pauses')
+      }}
+  }
+  const keyLabel=a=>{
+    if(a.voice?.provider==='pipeline' && a.mode!=='text') return 'Pipeline'
+    return credById(a.mode==='text'?a.text?.credentialId:a.voice?.credentialId)?.label || 'No key'
+  }
+  async function menuPlay(agentId){
+    const v=viewOf(live.get(agentId))
+    if(v?.state==='held' && v.why==='budget') return raiseAndPlay(agentId)
+    return pausePlay(agentId)
+  }
+
+  // ---------- submenus ----------
+  const grp=text=>({node:h('div',{class:'av-grp'},h('span',{text}))})
+  const subhd=(title,small)=>({node:h('div',{class:'av-subhd'},h('b',{text:title}),small?h('small',{text:small}):null)})
+  const hint=(...parts)=>({node:h('p',{class:'av-hint'},...parts)})
+  const radio=(label,sub,checked,run,extra={})=>({kind:'opt',role:'menuitemradio',label,sub,checked,run,...extra})
+  const check=(label,sub,checked,run)=>({kind:'opt',role:'menuitemcheckbox',box:true,keep:true,label,sub,checked,run})
+  // Voice model lists per saved key (main fetches and classifies; only ids,
+  // kinds and dates reach the page). Cached until Refresh list.
+  const catalogs=new Map()   // credentialId -> {at, models, voices, error, loading}
+  const guessKind=id=>/realtime/i.test(id)?'realtime':/(^|[-_])live([-_.]|$)/i.test(id)?'live':/voice/i.test(id)?'realtime':/transcribe|whisper|scribe|ink-/i.test(id)?'stt':/tts|sonic|eleven_(v\d|flash|turbo|multilingual)/i.test(id)?'tts':'text'
+  function loadCatalog(cid,{refresh=false}={}){
+    const have=catalogs.get(cid)
+    if(have?.loading) return have.loading
+    const job=(async()=>{
+      let r=await call('catalog',{credentialId:cid,refresh})
+      // An engine without the catalog: the plain list, classified here.
+      if(r?.error==='Unavailable'){
+        const m=await call('models',{credentialId:cid})
+        r=m?.error?m:{models:(m.models||[]).map(id=>({id:String(id),kind:guessKind(String(id))}))}
+      }
+      if(r?.error) return {error:r.error}
+      return {at:Number.isFinite(r.checkedAt)?r.checkedAt:Date.now(),error:null,defaults:r.defaults && typeof r.defaults==='object'?r.defaults:null,
+        models:(Array.isArray(r.models)?r.models:[]).filter(m=>m && typeof m.id==='string' && MODEL_ID.test(m.id)).map(m=>({...m,kind:m.kind||guessKind(m.id)})).slice(0,500),
+        voices:Array.isArray(r.voices)?r.voices.filter(x=>x && typeof x.id==='string' && VOICE_ID.test(x.id)).slice(0,300):have?.voices ?? null}
+    })().then(v=>{ catalogs.set(cid,{...catalogs.get(cid),...v,loading:null}); return v },()=>{ catalogs.set(cid,{...catalogs.get(cid),loading:null}); return {error:'The list could not be loaded.'} })
+    catalogs.set(cid,{...have,loading:job})
+    return job
+  }
+  const ago=t=>{ const s=Math.max(0,Math.round((Date.now()-t)/1000)); return s<60?'just now':s<3600?`${Math.round(s/60)} min ago`:`${Math.round(s/3600)} h ago` }
+  const stamp=m=>{ const t=typeof m.created==='number'?(m.created<1e12?m.created*1000:m.created):Date.parse(m.created||''); return Number.isFinite(t)?t:0 }
+  function modelFact(m){
+    const proto=m.protocol || (m.kind==='live'?(/^gpt-live/.test(m.id)?'GPT-Live':'Live'):m.kind==='realtime'?'Realtime':m.kind==='stt'?'Speech to text':m.kind==='tts'?'Speech':'Text')
+    const fact=m.note || (m.billing==='minute'?'billed per minute':m.alias?'always the latest':/[-_]mini(\b|_|$)/.test(m.id)?'smaller, cheaper':'')
+    return [proto,m.created?dateText(m.created):'',fact].filter(Boolean).join(' · ')
+  }
+  // Newest (180 days, newest first), then the rest, then Retiring (§4.5).
+  // The engine's catalog carries no release dates: there, Newest is every
+  // current model in the engine's order and the rest are the legacy ones.
+  // supported:false (e.g. WebRTC-only GPT-Live) is listed but cannot be picked.
+  function modelRows(cid,kinds,current,pick,{groups=true,allTitle='All voice models'}={}){
+    const list=(catalogs.get(cid)?.models||[]).filter(m=>kinds.includes(m.kind))
+    const sub=m=>m.shutdown?`Retires ${dateText(m.shutdown)}`:m.current?'Current model':m.supported===false?`${modelFact(m)} · not in Soundstage yet`:modelFact(m)
+    const opt=m=>radio(m.id,sub(m),m.id===current,()=>pick(m.id),
+      {subClass:m.shutdown?'is-attn':'',subIcon:m.shutdown?'clock':null,className:'is-mono',disabled:m.supported===false && m.id!==current})
+    const rows=[]
+    if(current && !list.some(m=>m.id===current)) rows.push(opt({id:current,current:true}))
+    const dated=list.some(m=>stamp(m)>0)
+    const retiring=list.filter(m=>m.shutdown), cut=Date.now()-180*864e5
+    const isFresh=m=>dated?stamp(m)>=cut:!m.legacy
+    const fresh=list.filter(m=>!m.shutdown && isFresh(m)).sort((x,y)=>dated?stamp(y)-stamp(x):0)
+    const rest=list.filter(m=>!m.shutdown && !isFresh(m)).sort((x,y)=>x.id.localeCompare(y.id))
+    if(!groups) return [...rows,...[...fresh,...rest,...retiring].map(opt)]
+    if(fresh.length) rows.push(grp('Newest'),...fresh.map(opt))
+    if(rest.length) rows.push(grp(fresh.length?allTitle:'Voice models'),...rest.map(opt))
+    if(retiring.length) rows.push(grp('Retiring'),...retiring.map(opt))
+    return rows
+  }
+  const catalogLine=(cid,kinds)=>{
+    const c=catalogs.get(cid)
+    if(c?.loading && !c.at) return 'Loading the list…'
+    if(c?.error) return c.error
+    if(!c?.at) return 'Not loaded yet'
+    return `Checked ${ago(c.at)} · ${(c.models||[]).filter(m=>kinds.includes(m.kind)).length} found`
+  }
+  // The engine's live model swap covers the voice model and the text model;
+  // pipeline speech models are saved (null = save only).
+  const modelCtl=(role,model)=>!role || role==='voice'?{action:'model',model}:role==='text'?{action:'model',model,target:'text'}:null
+  function customModel(agentId,role,patch){
+    const a=agentById(agentId)
+    promptText({title:'Custom model ID',lead:`Any model ${a?providerName(a):'the provider'} offers on this protocol, including ones released today. If the provider refuses it, ${a?.name||'the agent'} goes back to its current model, paused.`,
+      label:'Model ID',placeholder:'e.g. gpt-realtime-3',submit:'Use this model',run:async id=>{
+        if(!MODEL_ID.test(id)) return {error:'Model names use letters, digits and . _ - : / @ + only.'}
+        const r=await choose(agentId,modelCtl(role,id),d=>patch(d,id))
+        return r?.error?{error:r.error}:{done:`${a?.name||'The agent'} switches to ${id}.`}
+      }})
+  }
+  function modelMenu(agentId,ctx){
+    const a=agentById(agentId)
+    if(!a) return {items:[]}
+    const pipeline=a.mode==='text' || a.voice?.provider==='pipeline'
+    const build=()=>{
+      const b=agentById(agentId) || a
+      const roles=pipeline?[
+        ...(b.mode!=='text'?[['stt','Speech to text',b.voice?.stt?.credentialId,['stt'],b.voice?.stt?.model,(d,id)=>{ d.voice.stt.model=id }]]:[]),
+        ['text','Text model',b.text?.credentialId,['text'],b.text?.model || DEFAULT_MODEL.text[credById(b.text?.credentialId)?.provider],(d,id)=>{ d.text.model=id }],
+        ...(b.mode!=='text'?[['tts','Speech',b.voice?.tts?.credentialId,['tts'],b.voice?.tts?.model,(d,id)=>{ d.voice.tts.model=id }]]:[]),
+      ]:[['voice',null,b.voice?.credentialId,['realtime','live'],modelOf(b),(d,id)=>{ d.voice.model=id }]]
+      for(const [, , cid] of roles) if(cid && !catalogs.get(cid)?.at && !catalogs.get(cid)?.loading && !catalogs.get(cid)?.error) void loadCatalog(cid).then(()=>ctx.rebuild(build()))
+      const first=roles[0], c=credById(first?.[2])
+      const items=[subhd(pipeline?`Models for ${b.name}`:`Voice models on ${c?.label||'no key'}`,first?.[2]?catalogLine(first[2],first[3]):'Choose an API key first')]
+      for(const [role,title,cid,kinds,current,patch] of roles){
+        if(title) items.push(grp(title))
+        if(!cid){ items.push(hint(`No key for ${title?.toLowerCase()||'voice'} yet.`)); continue }
+        const pick=id=>void choose(agentId,modelCtl(role,id),d=>patch(d,id))
+        items.push(...modelRows(cid,kinds,current,pick,{groups:!title}))
+      }
+      items.push({separator:true},
+        {icon:'refresh-cw',label:'Refresh list',keep:true,run:async()=>{ for(const [, , cid] of roles) if(cid) await loadCatalog(cid,{refresh:true}); ctx.rebuild(build()) }},
+        {icon:'text-cursor-input',label:'Custom model ID…',run:()=>{ const [role, , , , ,patch]=roles.find(r=>r[0]==='voice' || r[0]==='text') || roles[0]; customModel(agentId,role==='voice'?null:role,patch) }},
+        hint(pipeline?'Applies to the next answer.':`${b.name} stays in the channel, reconnects in a second or two and keeps the conversation.`))
+      return {label:'Model',width:320,items}
+    }
+    return build()
+  }
+  function keyMenu(agentId){
+    const a=agentById(agentId)
+    if(!a) return {items:[]}
+    const n=a.name
+    if(a.mode==='text'){
+      const keys=snap.credentials.filter(c=>TEXT_KINDS.includes(c.provider))
+      return {label:'API key',width:320,items:[subhd('Your keys for text','Keys stay on this PC.'),
+        ...keys.map(c=>radio(c.label,PROVIDER_NAME[c.provider],c.id===a.text?.credentialId,()=>void choose(agentId,{action:'credential',credentialId:c.id,target:'text'},d=>{ d.text.credentialId=c.id; d.text.model='' }))),
+        {separator:true},{icon:'plus',label:'Add a key…',run:()=>{ openStudio(); showKeys() }}]}
+    }
+    const current=a.voice?.provider==='pipeline'?'pipeline':a.voice?.credentialId
+    const sorted=[...snap.credentials].sort((x,y)=>Number(voiceCapable(y))-Number(voiceCapable(x)))
+    const items=[subhd('Your keys that can talk','Keys stay on this PC. Only the provider you pick hears the channel.')]
+    for(const c of sorted){
+      if(voiceCapable(c)) items.push(radio(c.label,KEY_LINE[c.provider==='compat'?compatPreset(c):c.provider]||PROVIDER_NAME[c.provider],c.id===current,
+        ()=>void choose(agentId,{action:'credential',credentialId:c.id},d=>{ d.voice.provider=keyKind(c); d.voice.credentialId=c.id; d.voice.model=''; d.voice.voice='' })))
+      else items.push(radio(c.label,'Text only. Use it inside a pipeline.',false,null,{disabled:true}))
+    }
+    const tp=credById(a.text?.credentialId)?.provider
+    if(a.text?.credentialId && a.voice?.stt?.credentialId && a.voice?.tts?.credentialId)
+      items.push(radio('Pipeline',`Pipeline: speech to text, ${tp==='anthropic'?'Claude':PROVIDER_NAME[tp]||'a text model'}, speech`,current==='pipeline',()=>void choose(agentId,null,d=>{ d.voice.provider='pipeline' })))
+    items.push({separator:true},{icon:'plus',label:'Add a key…',run:()=>{ openStudio(); showKeys() }},
+      hint(`A new provider means ${n} reconnects and tells the channel, for example `,h('b',{text:`"${n} now uses Google."`})))
+    return {label:'API key',width:320,items}
+  }
+  function voiceMenu(agentId,ctx){
+    const a=agentById(agentId)
+    if(!a) return {items:[]}
+    const pipeline=a.voice?.provider==='pipeline', cid=pipeline?a.voice?.tts?.credentialId:a.voice?.credentialId, n=a.name
+    const build=()=>{
+      const b=agentById(agentId) || a, current=voiceOf(b)
+      const known=catalogs.get(cid)?.voices
+      const list=known?.length?known.map(x=>({id:x.id,name:x.name||cap(x.id)})):b.voice?.provider==='openai'?OPENAI_VOICES.map(id=>({id,name:cap(id)})):[]
+      if(current && !list.some(x=>x.id===current)) list.unshift({id:current,name:cap(current)})
+      const set=id=>void choose(agentId,{action:'voice',voice:id},d=>{ if(pipeline) d.voice.tts.voice=id; else d.voice.voice=id })
+      const items=[...list.map(x=>radio(x.name,x.name.toLowerCase()!==x.id.toLowerCase()?x.id:'',x.id===current,()=>set(x.id)))]
+      if(!known && cid && b.voice?.provider!=='openai') items.push({icon:'refresh-cw',label:'Load voices',keep:true,run:async()=>{
+        const r=await call('voices',{credentialId:cid})
+        if(r?.error) warn(r.error)
+        else catalogs.set(cid,{...catalogs.get(cid),voices:(r.voices||[]).filter(x=>x && VOICE_ID.test(x.id||'')).slice(0,300)})
+        ctx.rebuild(build())
+      }})
+      items.push({separator:true},{icon:'text-cursor-input',label:'Custom voice ID…',run:()=>promptText({title:'Custom voice ID',lead:'A voice ID from your provider, for example a cloned voice.',label:'Voice ID',submit:'Use this voice',
+        run:async id=>{ if(!VOICE_ID.test(id)) return {error:'Voice IDs use letters, digits and . _ - only.'}; const r=await choose(agentId,{action:'voice',voice:id},d=>{ if(pipeline) d.voice.tts.voice=id; else d.voice.voice=id }); return r?.error?{error:r.error}:{done:`${n} uses the voice ${id}.`} }})},
+        hint(pipeline?'Applies to the next answer.':`Changing voice reconnects ${n} (about 1–2 s).`))
+      return {label:'Voice',className:'is-narrow',items}
+    }
+    return build()
+  }
+  function groupMenu(agentId){
+    const a=agentById(agentId)
+    if(!a) return {items:[]}
+    const g=groupOf(a), n=a.name
+    // Engine fields (DOCS 3.2): groupGate, followUpSec, groupMode. bargeIn and
+    // shortReplies only where the engine stores them; otherwise the engine's
+    // fixed behaviour is shown, disabled.
+    const set=(ctl,key,value)=>void choose(agentId,ctl,d=>{ d.group={...groupOf(d),[key]:value} })
+    const barge=hasField(a,'bargeIn'), short=hasField(a,'shortReplies')
+    return {label:'Group chat',width:340,items:[
+      subhd(`When someone talks over ${n}`,`Laughs and "nice!" shouldn't cut it off.`),
+      radio('Finish its answer',`In a group, only "${n}, stop" or a click cuts it off. Alone with you, it stops when you talk.`,g.bargeIn==='finish',barge?()=>set({action:'bargeIn',bargeIn:'finish'},'bargeIn','finish'):null),
+      radio('Stop when anyone talks',barge?'Like a one-on-one call, even in a group.':'Not in this version. Alone with you, it already stops when you talk.',g.bargeIn==='anyone',()=>set({action:'bargeIn',bargeIn:'anyone'},'bargeIn','anyone'),{disabled:!barge}),
+      {separator:true},grp('Who hears its name'),
+      radio('The provider',`Default. The voice model hears the channel and answers to "${n}". Your PC still catches "${n}, stop".`,g.gate==='provider',()=>set({action:'groupGate',groupGate:'provider'},'gate','provider')),
+      radio('Your PC first',`Cheapest. Nothing is sent until someone says "${n}", then only their question.`,g.gate==='hybrid',()=>set({action:'groupGate',groupGate:'hybrid'},'gate','hybrid')),
+      {separator:true},grp('After it answers'),
+      check('Follow-up without the name',g.followUpSec?`For ${g.followUpSec} s, the person who asked can keep talking to ${n}.`:`Off. Everyone says "${n}" each time. Set the time in Settings.`,g.followUpSec>0,on=>{
+        if(!on && g.followUpSec) lastFollow.set(agentId,g.followUpSec)
+        const sec=on?(lastFollow.get(agentId)||4):0
+        set({action:'followUpSec',followUpSec:sec},'followUpSec',sec)
+      }),
+      {...check('Short answers',short?'One or two sentences, then it offers more.':'Always on in group chat in this version.',g.shortReplies,on=>set({action:'shortReplies',shortReplies:!!on},'shortReplies',!!on)),disabled:!short},
+      check(`Talk normally when it's just you`,'Alone with you, no name needed and you can interrupt it.',g.adaptive,on=>set({action:'groupMode',groupMode:on?'adaptive':'always'},'adaptive',!!on)),
+    ]}
+  }
+  const lastFollow=new Map()   // agentId -> the follow-up seconds before Off
+  function triggersFor(a,listen,mention){
+    const t=a.triggers||{}
+    return {mention:mention ?? t.mention!==false,wakeWord:listen==='name'?((t.wakeWord||'').trim()||a.name):'',pushToAsk:listen==='ptt'?true:t.pushToAsk!==false,open:listen==='open'}
+  }
+  function listenMenu(agentId){
+    const a=agentById(agentId)
+    if(!a) return {items:[]}
+    const n=a.name, cur=listenOf(a), key=askKeys()[agentId]
+    const set=(listen,mention)=>{ const t=triggersFor(agentById(agentId)||a,listen,mention); void choose(agentId,{action:'triggers',triggers:t},d=>{ d.triggers={...d.triggers,...t}; d.wakeOn=!!t.wakeWord; d.wakeAuto=false; d.wakeDefault=false }) }
+    return {label:'Listens to',width:320,items:[
+      ...(a.mode==='text'?[]:[
+        radio('Its name',`Sends what's said after "${(a.triggers?.wakeWord||n).trim()}". Cheapest in a busy channel.`,cur==='name',()=>set('name')),
+        radio('Push-to-Ask',`Only while you hold ${key?keyName(key):'your Push-to-Ask key'}.`,cur==='ptt',()=>set('ptt')),
+        radio('Everything','Sends all talk in the channel. Costs the most.',cur==='open',()=>set('open')),
+        {separator:true}]),
+      check(`@${n} in chat`,'Typed questions, answered in chat',a.triggers?.mention!==false,on=>set(listenOf(agentById(agentId)||a),!!on)),
+    ]}
+  }
+  function whoMenu(agentId){
+    const a=agentById(agentId)
+    if(!a) return {items:[]}
+    const set=v=>void choose(agentId,{action:'audience',audience:v},d=>{ d.audience=v })
+    return {label:'Who can ask',className:'is-narrow',items:[
+      radio('Everyone in the channel','',a.audience==='everyone',()=>set('everyone')),
+      radio('Only me','',a.audience==='owner',()=>set('owner')),
+      radio('People I choose…','',a.audience==='allowlist',()=>{ set('allowlist'); openStudio(agentId,'#aiAudience') }),
+    ]}
+  }
+  function modeMenu(agentId){
+    const a=agentById(agentId)
+    if(!a) return {items:[]}
+    const set=v=>void choose(agentId,{action:'mode',mode:v},d=>{ d.mode=v })
+    return {label:'Mode',className:'is-narrow',items:[
+      radio('Voice and text','',a.mode==='voice+text',()=>set('voice+text')),
+      radio('Voice only','',a.mode==='voice',()=>set('voice')),
+      radio('Text only',"It doesn't hear voice.",a.mode==='text',()=>set('text')),
+    ]}
+  }
+  function followMenu(agentId){
+    const a=agentById(agentId)
+    if(!a) return {items:[]}
+    const set=v=>void choose(agentId,{action:'channelSwitch',channelSwitch:v},d=>{ d.channelSwitch=v })
+    return {label:'When I switch channels',className:'is-narrow',items:[
+      radio('Follow me','',a.channelSwitch!=='stay' && a.channelSwitch!=='dismiss',()=>set('follow')),
+      radio('Stay here','',a.channelSwitch==='stay',()=>set('stay')),
+      radio('Leave','',a.channelSwitch==='dismiss',()=>set('dismiss')),
+    ]}
+  }
+  function emptyMenu(agentId){
+    const a=agentById(agentId)
+    if(!a) return {items:[]}
+    // The owner's rule is leave at once; "Pause and stay listed" only where the
+    // engine stores onEmpty (it does not in 027).
+    const can=hasField(a,'onEmpty'), cur=onEmptyOf(a), set=v=>void choose(agentId,{action:'onEmpty',onEmpty:v},d=>{ d.onEmpty=v })
+    return {label:'When the channel empties',width:320,items:[
+      subhd('When nobody is listening',"Nobody in voice, or everyone left is away or deafened. Bots and other AIs don't count."),
+      radio('Stop and leave right away','Closes the connection and leaves. Add it back from the AI button.',cur==='leave',can?()=>set('leave'):null),
+      radio('Pause and stay listed',can?'Costs nothing. Leaves after 10 minutes.':'Not in this version.',cur==='pause',()=>set('pause'),{disabled:!can}),
+    ]}
+  }
+
+  // ---------- toasts (held, left; design §3.2, §5.3) ----------
+  const toasts=(()=>{
+    // Clip That's stack when it is there (one corner for all toasts).
+    const stack=()=>document.querySelector('.ct-toasts') ?? document.body.appendChild(h('div',{class:'ct-toasts','aria-live':'polite'}))
+    function show({key,title,ic,body,actions=[],attn=false}){
+      if(key) for(const old of document.querySelectorAll('.ct-toasts [data-ai-toast]')) if(old.dataset.aiToast===key) old.remove()
+      let timer=0
+      const done=()=>{ clearTimeout(timer); node.remove() }
+      const close=h('button',{type:'button',class:'oa-icbtn x','aria-label':'Close',title:'Close',on:{click:done}},icon('close'))
+      const node=h('div',{class:'oa-toast'+(attn?' is-attn':''),role:attn?'alert':'status','data-ai-toast':key||''},
+        h('div',{class:'oa-toast__hd'},icon(ic),h('span',{class:'ct-title',text:title}),close),h('p',{text:body}),
+        actions.length?h('div',{class:'act'},...actions.map(([label,fn,primary,ic2])=>h('button',{type:'button',class:'oa-btn oa-btn--sm '+(primary?'oa-btn--primary':'oa-btn--quiet'),
+          on:{click:()=>{ done(); fn?.() }}},ic2?icon(ic2):null,h('span',{text:label})))):null)
+      // Status toasts leave after 6 s, only once the pointer and focus left.
+      const arm=()=>{ clearTimeout(timer); if(!attn) timer=setTimeout(()=>{ if(node.matches(':hover,:focus-within')) arm(); else done() },6000) }
+      node.addEventListener('mouseleave',arm); node.addEventListener('focusout',arm)
+      node.addEventListener('keydown',e=>{ if(e.key==='Escape'){ e.stopPropagation(); done() } })
+      stack().append(node); arm()
+    }
+    return {show}
+  })()
+  // Held by today's limit: once per pause (role=alert).
+  const heldSeen=new Map()
+  function watchHeld(){
+    for(const [id,l] of live){
+      const v=viewOf(l), key=v?.state==='held'?`${v.why}|${v.p?.since ?? ''}`:''
+      const prev=heldSeen.get(id) ?? ''
+      heldSeen.set(id,key)
+      if(!key || key===prev || v.why!=='budget') continue
+      const a=agentById(id), n=a?.name||'Your agent'
+      toasts.show({key:'held-'+id,attn:true,ic:'circle-alert',title:`${n} paused: today's limit`,
+        body:`${n} reached ${money(a?.limits?.dailyUSD ?? 0)}, your daily limit, and closed its connection. Nothing is sent until you play it again.`,
+        actions:[[`Raise limit to ${money((+a?.limits?.dailyUSD||0)+1)} and play`,()=>void raiseAndPlay(id),true],['Change limit',()=>openStudio(id,'#aiLimdailyUSD')]]})
+    }
+    for(const id of [...heldSeen.keys()]) if(!live.has(id)) heldSeen.delete(id)
+  }
+  // Left an empty channel: "Add <Name> back" once you listen there again.
+  let leftPending=[]
+  function leftEmpty(id,was){
+    const s=state(), me=s?.people.find(p=>p.id===s.self), v=voice()
+    const cause=v?.deaf || me?.deaf?'deaf':me?.isAway?'away':'others'
+    leftPending=[...leftPending.filter(x=>x.agentId!==id),{agentId:id,mode:was.mode,channel:s?.channel,channelName:channelName(),cause,at:Date.now()}]
+    checkLeft()
+  }
+  function checkLeft(){
+    if(!leftPending.length) return
+    const s=state(), me=s?.people.find(p=>p.id===s.self), v=voice()
+    if(!s || !v || v.closed || v.deaf || me?.deaf || me?.isAway) return
+    for(const x of leftPending.splice(0)){
+      const a=agentById(x.agentId)
+      if(!a || x.channel!==s.channel || Date.now()-x.at>30*60e3) continue
+      const n=a.name
+      const body={deaf:`You were deafened and nobody else was in voice, so ${n} closed its connection and left. Nothing was sent after that.`,
+        away:`Everyone here was away, so ${n} closed its connection and left. Nothing was sent after that.`,
+        others:`Everyone else left voice, so ${n} closed its connection and left. Nothing was sent after that.`}[x.cause]
+      toasts.show({key:'left-'+x.agentId,ic:'door-open',title:`${n} left ${x.channelName||'the channel'}`,body,
+        actions:[[`Add ${n} back`,()=>void summon(x.agentId,x.mode==='local'?'local':'companion'),true,'plus'],['Not now',null]]})
+    }
   }
 
   // ---------- tally rack + Settings nav bug ----------
@@ -1111,27 +2104,40 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     for(const l of live.values()) if(hearing(l)) hears=true
     tally.navBug('settingsTabAgents',hears?'Hears':null)
     if(!s){ tally.set('ai',null); return }
+    // Your voice agents keep their bug while paused (design §3): the same
+    // slot reads "Nova hears", "Nova paused", "Nova switching"; click plays
+    // or pauses, right-click opens the AI menu below the bug.
     const list=[]
     for(const p of s.people){
-      if(!p.ai || p.channel!==s.channel || !p.isRecording) continue
-      const n=base(p.name)||p.name, l=p.ownAi && ownLive(p), a=l && agentById(l.agentId)
-      list.push({tone:'rec',icon:'bot',text:`${n} hears`,short:n,
-        label:`${n} hears this channel. What it hears is sent to ${a?viaName(a):'an AI provider'}.`+(l?' Open its controls':' Open its user menu'),
-        action:e=>l?void popover.open(e?.currentTarget,l.agentId):userMenu(p)})
+      if(!p.ai || p.channel!==s.channel) continue
+      const l=p.ownAi?ownLive(p):null
+      if(l){ if(l.voice) list.push(rackBug(l,p)); continue }
+      if(!p.isRecording) continue
+      const n=base(p.name)||p.name, o=otherInfo.get(p.id)
+      list.push({tone:'rec',icon:'bot',text:`${n} hears`,short:n,data:{'data-ai':'other'},
+        label:`${n} hears this channel. What it hears is sent to ${o?.provider||'an AI provider'}. Open its menu`,
+        action:e=>userMenu(p,e?.currentTarget),menu:e=>userMenu(p,e?.currentTarget)})
     }
-    for(const l of live.values()){
-      if(l.mode!=='local' || !hearing(l)) continue
-      const a=agentById(l.agentId), n=a?.name||'Assistant'
-      list.push({tone:'rec',icon:'bot',text:`${n} hears`,short:n,label:`${n} hears this channel privately for you (Local Assistant). What it hears is sent to ${a?viaName(a):'an AI provider'}. Open it`,
-        action:()=>drawer.open(l.agentId)})
-    }
+    for(const l of live.values()) if(l.mode==='local' && l.voice) list.push(rackBug(l,null))
     tally.set('ai',list)
+    checkLeft()
   }
-  function userMenu(p){
-    const n=$('tile'+p.id)||$('participant'+p.id)||$('member'+p.id)
-    if(!n) return
-    const r=n.getBoundingClientRect()
-    n.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:r.left+12,clientY:r.top+12}))
+  function rackBug(l,p){
+    const a=agentById(l.agentId), n=a?.name||(p?base(p.name):'Assistant'), v=viewOf(l)
+    const common={short:n,data:{'data-ai':'own','data-ai-state':v.state,'data-ai-why':v.state==='held'?v.why:null},aria:{'aria-busy':v.state==='switching'?'true':null},
+      action:e=>void pausePlay(l.agentId,e?.currentTarget),menu:e=>openAgentMenu(l.agentId,{anchor:e?.currentTarget})}
+    if(v.state==='switching') return {...common,tone:'off',icon:'refresh-cw',text:`${n} ${v.joining?'joining':'switching'}`,label:`${n} is ${v.joining?'joining':'switching'}${v.to?` to ${v.to}`:''}`}
+    if(v.state==='paused') return {...common,tone:'off',className:'av-paused',icon:'pause',text:`${n} paused`,label:`${n} is paused. Click to play.`}
+    if(v.state==='held'){ const why=heldReason(v,a); return {...common,tone:'attn',icon:'circle-pause',text:`${n} paused`,title:`Paused: ${why}`,label:`${n} paused: ${why}. Click for options.`} }
+    if(v.state==='speaking') return {...common,tone:'rec',icon:'audio-lines',text:`${n} speaking`,label:`${n} is speaking. Click to pause.`}
+    const who=l.state==='listening' && l.speaker?` ${l.speaker}`:''
+    const where=l.mode==='local'?' privately for you':''
+    return {...common,tone:'rec',icon:'bot',text:`${n} hears${who}`,label:`${n} hears this channel${where}. What it hears is sent to ${a?viaName(a):'an AI provider'}. Click to pause.`}
+  }
+  // Someone else's agent from its rack bug: its user menu, below the bug.
+  function userMenu(p,anchor){
+    const r=anchor?.getBoundingClientRect?.()
+    openPersonMenu(p.id,r?{anchor,x:r.left,y:r.bottom+4}:{})
   }
 
   // ---------- join / leave notice as a chyron (contract §7.3) ----------
@@ -1140,7 +2146,16 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
   // normal message. Text is unchanged and copyable.
   // Both the §7.3 wording ("joined for <owner>.") and the older one
   // ("joined (owner: <owner>).") from earlier builds still in use.
-  const JOIN=/^(.{1,40}?) joined (?:\(owner: [^)]{1,40}\)|for .{1,40}?)\.(?=\s)/u, LEAVE=/^.{1,40}? left\. It no longer hears this channel\.$/u
+  // v2 (design §5.4): the leave notice may say why ("Nobody in voice was
+  // listening, so it stopped."), and a provider change posts "<Nick> now uses
+  // <Provider>. What it hears ... is sent to <Provider> while it is here."
+  const JOIN=/^(.{1,40}?) joined (?:\(owner: [^)]{1,40}\)|for .{1,40}?)\.(?=\s)/u
+  // Leave: "<nick> left. It no longer…", the design's "<nick> left. Nobody in
+  // voice was listening, so it stopped. It no longer…", and the engine's
+  // "<nick> left (no one listening). It no longer hears this channel."
+  const LEAVE=/^.{1,40}? left(?:\.(?: [^.]{1,120}\.)?| \((?:no one|nobody) (?:is )?listening\)\.?) It no longer hears this channel\.$/u
+  const SWITCH=/^(.{1,40}?) now uses (.{1,40}?)\. What it hears in this channel is sent to .{1,40}? while it is here\.$/u
+  const OWNED=/^.{1,40}? joined for (.{1,40}?)\. What it hears in this channel is sent to (.{1,40}?) while it is here\./u
   const chyrons=new WeakMap()
   // A companion sends its notice right after it joins, sometimes before its
   // soundstage-ai/1 marker reaches the roster: such bodies wait (briefly) for
@@ -1148,7 +2163,16 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
   const kindOf=(text,message)=>{
     const p=state()?.people.find(q=>q.id===message.from && q.name===message.author)
     if(!p) return undefined
-    return p.ai && !message.own ? (JOIN.test(text)?'join':LEAVE.test(text)?'leave':null) : null
+    if(!p.ai || message.own) return null
+    const kind=JOIN.test(text)?'join':LEAVE.test(text)?'leave':SWITCH.test(text)?'switch':null
+    // Whose agent and who hears through it, from its own verified notice
+    // (People sub-line, read-only menu header). Never for your own agents.
+    if(!p.ownAi){
+      const own=OWNED.exec(text), sw=SWITCH.exec(text)
+      if(own) otherInfo.set(p.id,{owner:own[1],provider:own[2]})
+      else if(sw && otherInfo.has(p.id)) otherInfo.set(p.id,{...otherInfo.get(p.id),provider:sw[2]})
+    }
+    return kind
   }
   function recheckChyrons(){
     if(!waiting.length) return
@@ -1168,7 +2192,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     if(kind===undefined){
       kind=kindOf(text,message)
       // Only the notice shapes are worth waiting for.
-      if(!kind && (JOIN.test(text) || LEAVE.test(text)) && waiting.length<20) waiting.push({body,text,message,at:Date.now()})
+      if(!kind && (JOIN.test(text) || LEAVE.test(text) || SWITCH.test(text)) && waiting.length<20) waiting.push({body,text,message,at:Date.now()})
       if(kind) chyrons.set(message,kind)
     }
     if(kind) chyron(body,text,kind)
@@ -1230,15 +2254,25 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       parts.hold.addEventListener('keydown',e=>{ if((e.key===' '||e.key==='Enter') && !e.repeat){ e.preventDefault(); hold(agent,true) } })
       parts.hold.addEventListener('keyup',e=>{ if(e.key===' '||e.key==='Enter') hold(agent,false) })
       parts.holdHint=h('div',{class:'oa-hint'})
-      parts.dismiss=btn('Dismiss','oa-btn--quiet oa-btn--sm',()=>dismiss(agent),{ic:'log-out'})
-      node.replaceChildren(
-        h('div',{class:'aiDrawerHead'},h('span',{class:`aiMono t${tint(name)}`,'aria-hidden':'true',text:initial(name)}),
-          h('div',{class:'aiDrawerTitle'},h('b',{text:name}),h('span',{class:'oa-hint',text:'Local Assistant. Only you see and hear this.'})),
-          h('button',{type:'button',class:'oa-icbtn',title:'Close (the assistant stays)','aria-label':'Close',on:{click:()=>close()}},icon('close'))),
-        h('div',{class:'aiDrawerBar'},parts.status,parts.dismiss),
-        parts.log,
-        h('div',{class:'aiAskRow'},parts.text,send),
-        h('div',{class:'aiAskRow'},parts.hold,parts.holdHint))
+      // v2 header (design §3.1 drawer): lamp + state + spend, the labelled
+      // Pause / Play (held: Options), and the AI menu on right-click.
+      const local=live.get(agent)?.mode!=='companion'
+      const agentId=agent
+      parts.status.className='aiDrawerState'
+      parts.pp=h('button',{type:'button',class:'oa-btn oa-btn--sm av-pp',id:'aiDrawerPP'},icon('pause'),h('span',{text:'Pause'}))
+      parts.pp.addEventListener('click',()=>{
+        const v=viewOf(live.get(agentId))
+        if(v?.state==='held') openAgentMenu(agentId,{anchor:parts.pp})
+        else void pausePlay(agentId,parts.pp)
+      })
+      parts.head=h('div',{class:'av-dhead'},h('span',{class:`aiMono t${tint(name)}`,'aria-hidden':'true',text:initials(name)}),
+        h('div',{class:'av-dtitle'},h('b',{text:local?`${name} · just you`:`${name} · transcript`}),h('span',{class:'av-dstate'},h('i',{class:'av-lamp','aria-hidden':'true'}),parts.status)),
+        parts.pp,
+        h('button',{type:'button',class:'oa-icbtn',title:local?'Close (the assistant stays)':'Close','aria-label':'Close',on:{click:()=>close()}},icon('close')))
+      parts.head.addEventListener('contextmenu',e=>{ e.preventDefault(); e.stopPropagation(); openAgentMenu(agentId,{anchor:parts.head,x:e.clientX,y:e.clientY}) })
+      parts.ask=[h('div',{class:'aiAskRow'},parts.text,send),h('div',{class:'aiAskRow'},parts.hold,parts.holdHint)]
+      node.setAttribute('aria-label',local?`${name}, just you`:`${name}, transcript`)
+      node.replaceChildren(parts.head,parts.log,...(local?parts.ask:[]))
       for(const row of lines.get(agent)||[]) parts.log.append(row.node)
       parts.log.scrollTop=parts.log.scrollHeight
     }
@@ -1246,12 +2280,24 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       if(!agent || !node.matches(':popover-open')) return
       if(!live.has(agent) && !lines.has(agent)) return close()
       if(built!==agent) build()
-      const l=live.get(agent), a=agentById(agent)
-      setText(parts.status,l?statusText(l):'Dismissed')
+      const l=live.get(agent), a=agentById(agent), v=viewOf(l)
+      if(v){ node.dataset.ai='own'; node.dataset.aiState=v.state; if(v.state==='held') node.dataset.aiWhy=v.why; else delete node.dataset.aiWhy }
+      else { delete node.dataset.aiState; delete node.dataset.aiWhy }
+      const today=money(todayUSD(agent))
+      setText(parts.status,!l?'Dismissed':v.state==='live'?(l.state==='listening' && l.speaker?`Listening to ${l.speaker}`:`Hears you · ${today} today`)
+        :v.state==='speaking'?'Speaking':v.state==='switching'?(v.joining?'Joining':'Switching')
+        :v.state==='held'?`Paused: ${heldReason(v,a)}`
+        :v.why==='empty'?"Stopped: you're not listening. Play when you're back.":'Paused · $0')
+      const playing=v?.state==='live' || v?.state==='speaking'
+      parts.pp.hidden=!l || !l.voice
+      retarget(parts.pp.firstElementChild,playing?'pause':'play')
+      setText(parts.pp.lastChild,v?.state==='held'?'Options':playing?'Pause':'Play')
+      parts.pp.setAttribute('aria-label',v?.state==='held'?`${a?.name||'Assistant'} paused. Options`:`${playing?'Pause':'Play'} ${a?.name||'the assistant'}`)
+      parts.pp.classList.toggle('oa-btn--primary',v?.state==='paused')
+      parts.pp.disabled=v?.state==='switching'
       parts.hold.hidden=!(l?.voice && a?.triggers?.pushToAsk)
       const code=askKeys()[agent]
       setText(parts.holdHint,parts.hold.hidden?'':code?`Or hold ${keyName(code)}. Your microphone must be on; your channel still hears you.`:'Your microphone must be on; your channel still hears you.')
-      parts.dismiss.hidden=!l
       parts.text.disabled=!l
       for(const row of lines.get(agent)||[]) row.paint?.()
     }
@@ -1266,7 +2312,10 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     // final lines offer "Post to #<channel>" (sent as you, labelled [AI]).
     function transcript(t){
       const id=t.agentId
-      if(!live.get(id) || live.get(id).mode!=='local') return
+      // Local Assistant answers, and your companions' transcript (Show
+      // transcript in the AI menu). Only a Local Assistant line can be posted.
+      if(!live.get(id)) return
+      if(live.get(id).mode!=='local') t={...t,line:null}
       const list=lines.get(id) || []; lines.set(id,list)
       const name=agentById(id)?.name||'Assistant'
       const who=t.who==='agent'?name:(t.who===base(ownerName())||t.who===ownerName()?'You':t.who)

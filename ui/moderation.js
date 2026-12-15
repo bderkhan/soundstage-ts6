@@ -56,6 +56,43 @@ function copyText(value){
   return navigator.clipboard ? navigator.clipboard.writeText(value).then(()=>true,()=>false) : Promise.resolve(false)
 }
 
+// ---- Menu sections from other modules (cascading menus)
+// registerMenuSection(fn): fn(person, {self, row}) returns null or a section
+// for that person's menu. This file does not know what a section is for.
+//   {replace:true, className, label, backLabel, head:Node, items:[Item],
+//    update(), close()}   the section is the whole menu; its items may name
+//                         built-ins: {builtin:'volume'|'mute'|'sendMessage'|
+//                         'userInfo', set:'main'|<name>, className, icon}
+//   {head:Node, afterMute:[Item], update(), close()}
+//                         the normal user menu, with this header (instead of
+//                         the name and pills) and these rows after Mute for me
+// Item: null (separator) | {separator:true, className} | {node:Node} |
+//   {label, sub, value, icon, primary, kind:'item'|'opt', role, checked, box,
+//    disabled, className, id, title, end, keep, run(checked), submenu(ctx)}
+//   submenu(ctx) -> {label, className, width, back, items}; ctx.rebuild(spec)
+//   repaints the open panel (lists that load later), ctx.close() closes all.
+// Submenus open beside the menu, flip left at the window edge, and drill in
+// (replace the menu, with a back row) when neither side has room
+// (design-ai-v2-027 §4.4). Keys: ArrowRight/Enter opens, ArrowLeft/Escape
+// goes back, Escape on the menu closes it; 150 ms hover to open, 300 ms to
+// travel to an open submenu before another row takes over.
+const sections=[]
+let instance=null
+export function registerMenuSection(fn){
+  if(typeof fn==='function' && !sections.includes(fn)) sections.push(fn)
+  return ()=>{ const i=sections.indexOf(fn); if(i>=0) sections.splice(i,1) }
+}
+// A person's menu from elsewhere (a tally bug): at {x, y}; focus returns to
+// `anchor` when it closes. false when there is no such person.
+export const openPersonMenu=(id,at={})=>instance?.openPerson(id,at) ?? false
+// A menu that is not about a TeamSpeak client (spec as a replace section).
+export const openSectionMenu=(spec,at={})=>instance?.openCustom(spec,at) ?? false
+export const closeMenus=(restore=false)=>instance?.close(restore)
+export const menuOpen=()=>!!instance?.open()
+// A one-field dialog in the moderation dialog's style: {title, lead, label,
+// value, placeholder, maxLength, submit, run(text) -> {error}|{done}}.
+export const promptText=opts=>instance?.promptText(opts)
+
 // user: hooks into the app for the user menu (all optional). Volumes go
 // through userAudio; the app applies them to playback and its own sliders.
 //   openDM(p)                  open the direct message thread
@@ -247,25 +284,24 @@ export function createModeration({api,select,onPoke,user={}}){
   // ---- User menu: header, volume, Mute for me, then actions
   const livePerson=p=>state?.people.find(x=>x.id===p.id && x.ref===p.ref)
   const streamLabel=(s,many)=>({Leave:'Stop Watching',Cancel:'Cancel Watch Request'}[s.action] ?? 'Watch Stream')+(many?` · ${s.name}`:'')
-  function userMenu(menu,t){
-    const p=t.person, add=item=>addItem(menu,item,t)
-    const pills=el('span',{class:'umPills'})
-    const headAvatar=user.avatar?.(p.name,livePerson(p) ?? p) ?? avatar(p.name,'umAvatar')
-    headAvatar.classList.add('umAvatar')
-    // Your local nickname for them (if any), with their real one under it.
-    const headName=el('bdi',{class:'umName'}), headReal=el('bdi',{class:'umReal'})
-    menu.append(el('div',{class:'umHead'},headAvatar,el('div',{class:'umWho'},headName,headReal,pills)),sep())
-    // Volume: live while dragging, kept per UID. The menu stays open.
-    const slider=el('input',{type:'range',min:'0',max:'200',step:'1',class:'umSlider',id:'umVolume'})
+  // Volume (0-200 %, kept per UID, live while dragging) and Mute for me for
+  // one person: the user menu's controls, also offered to menu sections as
+  // built-ins. `first` gets the ids (a second copy, e.g. in a submenu, none).
+  function volumeControls(p,{first=true,muteIcon=null}={}){
+    const slider=el('input',{type:'range',min:'0',max:'200',step:'1',class:'umSlider'})
+    if(first) slider.id='umVolume'
     slider.setAttribute('aria-label',`User volume for ${p.name}`)
-    const readout=el('output',{class:'umPercent',for:'umVolume'})
+    const readout=el('output',{class:'umPercent'})
+    if(first) readout.setAttribute('for','umVolume')
     const reset=el('button',{type:'button',class:'umReset',tabindex:'-1',title:'Reset to 100%','aria-label':'Reset volume to 100%',text:'Reset'})
-    const mute=el('button',{type:'button',role:'menuitemcheckbox',tabindex:'-1',class:'umCheck'},el('span',{text:'Mute for me'}),el('span',{class:'umBox','aria-hidden':'true'}))
+    const mute=muteIcon
+      ? el('button',{type:'button',role:'menuitemcheckbox',tabindex:'-1',class:'umCheck av-item'},icon(muteIcon),el('span',{class:'lbl',text:'Mute for me'}),el('span',{class:'umBox','aria-hidden':'true'}))
+      : el('button',{type:'button',role:'menuitemcheckbox',tabindex:'-1',class:'umCheck'},el('span',{text:'Mute for me'}),el('span',{class:'umBox','aria-hidden':'true'}))
     const note=el('p',{class:'umNote',role:'status'})
-    menu.append(el('div',{class:'umVolume',role:'group','aria-label':'User volume'},
-      el('div',{class:'umVolumeHead'},el('span',{class:'umLabel',text:'User Volume'}),readout,reset),slider),mute,note)
+    const group=el('div',{class:'umVolume',role:'group','aria-label':'User volume'},
+      el('div',{class:'umVolumeHead'},el('span',{class:'umLabel',text:'User Volume'}),readout,reset),slider)
     const setGain=(gain,from)=>{ if(p.uid) userAudio.set(p.uid,gain,{from}) }
-    function tell(text){ if(menu.isConnected){ note.textContent=text } else say(text) }
+    function tell(text){ if(note.isConnected){ note.textContent=text } else say(text) }
     const raised=()=>void serverUnmute(p).then(error=>{ if(error) tell(error) })
     // The volume when this drag or key adjustment began: what Unmute returns to.
     let start=null
@@ -282,6 +318,41 @@ export function createModeration({api,select,onPoke,user={}}){
       // The volume is 0 either way; the server mute only saves bandwidth.
       if(r.error) tell(muting?`Muted on this device only. ${r.error}`:r.error)
     }
+    function refresh(){
+      const gain=p.uid ? userAudio.gain(p.uid) : 1, pct=Math.round(gain*100)
+      if(Number(slider.value)!==pct) slider.value=String(pct)
+      slider.setAttribute('aria-valuetext',`${pct}%`)
+      slider.style.setProperty('--fill',`${pct/2}%`)
+      readout.textContent=`${pct}%`
+      reset.hidden=pct===100
+      mute.setAttribute('aria-checked',String(gain===0))
+    }
+    if(!p.uid){ slider.disabled=mute.disabled=true; note.textContent='Volume unavailable: no TeamSpeak identity reported.' }
+    refresh()
+    return {group,mute,note,refresh,tell}
+  }
+  function sectionsFor(t){
+    const out=[]
+    for(const fn of sections){
+      try { const s=fn(t.person,{self:!!t.self,row:t.row}); if(s && typeof s==='object') out.push(s) }
+      catch(err){ console.error('Menu section failed',err) }
+    }
+    return out
+  }
+  function userMenu(menu,t,extra=[]){
+    const p=t.person, add=item=>addItem(menu,item,t)
+    const pills=el('span',{class:'umPills'})
+    const headAvatar=user.avatar?.(p.name,livePerson(p) ?? p) ?? avatar(p.name,'umAvatar')
+    headAvatar.classList.add('umAvatar')
+    // Your local nickname for them (if any), with their real one under it.
+    const headName=el('bdi',{class:'umName'}), headReal=el('bdi',{class:'umReal'})
+    // A section may bring its own header (e.g. an AI agent's read-only one).
+    const ownHead=extra.find(s=>s.head instanceof Node)?.head
+    menu.append(ownHead ?? el('div',{class:'umHead'},headAvatar,el('div',{class:'umWho'},headName,headReal,pills)),sep())
+    const vol=volumeControls(p)
+    menu.append(vol.group,vol.mute,vol.note)
+    // Section rows that belong with the person's audio (after Mute for me).
+    for(const s of extra) for(const item of s.afterMute ?? []){ const n=menuRow(item,t); if(n) menu.append(n) }
     menu.append(sep())
     add(['Send Message',()=>user.openDM?.(p)])
     const streams=user.streams?.(p.id) ?? []
@@ -308,18 +379,14 @@ export function createModeration({api,select,onPoke,user={}}){
     menu.append(sep())
     for(const item of items(t)) add(item)
     function refresh(){
-      const live=livePerson(p) ?? {}, gain=p.uid ? userAudio.gain(p.uid) : 1, pct=Math.round(gain*100)
+      const live=livePerson(p) ?? {}, gain=p.uid ? userAudio.gain(p.uid) : 1
       const shown=userNotes.displayName(p)
       headName.textContent=shown; headName.title=userNotes.title(p)
       headReal.textContent=shown!==p.name?`Server nickname: ${p.name}`:''
       headReal.hidden=shown===p.name
       menu.setAttribute('aria-label',`Actions for ${shown}`)
-      if(Number(slider.value)!==pct) slider.value=String(pct)
-      slider.setAttribute('aria-valuetext',`${pct}%`)
-      slider.style.setProperty('--fill',`${pct/2}%`)
-      readout.textContent=`${pct}%`
-      reset.hidden=pct===100
-      mute.setAttribute('aria-checked',String(gain===0))
+      vol.refresh()
+      for(const s of extra) s.update?.()
       if(whisperItem){
         const on=whisper.has(p)
         whisperItem.setAttribute('aria-checked',String(on))
@@ -333,9 +400,86 @@ export function createModeration({api,select,onPoke,user={}}){
       if(!list.length) list.push(['Online','online'])
       pills.replaceChildren(...list.map(([text,cls])=>el('span',{class:'umPill '+cls,text})))
     }
-    if(!p.uid){ slider.disabled=mute.disabled=true; note.textContent='Volume unavailable: no TeamSpeak identity reported.' }
     refresh()
     menu.refresh=refresh
+    menu.sections=extra
+  }
+  // ---- A section that is the whole menu (an AI agent you own, the Local
+  // Assistant): its header and rows; built-ins bring this person's volume,
+  // Mute for me, Send Message and User Info.
+  function sectionMenu(menu,t,section){
+    const p=t.person, vols=new Map()
+    menu.section=section
+    menu.backLabel=section.backLabel
+    if(section.className) menu.classList.add(...section.className.split(/\s+/).filter(Boolean))
+    if(section.label) menu.setAttribute('aria-label',section.label)
+    const builtin=spec=>{
+      if(!p) return null
+      if(spec.builtin==='volume' || spec.builtin==='mute'){
+        const key=spec.set ?? 'main'
+        if(!vols.has(key)) vols.set(key,volumeControls(p,{first:!vols.size,muteIcon:'volume-x'}))
+        const c=vols.get(key), cls=(spec.className ?? '').split(/\s+/).filter(Boolean)
+        if(spec.builtin==='volume'){ c.group.classList.add(...cls); return c.group }
+        c.mute.classList.add(...cls); c.note.classList.add(...cls)
+        const frag=document.createDocumentFragment(); frag.append(c.mute,c.note); return frag
+      }
+      if(spec.builtin==='sendMessage') return menuRow({label:'Send message',icon:'message-square',className:spec.className,run:()=>user.openDM?.(p)},t)
+      if(spec.builtin==='userInfo') return menuRow({label:'User info…',icon:'info',className:spec.className,run:()=>userInfo(p)},t)
+      return null
+    }
+    menu.builtin=builtin
+    if(section.head instanceof Node) menu.append(section.head)
+    for(const item of section.items ?? []) { const n=menuRow(item,t); if(n) menu.append(n) }
+    menu.refresh=()=>{ for(const c of vols.values()) c.refresh(); section.update?.() }
+    section.update?.()
+  }
+  // One row from a section Item (see registerMenuSection above).
+  function menuRow(spec,t){
+    if(spec===null || spec===undefined || spec===false) return el('div',{role:'separator'})
+    if(spec.separator) return el('div',{role:'separator',class:spec.className ?? ''})
+    if(spec.node instanceof Node) return spec.node
+    if(spec.builtin) return (menu?.builtin ?? (()=>null))(spec)
+    const opt=spec.kind==='opt'
+    const role=spec.role ?? (opt?'menuitemradio':'menuitem')
+    const b=el('button',{type:'button',role,tabindex:'-1',class:[opt?'av-opt':'av-item',spec.submenu?'has-sub':'',spec.primary?'is-primary':'',spec.className ?? ''].filter(Boolean).join(' ')})
+    if(spec.id) b.id=spec.id
+    if(spec.title) b.title=spec.title
+    if(role!=='menuitem') b.setAttribute('aria-checked',String(!!spec.checked))
+    if(spec.disabled) b.setAttribute('aria-disabled','true')
+    if(opt){
+      const text=el('span',{class:'av-opt-t'},el('b',{text:spec.label}))
+      if(spec.sub) text.append(el('small',{class:spec.subClass ?? ''},spec.subIcon?icon(spec.subIcon):null,spec.sub))
+      b.append(el('span',{class:'av-mark'+(spec.box?' is-box':''),'aria-hidden':'true'},icon('check')),text)
+      if(spec.end) b.append(el('span',{class:'av-opt-end',text:spec.end}))
+    }else{
+      b.append(spec.icon?icon(spec.icon):el('span',{'aria-hidden':'true'}))
+      // The sub-line is kept even when empty: sections fill it in update().
+      if(spec.primary) b.append(el('span',{},el('b',{text:spec.label}),spec.sub!==undefined?el('small',{text:spec.sub}):null))
+      else b.append(el('span',{class:'lbl',text:spec.label}))
+      if(spec.value!==undefined || spec.submenu) b.append(el('span',{class:'av-val',text:spec.value ?? ''}))
+      if(spec.submenu){
+        b.setAttribute('aria-haspopup','menu'); b.setAttribute('aria-expanded','false')
+        b.append(el('span',{class:'av-chev','aria-hidden':'true'},icon('chevron-right')))
+      }
+      if(spec.box) b.append(el('span',{class:'umBox','aria-hidden':'true'}))
+    }
+    b.spec=spec
+    b.onclick=e=>activate(b,e.detail===0)
+    return b
+  }
+  function activate(b,keyboard){
+    const spec=b.spec
+    if(!spec || b.getAttribute('aria-disabled')==='true') return
+    if(spec.submenu) return openSub(b,{focus:keyboard,toggle:!keyboard})
+    if(spec.keep){
+      let checked
+      if(b.getAttribute('role')==='menuitemcheckbox'){ checked=b.getAttribute('aria-checked')!=='true'; b.setAttribute('aria-checked',String(checked)) }
+      spec.run?.(checked)
+      return
+    }
+    origin=menu?.target ?? null
+    closeMenu(true)
+    spec.run?.()
   }
   // ---- Your own menu: who the server sees, voice, groups, Become admin,
   // Disconnect. Group changes on yourself go to the server like anyone's;
@@ -465,43 +609,175 @@ export function createModeration({api,select,onPoke,user={}}){
     const a=document.activeElement
     if((!a || a===document.body) && !main.hidden && !document.querySelector('dialog[open]')) rowFor(origin)?.focus()
   }
+  // The open menu and its open submenus, root first (panels[0]===menu).
+  let panels=[], hoverTimer=0
   function closeMenu(restore=false){
     if(!menu) return
-    const t=menu.target
+    const t=menu.target, closing=menu
+    clearTimeout(hoverTimer)
+    for(const p of panels.slice(1)) p.remove()
+    panels=[]
     menu.remove();menu=null
+    for(const s of [closing.section,...(closing.sections ?? [])]) try { s?.close?.() } catch { /* a section's own cleanup */ }
     if(restore) (invoker?.isConnected ? invoker : rowFor(t))?.focus()
     invoker=null
   }
+  // Rows keyboard focus can reach in one panel, in order: the volume slider
+  // and its Reset, then the items. Rows hidden by CSS (.av-wide-only /
+  // .av-short-only) have no client rects and are skipped.
+  const focusables=panel=>[...panel.querySelectorAll('.umSlider,.umReset,.av-back,[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio]')]
+    .filter(n=>!n.disabled && n.closest('[role=menu]')===panel && !n.closest('[hidden]') && n.getClientRects().length>0)
+  function panelKeys(e){
+    const panel=e.currentTarget, depth=panels.indexOf(panel)
+    if(depth<0) return
+    const cur=document.activeElement, list=focusables(panel), i=list.indexOf(cur)
+    const range=cur?.type==='range'
+    let next
+    if(e.key==='ArrowDown') next=list[(i+1)%list.length]
+    else if(e.key==='ArrowUp') next=list[(i-1+list.length)%list.length]
+    else if(e.key==='Home' && !range) next=list[0]
+    else if(e.key==='End' && !range) next=list.at(-1)
+    else if(['ArrowRight','Enter',' '].includes(e.key) && cur?.spec?.submenu && panel.contains(cur)){
+      e.preventDefault();e.stopPropagation()
+      if(cur.getAttribute('aria-disabled')!=='true') openSub(cur,{focus:true})
+      return
+    }
+    else if(e.key==='ArrowLeft' && depth>0 && !range){e.preventDefault();e.stopPropagation();return back(depth)}
+    else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();return depth>0?back(depth):closeMenu(true)}
+    else if(e.key==='Tab'){e.preventDefault();return closeMenu(true)}
+    else return
+    e.preventDefault();e.stopPropagation();next?.focus()
+  }
+  // Pointer: a submenu row opens after 150 ms; with a submenu open, another
+  // row waits 300 ms (time to travel to the submenu), and entering the open
+  // submenu cancels the switch.
+  function wire(panel){
+    panel.addEventListener('keydown',panelKeys)
+    panel.addEventListener('pointerover',e=>{
+      const row=e.target.closest?.('[role^=menuitem]')
+      if(!row || row.closest('[role=menu]')!==panel) return
+      hover(panel,row)
+    })
+    panel.addEventListener('pointerenter',()=>{ if(panels.indexOf(panel)>0) clearTimeout(hoverTimer) })
+  }
+  function hover(panel,row){
+    const depth=panels.indexOf(panel), child=panels[depth+1]
+    clearTimeout(hoverTimer)
+    if(depth<0 || child?.opener===row) return
+    const sub=!!row.spec?.submenu && row.getAttribute('aria-disabled')!=='true'
+    if(!child && !sub) return
+    hoverTimer=setTimeout(()=>{
+      if(!panel.isConnected || panels.indexOf(panel)!==depth) return
+      if(sub) openSub(row); else closeFrom(depth+1)
+    },child?300:150)
+  }
+  function closeFrom(depth){
+    for(const p of panels.splice(depth)){
+      p.opener?.setAttribute('aria-expanded','false')
+      p.opener?.closest('[role=menu]')?.classList.remove('is-covered')
+      p.remove()
+    }
+  }
+  // ArrowLeft / Escape / the back row in a submenu: close it, focus its row.
+  function back(depth){
+    const row=panels[depth]?.opener
+    closeFrom(depth)
+    row?.focus()
+  }
+  function openSub(row,{focus=false,toggle=false}={}){
+    const parent=row.closest('[role=menu]'), depth=panels.indexOf(parent)
+    if(depth<0 || !row.spec?.submenu) return
+    clearTimeout(hoverTimer)
+    const open=panels[depth+1]
+    if(open?.opener===row){
+      if(toggle && !focus) return back(depth+1)
+      if(focus) focusables(open)[0]?.focus()
+      return
+    }
+    closeFrom(depth+1)
+    const panel=el('div',{class:'av-sub',role:'menu',tabindex:'-1'})
+    panel.opener=row
+    panels.push(panel)
+    wire(panel)
+    document.body.append(panel)
+    row.setAttribute('aria-expanded','true')
+    const ctx={panel,close:()=>closeMenu(true),rebuild:spec=>{ if(panel.isConnected) fill(spec,true) }}
+    function fill(spec,again){
+      const list=again?focusables(panel):[], at=list.indexOf(document.activeElement)
+      panel.className='av-sub'+(spec?.className?' '+spec.className:'')
+      panel.setAttribute('aria-label',spec?.label || row.querySelector('.lbl')?.textContent || '')
+      if(spec?.width) panel.style.width=`${spec.width}px`
+      const backRow=el('button',{type:'button',class:'av-back',tabindex:'-1'},icon('chevron-left'),el('span',{text:spec?.back || panels[0]?.backLabel || 'Back'}))
+      backRow.onclick=()=>back(panels.indexOf(panel))
+      panel.replaceChildren(el('div',{class:'av-backwrap'},backRow,el('div',{role:'separator'})),
+        ...(spec?.items ?? []).map(item=>menuRow(item,menu?.target)).filter(Boolean))
+      place(panel)
+      if(at>=0) (focusables(panel)[at] ?? focusables(panel)[0])?.focus()
+    }
+    let spec
+    try { spec=row.spec.submenu(ctx) } catch(err){ console.error('Submenu failed',err); spec={items:[]} }
+    fill(spec,false)
+    if(focus || panel.classList.contains('is-drill')) focusables(panel)[0]?.focus()
+  }
+  // Beside the menu (2 px overlap, top at the row - 6), flipped left at the
+  // window edge, or drilled in over the menu when neither side fits; always
+  // inside the window, and a submenu taller than the window scrolls.
+  function place(panel){
+    const row=panel.opener, parent=row?.closest('[role=menu]')
+    if(!parent) return
+    panel.classList.remove('is-drill'); parent.classList.remove('is-covered')
+    panel.style.left='0px'; panel.style.top='0px'
+    const W=innerWidth, H=innerHeight, m=parent.getBoundingClientRect(), r=row.getBoundingClientRect(), w=panel.getBoundingClientRect().width
+    let left=m.right-2, drill=false
+    if(left+w>W-4){ left=m.left-w+2; if(left<4) drill=true }
+    if(drill){ panel.classList.add('is-drill'); parent.classList.add('is-covered'); left=Math.max(4,Math.min(m.left,W-w-4)) }
+    const h=panel.getBoundingClientRect().height
+    let top=drill?m.top:r.top-6
+    if(top+h>H-4) top=H-4-h
+    if(top<4) top=4
+    panel.style.left=`${Math.round(left)}px`; panel.style.top=`${Math.round(top)}px`
+  }
   function openMenu(t,x,y){
     closeMenu()
-    const label=t.channel?t.channel.name:t.person?t.person.name:state.server
+    const label=t.channel?t.channel.name:t.person?t.person.name:t.custom?t.custom.label:state.server
     menu=el('div',{id:'modMenu',role:'menu','aria-label':`Actions for ${label}`})
     menu.target=t
+    menu.backLabel=t.person?.name ?? label
     invoker=t.row
-    if(t.self){ menu.classList.add('userMenu'); selfMenu(menu,t) }
-    else if(t.person){ menu.classList.add('userMenu'); userMenu(menu,t) }
+    if(t.custom){ menu.classList.add('userMenu'); sectionMenu(menu,t,t.custom) }
+    else if(t.self){ menu.classList.add('userMenu'); selfMenu(menu,t) }
+    else if(t.person){
+      menu.classList.add('userMenu')
+      const found=sectionsFor(t), whole=found.find(s=>s.replace)
+      if(whole) sectionMenu(menu,t,whole); else userMenu(menu,t,found)
+    }
     else for(const item of items(t)) addItem(menu,item,t)
     document.body.append(menu)
+    panels=[menu]
+    wire(menu)
     // Inside the window at any size; a menu taller than the window scrolls.
     const r=menu.getBoundingClientRect()
     menu.style.left=Math.max(4,Math.min(x,innerWidth-r.width-4))+'px'
     menu.style.top=Math.max(4,Math.min(y,innerHeight-r.height-4))+'px'
-    menu.querySelector('[role=menuitem]')?.focus({preventScroll:true})
-    menu.onkeydown=e=>{
-      // Up/Down always move between items, also from the volume slider
-      // (Left/Right, PageUp/PageDown still change it).
-      // The slider comes first (Home), then its Reset, then the items.
-      const list=[menu.querySelector('.umSlider'),menu.querySelector('.umReset'),...menu.querySelectorAll('[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio]')].filter(n=>n && !n.disabled && !n.closest('[hidden]')), i=list.indexOf(document.activeElement)
-      let next
-      if(e.key==='ArrowDown') next=list[(i+1)%list.length]
-      else if(e.key==='ArrowUp') next=list[(i-1+list.length)%list.length]
-      else if(e.key==='Home') next=list[0]
-      else if(e.key==='End') next=list.at(-1)
-      else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();return closeMenu(true)}
-      else if(e.key==='Tab'){e.preventDefault();return closeMenu(true)}
-      else return
-      e.preventDefault();e.stopPropagation();next?.focus()
-    }
+    focusables(menu).find(n=>n.matches('[role^=menuitem]'))?.focus({preventScroll:true})
+  }
+  // From elsewhere: a person's menu (registered sections apply), or a menu
+  // that is only a section (no TeamSpeak client behind it).
+  function openPerson(id,{x,y,anchor}={}){
+    if(main.hidden || !state) return false
+    const p=state.people.find(q=>q.id===id)
+    if(!p) return false
+    const t={person:{id:p.id,ref:p.ref,name:p.name,channel:p.channel,uid:p.uid ?? ''},self:p.id===state.self}
+    t.row=anchor ?? rowFor(t)
+    const r=t.row?.getBoundingClientRect?.()
+    openMenu(t,x ?? (r?r.left+12:8),y ?? (r?r.bottom+2:8))
+    return true
+  }
+  function openCustom(spec,{x,y,anchor}={}){
+    if(!spec || typeof spec!=='object') return false
+    const r=anchor?.getBoundingClientRect?.()
+    openMenu({custom:spec,row:anchor ?? null},x ?? (r?r.left+12:8),y ?? (r?r.bottom+2:8))
+    return true
   }
   document.addEventListener('contextmenu',e=>{
     if(main.hidden || document.querySelector('dialog[open]')) return
@@ -520,7 +796,7 @@ export function createModeration({api,select,onPoke,user={}}){
     const r=anchor.getBoundingClientRect()
     openMenu({server:true,row:anchor},r.left+8,r.bottom+2)
   }
-  document.addEventListener('pointerdown',e=>{if(menu && !menu.contains(e.target) && !(menu.target.server && menu.target.row?.contains(e.target))) closeMenu()},true)
+  document.addEventListener('pointerdown',e=>{if(menu && !panels.some(p=>p.contains(e.target)) && !(menu.target.server && menu.target.row?.contains(e.target))) closeMenu()},true)
   addEventListener('blur',()=>closeMenu())
   addEventListener('resize',()=>closeMenu())
 
@@ -972,5 +1248,13 @@ export function createModeration({api,select,onPoke,user={}}){
     else if(value.type==='moved') say(`${value.by||'Someone'} moved you to ${value.channel}.`)
     else if(value.type==='description' && shown?.id===value.channel && infoDialog.open) info({id:value.channel},true)
   })
+  // A one-field dialog for menu sections (e.g. "Custom model ID…"): run(text)
+  // answers {error} (shown in the dialog) or {done} (status line).
+  function promptText({title,lead='',label,value='',placeholder='',maxLength=128,submit='Use',run}){
+    const input=el('input',{id:'modPrompt',type:'text',maxLength,autocomplete:'off',spellcheck:'false'})
+    input.value=value; input.placeholder=placeholder
+    open({title,lead,submit,fields:[field(label,input)],run:async()=>(await run?.(input.value.trim())) ?? {}})
+  }
+  instance={openPerson,openCustom,close:closeMenu,open:()=>menu,promptText}
   return {closeMenu,serverUnmute,serverMute,say,serverMenu}
 }

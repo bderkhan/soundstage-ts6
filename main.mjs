@@ -190,6 +190,8 @@ async function connect(options) {
       win.webContents.send('update',kind,value)
       // [lane-clip-ears] A friend's packet, already received and forwarded above.
       if (kind==='voice') { try { clipEars?.peer(s,value) } catch { /* never blocks voice */ } }
+      // [lane-ai] Your Browse/deafen/Away changes stop a voice Local Assistant at once.
+      if (kind==='state') { try { aiRuntime?.ownerState(s) } catch { /* never blocks the roster */ } }
       if (kind==='ended') void leave()
     })
     active=s
@@ -441,7 +443,8 @@ async function openWindow() {
   provide('stream-audio',capture.audio.handle)
   // [lane-hotkeys] Off until the page enables global keys and you connect;
   // on Wayland it also carries the tray's Mute/Deafen/Away shortcuts.
-  hotkeys=installHotkeys({win,isLive:()=>!!active?.live,desktop,overlayHotkey:()=>overlay.hotkey()})
+  hotkeys=installHotkeys({win,isLive:()=>!!active?.live,desktop,overlayHotkey:()=>overlay.hotkey(),
+    onPress:action=>{ if (action==='aiToggle') void aiRuntime?.toggleAll() }}) // [lane-ai] "Pause/Play my AI agents"
   provide('hotkeys',hotkeys.handle)
   const userData=app.getPath('userData')
   // [lane-E] Streamer-Safe Mode: content protection on every window (the
@@ -485,6 +488,8 @@ async function openWindow() {
   // utility process exists only while the page turns them on (or runs Test it).
   clipEars=installClipEars({win,trusted,session:()=>active})
   provide('clip-ears',clipEars.handle)
+  // [lane-ai] AI group mode: "<name>, stop" (and hybrid "hey <name>") spotted locally.
+  aiRuntime.useEars(clipEars.ai)
   // [lane-clips] Clip That: the replay buffer stays in the page's memory;
   // main writes only a saved clip (and clips.json once a choice is made).
   clips=installClips({win,trusted,session:()=>active,userData,mediaIO})

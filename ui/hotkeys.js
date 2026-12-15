@@ -15,7 +15,8 @@
 const STORE='soundstage.keybinds.v1'
 const SLOTS=Array.from({length:24},(_,i)=>'sb'+(i+1))
 export const HOLD_ACTIONS=Object.freeze(['ptt','ptw'])
-export const PRESS_ACTIONS=Object.freeze(['clip','clipKeep','sbStop','mute','deafen','away',...SLOTS])
+// aiToggle: Pause/Play your AI agents in this channel (ai-agents.js listens).
+export const PRESS_ACTIONS=Object.freeze(['clip','clipKeep','sbStop','mute','deafen','away','aiToggle',...SLOTS])
 const ACTIONS=[...HOLD_ACTIONS,...PRESS_ACTIONS]
 const MODS=['ctrl','alt','shift','meta']
 const flag=v=>v===true
