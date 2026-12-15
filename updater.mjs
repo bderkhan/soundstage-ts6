@@ -240,7 +240,7 @@ export async function applyStagedUpdate({background=false,invite=false}={}) {
 // The On Air "Updating vA to vB" card (ui/update-splash.html): local page,
 // sandboxed, no preload, no navigation.
 async function showSplash(to) {
-  const splash=new BrowserWindow({width:420,height:252,frame:false,resizable:false,maximizable:false,minimizable:false,fullscreenable:false,
+  const splash=new BrowserWindow({width:420,height:236,frame:false,resizable:false,maximizable:false,minimizable:false,fullscreenable:false,
     show:false,center:true,title:'Updating Soundstage',backgroundColor:'#0b1526',
     webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}})
   splash.webContents.on('will-navigate',e=>e.preventDefault())

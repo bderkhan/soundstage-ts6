@@ -2,6 +2,7 @@
 !include "x64.nsh"
 !include "Win\COM.nsh"
 !include "FileFunc.nsh"
+!include "WinMessages.nsh"
 !define STAGE_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}"
 !define HOME_DIR "$LOCALAPPDATA\Programs\Soundstage"
 !ifdef APP_BUILD_DIR
@@ -38,6 +39,12 @@ Function .onInit
   ${IfNot} ${Errors}
   ${AndIf} $1 == ""
     StrCpy $launch 1
+  ${EndIf}
+FunctionEnd
+; An in-app update (/LAUNCH) says what it is in the title bar.
+Function .onGUIInit
+  ${If} $launch == 1
+    SendMessage $HWNDPARENT ${WM_SETTEXT} 0 "STR:Updating ${PRODUCT_NAME}"
   ${EndIf}
 FunctionEnd
 
@@ -179,6 +186,9 @@ FunctionEnd
 !macroend
 
 Section "Install"
+  ${If} $launch == 1
+    DetailPrint "Installing v${VERSION}. ${PRODUCT_NAME} reopens when it's done."
+  ${EndIf}
   !insertmacro BeginChange install
   !insertmacro StagePayload
   WriteUninstaller "$work\new\Uninstall.exe"

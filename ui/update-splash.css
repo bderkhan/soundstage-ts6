@@ -9,10 +9,8 @@ body{display:grid;place-items:center;overflow:hidden}
 .us-brand i{display:flex;gap:3px}
 .us-brand i b{width:4px;height:20px;background:currentColor;border-radius:1px;transform:skewX(-14deg)}
 h1{margin:0;font-size:22px;font-weight:700;font-stretch:var(--oa-w-cnd)}
-.us-ver{margin:4px 0 14px;font-size:13px;color:var(--oa-ink2)}
+.us-ver{margin:4px 0 16px;font-size:13px;color:var(--oa-ink2)}
 .us-ver b{color:var(--oa-ink);font-weight:650}
-.us-bar{height:4px;border-radius:2px;background:var(--oa-s3);overflow:hidden;margin-bottom:14px}
-.us-bar span{display:block;height:100%;width:62%;background:var(--oa-ink);border-radius:2px}
 .us-steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:9px;font-size:13px;color:var(--oa-ink2)}
 .us-steps li{display:flex;align-items:center;gap:10px}
 .us-steps .icon{width:16px;height:16px;flex:none}
