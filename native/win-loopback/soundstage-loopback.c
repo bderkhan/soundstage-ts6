@@ -56,6 +56,37 @@ typedef struct { DWORD TargetProcessId; SS_LOOPBACK_MODE ProcessLoopbackMode; } 
 typedef struct { SS_ACTIVATION_TYPE ActivationType; SS_PROCESS_LOOPBACK_PARAMS ProcessLoopbackParams; } SS_ACTIVATION_PARAMS;
 #define SS_VIRTUAL_PROCESS_LOOPBACK L"VAD\\Process_Loopback"
 
+/* Older mingw-w64 headers (e.g. 8.0 on Ubuntu 22.04) predate these two
+ * mmdeviceapi.h COM interfaces. Provide the exact public COM ABI when absent. */
+#ifndef __IActivateAudioInterfaceAsyncOperation_INTERFACE_DEFINED__
+#define __IActivateAudioInterfaceAsyncOperation_INTERFACE_DEFINED__
+typedef struct IActivateAudioInterfaceAsyncOperation IActivateAudioInterfaceAsyncOperation;
+typedef struct IActivateAudioInterfaceAsyncOperationVtbl {
+  HRESULT (STDMETHODCALLTYPE *QueryInterface)(IActivateAudioInterfaceAsyncOperation *, REFIID, void **);
+  ULONG (STDMETHODCALLTYPE *AddRef)(IActivateAudioInterfaceAsyncOperation *);
+  ULONG (STDMETHODCALLTYPE *Release)(IActivateAudioInterfaceAsyncOperation *);
+  HRESULT (STDMETHODCALLTYPE *GetActivateResult)(IActivateAudioInterfaceAsyncOperation *, HRESULT *, IUnknown **);
+} IActivateAudioInterfaceAsyncOperationVtbl;
+struct IActivateAudioInterfaceAsyncOperation {
+  const IActivateAudioInterfaceAsyncOperationVtbl *lpVtbl;
+};
+#define IActivateAudioInterfaceAsyncOperation_Release(This) (This)->lpVtbl->Release(This)
+#define IActivateAudioInterfaceAsyncOperation_GetActivateResult(This, r, o) (This)->lpVtbl->GetActivateResult(This, r, o)
+#endif
+#ifndef __IActivateAudioInterfaceCompletionHandler_INTERFACE_DEFINED__
+#define __IActivateAudioInterfaceCompletionHandler_INTERFACE_DEFINED__
+typedef struct IActivateAudioInterfaceCompletionHandler IActivateAudioInterfaceCompletionHandler;
+typedef struct IActivateAudioInterfaceCompletionHandlerVtbl {
+  HRESULT (STDMETHODCALLTYPE *QueryInterface)(IActivateAudioInterfaceCompletionHandler *, REFIID, void **);
+  ULONG (STDMETHODCALLTYPE *AddRef)(IActivateAudioInterfaceCompletionHandler *);
+  ULONG (STDMETHODCALLTYPE *Release)(IActivateAudioInterfaceCompletionHandler *);
+  HRESULT (STDMETHODCALLTYPE *ActivateCompleted)(IActivateAudioInterfaceCompletionHandler *, IActivateAudioInterfaceAsyncOperation *);
+} IActivateAudioInterfaceCompletionHandlerVtbl;
+struct IActivateAudioInterfaceCompletionHandler {
+  const IActivateAudioInterfaceCompletionHandlerVtbl *lpVtbl;
+};
+#endif
+
 typedef HRESULT (WINAPI *ActivateFn)(LPCWSTR, REFIID, PROPVARIANT *, IActivateAudioInterfaceCompletionHandler *, IActivateAudioInterfaceAsyncOperation **);
 typedef LONG (WINAPI *RtlGetVersionFn)(OSVERSIONINFOW *);
 
