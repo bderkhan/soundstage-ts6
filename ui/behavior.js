@@ -1,8 +1,8 @@
 // Settings › Behavior (design-behavior-027): the day in order.
 //   When you sign in      #bhStartup  off | open | background, read back from
 //                         the OS (tray-hotkeys.mjs) each time the pane opens
-//   When Soundstage opens #bhConnect (Connect to a server, run by app.js once
-//                         per process start), #updateAuto, #bhVersion
+//   When Soundstage opens #updateAuto, #bhVersion (Soundstage never connects
+//                         to a server by itself: you click one on the rail)
 //   When you close        #bhClose quit | tray, #dkTray, #bhAskQuit, and the
 //                         quit confirmation <dialog id="quitConfirm">
 //   When you step away    Auto-Away (ui/idle.js owns those controls)
@@ -12,7 +12,6 @@
 // plus DOM nodes (no markup parsing).
 import {icon} from './icons.js'
 import {desktopPrefs} from './tray-hotkeys.js'
-import {endpoint} from './channel-tree.js'
 
 const $=id=>document.getElementById(id)
 const WINDOWS=/Windows/.test(navigator.userAgent)
@@ -23,24 +22,6 @@ const el=(tag,attrs={},...kids)=>{
   n.append(...kids.filter(k=>k!==null && k!==undefined && k!==false))
   return n
 }
-
-// Saved servers (soundstage.servers.v1), read only: the connect screen owns
-// that list. A bookmark is matched by its endpoint key, never by its label.
-export function savedServers(){
-  let rows
-  try { rows=JSON.parse(localStorage.getItem('soundstage.servers.v1') ?? '[]') } catch { return [] }
-  if(!Array.isArray(rows)) return []
-  const out=new Map()
-  for(const row of rows){
-    if(typeof row?.address!=='string' || typeof row.nickname!=='string') continue
-    const key=endpoint(row.address.trim())
-    if(!key || out.has(key)) continue
-    const label=typeof row.label==='string' ? row.label.trim().slice(0,40) : ''
-    out.set(key,{key,address:row.address.trim(),nickname:row.nickname.trim(),label,identityId:typeof row.identityId==='string' ? row.identityId : '',defaultChannel:typeof row.defaultChannel==='string' ? row.defaultChannel : ''})
-  }
-  return [...out.values()]
-}
-export const serverLabel=s=>s?.label || s?.key || ''
 
 // role=radio cards or segments with a roving tabindex: arrows move and
 // select, Home/End, Space/Enter select. aria-disabled groups keep the
@@ -89,7 +70,6 @@ export function mountBehavior({desktop,updater,live=()=>[]}){
   $('bhTrayNote').prepend(svg('triangle-alert'))
   $('bhTrayWhy').prepend(svg('lock'))
   $('bhCheckNow').prepend(svg('refresh'))
-  $('bhConnect').after(svg('down'))
   const prefs=()=>desktopPrefs.get()
   const trayOn=p=>p.tray || p.closeTo==='tray'
 
@@ -152,20 +132,6 @@ export function mountBehavior({desktop,updater,live=()=>[]}){
   }
 
   // ---------- When Soundstage opens ----------
-  const connect=$('bhConnect')
-  function paintConnect(){
-    const list=savedServers(), p=prefs()
-    let want=p.connectOnOpen
-    // A forgotten server quietly returns the setting to Don't connect.
-    if(want && !list.some(s=>s.key===want)){ want=''; desktopPrefs.set({connectOnOpen:''}) }
-    connect.replaceChildren(new Option('Don’t connect',''),...list.map(s=>new Option(serverLabel(s),s.key)))
-    connect.value=want
-    connect.disabled=!list.length
-    $('bhConnH').textContent=list.length ? 'Connects with voice off (or muted if you join voice right away). Uses your saved server password if remembered; otherwise Soundstage stops and asks.' : 'Remember a server on the connect screen to use this.'
-    $('bhConnectRow').classList.toggle('is-off',!want)
-  }
-  connect.onchange=()=>{ desktopPrefs.set({connectOnOpen:connect.value}); paintConnect() }
-
   const auto=$('updateAuto'), version=$('bhVersion'), seeNew=$('bhSeeNew'), updateError=$('bhUpdateError')
   function paintVersion(){
     setSwitch(auto,updater.autoCheck)
@@ -223,13 +189,13 @@ export function mountBehavior({desktop,updater,live=()=>[]}){
     if(seen) return
     seen=true
     refusal=''
-    paintConnect(); paintVersion(); paintClose(); paintStartup()
+    paintVersion(); paintClose(); paintStartup()
     void readStartup()
   }
   new MutationObserver(watch).observe(pane,{attributes:true,attributeFilter:['hidden']})
   if(dialog) new MutationObserver(watch).observe(dialog,{attributes:true,attributeFilter:['open']})
   desktopPrefs.watch(()=>{ paintClose(); if(!timer) paintStartup() })
-  paintConnect(); paintVersion(); paintClose(); paintStartup()
+  paintVersion(); paintClose(); paintStartup()
 
   // ---------- Quit confirmation ----------
   // Main asks (window X / Alt+F4 while live, close = Quit, switch on). We
@@ -289,5 +255,5 @@ export function mountBehavior({desktop,updater,live=()=>[]}){
     if(to?.isConnected && !to.closest('[hidden],[inert]')) to.focus()
   })
 
-  return {quitAsk,refresh(){ paintConnect(); paintVersion(); paintClose(); paintStartup() }}
+  return {quitAsk,refresh(){ paintVersion(); paintClose(); paintStartup() }}
 }

@@ -168,10 +168,8 @@
           <p class="bh-state" id="bhStartupState" role="status" hidden></p>
         </section>
         <section class="bh-sect" aria-labelledby="bhOpenH"><h4 class="bh-h" id="bhOpenH">When Soundstage opens</h4>
-          <div class="bh-row is-first" id="bhConnectRow"><div><b id="bhConnL">Connect to a server</b><span class="oa-hint" id="bhConnH">Always joins with your microphone muted. If the server asks for a password, Soundstage stops and asks you. Server passwords are never saved.</span></div>
-            <div class="bh-ctl"><select id="bhConnect" class="oa-input bh-select" aria-labelledby="bhConnL" aria-describedby="bhConnH"><option value="">Don’t connect</option></select></div></div>
-          <div class="bh-row" id="bhUpdateRow"><div><b id="bhUpdL">Check for updates</b><span class="oa-hint" id="bhUpdH">Asks GitHub for the newest release a few seconds after opening. Nothing downloads or installs without you.</span></div>
-            <div class="bh-ctl"><button type="button" class="oa-switch" role="switch" id="updateAuto" aria-checked="false" aria-labelledby="bhUpdL" aria-describedby="bhUpdH"></button></div>
+          <div class="bh-row is-first" id="bhUpdateRow"><div><b id="bhUpdL">Update automatically</b><span class="oa-hint" id="bhUpdH">Checks GitHub when Soundstage opens, downloads new versions in the background and checks them against their SHA-256 checksums. They install when you start Soundstage next, never during a call.</span></div>
+            <div class="bh-ctl"><button type="button" class="oa-switch" role="switch" id="updateAuto" aria-checked="true" aria-labelledby="bhUpdL" aria-describedby="bhUpdH"></button></div>
             <div class="bh-sub"><span id="bhVersion" role="status"></span><button type="button" class="oa-btn oa-btn--sm oa-btn--primary" id="bhSeeNew" hidden>See what’s new</button><button type="button" class="oa-btn oa-btn--sm oa-btn--outline" id="bhCheckNow" aria-haspopup="dialog">Check now</button></div>
             <p class="bh-state is-attn" id="bhUpdateError" role="alert" hidden></p></div>
         </section>

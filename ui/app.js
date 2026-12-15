@@ -33,7 +33,7 @@ import {createUserAudio} from './user-audio.js'
 import {userNotes} from './user-notes.js'
 import {createRecorder} from './recorder.js'
 import {createDesktop,desktopPrefs} from './tray-hotkeys.js'
-import {mountBehavior,savedServers,serverLabel} from './behavior.js'
+import {mountBehavior} from './behavior.js'
 import {createIdle} from './idle.js'
 import {mountHotkeys} from './hotkeys.js'
 import {mountKeybinds} from './hotkeys-settings.js'
@@ -1794,32 +1794,3 @@ api.listen((kind,value)=>{
     if(state) channels()
   }
 })
-// Settings › Behavior › Connect to a server: one attempt, on the first page
-// load of this process only (never after a reload, crash recovery or a
-// disconnect), never for an invite launch or a locked identity, always
-// muted whatever "Join servers muted" says. A password prompt stops it with
-// the server filled in and the password field focused; nothing is saved.
-void (async()=>{
-  const key=desktopPrefs.get().connectOnOpen
-  const launch=await desktop.launch()
-  if(!launch?.first || launch.invite || !key) return
-  const record=savedServers().find(s=>s.key===key)
-  // A forgotten server quietly turns the setting off.
-  if(!record){ desktopPrefs.set({connectOnOpen:''}); return }
-  const name=serverLabel(record)
-  // A link that arrived meanwhile asks first.
-  const invite=await api.invite('state').catch(()=>null)
-  if(invite?.value?.pending) return
-  const id=await api.identity('info').catch(()=>null)
-  if(id?.info?.locked){ $('loginError').textContent=`Soundstage didn’t connect to ${name}: your saved identity is locked. Open Identity to recover it.`; return }
-  if(state || voice || $('welcome').hidden || $('welcome').inert || $('connect').disabled) return
-  // The connect screen shows that server while it connects.
-  const pick=()=>[...$('savedServers').children].find(r=>r.record?.key===key)?.querySelector('.savedPick')?.click()
-  pick()
-  const error=await start(record,false,()=>api.request('connect',{address:record.address,nickname:record.nickname,password:'',identityId:record.identityId || undefined,useSaved:true,defaultChannel:record.defaultChannel || undefined}),{muted:true})
-  if(error==='Incorrect server password.'){
-    pick()
-    $('loginError').textContent=`${name} needs a password. Enter it to join — tick Remember to save it encrypted.`
-    $('password').focus()
-  }
-})()

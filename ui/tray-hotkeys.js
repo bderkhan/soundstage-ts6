@@ -9,14 +9,14 @@
 //   closeTo        'quit' | 'tray'                 (was minimizeToTray)
 //   tray           show the tray icon
 //   askBeforeQuit  absent = true
-//   connectOnOpen  a saved server's endpoint key, or ''
+//   (connectOnOpen, the old "Connect to a server" on launch, is dropped: Soundstage never auto-connects)
 //   trayHintShown  the first close-to-tray notification was shown
 //   globalHotkeys, hotkeys {mute, deafen, away}: Electron accelerators
 // Hotkey and tray actions arrive as {action}; app.js presses the normal
 // Mute, Deafen, Away and Disconnect controls for them.
 const ENTRY='soundstage.desktop.v1'
 export const DESKTOP_ACTIONS=Object.freeze(['mute','deafen','away'])
-export const desktopDefaults=Object.freeze({startup:'off',closeTo:'quit',tray:false,askBeforeQuit:true,connectOnOpen:'',trayHintShown:false,
+export const desktopDefaults=Object.freeze({startup:'off',closeTo:'quit',tray:false,askBeforeQuit:true,trayHintShown:false,
   globalHotkeys:false,hotkeys:Object.freeze({mute:'',deafen:'',away:''})})
 const MODIFIERS=['CommandOrControl','Control','Alt','Shift','Super']
 const FKEY=/^F(?:[1-9]|1\d|2[0-4])$/
@@ -44,14 +44,12 @@ export function globalHotkey(value){
 }
 // Ctrl+Shift+M style; Win on Windows, Super elsewhere.
 export const accelLabel=value=>canonical(value).replace('Control','Ctrl').replace('Super',isWindows?'Win':'Super')
-const KEY_TEXT=/^[^\p{Cc}\p{Bidi_Control}\u2028\u2029]{1,300}$/u
 function clean(value){
   const v=value && typeof value==='object' ? value : {}, keys=v.hotkeys && typeof v.hotkeys==='object' ? v.hotkeys : {}
   return {
     startup:['off','open','background'].includes(v.startup) ? v.startup : v.launchOnLogin===true ? 'open' : 'off',
     closeTo:v.closeTo==='tray' || v.closeTo==='quit' ? v.closeTo : v.minimizeToTray===true ? 'tray' : 'quit',
     tray:v.tray===true, askBeforeQuit:v.askBeforeQuit!==false,
-    connectOnOpen:typeof v.connectOnOpen==='string' && KEY_TEXT.test(v.connectOnOpen) ? v.connectOnOpen : '',
     trayHintShown:v.trayHintShown===true, globalHotkeys:v.globalHotkeys===true,
     hotkeys:Object.fromEntries(DESKTOP_ACTIONS.map(a=>[a,globalHotkey(keys[a]) ?? '']))}
 }

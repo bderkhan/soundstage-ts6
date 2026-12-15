@@ -170,7 +170,9 @@ export function createServers({el,disconnect,warn,identities,passwords}){
   function choose(record){
     selected=record
     fill(record)
-    remember.checked=!!record
+    // Saved by default, like Discord: the server, nickname and (encrypted)
+    // password are kept once the server accepts them. Untick to connect once.
+    remember.checked=!unavailable
     remember.disabled=unavailable
     $('loginError').textContent=unavailable?'Saved servers unavailable. You can still connect without saving.':''
     pressed()
@@ -202,8 +204,9 @@ export function createServers({el,disconnect,warn,identities,passwords}){
       if(wanted===selected.identityId){ wanted=''; showPicker() }
       selected=null
       pressed()
+      // A new destination is saved by default too (untick to connect once).
+      remember.checked=!unavailable
     }
-    remember.checked=false
     placeholder()
   }
   address.oninput=changeAddress

@@ -480,8 +480,8 @@ export function installTrayHotkeys({win, trusted, isLive, overlayHotkey = () => 
   }
 
   // Launch facts for the page, true only on the first page load of this
-  // process: Behavior's "Connect to a server" runs then and never after a
-  // reload or crash recovery.
+  // process (never after a reload or crash recovery). Soundstage never
+  // connects to a server on launch.
   let launched = false
   ipcMain.handle('desktop', (e, op, arg) => {
     if (!trusted(e)) return {error: 'Unavailable'}

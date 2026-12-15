@@ -38,16 +38,12 @@ if (main) window.addEventListener('click',e=>{
   confirmed={href:document.getElementById('linkHref')?.textContent,at:performance.now()}
 },true)
 // Updates: the page names an operation only, never an address or a path.
-// Manual actions need a live user gesture; the quiet startup check runs only
-// when this device opted in (soundstage.updater.v1, off by default).
-function autoCheck() {
-  try { return JSON.parse(localStorage.getItem('soundstage.updater.v1') ?? 'null')?.autoCheck===true } catch { return false }
-}
-function updater(op,disconnect) {
-  if (['check','download','install','reveal'].includes(op) && !navigator.userActivation.isActive) return Promise.resolve({error:'Select the button again to continue.'})
-  if (op==='check-startup' && !autoCheck()) return Promise.resolve({error:'Startup checks are off.'})
-  if (!['state','check','check-startup','download','cancel','install','reveal'].includes(op)) return Promise.resolve({error:'Unavailable'})
-  return ipcRenderer.invoke('updater',op,op==='install' ? {disconnect:disconnect===true} : undefined)
+// The automatic check runs in main (updater.mjs, on unless turned off);
+// manual actions and the Update automatically switch need a live gesture.
+function updater(op,flag) {
+  if (['check','download','install','reveal','set-auto'].includes(op) && !navigator.userActivation.isActive) return Promise.resolve({error:'Select the button again to continue.'})
+  if (!['state','check','download','cancel','install','reveal','set-auto'].includes(op)) return Promise.resolve({error:'Unavailable'})
+  return ipcRenderer.invoke('updater',op,op==='install' ? {disconnect:flag===true} : op==='set-auto' ? {on:flag===true} : undefined)
 }
 // Local recording: the Save dialog opens only from a live user gesture; chunks
 // and stop go to main, which writes only behind a confirmed recording flag.

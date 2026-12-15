@@ -60,7 +60,7 @@ const probes = {
     return {
       title: document.title,
       blank: ['address', 'nick', 'password', 'alias', 'defaultChannel'].every(id => $(id).value === ''),
-      rememberOff: !$('remember').checked,
+      rememberOn: $('remember').checked,
       // Server alias and default channel stay folded away on first run.
       moreOptionsClosed: !$('moreOptions').open,
       formShown: shown($('login')) && shown($('connect')),
@@ -179,7 +179,7 @@ const probes = {
     const checked = id => $(id).querySelector('[role=radio][aria-checked=true]')?.dataset.value
     const sw = id => $(id).getAttribute('aria-checked')
     return {
-      startup: checked('bhStartup'), connect: $('bhConnect').value, connectDisabled: $('bhConnect').disabled, updateAuto: sw('updateAuto'),
+      startup: checked('bhStartup'), connectRow: !!$('bhConnect'), updateAuto: sw('updateAuto'),
       close: checked('bhClose'), tray: sw('dkTray'), trayLocked: $('dkTray').getAttribute('aria-disabled') === 'true', ask: sw('bhAskQuit'),
       awayAfter: checked('awayAfter'), awayOnLock: sw('awayOnLock'), awayMute: sw('awayMute'), awayMuteDisabled: $('awayMute').getAttribute('aria-disabled') === 'true',
       startupNote: $('bhStartupNote').hidden ? '' : $('bhStartupNote').textContent, startupState: $('bhStartupState').hidden ? '' : $('bhStartupState').textContent,
@@ -457,7 +457,7 @@ function checkJoin(j) {
 }
 
 function check({r, seen}, secrets) {
-  expect.deepEqual(r.firstRun, {title: 'Soundstage', blank: true, rememberOff: true, moreOptionsClosed: true, formShown: true, mainHidden: true,
+  expect.deepEqual(r.firstRun, {title: 'Soundstage', blank: true, rememberOn: true, moreOptionsClosed: true, formShown: true, mainHidden: true,
     noBookmarks: true, storedKeys: 0, error: '', openDialogs: 0, joinMuted: false, joinHint: JOIN_LIVE_HINT}, 'first-run screen')
   expect.deepEqual(r.isolation, {nodeGlobals: [], bridge: true, bridgeFrozen: true}, 'renderer isolation')
   expect.equal(r.painted, true, 'first-run form painted and hit-testable')
@@ -515,7 +515,7 @@ function check({r, seen}, secrets) {
   expect.deepEqual(s.qol, {micClicks: true, preview: true, stored: null, collapsed: null}, 'mic clicks on by default, nothing stored')
   expect.deepEqual(s.appTabs, ['Appearance', 'Behavior', 'Notifications and chat', 'Overlay', 'Account'], 'Settings App group: Appearance, Behavior, Notifications and chat, Overlay, Account')
   const {startupNote, version, ...behavior} = r.behavior ?? {}
-  expect.deepEqual(behavior, {startup: 'off', connect: '', connectDisabled: true, updateAuto: 'false', close: 'quit', tray: 'false', trayLocked: false, ask: 'true',
+  expect.deepEqual(behavior, {startup: 'off', connectRow: false, updateAuto: 'true', close: 'quit', tray: 'false', trayLocked: false, ask: 'true',
     awayAfter: '0', awayOnLock: 'false', awayMute: 'false', awayMuteDisabled: true, startupState: '', protocol: true, stored: {desktop: null, updater: null, qol: null}},
   'Behavior on a fresh profile: Stay closed, Don’t connect, no startup check, Quit on close, no tray, ask before quitting, Auto-Away off; nothing stored')
   // Source runs and the portable build say why startup is unavailable; installed builds have no note.
@@ -665,10 +665,45 @@ function report(mode, data) {
 }
 const remove = dir => { try { fs.rmSync(dir, {recursive: true, force: true, maxRetries: 5}) } catch { console.warn('Could not remove the temporary profile') } }
 
+// Automatic updates are on by default. Smoke runs never reach GitHub: a
+// loopback stand-in for the Releases API (no releases, Connection: close)
+// counts the update checks that arrive. Packaged runs prove the default
+// check happens and reaches only this address; the source run proves
+// SOUNDSTAGE_UPDATES=off sends none.
+function releaseMock() {
+  const http = require('node:http')
+  const hits = []
+  const server = http.createServer((req, res) => {
+    hits.push(`${req.method} ${req.url}`)
+    res.writeHead(200, {'Content-Type': 'application/json', Connection: 'close'})
+    res.end('[]')
+  })
+  return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve({
+    url: `http://127.0.0.1:${server.address().port}/releases`, hits,
+    close: () => new Promise(done => { server.closeAllConnections?.(); server.close(() => done()) }),
+  })))
+}
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+async function until(test, ms) {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) if (test()) return true
+  return test()
+}
+
 // Source tree: run inside Electron's main process and load main.mjs directly.
 async function inProcess(profile) {
   const {app, BrowserWindow, dialog, ipcMain, netLog, session} = require('electron')
   app.setPath('userData', profile)
+  // Updates off for this run only (SOUNDSTAGE_UPDATES=off): the automatic
+  // check must send nothing, even with a loopback test address set. Counted
+  // at node:http/https get (what updater.mjs uses); no listening socket here,
+  // since this process is the app.
+  const updateRequests = []
+  for (const lib of [require('node:http'), require('node:https')]) {
+    const get = lib.get
+    lib.get = function (...args) { updateRequests.push(String(args[0]?.href ?? args[0])); return get.apply(this, args) }
+  }
+  process.env.SOUNDSTAGE_UPDATE_URL = 'http://127.0.0.1:9/releases'
+  process.env.SOUNDSTAGE_UPDATES = 'off'
   const netFile = path.join(profile, 'net-log.json')
   // A blocked main thread (such as a keyring prompt) cannot stop a timer, so a worker does.
   const {Worker} = require('node:worker_threads')
@@ -725,6 +760,7 @@ async function inProcess(profile) {
   await app.whenReady()
   await netLog.startLogging(netFile)
   await windowReady
+  const loadedAt = Date.now()
   const [win] = BrowserWindow.getAllWindows()
   assert.ok(win?.isVisible(), 'window visible')
   win.focus()
@@ -810,7 +846,7 @@ async function inProcess(profile) {
   expectingCrash = false
   expect.equal(prompts.length, 1, 'crash recovery prompted once')
   expect.deepEqual(prompts[0]?.buttons, ['Reload', 'Quit'], 'crash recovery prompt buttons')
-  expect.deepEqual(await page.eval(`({blank: ['address','nick','password'].every(id => !document.getElementById(id).value), optIn: !document.querySelector('#remember').checked, connected: !document.querySelector('main').hidden, ready: typeof document.querySelector('#login').onsubmit === 'function'})`), {blank: true, optIn: true, connected: false, ready: true}, 'crash recovery returned to blank start screen')
+  expect.deepEqual(await page.eval(`({blank: ['address','nick','password'].every(id => !document.getElementById(id).value), rememberOn: document.querySelector('#remember').checked, connected: !document.querySelector('main').hidden, ready: typeof document.querySelector('#login').onsubmit === 'function'})`), {blank: true, rememberOn: true, connected: false, ready: true}, 'crash recovery returned to blank start screen')
   const linux = process.platform === 'linux' ? linuxSandbox(process.pid) : null
   expect.deepEqual(requests, [], 'no network requests')
   if (linux) checkLinux(linux)
@@ -832,12 +868,16 @@ async function inProcess(profile) {
     library: {scans: 0, previews: 0, memory: 0, disk: 0, tokens: 0, removes: 0, saves: 0}, io: {opened: 0, reads: 0, exports: 0, committed: 0, aborted: 0, saved: 0, rejected: 0},
     serverClips: {reads: 0, writes: 0, restores: 0}, files: {mediaCache: 0, edits: 0, serverClips: false}},
   'fresh profile: no file listing or ftinitdownload, no media-cache file, no project, no clip-sharing record')
+  // The automatic check would have run 3 s after the first load.
+  await sleep(Math.max(0, loadedAt + 5000 - Date.now()))
+  const updates = {requests: updateRequests.length, settings: fs.existsSync(path.join(profile, 'updates.json')), staged: fs.existsSync(path.join(profile, 'pending-update'))}
+  expect.deepEqual(updates, {requests: 0, settings: false, staged: false}, 'SOUNDSTAGE_UPDATES=off: no update request, nothing written')
   await netLog.stopLogging()
   const network = netLogHosts(netFile)
   expect.deepEqual(network, [], 'no network activity in the net log')
   const storage = result.r.info.info.storage
   const files = scanProfile(profile, storage, secrets)
-  return report('source', {storage, webPreferences: prefs.sandbox && prefs.contextIsolation && !prefs.nodeIntegration, identityReplies: replies.length, windows, network, linux, files, desktop, mediaStudio, checks: result.r, join})
+  return report('source', {storage, webPreferences: prefs.sandbox && prefs.contextIsolation && !prefs.nodeIntegration, identityReplies: replies.length, windows, network, linux, files, desktop, mediaStudio, updates, checks: result.r, join})
 }
 
 // Built app: drive the real executable over a private DevTools pipe (no port).
@@ -846,8 +886,12 @@ async function external(executable) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'soundstage-smoke-'))
   const extra = process.argv.slice(2).filter(a => !/^--(app|smoke-evidence)=/.test(a))
   const netFile = path.join(profile, 'net-log.json')
+  // Default updates (on), pointed at the loopback stand-in for GitHub.
+  const releases = await releaseMock()
+  const env = {...process.env, SOUNDSTAGE_UPDATE_URL: releases.url}
+  delete env.SOUNDSTAGE_UPDATES
   const child = spawn(executable, ['--remote-debugging-pipe', `--user-data-dir=${profile}`, `--log-net-log=${netFile}`, ...extra], {
-    stdio: ['ignore', 'pipe', 'pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32',
+    stdio: ['ignore', 'pipe', 'pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32', env,
   })
   const log = []
   for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => log.push(...String(chunk).split('\n')) && log.splice(0, Math.max(0, log.length - 40)))
@@ -926,6 +970,12 @@ async function external(executable) {
     expect.deepEqual(pages, ['index.html'], 'no overlay window on a fresh start')
     const join = await joinPrefs(page)
     checkJoin(join)
+    // The automatic update check (3 s after load) reached only the stand-in,
+    // once; its connection is closed before the socket tables are read.
+    await until(() => releases.hits.length > 0, 20000)
+    await sleep(1000)
+    const updates = {requests: [...releases.hits], settings: fs.existsSync(path.join(profile, 'updates.json')), staged: fs.existsSync(path.join(profile, 'pending-update'))}
+    expect.deepEqual(updates, {requests: ['GET /releases'], settings: false, staged: false}, 'updates on by default: one check, to the loopback stand-in only, nothing written')
     const linux = process.platform === 'linux' ? linuxSandbox(child.pid) : null
     if (linux) checkLinux(linux)
     expect.deepEqual(requests, [], 'no network requests')
@@ -940,7 +990,7 @@ async function external(executable) {
     const files = scanProfile(profile, storage, [])
     const mediaStudio = mediaFiles(profile)
     expect.deepEqual(mediaStudio, {mediaCache: 0, edits: 0, serverClips: false}, 'fresh profile: no media-cache file, no project, no clip-sharing record')
-    return report('packaged', {storage, pages, network, linux, files, mediaStudio, checks: result.r, join})
+    return report('packaged', {storage, pages, network, linux, files, mediaStudio, updates, checks: result.r, join})
   } catch (error) {
     kill()
     if (log.length) console.error(log.filter(Boolean).slice(-20).join('\n'))
@@ -948,6 +998,7 @@ async function external(executable) {
   } finally {
     clearTimeout(deadline)
     await exited
+    await releases.close()
     remove(profile)
   }
 }

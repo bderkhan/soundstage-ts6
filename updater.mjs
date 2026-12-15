@@ -1,14 +1,25 @@
-// In-app updates, TeamSpeak style. Nothing runs until you ask (or opt in to a
-// quiet check a few seconds after startup), nothing downloads or installs
-// without your click, and every file is checked against the release's
-// SHA-256 checksums before it can be used. The page never supplies a URL or a
-// path: this module owns the release address, file names and locations.
+// In-app updates. Automatic by default (like Discord): one quiet check a few
+// seconds after startup; a newer release is downloaded in the background and
+// checked against the release's SHA-256 checksums before it can be used.
+//   Windows installer: the verified installer waits in <userData>/pending-update
+//     and runs at the next launch, before the window opens (its own progress
+//     window, then Soundstage reopens), or at once with "Restart to update".
+//   Linux AppImage: the verified file replaces the AppImage on disk right away
+//     (the running copy keeps working); the next start is the new version.
+//   Windows portable, Debian package, source builds: never replaced silently;
+//     the check only says a new version is available.
+// Never during a call: nothing restarts while you are connected. The switch
+// lives in main (<userData>/updates.json, on unless turned off) so it works
+// before the page loads; SOUNDSTAGE_UPDATES=off turns everything off for one
+// run (automated offline tests) without changing it. The page never supplies
+// a URL or a path: this module owns the release address, file names and
+// locations, and touches nothing else in userData.
 import {app, ipcMain, shell} from 'electron'
 import https from 'node:https'
 import http from 'node:http'
 import {createHash, randomBytes} from 'node:crypto'
 import {spawn} from 'node:child_process'
-import {constants, createReadStream, existsSync, promises as fsp, readFileSync, rmSync, rmdirSync} from 'node:fs'
+import {constants, createReadStream, existsSync, lstatSync, promises as fsp, readFileSync, rmSync} from 'node:fs'
 import {basename, dirname, extname, isAbsolute, join} from 'node:path'
 import {requestInstanceLock} from './protocol-handler.mjs'
 
@@ -149,6 +160,67 @@ async function createTemp(dir,stem) {
   return {path,handle}
 }
 const removeQuietly=path=>path ? fsp.rm(path,{force:true}).catch(()=>{}) : Promise.resolve()
+
+// ---- The automatic-update switch and the staged Windows installer.
+const SETTINGS='updates.json', STAGE='pending-update', MANIFEST='manifest.json'
+const userFile=name=>join(app.getPath('userData'),name)
+// SOUNDSTAGE_UPDATES=off (main-process environment): no automatic check,
+// download or install in this run. The saved switch is not changed.
+export const offByEnv=()=>/^(?:off|0|false|no)$/i.test(process.env.SOUNDSTAGE_UPDATES ?? '')
+// On unless the user turned it off (a missing or damaged file means on).
+export function readAuto() {
+  try {
+    const file=userFile(SETTINGS), stat=lstatSync(file)
+    if (!stat.isFile() || stat.size>4096) return true
+    const data=JSON.parse(readFileSync(file,'utf8'))
+    return !(data?.v===1 && data.auto===false)
+  } catch { return true }
+}
+// Small JSON files, 0600, written whole (temp + fsync + rename).
+async function writeJson(file,value) {
+  await fsp.mkdir(dirname(file),{recursive:true})
+  const temp=await createTemp(dirname(file),basename(file))
+  try { await temp.handle.writeFile(JSON.stringify(value)); await temp.handle.sync() }
+  finally { await temp.handle.close() }
+  try { await fsp.rename(temp.path,file) } catch (err) { await removeQuietly(temp.path); throw err }
+}
+const stageDir=()=>userFile(STAGE)
+const dropStage=()=>fsp.rm(stageDir(),{recursive:true,force:true}).catch(()=>{})
+async function readManifest() {
+  try {
+    const file=join(stageDir(),MANIFEST), stat=await fsp.lstat(file)
+    if (!stat.isFile() || stat.size>4096) return null
+    const m=JSON.parse(await fsp.readFile(file,'utf8'))
+    const v=parseVersion(m?.version)
+    if (!v || typeof m.name!=='string' || basename(m.name)!==m.name || !/^[0-9a-f]{64}$/.test(m.sha256 ?? '') || !Number.isSafeInteger(m.size) || m.size<=0) return {bad:true}
+    return {...m,v,attempts:Number.isInteger(m.attempts) ? m.attempts : 0}
+  } catch (err) { return err?.code==='ENOENT' ? null : {bad:true} }
+}
+// Before the main window opens (Windows installer builds only): runs a
+// verified installer staged by an earlier run and answers true when this
+// process should quit. A staged update older than or equal to this build
+// (it already installed), a switched-off one, a damaged one or one that
+// failed twice is removed. Launches from the login entry (--background) or
+// a TeamSpeak link wait for a normal start.
+export async function applyStagedUpdate({background=false,invite=false}={}) {
+  if (installMode()!=='nsis' || offByEnv()) return false
+  const m=await readManifest()
+  if (!m) return false
+  if (m.bad || !readAuto() || compareVersions(m.v,current)<=0 || m.attempts>=2) { await dropStage(); return false }
+  if (background || invite) return false
+  const file=join(stageDir(),m.name)
+  try {
+    const stat=await fsp.lstat(file)
+    if (!stat.isFile() || stat.size!==m.size || await sha256(file)!==m.sha256) throw Error('changed')
+  } catch { await dropStage(); return false }
+  try {
+    await writeJson(join(stageDir(),MANIFEST),{v:1,version:m.version,name:m.name,sha256:m.sha256,size:m.size,attempts:m.attempts+1})
+    // The installer shows its own progress window, closes it and opens
+    // Soundstage again (/LAUNCH); it waits for this process to exit.
+    await launch(file,['/LAUNCH'])
+    return true
+  } catch { return false }
+}
 // Publish under the release name without replacing anything already there.
 async function publish(temp,dir,name) {
   const ext=extname(name), stem=name.slice(0,name.length-ext.length)
@@ -195,11 +267,18 @@ function launch(file,args) {
 export function installUpdater({win,page,trusted,connected,disconnect}) {
   const mode=installMode()
   let status='idle', error=null, note=null, release=null, progress=null, ready=null
-  let checking=null, downloading=null, installing=false, startupUsed=false, lastCheck=0, pending=null, emitted=0, timer, partial=null
+  let checking=null, downloading=null, installing=false, autoUsed=false, lastCheck=0, pending=null, emitted=0, timer, partial=null
+  let auto=readAuto(), quiet=false
+  // Which builds update themselves (download + install without a click).
+  const self=mode==='nsis' || mode==='appimage'
   const view=()=>({version,mode,modeLabel:MODES[mode],status,error,note,test:!!source().test,
+    auto,autoOffByEnv:offByEnv(),selfUpdating:self,quiet,
     release:release && {...release},progress:progress && {...progress},
-    ready:ready && {kind:ready.kind,name:ready.name,folder:ready.kind==='appimage' ? null : dirname(ready.file),
-      command:ready.kind==='deb' ? `sudo apt install ./${basename(ready.file)}` : null,sha256:ready.sha256,version:ready.version}})
+    ready:ready && {kind:ready.kind,name:ready.name,folder:ready.kind==='appimage' || ready.staged ? null : dirname(ready.file),
+      command:ready.kind==='deb' ? `sudo apt install ./${basename(ready.file)}` : null,sha256:ready.sha256,version:ready.version,
+      // staged: the Windows installer waits for the next start; applied: the
+      // AppImage on disk is already the new version (restart to use it).
+      staged:!!ready.staged,applied:!!ready.applied}})
   const emit=(force=true)=>{
     clearTimeout(timer)
     const now=Date.now()
@@ -261,7 +340,7 @@ export function installUpdater({win,page,trusted,connected,disconnect}) {
     downloading=controller
     progress={received:0,total:job.asset.size}
     set({status:'downloading'})
-    let temp, privateDir
+    let temp
     try {
       if (rules.refused) fail('Updates are unavailable.')
       // The checksum list first: a release without a matching line never downloads.
@@ -284,7 +363,11 @@ export function installUpdater({win,page,trusted,connected,disconnect}) {
         dir=isAbsolute(exe) ? dirname(exe) : await downloads()
         try { temp=await createTemp(dir,job.asset.name) } catch { dir=await downloads() }
       } else if (mode==='nsis') {
-        dir=privateDir=await fsp.mkdtemp(join(app.getPath('temp'),'soundstage-update-'))
+        // One staged installer at a time, private to this profile: it waits
+        // here for the next start (or Restart to update).
+        await dropStage()
+        await fsp.mkdir(stageDir(),{recursive:true,mode:0o700})
+        dir=stageDir()
       } else dir=await downloads()
       temp??=await createTemp(dir,job.asset.name)
       partial=temp.path
@@ -320,12 +403,18 @@ export function installUpdater({win,page,trusted,connected,disconnect}) {
       if (kind==='appimage') ready={kind,file,target:process.env.APPIMAGE}
       else {
         file=await publish(temp.path,dir,job.asset.name)
-        ready={kind:kind==='appimage-copy' ? 'portable' : kind,file,privateDir}
-        privateDir=undefined
+        ready={kind:kind==='appimage-copy' ? 'portable' : kind,file}
       }
       temp=undefined
       // Shown name: the release file (an AppImage waits under a private temp name).
       Object.assign(ready,{name:kind==='appimage' ? job.asset.name : basename(file),sha256:digest,size:job.asset.size,version:job.version})
+      if (kind==='nsis') {
+        // The manifest goes last: a staged installer without one is ignored.
+        await writeJson(join(dir,MANIFEST),{v:1,version:job.version,name:basename(file),sha256:digest,size:job.asset.size,attempts:0})
+        ready.staged=true
+      }
+      // Automatic: the AppImage on disk becomes the new version now.
+      if (kind==='appimage' && auto && !offByEnv()) await replaceAppImage()
       progress=null
       set({status:'ready',note:kind==='appimage-copy' ? 'The AppImage folder is not writable, so the update was saved to Downloads instead.' : null})
     } catch (err) {
@@ -334,7 +423,6 @@ export function installUpdater({win,page,trusted,connected,disconnect}) {
       set({status:'available',error:cancelled ? null : friendly(err),note:cancelled ? 'Download cancelled. Nothing was kept.' : null})
     } finally {
       if (temp) { await temp.handle?.close().catch(()=>{}); await removeQuietly(temp.path) }
-      if (privateDir) await fsp.rmdir(privateDir).catch(()=>{})
       partial=null
       downloading=null
       emit()
@@ -342,6 +430,24 @@ export function installUpdater({win,page,trusted,connected,disconnect}) {
     return view()
   }
 
+  // The verified AppImage replaces the running one's file (atomic rename in
+  // the same folder). This copy keeps running from its mount; the next start,
+  // or Restart to update, is the new version.
+  async function replaceAppImage() {
+    const job=ready
+    if (job?.kind!=='appimage' || job.applied) return
+    try {
+      const stat=await fsp.lstat(job.target)
+      if (!stat.isFile()) fail('The AppImage was moved or replaced.')
+      if (await sha256(job.file)!==job.sha256) fail('The downloaded update changed on disk.')
+      await fsp.chmod(job.file,0o755)
+      await fsp.rename(job.file,job.target)
+      job.file=job.target
+      job.applied=true
+    } catch {
+      // Left for the manual Install & Restart (which checks again).
+    }
+  }
   async function install(arg) {
     if (status!=='ready' || !ready || installing) return {...view(),error:status==='ready' ? null : 'No verified update is ready.'}
     if (ready.kind==='deb') return {...view(),error:'Install the Debian package with the command shown.'}
@@ -350,9 +456,18 @@ export function installUpdater({win,page,trusted,connected,disconnect}) {
     const job=ready
     set({status:'installing'})
     try {
+      if (job.applied) {
+        // Already on disk: only a restart is left.
+        await disconnect()
+        await launch(job.target,[])
+        job.launched=true
+        setTimeout(()=>app.quit(),150)
+        return view()
+      }
       // Checked again right before use, while you are still connected.
       if (await sha256(job.file)!==job.sha256) {
         await removeQuietly(job.file)
+        if (job.staged) await dropStage()
         ready=null
         fail('The downloaded update changed on disk and was deleted. Download it again.')
       }
@@ -376,16 +491,35 @@ export function installUpdater({win,page,trusted,connected,disconnect}) {
     }
   }
 
+  // The automatic run: once per process, a few seconds after the page first
+  // loads, never blocking anything. Self-updating builds download and stage
+  // (Windows) or replace the file (AppImage); others only check. Failures
+  // (offline, GitHub limits) stay quiet and wait for the next start. Source
+  // builds check only against the loopback test hook.
+  async function autoRun() {
+    if (autoUsed) return
+    autoUsed=true
+    if (!auto || offByEnv() || mode==='unsupported' || (mode==='source' && !source().test)) return
+    quiet=true
+    try {
+      await check()
+      if (self && status==='available' && pending) await fetchFile()
+    } finally { quiet=false; emit() }
+  }
+  win.webContents.once('did-finish-load',()=>{ setTimeout(()=>{ void autoRun() },3000) })
   ipcMain.handle('updater',async(e,op,arg)=>{
     if (!trusted(e)) return {error:'Unavailable'}
     try {
       if (op==='state') return view()
       if (op==='check') return await check()
-      // The page asks only when you turned on startup checks; once per run.
-      if (op==='check-startup') {
-        if (startupUsed) return {...view(),refused:true}
-        startupUsed=true
-        return await check()
+      // Settings: "Update automatically" (on unless turned off).
+      if (op==='set-auto') {
+        auto=arg?.on===true
+        await writeJson(userFile(SETTINGS),{v:1,auto})
+        // Off: a staged Windows installer is not run at the next start.
+        if (!auto && ready?.staged) { ready=null; await dropStage(); set({status:pending ? 'available' : 'idle'}) }
+        emit()
+        return view()
       }
       if (op==='download') return await fetchFile()
       if (op==='cancel') { downloading?.abort(); return view() }
@@ -410,8 +544,10 @@ export function installUpdater({win,page,trusted,connected,disconnect}) {
     const drop=path=>{ try { if (path) rmSync(path,{force:true}) } catch { /* left for the OS temp cleaner */ } }
     drop(partial)
     if (ready && !ready.launched) {
-      if (ready.kind==='appimage') drop(ready.file)
-      if (ready.kind==='nsis') { drop(ready.file); try { rmdirSync(ready.privateDir) } catch { /* not empty or gone */ } }
+      if (ready.kind==='appimage' && !ready.applied) drop(ready.file)
+      // A staged installer waits for the next start while updates are
+      // automatic; otherwise it goes, as an unused download does.
+      if (ready.kind==='nsis' && (!auto || offByEnv())) { try { rmSync(stageDir(),{recursive:true,force:true}) } catch { /* left for the next start */ } }
     }
   })
   return {view}

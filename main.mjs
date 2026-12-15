@@ -13,7 +13,7 @@ import {moderate} from './moderation.mjs'
 import {administer} from './server-admin.mjs'
 import {installAvatars} from './avatars.mjs'
 import {offlineMessages} from './offline-messages.mjs'
-import {installUpdater} from './updater.mjs'
+import {installUpdater, applyStagedUpdate} from './updater.mjs'
 import {installOverlay} from './overlay.mjs'
 import {installTrayHotkeys} from './tray-hotkeys.mjs'
 import {installIdle} from './idle.mjs'
@@ -399,6 +399,12 @@ protocol.registerSchemesAsPrivileged([MEDIA_SCHEME_PRIVILEGES])
 export const windowReady=primary ? app.whenReady().then(openWindow) : Promise.resolve()
 windowReady.catch(()=>app.exit(1))
 async function openWindow() {
+  // A verified Windows update staged by an earlier run installs now, before
+  // any window (its installer shows progress and reopens Soundstage).
+  if (await applyStagedUpdate({background,invite:process.argv.some(a=>/^(?:ts3server|tsserver):/i.test(a))}).catch(()=>false)) {
+    app.exit(0)
+    return
+  }
   session.defaultSession.setSpellCheckerLanguages([])
   if (process.platform==='linux') {
     const icon=app.isPackaged ? join(process.resourcesPath,'icon.png') : join(import.meta.dirname,'assets/icon.png')
@@ -505,7 +511,8 @@ async function openWindow() {
   editorWindow=installEditorWindow({main:()=>win,mainIO:()=>mediaIO,library:()=>mediaLibrary,userData})
   provide('editor',editorWindow.handle)
   win.on('closed',()=>editorWindow.close())
-  // Updates never start by themselves. Installing while connected needs the
+  // Updates are automatic unless turned off (updater.mjs); nothing restarts
+  // while connected. Installing while connected needs the
   // page's explicit "disconnect and install" choice; then this disconnects
   // cleanly (the page returns to the start screen) before the update starts.
   installUpdater({win,page,trusted,connected:()=>connecting || !!active,disconnect:async()=>{
