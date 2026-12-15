@@ -67,9 +67,8 @@
 #updateDialog .upActions .primary:hover{background:color-mix(in srgb,var(--oa-plate) 86%,var(--oa-s4))}
 #updateCheck{margin-inline-end:auto}
 #updateDialog [inert]{opacity:.45}
-#updateDialog .upAuto{display:flex;align-items:flex-start;gap:10px;margin:16px 0 0;font-size:13px;font-weight:600;color:var(--oa-ink);cursor:pointer}
-#updateDialog .upAuto input{flex:none;display:inline-block;width:17px;height:17px;margin:1px 0 0;padding:0;accent-color:var(--oa-plate);cursor:pointer}
-#updateDialog .upAuto small{display:block;text-align:start;margin-top:2px;font-size:12px;font-weight:400;color:var(--oa-ink2)}
+/* The startup check lives in Settings › Behavior; one line points there. */
+#updateDialog .upAutoLine{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;margin-top:14px;font-size:12.5px}
 .upSource{border-top:1px solid var(--oa-rule);padding-top:10px;margin-top:14px}
 /* Onyx (s0-s2 identical) and Ash (s1/s2 nearly equal): fill-only boxes get a hairline. */
 :root:is([data-theme=onyx],[data-theme=ash]) .upRelease{box-shadow:inset 0 0 0 1px var(--oa-rule)}

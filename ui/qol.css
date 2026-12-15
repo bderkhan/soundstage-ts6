@@ -1,8 +1,5 @@
-/* Settings for Auto-Away (Notifications & Chat) and push-to-talk / whisper
-   mic clicks (Voice & Audio). */
-#settings fieldset#awayPrefs{margin:20px 0 0;padding:16px 0 0;border:0;border-top:1px solid var(--oa-rule)}
-#awayPrefs legend{font-size:12px;font-weight:600;color:var(--oa-ink2);padding:0;margin-bottom:4px}
-#awayPrefs>label:not(.qolCheck){margin-top:6px}
+/* Push-to-talk / whisper mic clicks (Voice & Audio). Auto-Away moved to
+   Settings › Behavior (ui/behavior.css); only its status line stays here. */
 #settings label.qolCheck{display:grid;grid-template-columns:auto 1fr;gap:2px 9px;align-items:center;margin:10px 0 0;font-weight:500;cursor:pointer}
 #settings .qolCheck input{inline-size:17px;block-size:17px;margin:0;padding:0;box-shadow:none;accent-color:var(--oa-plate);cursor:pointer}
 #settings .qolCheck small{grid-column:2;text-align:start;color:var(--oa-ink2);font-weight:400}
@@ -10,5 +7,5 @@
 #micClickRow{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin:12px 0 0}
 #settings #micClickRow .qolCheck{margin:0;flex:1}
 #micClickRow button{flex:none;padding:8px 12px;font-size:13px}
-#settings :is(#micClickState,#awayState,#awayHelp){margin:8px 0 0;font-size:13px;line-height:1.4;color:var(--oa-ink2)}
+#settings :is(#micClickState,#awayState){margin:8px 0 0;font-size:13px;line-height:1.4;color:var(--oa-ink2)}
 #micClickState:empty,#awayState:empty{display:none}

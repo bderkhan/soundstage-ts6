@@ -31,17 +31,40 @@ export function createIdle({api,$,warn,state,voice,mute}){
   const self=()=>{ const s=state(); return s?.people.find(p=>p.id===s.self) }
   const settings=()=>qolPrefs.get()
 
-  // ---- Settings (Notifications & Chat)
+  // ---- Settings › Behavior › When you step away. #awayAfter is a segmented
+  // radiogroup (the checked radio's data-value), the other two are switches.
   const after=$('awayAfter'), onLock=$('awayOnLock'), muteBox=$('awayMute'), note=$('awayState')
+  const radios=[...after.querySelectorAll('[role=radio]')]
+  const muteHint=$('bhMuteH'), MUTE_HINT=muteHint?.textContent ?? ''
+  const row=n=>n.closest('.bh-row')
   function show(){
     const q=settings()
-    after.value=String(q.awayAfter); onLock.checked=q.awayOnLock; muteBox.checked=q.awayMute
-    muteBox.disabled=!q.awayAfter && !q.awayOnLock
+    for(const r of radios){ const on=Number(r.dataset.value)===q.awayAfter; r.setAttribute('aria-checked',String(on)); r.tabIndex=on?0:-1 }
+    onLock.setAttribute('aria-checked',String(q.awayOnLock))
+    const locked=!q.awayAfter && !q.awayOnLock
+    muteBox.setAttribute('aria-checked',String(q.awayMute && !locked))
+    if(locked) muteBox.setAttribute('aria-disabled','true'); else muteBox.removeAttribute('aria-disabled')
+    if(muteHint) muteHint.textContent=locked ? 'Turn on one of the options above first.' : MUTE_HINT
+    row(after)?.classList.toggle('is-off',!q.awayAfter)
+    row(onLock)?.classList.toggle('is-off',!q.awayOnLock)
+    row(muteBox)?.classList.toggle('is-off',locked || !q.awayMute)
     note.textContent=owned ? 'You are Away (Auto-Away). Move the mouse or press a key to return.' : ''
   }
-  after.onchange=()=>change({awayAfter:Number(after.value)})
-  onLock.onchange=()=>change({awayOnLock:onLock.checked})
-  muteBox.onchange=()=>change({awayMute:muteBox.checked})
+  const choose=r=>{ if(r && Number(r.dataset.value)!==settings().awayAfter) change({awayAfter:Number(r.dataset.value)}) }
+  for(const r of radios) r.onclick=()=>{ choose(r); r.focus() }
+  // Radio semantics: arrows move and select, Home/End, Space selects.
+  after.onkeydown=e=>{
+    const i=radios.indexOf(document.activeElement)
+    if(i<0) return
+    const n=radios.length, next={ArrowRight:i+1,ArrowDown:i+1,ArrowLeft:i-1,ArrowUp:i-1,Home:0,End:n-1}[e.key]
+    if(e.key===' ' || e.key==='Enter'){ e.preventDefault(); return choose(radios[i]) }
+    if(next===undefined) return
+    e.preventDefault()
+    const r=radios[(next+n)%n]
+    choose(r); r.focus()
+  }
+  onLock.onclick=()=>change({awayOnLock:onLock.getAttribute('aria-checked')!=='true'})
+  muteBox.onclick=()=>{ if(muteBox.getAttribute('aria-disabled')!=='true') change({awayMute:muteBox.getAttribute('aria-checked')!=='true'}) }
   function change(values){
     qolPrefs.set(values)
     const q=settings()

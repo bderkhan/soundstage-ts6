@@ -42,16 +42,14 @@
 #settingsKeybinds .hk-unset{font-size:13px;color:var(--oa-ink3)}
 #settingsKeybinds .hk-listen{font-size:13px;font-weight:600;color:var(--oa-ink)}
 #settingsKeybinds .hk-acts{grid-area:acts;display:flex;align-items:center;gap:6px}
-#settingsKeybinds .hk-record{min-width:84px}
+#settingsKeybinds .hk-record{min-width:76px}
 #settingsKeybinds .hk-row>.hk-msg{grid-area:msg}
 #settingsKeybinds .hk-notes{display:grid;gap:8px}
 #settingsKeybinds .hk-notes:empty{display:none}
 
-/* Tray Mute / Deafen / Away summary */
-#settingsKeybinds .hk-tray{display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:center;gap:6px 18px;margin:0}
-#settingsKeybinds .hk-tray dt{font-size:13px;color:var(--oa-ink2)}
-#settingsKeybinds .hk-tray dd{display:flex;gap:4px;margin:0;min-width:0}
-#settingsKeybinds #hkTrayState{margin:0}
+/* Talking · Your voice state · Clips and sounds (design-behavior-027 §5). */
+#settingsSlotKeybinds:has(.hk-group){gap:18px}
+#settingsKeybinds .hk-group{gap:6px}
 
 /* Inline links to this page (Voice and audio push-to-talk line, the
    keyboard shortcuts sheet). */

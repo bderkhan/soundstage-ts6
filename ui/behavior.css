@@ -1,0 +1,128 @@
+/* Settings → Behavior (design-behavior-027). Ship as ui/behavior.css after
+   ui/onair.css. Every value is a token; prefix .bh-*. States are ARIA first:
+   aria-checked on answer cards, aria-disabled when the OS can't do it.
+   The page reads as a day in order: sign in, open, close, step away, links. */
+
+/* ---------- Page ---------- */
+.bh-page{display:grid;min-width:0}
+.bh-lead{font-size:12.5px;color:var(--oa-ink3);margin-top:2px;max-width:70ch;text-wrap:pretty}
+
+/* One moment = one section. The heading is the moment, in plain words. */
+.bh-sect{padding:16px 0 6px;border-top:1px solid var(--oa-rule);min-width:0}
+.bh-sect:first-child{border-top:0;padding-top:4px}
+.bh-h{font-stretch:var(--oa-w-cnd);font-weight:700;font-size:var(--oa-t-17);line-height:1.2;color:var(--oa-ink)}
+
+/* ---------- Answer cards: one choice with a visible outcome ---------- */
+.bh-ans{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:8px;margin-top:10px}
+.bh-a{display:grid;grid-template-columns:16px minmax(0,1fr);gap:3px 10px;align-items:start;align-content:start;min-width:0;
+  padding:11px 12px;border-radius:var(--oa-r-ctl);background:var(--oa-s2);box-shadow:inset 0 0 0 1px var(--oa-edge);cursor:pointer}
+.bh-a .oa-radio{margin-top:2px}
+.bh-a b{font-size:13.5px;font-weight:600;line-height:1.3}
+.bh-a small{grid-column:2;font-size:12.5px;line-height:1.4;color:var(--oa-ink3);text-wrap:pretty}
+.bh-a:hover,.bh-a.is-hover{background:var(--oa-s3)}
+.bh-a[aria-checked=true]{box-shadow:inset 0 0 0 2px var(--oa-plate)}
+.bh-a[aria-checked=true] small{color:var(--oa-ink2)}
+.bh-a.is-focus,.bh-a:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+.bh-ans[aria-disabled=true] .bh-a{cursor:default;opacity:.5;background:var(--oa-s2)}
+.bh-ans[aria-disabled=true] .bh-a[aria-checked=true]{box-shadow:inset 0 0 0 1px var(--oa-edge)}
+:root[data-theme=ash] .bh-a{background:var(--oa-s2)}
+:root[data-theme=ash] .bh-a:hover{background:var(--oa-s1)}
+
+/* What the OS reports right now (role=status). Plain by default. */
+.bh-state{display:flex;gap:6px;align-items:flex-start;font-size:12.5px;color:var(--oa-ink3);margin-top:8px;min-width:0}
+.bh-state .ic{margin-top:1px}
+.bh-state.is-ok{color:var(--oa-live-text);font-weight:600}
+.bh-state.is-attn{color:var(--oa-attn-text);font-weight:500}
+.bh-sect .oa-note{margin-top:10px}
+
+/* ---------- Rows: one setting, control on the right ---------- */
+.bh-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 24px;align-items:center;padding:12px 0;border-top:1px solid var(--oa-rule);min-width:0}
+.bh-ans+.bh-row,.bh-ans+.bh-state+.bh-row,.bh-ans+.oa-note+.bh-row{margin-top:10px}
+.bh-row.is-first{margin-top:6px;border-top:0}
+.bh-row>div:first-child{min-width:0}
+.bh-row b{display:block;font-size:14px;font-weight:600;line-height:1.35}
+.bh-row .oa-hint{display:block;margin-top:2px;line-height:1.45;max-width:64ch;text-wrap:pretty}
+.bh-row .bh-ctl{display:flex;align-items:center;gap:8px;justify-content:flex-end;min-width:0}
+.bh-row.is-off>div:first-child b{color:var(--oa-ink2)}
+.bh-row .oa-switch[aria-disabled=true]{opacity:.5;cursor:default}
+.bh-row .bh-why{display:flex;gap:6px;align-items:center;margin-top:4px;font-size:12.5px;color:var(--oa-ink2)}
+.bh-row .bh-why .ic{width:14px;height:14px;color:var(--oa-ink3)}
+.bh-sub{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;font-size:12.5px;color:var(--oa-ink3)}
+.bh-sub .num{color:var(--oa-ink2);font-weight:600;font-variant-numeric:tabular-nums}
+
+/* Picker that looks like the app's inputs (a real <select> in the build). */
+.bh-select{width:232px;cursor:pointer}
+.bh-select>span{flex:1}
+.bh-select.is-disabled{opacity:.5;cursor:default}
+
+/* ---------- Quit confirmation (dialog#quitConfirm) ---------- */
+.bh-quit{width:min(448px,calc(100vw - 48px));background:var(--oa-s1);border-radius:var(--oa-r-pop);box-shadow:0 0 0 1px var(--oa-edge);padding:20px 22px 18px;display:grid;gap:12px}
+.bh-quit h2{font-stretch:var(--oa-w-cnd);font-weight:700;font-size:22px;line-height:1.1}
+.bh-quit>p{font-size:13.5px;color:var(--oa-ink2)}
+.bh-live{list-style:none;display:grid;gap:0;border-top:1px solid var(--oa-rule)}
+.bh-live li{display:grid;grid-template-columns:52px minmax(0,1fr);gap:12px;align-items:center;padding:9px 0;border-bottom:1px solid var(--oa-rule);font-size:13.5px;min-width:0}
+.bh-live li>:first-child{justify-self:start}
+.bh-live .ic{color:var(--oa-ink2)}
+.bh-live b{font-weight:600}
+.bh-live .num{font-variant-numeric:tabular-nums;font-weight:600}
+.bh-quit footer{display:flex;align-items:center;gap:8px;margin-top:4px;flex-wrap:wrap}
+.bh-quit footer label{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--oa-ink2);margin-right:auto}
+:root[data-theme=onyx] .bh-quit{box-shadow:0 0 0 1px var(--oa-edge)}
+
+/* ---------- Compact (settings modal ≤1000 px wide or ≤640 px tall) ---------- */
+@media (max-width:1000px),(max-height:640px){
+  .bh-sect{padding:12px 0 4px}
+  .bh-ans{grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:6px;margin-top:8px}
+  .bh-a{padding:9px 10px}
+  .bh-row{padding:10px 0;gap:4px 16px}
+  .bh-select{width:196px}
+}
+@media (max-width:1000px){
+  .bh-row.is-wide{grid-template-columns:minmax(0,1fr)}
+  .bh-row.is-wide .bh-ctl{justify-content:flex-start}
+}
+
+/* ---------- App integration (ts6-builder, behavior-tab-027) ----------
+   Everything above is design-behavior-027/src/behavior.css byte for byte.
+   These rules only undo the app's global element styles (style.css:
+   h4/p/small/label/footer/ul/input/button) that the plates never had, and
+   wire the shipped ids. Tokens only. */
+.bh-h{margin:0}
+.bh-a small{display:block;text-align:start}
+.bh-a:focus{outline:none}
+.bh-a:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+.bh-ans[aria-busy=true] .bh-a{cursor:progress}
+p.bh-state{margin:8px 0 0;line-height:1.45}
+.bh-state .icon,.bh-row .bh-why .icon{flex:none}
+.bh-row .oa-switch{padding:0}
+.bh-row .oa-switch:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+.bh-row .oa-seg>[role=radio]:focus{outline:none}
+.bh-row .oa-seg>[role=radio]:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:1px}
+.bh-row>.bh-state,.bh-row>.oa-err{grid-column:1/-1;margin:0}
+/* Flex/grid components (.bh-state, .oa-note, .bh-why, .oa-err) still honour [hidden]. */
+#settingsBehavior [hidden]{display:none}
+.bh-row .oa-switch:disabled{opacity:.45;cursor:default}
+.bh-row .oa-err .icon{width:14px;height:14px;flex:none}
+.bh-sect>.oa-note .icon{flex:none}
+/* #bhConnect is a native <select> (keyboard, screen readers, the OS list)
+   drawn as the plate's .oa-input.bh-select with its chevron. */
+select.bh-select{display:flex;padding:0 34px 0 12px;margin:0;appearance:none;color:var(--oa-ink);font-size:var(--oa-t-14)}
+select.bh-select:disabled{opacity:.5;cursor:default}
+select.bh-select:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+#bhConnectRow .bh-ctl{position:relative}
+#bhConnectRow .bh-ctl>.icon{position:absolute;right:11px;top:50%;width:16px;height:16px;margin-top:-8px;color:var(--oa-ink2);pointer-events:none}
+#bhConnectRow .bh-ctl:has(select:disabled)>.icon{opacity:.5}
+.bh-sub .oa-btn .icon{width:14px;height:14px}
+#settingsBehavior .bh-sect:first-child{border-top:0}
+#settingsSlotProtocol .bh-ctl .oa-btn{white-space:nowrap}
+/* Quit confirmation: a closed <dialog> must stay hidden despite display:grid. */
+.bh-quit:not([open]){display:none}
+.bh-quit>h2,.bh-quit>p,.bh-live{margin:0}
+.bh-live{padding:0}
+.bh-live .oa-bug{cursor:default}
+.bh-quit footer{padding:0;background:none;border:0}
+.bh-quit footer label{position:relative;margin:0 auto 0 0;font-weight:500;cursor:pointer}
+/* The native checkbox keeps its semantics; .oa-check draws it. */
+.bh-quit footer input.bh-cb{position:absolute;left:0;top:50%;width:18px;height:18px;min-height:0;margin:-9px 0 0;padding:0;opacity:0;cursor:pointer}
+.bh-quit footer input.bh-cb:focus-visible+.oa-check{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+.bh-quit footer .oa-btn .icon{width:16px;height:16px}

@@ -118,11 +118,11 @@ export function bindLabel(bind){
 }
 
 // ---------- recorders pause global keys ----------
-// Any shortcut recorder open (push to talk, whisper, overlay, Desktop &
-// Hotkeys, or a new one via hotkeys.recording()) stops the hook worker, so
-// the pressed keys reach the recorder and nothing stays held.
+// Any shortcut recorder open (push to talk, whisper, overlay, or a
+// Keybinds row via hotkeys.recording()) stops the hook worker, so the
+// pressed keys reach the recorder and nothing stays held.
 let ownRecorder=false, paused=false
-const RECORDERS=['pttKey','shortcutsPtt','whisperRebind','ovHotkey','dkMuteKey','dkDeafenKey','dkAwayKey']
+const RECORDERS=['pttKey','shortcutsPtt','whisperRebind','ovHotkey']
 function recorderOpen(){
   return ownRecorder || RECORDERS.some(id=>{ const n=document.getElementById(id); return n && (n.getAttribute('aria-pressed')==='true' || n.classList.contains('listening')) })
 }
@@ -154,11 +154,8 @@ export function mountHotkeys({api:stage,voice,whisper}){
   })
   const watch=new MutationObserver(pause)
   for(const id of RECORDERS){ const n=document.getElementById(id); if(n) watch.observe(n,{attributes:true,attributeFilter:['aria-pressed','class']}) }
-  // Wayland, first time: turning Global hotkeys on (a click) shows the
-  // desktop's confirmation dialog for the shortcuts it now carries.
-  document.getElementById('dkHotkeys')?.addEventListener('change',e=>{
-    if(e.target.checked && navigator.userActivation.isActive && status?.wayland && !saved.portalSetup) void hotkeys.setupPortal()
-  })
+  // Wayland, first time: turning Global keys on (Settings › Keybinds) shows
+  // the desktop's confirmation dialog (ui/hotkeys-settings.js).
   void configure()
   return hotkeys
 }

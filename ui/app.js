@@ -32,7 +32,8 @@ import {createOfflineMessages} from './offline-messages.js'
 import {createUserAudio} from './user-audio.js'
 import {userNotes} from './user-notes.js'
 import {createRecorder} from './recorder.js'
-import {createDesktop} from './tray-hotkeys.js'
+import {createDesktop,desktopPrefs} from './tray-hotkeys.js'
+import {mountBehavior,savedServers,serverLabel} from './behavior.js'
 import {createIdle} from './idle.js'
 import {mountHotkeys} from './hotkeys.js'
 import {mountKeybinds} from './hotkeys-settings.js'
@@ -57,8 +58,10 @@ const main=document.querySelector('main')
 let media=null
 const overlay=createOverlay({api,$,warn})
 // Tray menu and global hotkeys press the same controls a user would, so every
-// mute, deafen and lost-microphone guard applies.
-const desktop=createDesktop({api,$,warn,act:{
+// mute, deafen and lost-microphone guard applies. A window close while live
+// asks Settings › Behavior's quit confirmation (behavior, below).
+let behavior=null
+const desktop=createDesktop({api,$,onQuitAsk:ask=>behavior ? behavior.quitAsk(ask) : void desktop.quitAnswer(ask.id,0),act:{
   mute:()=>{
     if(!voice) return
     if($('mic').disabled) return warn(voice.deaf?'Undeafen to use your microphone.':'Your microphone is still switching. Try again.')
@@ -136,12 +139,13 @@ const becomeAdmin=createBecomeAdmin({api,hooks:{
 }})
 $('becomeAdminConnect').onclick=()=>becomeAdmin.open($('becomeAdminConnect'))
 // Invite people (beside the server name), Join from a ts3server:// link
-// (joinInvite below), the server's banner/host button/host message, and the
-// Settings > Account and app rows for profile, link handler, banners, icons.
+// (joinInvite below), the server's banner/host button/host message, the
+// Settings › Account rows for profile, banners and icons, and the link
+// handler row in Settings › Behavior.
 const invites=mountInvites({join:arg=>joinInvite(arg),warn,serverName:()=>state?.server})
 const branding=mountBranding({warn})
 mountProfile($('settingsSlotProfile'))
-mountProtocolSetting($('settingsSlotLinks'))
+mountProtocolSetting($('settingsSlotProtocol'))
 mountBrandingSetting($('settingsSlotLinks'))
 mountIconCache($('settingsSlotLinks'))
 const el=(tag,text='',cls='')=>{
@@ -220,9 +224,14 @@ glyph(disconnectBtn,'unplug','Disconnect from the server')
 $('leave').after(disconnectBtn)
 disconnectBtn.onclick=()=>askDisconnect()
 $('toggleChannels').prepend(icon('down'))
-// Updates: start screen and Settings open the dialog; while connected a newer
-// release shows only as a dot on the rail, settings gear, and Account tab.
-createUpdater({api,openers:[$('updatesOpen'),$('updatesSettings')],indicators:[$('home'),$('prefs'),$('settingsTabAccount')],connected:()=>!!state})
+// Updates: the start screen opens the dialog, Settings › Behavior has the
+// startup check, version and Check now; while connected a newer release shows
+// only as a dot on the rail, settings gear, and Behavior tab.
+const updater=createUpdater({api,openers:[$('updatesOpen')],indicators:[$('home'),$('prefs'),$('settingsTabBehavior')],connected:()=>!!state,
+  openBehavior:()=>{ if(!$('settings').open) $('prefs').click(); settingsTab($('settingsTabBehavior')); $('updateAuto').focus() }})
+// Settings › Behavior (ui/behavior.js) and, for the quit confirmation, what
+// is live right now: voice, your screen share, Clip That, a recording, an upload.
+behavior=mountBehavior({desktop,updater,live:()=>quitLive()})
 // The call view's side column (Chat, People or Files) as one tabbed surface
 // (contract M1, §7.1); the Files head lives in ui/media-library.js.
 function openSide(kind){
@@ -451,7 +460,7 @@ const search=createChatSearch({$,current:()=>({state,room}),visible:()=>!main.hi
 const whisper=createWhisper({api,warn,activity:speaking,voice:()=>voice,state:()=>state,pttCode:()=>ptt.code})
 // Global hold keys: push to talk / whisper from other apps ('global' hold source).
 mountHotkeys({api,voice:()=>voice,whisper})
-mountKeybinds({whisperKey:()=>whisper.key})
+mountKeybinds({whisperKey:()=>whisper.key,desktop})
 const micTest=createMicTest({voice:()=>voice})
 // Local recording (call bar and voice dock): opt-in, announced to the server.
 const recorder=createRecorder({api,voice:()=>voice,warn,buttons:[$('record'),$('callRecord')]})
@@ -556,8 +565,9 @@ async function joinInvite(arg){
 }
 // Connect (or an invite's Join): voice first, then send(), then go live.
 // send() answers an error string or null (request('connect')), or
-// {error}|{value} (invite('join')).
-async function start(record,save,send){
+// {error}|{value} (invite('join')). muted: stay muted whatever "Join servers
+// muted" says (Behavior's Connect to a server). Returns the error, if any.
+async function start(record,save,send,{muted=false}={}){
   $('notice').hidden=true; $('loginError').textContent=''
   pending('Connecting…')
   let error, reply
@@ -591,10 +601,42 @@ async function start(record,save,send){
     // away" joins voice once the first roster is in (see autoVoice).
     const v=voice
     if(input.ready) await input.check()
-    if(v!==voice) return
+    if(v!==voice) return error
+    joinMutedOnce=!!muted
     if(prefs.get('connectMode')==='voice'){ joining=v; void autoVoice() }
     else moderation.say('Connected with voice off. Pick a channel to join voice.')
   }
+  return error
+}
+// What a window close would end right now (Settings › Behavior's quit
+// confirmation): voice, your screen share, Clip That's replay, a local
+// recording and a channel upload.
+let upload=null
+let joinMutedOnce=false
+function quitLive(){
+  const items=[]
+  if(state && inVoice){
+    const channel=state.channels.find(c=>c.id===state.channel)?.name || 'your channel'
+    items.push({kind:'voice',channel,server:servers.current?.label || state.server || ''})
+  }
+  if(!$('stopShare').hidden){
+    const n=/(\d+) watching/.exec($('stopShare').textContent)?.[1]
+    items.push({kind:'live',viewers:n===undefined ? null : Number(n)})
+  }
+  if(clipThat.armed){
+    // What the replay holds now, as Clip That's own settings show it.
+    const held=/Ready to clip: (\d+:\d\d)/.exec($('settingsSlotClip')?.textContent ?? '')?.[1]
+    items.push({kind:'clip',held:held && held!=='0:00' ? held : null})
+  }
+  if(recorder.active) items.push({kind:'rec'})
+  // The Files column's footer names a running upload (even while the column is closed).
+  const foot=[...document.querySelectorAll('.ml-foot__msg')].find(n=>/^(Uploading|Finishing) /.test(n.textContent) && !n.parentElement?.hidden)
+  if(foot){
+    const name=foot.textContent.replace(/^(Uploading|Finishing) /,'')
+    const percent=upload?.name===name && upload.total ? Math.floor(upload.bytes*100/upload.total) : null
+    items.push({kind:'file',name,percent})
+  }
+  return items
 }
 async function autoVoice(){
   const v=voice
@@ -618,7 +660,8 @@ async function joinVoice(){
   inVoice=true; v.muted=true; v.deaf=false
   call?.setDeaf(false)
   controls(); render()
-  if(prefs.get('joinMuted')){ if(!input.ready) warn(micLost()); return }
+  const forceMuted=joinMutedOnce; joinMutedOnce=false
+  if(forceMuted || prefs.get('joinMuted')){ if(!input.ready) warn(micLost()); return }
   if(!input.ready) return warn(joinNotice)
   await audio(false,false,joinNotice)
   // Access refused (or the device vanished) while opening it: input is now lost.
@@ -1242,9 +1285,7 @@ for(const t of settingsTabs){
   }
 }
 $('identitySettings').addEventListener('click',()=>settingsTab($('settingsTabAccount')),true)
-// The packaged app's user agent carries "Soundstage/<version>"; show nothing otherwise.
-const appVersion=/\bSoundstage\/(\S+)/.exec(navigator.userAgent)?.[1]
-if(appVersion){ $('appVersion').textContent='Version '+appVersion; $('settingsAbout').hidden=false }
+// The version is shown in Settings › Behavior (#bhVersion, from the updater).
 $('prefs').onclick=()=>{
   settingsTab(settingsTabs[0])
   $('settings').showModal()
@@ -1397,7 +1438,7 @@ api.listen((kind,value)=>{
     return
   }
   if(kind==='connecting'){if(!state && $('connect').disabled) pending(`Waiting ${value.seconds} s for TeamSpeak…`);return}
-  if(kind==='fileProgress'){media.progress(value);return}
+  if(kind==='fileProgress'){upload=value?.total && value.bytes<value.total ? value : null;media.progress(value);return}
   if(kind==='recording'){recorder.stopped(value);return}
   if(kind==='connectionInfo'){diag.receive(value);return}
   if(kind==='voice'){voice.receive(whisper.receive(value)); pro.heard(value); return}
@@ -1475,3 +1516,32 @@ api.listen((kind,value)=>{
     if(state) channels()
   }
 })
+// Settings › Behavior › Connect to a server: one attempt, on the first page
+// load of this process only (never after a reload, crash recovery or a
+// disconnect), never for an invite launch or a locked identity, always
+// muted whatever "Join servers muted" says. A password prompt stops it with
+// the server filled in and the password field focused; nothing is saved.
+void (async()=>{
+  const key=desktopPrefs.get().connectOnOpen
+  const launch=await desktop.launch()
+  if(!launch?.first || launch.invite || !key) return
+  const record=savedServers().find(s=>s.key===key)
+  // A forgotten server quietly turns the setting off.
+  if(!record){ desktopPrefs.set({connectOnOpen:''}); return }
+  const name=serverLabel(record)
+  // A link that arrived meanwhile asks first.
+  const invite=await api.invite('state').catch(()=>null)
+  if(invite?.value?.pending) return
+  const id=await api.identity('info').catch(()=>null)
+  if(id?.info?.locked){ $('loginError').textContent=`Soundstage didn’t connect to ${name}: your saved identity is locked. Open Identity to recover it.`; return }
+  if(state || voice || $('welcome').hidden || $('welcome').inert || $('connect').disabled) return
+  // The connect screen shows that server while it connects.
+  const pick=()=>[...$('savedServers').children].find(r=>r.record?.key===key)?.querySelector('.savedPick')?.click()
+  pick()
+  const error=await start(record,false,()=>api.request('connect',{address:record.address,nickname:record.nickname,password:'',identityId:record.identityId || undefined,useSaved:true,defaultChannel:record.defaultChannel || undefined}),{muted:true})
+  if(error==='Incorrect server password.'){
+    pick()
+    $('loginError').textContent=`${name} needs a password. Enter it to join — tick Remember to save it encrypted.`
+    $('password').focus()
+  }
+})()

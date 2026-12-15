@@ -1,11 +1,16 @@
-import {app, globalShortcut, ipcMain, Menu, nativeImage, Tray} from 'electron'
-import {join} from 'node:path'
+import {app, globalShortcut, ipcMain, Menu, nativeImage, Notification, Tray} from 'electron'
+import {randomBytes} from 'node:crypto'
+import fs from 'node:fs'
+import {homedir} from 'node:os'
+import {dirname, isAbsolute, join} from 'node:path'
+import {installMode} from './updater.mjs'
 
-// System tray, minimize-to-tray, global Toggle Mute / Deafen / Away hotkeys
-// and launch-on-login. Everything is off until the user turns it on in
-// Settings → Account & App (soundstage.desktop.v1, written by the page only on
-// a change): by default there is no Tray, no global shortcut, no login item
-// change, and closing the window quits as before.
+// Settings → Behavior and the global Toggle Mute / Deafen / Away keys:
+// system tray, what closing the window does, the quit confirmation, the OS
+// startup entry and the first-run launch facts. Everything is off until the
+// user turns it on (soundstage.desktop.v1, written by the page only on a
+// change): by default there is no Tray, no global shortcut, no login item
+// or autostart file, no notification, and closing the window quits.
 //
 // The tray menu and the hotkeys never act on the session directly: they ask
 // the page to press the same Mute, Deafen, Away and Disconnect controls a
@@ -15,7 +20,7 @@ import {join} from 'node:path'
 // resources/icon.png the window icon uses (the Linux build leaves it out of app.asar).
 const ICONS = [join(import.meta.dirname, 'assets/icon.png'), ...(app.isPackaged ? [join(process.resourcesPath, 'icon.png')] : [])]
 export const ACTIONS = ['mute', 'deafen', 'away']
-const NAMES = {mute: 'Global Toggle Mute', deafen: 'Global Toggle Deafen', away: 'Global Toggle Away'}
+const NAMES = {mute: 'Toggle mute', deafen: 'Toggle deafen', away: 'Toggle Away'}
 const MODIFIERS = ['CommandOrControl', 'Control', 'Alt', 'Shift', 'Super']
 const KEY = /^(?:[A-Z0-9]|F(?:[1-9]|1\d|2[0-4]))$/
 const FKEY = /^F(?:[1-9]|1\d|2[0-4])$/
@@ -23,12 +28,20 @@ const FKEY = /^F(?:[1-9]|1\d|2[0-4])$/
 // locking the screen in every other app.
 const RESERVED = new Set(['Control+A', 'Control+C', 'Control+V', 'Control+X', 'Control+Y', 'Control+Z', 'Alt+F4', 'Super+L'])
 export const IN_USE = 'Shortcut already in use by another app.'
-export const LOGIN_UNAVAILABLE = 'Available in installed Windows builds'
 // Key autorepeat while a combination is held fires the shortcut again.
 const REPEAT_MS = 350
+// A key Test listens this long (Settings → Keybinds).
+const TEST_MS = 10000
+// The page has this long to list what is live before a close quits anyway.
+export const QUIT_ASK_MS = 1500
+// A --background launch waits this long for the page's settings, then shows
+// the window minimized rather than leaving it hidden without a tray.
+const BACKGROUND_WAIT_MS = 10000
+export const STARTUP = ['off', 'open', 'background']
 // Totals for this process (read by scripts/smoke.cjs): trays created and
-// shortcut registrations attempted, plus what exists right now.
-const totals = {traysCreated: 0, registerCalls: 0, trays: 0, shortcuts: 0, loginChanges: 0}
+// shortcut registrations attempted, plus what exists right now; OS startup
+// changes (Windows login item, Linux autostart file) and notifications shown.
+const totals = {traysCreated: 0, registerCalls: 0, trays: 0, shortcuts: 0, loginChanges: 0, autostartWrites: 0, notifications: 0}
 export const activity = () => ({...totals})
 
 // One spelling per combination: Control for CommandOrControl (Windows/Linux),
@@ -58,11 +71,13 @@ export function hotkeyLabel(value) {
 }
 const flag = v => v === true
 // Same fields and defaults as ui/tray-hotkeys.js (soundstage.desktop.v1).
+// Older profiles: minimizeToTray became closeTo 'tray'.
 export function cleanConfig(value) {
   const v = value && typeof value === 'object' ? value : {}
   const keys = v.hotkeys && typeof v.hotkeys === 'object' ? v.hotkeys : {}
   return {
-    tray: flag(v.tray), minimizeToTray: flag(v.minimizeToTray), launchOnLogin: flag(v.launchOnLogin),
+    tray: flag(v.tray), closeTo: v.closeTo === 'tray' || v.closeTo === 'quit' ? v.closeTo : v.minimizeToTray === true ? 'tray' : 'quit',
+    askBeforeQuit: v.askBeforeQuit !== false, trayHintShown: flag(v.trayHintShown),
     globalHotkeys: flag(v.globalHotkeys),
     hotkeys: Object.fromEntries(ACTIONS.map(a => [a, globalHotkey(keys[a]) ?? ''])),
   }
@@ -71,10 +86,125 @@ const cleanStatus = v => v && typeof v === 'object' && v.connected === true
   ? {connected: true, muted: v.muted === true, deaf: v.deaf === true, away: v.away === true, micLocked: v.micLocked === true, busy: v.busy === true}
   : {connected: false}
 
-export function installTrayHotkeys({win, trusted, isLive, overlayHotkey = () => '', quit}) {
+// ---------- OS startup entry ----------
+// Linux (.deb and AppImage): one XDG autostart file, ours only.
+export const AUTOSTART_NAME = 'soundstage-ts6.desktop'
+export function autostartPath(env = process.env) {
+  const base = typeof env.XDG_CONFIG_HOME === 'string' && isAbsolute(env.XDG_CONFIG_HOME) ? env.XDG_CONFIG_HOME : join(env.HOME || homedir(), '.config')
+  return join(base, 'autostart', AUTOSTART_NAME)
+}
+// One Exec argument, quoted per the Desktop Entry spec: inside quotes
+// `"`, `` ` ``, `$` and `\` take a backslash, then the string-value escape
+// doubles every backslash, and a literal `%` is `%%`. null when the path
+// cannot be written into a desktop file at all (control characters).
+export function execArgument(path) {
+  if (typeof path !== 'string' || !path || /[\p{Cc}\u2028\u2029]/u.test(path)) return null
+  return ('"' + path.replace(/["`$\\]/g, c => '\\' + c) + '"').replace(/\\/g, '\\\\').replace(/%/g, '%%')
+}
+export function autostartEntry(exec, background) {
+  return ['[Desktop Entry]', 'Type=Application', 'Name=Soundstage', `Exec=${exec}${background ? ' --background' : ''}`,
+    'Icon=soundstage-ts6', 'X-GNOME-Autostart-enabled=true', 'NoDisplay=false', 'Comment=Start Soundstage when you log in', ''].join('\n')
+}
+// Keys of the [Desktop Entry] group (first value wins, comments skipped).
+function desktopKeys(text) {
+  const keys = {}
+  let group = ''
+  for (const line of text.split(/\r?\n/)) {
+    const g = /^\[(.+)\]\s*$/.exec(line)
+    if (g) { group = g[1]; continue }
+    const kv = group === 'Desktop Entry' && /^([A-Za-z0-9-]+)\s*=\s*(.*)$/.exec(line)
+    if (kv && !(kv[1] in keys)) keys[kv[1]] = kv[2]
+  }
+  return keys
+}
+// What the autostart file says now: off, open or background, and whether
+// the desktop's own startup settings turned it off (Hidden=true or
+// X-GNOME-Autostart-enabled=false).
+export function readAutostart(file = autostartPath()) {
+  let text
+  try { text = fs.readFileSync(file, 'utf8') } catch (e) { return e?.code === 'ENOENT' ? {value: 'off'} : {value: 'off', unreadable: true} }
+  const k = desktopKeys(text.slice(0, 65536))
+  const value = /(?:^|\s)--background(?:\s|$)/.test(k.Exec ?? '') ? 'background' : 'open'
+  const external = /^true$/i.test(k.Hidden ?? '') || /^false$/i.test(k['X-GNOME-Autostart-enabled'] ?? '')
+  return external ? {value: 'off', external: true, was: value, exec: k.Exec ?? ''} : {value, exec: k.Exec ?? ''}
+}
+// Atomic 0644 write (temp file beside it, then rename) or delete. Never
+// touches any other file in the folder.
+export function writeAutostart(value, exec, file = autostartPath()) {
+  if (value === 'off') {
+    try { fs.unlinkSync(file); totals.autostartWrites++ } catch (e) { if (e?.code !== 'ENOENT') throw e }
+    return
+  }
+  const dir = dirname(file)
+  fs.mkdirSync(dir, {recursive: true, mode: 0o700})
+  const tmp = join(dir, `.${AUTOSTART_NAME}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`)
+  const fd = fs.openSync(tmp, 'wx', 0o644)
+  try {
+    fs.fchmodSync(fd, 0o644)
+    fs.writeSync(fd, autostartEntry(exec, value === 'background'))
+    fs.fsyncSync(fd)
+  } catch (e) { fs.closeSync(fd); try { fs.unlinkSync(tmp) } catch { /* gone */ } throw e }
+  fs.closeSync(fd)
+  try { fs.renameSync(tmp, file) } catch (e) { try { fs.unlinkSync(tmp) } catch { /* gone */ } throw e }
+  totals.autostartWrites++
+}
+
+// Windows (installed build): the HKCU Run value named Soundstage. Windows
+// matches entries by path AND arguments, so every one of ours (including an
+// older unnamed one) is removed before the new one is written.
+const RUN_NAME = 'Soundstage'
+export function windowsStartup(login = app, exe = process.execPath) {
+  const ours = () => {
+    const settings = login.getLoginItemSettings({path: exe, args: []}) ?? {}
+    const items = Array.isArray(settings.launchItems) ? settings.launchItems.filter(i => i && i.scope !== 'machine' && typeof i.path === 'string' && i.path.toLowerCase() === exe.toLowerCase()) : []
+    // No launch item list: an entry for this executable without arguments.
+    if (!Array.isArray(settings.launchItems) && settings.openAtLogin) items.push({name: undefined, path: exe, args: [], enabled: settings.executableWillLaunchAtLogin !== false})
+    return {settings, items}
+  }
+  function read() {
+    const {settings, items} = ours()
+    const item = items.find(i => i.name === RUN_NAME) ?? items[0]
+    if (!item) return {value: 'off'}
+    const value = (item.args ?? []).includes('--background') ? 'background' : 'open'
+    return item.enabled === false || settings.executableWillLaunchAtLogin === false ? {value: 'off', external: true, was: value} : {value}
+  }
+  function write(value) {
+    const before = ours().items
+    const add = v => login.setLoginItemSettings({openAtLogin: true, path: exe, args: v === 'background' ? ['--background'] : [], name: RUN_NAME, enabled: true})
+    try {
+      for (const i of before) { totals.loginChanges++; login.setLoginItemSettings({openAtLogin: false, path: exe, args: i.args ?? [], ...(i.name ? {name: i.name} : {})}) }
+      if (value !== 'off') { totals.loginChanges++; add(value) }
+      const now = read()
+      if (now.value !== value || now.external) throw Error('not applied')
+    } catch (e) {
+      // Put back what was there: "Nothing changed."
+      try {
+        for (const i of ours().items) login.setLoginItemSettings({openAtLogin: false, path: exe, args: i.args ?? [], ...(i.name ? {name: i.name} : {})})
+        for (const i of before) login.setLoginItemSettings({openAtLogin: true, path: exe, args: i.args ?? [], ...(i.name ? {name: i.name} : {}), enabled: i.enabled !== false})
+      } catch { /* best effort */ }
+      throw e
+    }
+  }
+  return {read, write}
+}
+
+// What this copy can do: nsis (Windows installed), deb, appimage; portable,
+// unsupported and source builds get an honest note instead.
+function startupSupport(mode = installMode()) {
+  if (mode === 'nsis') return {supported: true, os: 'windows'}
+  if (mode === 'deb' || mode === 'appimage') return {supported: true, os: 'linux'}
+  return {supported: false, os: process.platform === 'win32' ? 'windows' : 'linux'}
+}
+function linuxLauncher(mode) {
+  if (mode === 'deb') return '/usr/bin/soundstage-ts6'
+  const image = process.env.APPIMAGE
+  return mode === 'appimage' && typeof image === 'string' && isAbsolute(image) ? execArgument(image) : null
+}
+
+export function installTrayHotkeys({win, trusted, isLive, overlayHotkey = () => '', quit, launch = {}}) {
   // suspended: a shortcut recorder is open in the page, so every key must
   // reach it instead of toggling mute or deafen.
-  let config = cleanConfig({}), status = cleanStatus(null), tray = null, quitting = false, suspended = false
+  let config = cleanConfig({}), configured = false, status = cleanStatus(null), tray = null, quitting = false, suspended = false
   const registered = new Map(), failed = new Map(), last = new Map()
   // Wayland: hotkeys.mjs carries these shortcuts on its GlobalShortcuts
   // portal session (Electron's globalShortcut does not reach a Wayland
@@ -82,16 +212,9 @@ export function installTrayHotkeys({win, trusted, isLive, overlayHotkey = () => 
   // one's state; presses come back through press().
   let delegate = null
   const delegated = () => !!delegate?.active()
-  // Installed Windows builds only: not source runs, not the portable build
-  // (it runs from a temporary folder), not Linux.
-  const loginSupported = process.platform === 'win32' && app.isPackaged && !process.env.PORTABLE_EXECUTABLE_FILE
-  const loginEnabled = () => {
-    if (!loginSupported) return false
-    try { return app.getLoginItemSettings().openAtLogin === true } catch { return false }
-  }
   const page = () => !win.isDestroyed() && !win.webContents.isDestroyed() && win.webContents
   const connected = () => isLive() && status.connected
-  const wantTray = () => config.tray || config.minimizeToTray
+  const wantTray = () => config.tray || config.closeTo === 'tray'
 
   function view() {
     const hotkeys = {}
@@ -104,8 +227,7 @@ export function installTrayHotkeys({win, trusted, isLive, overlayHotkey = () => 
         error: portal ? portal.error : failed.get(action) ?? '',
       }
     }
-    return {platform: process.platform, tray: !!tray, minimizeToTray: config.minimizeToTray && !!tray, globalHotkeys: config.globalHotkeys, live: isLive(), hotkeys,
-      login: {supported: loginSupported, enabled: loginEnabled(), note: loginSupported ? '' : LOGIN_UNAVAILABLE},
+    return {platform: process.platform, tray: !!tray, closeTo: config.closeTo, closeToTray: config.closeTo === 'tray' && !!tray, globalHotkeys: config.globalHotkeys, live: isLive(), hotkeys,
       shortcuts: delegated() ? ACTIONS.filter(a => hotkeys[a].state === 'active').length : registered.size}
   }
   // Pushes only a changed view: the page asks for it on every load.
@@ -192,7 +314,7 @@ export function installTrayHotkeys({win, trusted, isLive, overlayHotkey = () => 
     menuKey = ''
     if (t && !t.isDestroyed()) t.destroy()
     // Never leave a hidden window without a way back.
-    if (!quitting && !win.isDestroyed() && !win.isVisible()) restore()
+    if (!quitting && !background && !win.isDestroyed() && !win.isVisible()) restore()
   }
 
   // ---------- global hotkeys ----------
@@ -236,6 +358,16 @@ export function installTrayHotkeys({win, trusted, isLive, overlayHotkey = () => 
   function releaseAll() {
     for (const action of ACTIONS) unregister(action)
   }
+  // Keybinds › Test: a press of the action under test is reported to the
+  // page instead of toggling anything.
+  let testing = null
+  function endTest(result) {
+    const t = testing
+    if (!t) return
+    testing = null
+    clearTimeout(t.timer)
+    t.resolve(result)
+  }
   // One shortcut press (globalShortcut, or the portal / input hook via
   // hotkeys.mjs): repeats within REPEAT_MS are one press.
   function press(action) {
@@ -243,8 +375,25 @@ export function installTrayHotkeys({win, trusted, isLive, overlayHotkey = () => 
     const now = Date.now()
     if (now - (last.get(action) ?? 0) < REPEAT_MS) return
     last.set(action, now)
+    if (testing?.action === action) return endTest({value: {action, pressed: true, label: hotkeyLabel(config.hotkeys[action]), ms: now - testing.at}})
     act(action)
   }
+
+  // ---------- --background launch ----------
+  // Created hidden (main.mjs). Once the page has sent its settings: with the
+  // tray on it stays hidden; without one it shows minimized and inactive.
+  let background = launch.background === true, backgroundTimer = null
+  function settleBackground() {
+    if (!background) return
+    background = false
+    clearTimeout(backgroundTimer)
+    if (win.isDestroyed() || win.isVisible() || tray) { refresh(); return }
+    win.showInactive()
+    win.minimize()
+  }
+  if (background) backgroundTimer = setTimeout(settleBackground, BACKGROUND_WAIT_MS)
+  // A launch the user can see (second instance, tray, crash prompt) ends it.
+  win.on('show', () => { background = false; clearTimeout(backgroundTimer) })
 
   function sync(push = true) {
     if (quitting) return
@@ -255,32 +404,91 @@ export function installTrayHotkeys({win, trusted, isLive, overlayHotkey = () => 
   }
   async function exit() {
     quitting = true
+    endTest({error: 'Soundstage is quitting.'})
     releaseAll()
     await quit()
   }
 
-  // Closing the window hides it to the tray while Minimize to tray is on
-  // (and the tray exists). Returns true when the close was turned into a hide.
+  // Closing the window keeps Soundstage running in the tray while that is
+  // chosen (and the tray exists). The first time, a notification says where
+  // it went (once per profile; the page stores that it was shown).
   function intercept(event) {
-    if (quitting || !config.minimizeToTray || !tray || win.isDestroyed()) return false
+    if (quitting || config.closeTo !== 'tray' || !tray || win.isDestroyed()) return false
     event.preventDefault()
     hide()
+    if (!config.trayHintShown) {
+      let shown = false
+      try {
+        if (Notification.isSupported()) {
+          new Notification({title: 'Soundstage is still running', silent: true,
+            body: process.platform === 'win32' ? 'It’s in the tray by the clock. Right-click the icon to quit.' : 'Open it from the tray icon or your app menu. Quit from the tray menu.'}).show()
+          shown = true
+          totals.notifications++
+        }
+      } catch { /* unavailable: skip silently */ }
+      if (shown) {
+        config.trayHintShown = true
+        page()?.send('desktop-event', {trayHintShown: true})
+      }
+    }
     return true
   }
 
+  // ---------- quit confirmation (main.mjs win 'close') ----------
+  // The page lists what is live; empty, or no answer within QUIT_ASK_MS,
+  // quits. Otherwise the page's dialog answers Quit or Stay.
+  let asking = null, askSeq = 0
+  function askQuit() {
+    // Closed again while the page's dialog should be open: show it again.
+    if (asking?.answered) page()?.send('desktop-event', {quitAsk: {id: asking.id, again: true}})
+    if (asking) return asking.promise
+    const contents = page()
+    if (!contents || contents.isCrashed()) return Promise.resolve(true)
+    const id = ++askSeq
+    let resolve
+    const promise = new Promise(r => { resolve = r })
+    const done = ok => { if (asking?.id !== id) return; clearTimeout(asking.timer); asking = null; resolve(ok) }
+    asking = {id, promise, done, answered: false, timer: setTimeout(() => done(true), QUIT_ASK_MS)}
+    contents.send('desktop-event', {quitAsk: {id}})
+    return promise
+  }
+  const askBeforeQuit = () => config.askBeforeQuit
+
+  // ---------- OS startup entry ----------
+  const mode = installMode(), support = startupSupport(mode)
+  const windows = support.os === 'windows' && support.supported ? windowsStartup() : null
+  function startupView(extra = {}) {
+    const base = {mode, supported: support.supported, os: support.os, appimage: mode === 'appimage', value: 'off', external: false}
+    if (!support.supported) return {...base, ...extra}
+    try {
+      const now = windows ? windows.read() : readAutostart()
+      return {...base, value: now.value, external: !!now.external, ...(now.unreadable ? {unreadable: true} : {}), ...extra}
+    } catch { return {...base, unreadable: true, ...extra} }
+  }
+  function setStartup(value) {
+    if (!support.supported) return startupView({error: 'unsupported'})
+    if (!STARTUP.includes(value)) return startupView({error: 'invalid'})
+    try {
+      if (windows) windows.write(value)
+      else {
+        const exec = linuxLauncher(mode)
+        if (value !== 'off' && !exec) throw Error('no launcher')
+        writeAutostart(value, exec)
+      }
+    } catch { return startupView({error: 'refused'}) }
+    return startupView()
+  }
+
+  // Launch facts for the page, true only on the first page load of this
+  // process: Behavior's "Connect to a server" runs then and never after a
+  // reload or crash recovery.
+  let launched = false
   ipcMain.handle('desktop', (e, op, arg) => {
     if (!trusted(e)) return {error: 'Unavailable'}
     if (op === 'config') {
       config = cleanConfig(arg)
       sync(false)
-      return reply()
-    }
-    if (op === 'login') {
-      if (!loginSupported) return reply()
-      const openAtLogin = arg === true
-      try {
-        if (loginEnabled() !== openAtLogin) { totals.loginChanges++; app.setLoginItemSettings({openAtLogin, path: process.execPath}) }
-      } catch { return {...reply(), error: 'Windows did not accept the startup setting.'} }
+      if (!configured) { configured = true; settleBackground() }
       return reply()
     }
     if (op === 'suspend') {
@@ -289,6 +497,38 @@ export function installTrayHotkeys({win, trusted, isLive, overlayHotkey = () => 
       return reply()
     }
     if (op === 'state') return reply()
+    if (op === 'launch') {
+      const first = !launched
+      launched = true
+      return {first, invite: first && launch.invite === true, background: first && launch.background === true}
+    }
+    if (op === 'startup') return startupView()
+    if (op === 'startup-set') return setStartup(arg)
+    if (op === 'quit-answer' || op === 'quit' || op === 'quit-stay') {
+      if (!asking || arg?.id !== asking.id) return {error: 'No quit is waiting.'}
+      if (op === 'quit-answer') {
+        if (!(Number.isInteger(arg.live) && arg.live > 0)) { asking.done(true); return {value: 'quit'} }
+        // The user decides now; the 1.5 s guard covered only the answer.
+        // A minimized window (closed from the taskbar) comes up to ask.
+        clearTimeout(asking.timer); asking.answered = true
+        if (!win.isDestroyed()) { if (win.isMinimized()) win.restore(); if (!win.isVisible()) win.show(); win.focus() }
+        return {value: 'ask'}
+      }
+      asking.done(op === 'quit')
+      return {value: op}
+    }
+    if (op === 'test') {
+      if (!ACTIONS.includes(arg)) return {error: 'Invalid request'}
+      if (!config.hotkeys[arg]) return {error: 'Set a key for this action first.'}
+      if (!config.globalHotkeys) return {error: 'Turn on Global keys first.'}
+      if (!isLive()) return {error: 'Connect to a server to test global keys.'}
+      const h = view().hotkeys[arg]
+      if (h.state === 'error') return {error: h.error}
+      endTest({error: 'Another test started.'})
+      return new Promise(resolve => {
+        testing = {action: arg, resolve, at: Date.now(), timer: setTimeout(() => endTest({value: {action: arg, pressed: false, label: hotkeyLabel(config.hotkeys[arg])}}), TEST_MS)}
+      })
+    }
     return {error: 'Invalid request'}
   })
   // Live voice state from the page, for the tray tooltip and menu labels.
@@ -300,14 +540,16 @@ export function installTrayHotkeys({win, trusted, isLive, overlayHotkey = () => 
 
   for (const name of ['show', 'hide', 'minimize', 'restore']) win.on(name, refresh)
   // A crash or hang prompt must be visible even when the window was hidden.
-  // A reloaded or crashed page has no recorder open any more.
-  win.webContents.on('render-process-gone', () => { status = cleanStatus(null); suspended = false; if (tray && !win.isDestroyed() && !win.isVisible()) restore() })
+  // A reloaded or crashed page has no recorder open any more, and cannot
+  // answer a quit question.
+  const gone = () => { status = cleanStatus(null); suspended = false; endTest({error: 'The page reloaded.'}); asking?.done(false) }
+  win.webContents.on('render-process-gone', () => { gone(); if (tray && !win.isDestroyed() && !win.isVisible()) restore() })
   win.on('unresponsive', () => { if (tray && !win.isVisible()) restore() })
-  win.webContents.on('did-start-navigation', () => { status = cleanStatus(null); suspended = false; refresh() })
+  win.webContents.on('did-start-navigation', () => { gone(); refresh() })
   // Windows log-off / shutdown must never be blocked by a hidden window.
-  for (const name of ['query-session-end', 'session-end']) win.on(name, () => { quitting = true })
-  app.on('before-quit', () => { quitting = true })
-  app.once('will-quit', () => { quitting = true; releaseAll(); closeTray() })
+  for (const name of ['query-session-end', 'session-end']) win.on(name, () => { quitting = true; asking?.done(true) })
+  app.on('before-quit', () => { quitting = true; asking?.done(true) })
+  app.once('will-quit', () => { quitting = true; endTest({error: 'Soundstage is quitting.'}); releaseAll(); closeTray() })
   win.once('closed', () => { releaseAll(); closeTray() })
 
   // d: {active(), want(accelerators, {suspended}), state(action)}. Returns a
@@ -317,5 +559,5 @@ export function installTrayHotkeys({win, trusted, isLive, overlayHotkey = () => 
     sync(false)
     return () => notify()
   }
-  return {sync, intercept, delegate: setDelegate, press}
+  return {sync, intercept, delegate: setDelegate, press, askQuit, askBeforeQuit, get asking() { return !!asking }}
 }

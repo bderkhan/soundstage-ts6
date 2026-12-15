@@ -79,6 +79,7 @@ function gated(channel, ops, gesture) {
     return ipcRenderer.invoke(channel,op,arg)
   }
 }
+const desktop = gated('desktop', ['config','state','suspend','launch','startup','startup-set','quit-answer','quit','quit-stay','test'], ['startup-set','quit','test'])
 // Invites: copy actions run in main (clipboard), never echo secrets.
 const invite = gated('invite', ['state','copy','copyPassword','copyWithPassword','createTemp','join','dismiss'], ['copy','copyPassword','copyWithPassword','createTemp','join'])
 // ts3server:// link handler registration (opt-in, user level only).
@@ -176,9 +177,11 @@ if (main) contextBridge.exposeInMainWorld('stage', {
   overlay: (op,arg) => ipcRenderer.invoke('overlay',op,arg),
   overlayFeed: (kind,value) => ipcRenderer.send('overlay-feed',kind,value),
   overlayEvents: fn => {ipcRenderer.on('overlay-event',(_,value) => fn(value))},
-  // Tray, minimize to tray, global hotkeys and launch on login. Changing the
-  // OS startup entry needs a live user gesture.
-  desktop: (op,arg) => op==='login' && !navigator.userActivation.isActive ? Promise.resolve({error:'Select the setting again to continue.'}) : ipcRenderer.invoke('desktop',op,arg),
+  // Settings › Behavior and the Mute/Deafen/Away keys: tray, close to tray,
+  // the OS startup entry, the quit confirmation and key tests. Changing the
+  // startup entry, quitting from the confirmation and a key test need a live
+  // user gesture; reading the startup entry does not write anything.
+  desktop: (op,arg) => desktop(op,arg),
   desktopStatus: value => ipcRenderer.send('desktop-status',value),
   desktopEvents: fn => {ipcRenderer.on('desktop-event',(_,value) => fn(value))},
   // Auto-Away: settings for this connection, then idle seconds and screen

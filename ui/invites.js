@@ -264,20 +264,22 @@ function closeGlyph(){
   return svg
 }
 
-// ---- Settings > Account and app: ts3server:// handler (opt-in)
+// ---- Settings › Behavior › When you open a TeamSpeak link: ts3server://
+// handler (opt-in), one .bh-row.
 export function mountProtocolSetting(slot){
   if(!slot) return
   const sw=el('button',{type:'button',role:'switch',class:'oa-switch',id:'protocolSwitch','aria-checked':'false','aria-labelledby':'protocolTitle','aria-describedby':'protocolState'})
   const stateText=el('span',{class:'oa-hint',id:'protocolState',text:'Not checked yet.'})
   const relink=el('button',{type:'button',class:'oa-btn oa-btn--sm',id:'protocolRelink',text:'Re-link',hidden:true})
   const said=el('p',{class:'oa-err',role:'alert',id:'protocolError',hidden:true})
-  const row=el('div',{class:'linkRow'},el('div',{class:'linkText'},el('b',{id:'protocolTitle',text:'Open TeamSpeak links (ts3server://) with Soundstage'}),stateText),
-    el('div',{class:'linkActions'},relink,sw),said)
+  const row=el('div',{class:'bh-row is-first'},el('div',{},el('b',{id:'protocolTitle',text:'Open ts3server:// links with Soundstage'}),stateText),
+    el('div',{class:'bh-ctl'},relink,sw),said)
   slot.append(row)
   let status=null, busy=false
   function paint(){
     const on=!!status?.registered
     sw.setAttribute('aria-checked',String(on))
+    row.classList.toggle('is-off',!on)
     sw.disabled=busy || !status?.supported
     relink.hidden=!status?.stale
     const current=status?.currentHandler
@@ -298,9 +300,9 @@ export function mountProtocolSetting(slot){
   }
   sw.onclick=()=>check(status?.registered?'unregister':'register')
   relink.onclick=()=>check('register')
-  // Only while Account and app is showing: reading the OS setting starts a
-  // local helper (xdg-mime / reg.exe), never on start-up.
-  const pane=$('settingsAccount'), dialog=$('settings')
+  // Only while Behavior is showing: reading the OS setting starts a local
+  // helper (xdg-mime / reg.exe), never on start-up.
+  const pane=$('settingsBehavior'), dialog=$('settings')
   const visible=()=>dialog?.open && pane && !pane.hidden
   let seen=false
   const watch=()=>{ if(visible()){ if(!seen){ seen=true; void check('status') } } else seen=false }

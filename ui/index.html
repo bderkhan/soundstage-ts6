@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; media-src 'self' blob: ssmedia:; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'">
-<title>Soundstage</title><link rel="stylesheet" href="onair-tokens.css"><link rel="stylesheet" href="onair.css"><link rel="stylesheet" href="media-library.css"><link rel="stylesheet" href="clip-access.css"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="desktop.css">
+<title>Soundstage</title><link rel="stylesheet" href="onair-tokens.css"><link rel="stylesheet" href="onair.css"><link rel="stylesheet" href="behavior.css"><link rel="stylesheet" href="media-library.css"><link rel="stylesheet" href="clip-access.css"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="desktop.css">
 <link rel="stylesheet" href="speaker-cue.css">
 <link rel="stylesheet" href="mic-cue.css">
 <link rel="stylesheet" href="files.css">
@@ -18,7 +18,7 @@
 <link rel="stylesheet" href="hotkeys-settings.css">
 <link rel="stylesheet" href="soundboard.css">
 <link rel="stylesheet" href="ts-icons.css"><link rel="stylesheet" href="invites.css"><link rel="stylesheet" href="server-branding.css"><link rel="stylesheet" href="profile-depth.css"><link rel="stylesheet" href="streamer-settings.css">
-<link rel="stylesheet" href="theater.css"><link rel="stylesheet" href="call.css"><link rel="stylesheet" href="channel-tree.css"><link rel="stylesheet" href="rich-message.css"><link rel="stylesheet" href="chat-extras.css"><link rel="stylesheet" href="diagnostics.css"><link rel="stylesheet" href="whisper.css"><link rel="stylesheet" href="mic-test.css"><link rel="stylesheet" href="updater.css"><link rel="stylesheet" href="overlay-settings.css"><link rel="stylesheet" href="chat-search.css"><link rel="stylesheet" href="user-pop.css"><link rel="stylesheet" href="user-audio.css"><link rel="stylesheet" href="recorder.css"><link rel="stylesheet" href="tray-hotkeys.css"><link rel="stylesheet" href="qol.css"><link rel="stylesheet" href="appearance.css"><link rel="stylesheet" href="streamer-mode.css"><link rel="stylesheet" href="editor/editor.css"><link rel="stylesheet" href="admin-auth.css"><script src="appearance.js"></script><script type="module" src="app.js"></script></head>
+<link rel="stylesheet" href="theater.css"><link rel="stylesheet" href="call.css"><link rel="stylesheet" href="channel-tree.css"><link rel="stylesheet" href="rich-message.css"><link rel="stylesheet" href="chat-extras.css"><link rel="stylesheet" href="diagnostics.css"><link rel="stylesheet" href="whisper.css"><link rel="stylesheet" href="mic-test.css"><link rel="stylesheet" href="updater.css"><link rel="stylesheet" href="overlay-settings.css"><link rel="stylesheet" href="chat-search.css"><link rel="stylesheet" href="user-pop.css"><link rel="stylesheet" href="user-audio.css"><link rel="stylesheet" href="recorder.css"><link rel="stylesheet" href="qol.css"><link rel="stylesheet" href="appearance.css"><link rel="stylesheet" href="streamer-mode.css"><link rel="stylesheet" href="editor/editor.css"><link rel="stylesheet" href="admin-auth.css"><script src="appearance.js"></script><script type="module" src="app.js"></script></head>
 <body>
 <section id="welcome" aria-labelledby="loginTitle">
   <div class="serverDesk">
@@ -109,7 +109,7 @@
     <div id="settingsTabs" role="tablist" aria-orientation="vertical" aria-labelledby="settingsTitle">
       <div class="settingsNavGroup" data-group="voice"><p aria-hidden="true">Voice</p>
         <button type="button" role="tab" id="settingsTabVoice" data-icon="mic" aria-controls="settingsVoice" aria-selected="true">Voice and audio</button>
-        <button type="button" role="tab" id="settingsTabKeybinds" data-icon="keyboard" aria-controls="settingsKeybinds" aria-selected="false" tabindex="-1" hidden>Keybinds</button>
+        <button type="button" role="tab" id="settingsTabKeybinds" data-icon="keyboard" aria-controls="settingsKeybinds" aria-selected="false" tabindex="-1">Keybinds</button>
         <button type="button" role="tab" id="settingsTabSoundboard" data-icon="audio-lines" aria-controls="settingsSoundboard" aria-selected="false" tabindex="-1" hidden>Soundboard</button></div>
       <div class="settingsNavGroup" data-group="capture"><p aria-hidden="true">Capture</p>
         <button type="button" role="tab" id="settingsTabClip" data-icon="history" aria-controls="settingsClip" aria-selected="false" tabindex="-1" hidden>Clip That</button></div>
@@ -119,8 +119,10 @@
         <button type="button" role="tab" id="settingsTabStreamer" data-icon="shield" aria-controls="settingsStreamer" aria-selected="false" tabindex="-1" hidden>Streamer Mode</button></div>
       <div class="settingsNavGroup" data-group="app"><p aria-hidden="true">App</p>
         <button type="button" role="tab" id="settingsTabAppearance" data-icon="eye" aria-controls="settingsAppearance" aria-selected="false" tabindex="-1">Appearance</button>
+        <button type="button" role="tab" id="settingsTabBehavior" data-icon="power" aria-controls="settingsBehavior" aria-selected="false" tabindex="-1">Behavior</button>
         <button type="button" role="tab" id="settingsTabChat" data-icon="chat" aria-controls="settingsChat" aria-selected="false" tabindex="-1">Notifications and chat</button>
-        <button type="button" role="tab" id="settingsTabAccount" data-icon="settings" aria-controls="settingsAccount" aria-selected="false" tabindex="-1">Account and app</button></div>
+        <button type="button" role="tab" id="settingsTabOverlay" data-icon="layers" aria-controls="settingsOverlay" aria-selected="false" tabindex="-1">Overlay</button>
+        <button type="button" role="tab" id="settingsTabAccount" data-icon="user-round" aria-controls="settingsAccount" aria-selected="false" tabindex="-1">Account</button></div>
     </div></div>
   <div class="settingsPanes">
     <button class="settingsClose" value="close" aria-label="Close settings" title="Close (Esc)"><kbd>Esc</kbd></button>
@@ -134,16 +136,56 @@
         <div class="settingsSlot" id="settingsSlotNoise" data-slot="noise-suppression"><fieldset id="processing"><legend>Microphone processing</legend><label class="choice">Noise suppression<select id="noiseSuppression"><option value="off">Off · 0 ms added (lowest latency)</option><option value="standard">Standard · WebRTC · 0 ms added</option><option value="ai-fast">AI Fast · FastEnhancer Tiny · +19 ms</option><option value="ai-balanced">AI Clean · FastEnhancer Base · +19 ms</option></select></label><p id="nsHelp"></p><p id="nsStatus" role="status"></p><label><input type="checkbox" id="echoCancellation">Echo cancellation<small>Removes sound from your speakers that reaches your microphone.</small></label><label><input type="checkbox" id="autoGainControl">Automatic gain control<small>Keeps your voice at a steady level.</small></label></fieldset></div></div>
       <div class="settingsSlot" id="settingsSlotStreamAudio" data-slot="stream-ducking"><div class="settingsGroup"><label class="proSlider">Lower stream audio while others talk<output id="streamDuckingValue" for="streamDucking">Off</output><input type="range" id="streamDucking" min="0" max="80" step="10" value="0"><small>Watched streams get quieter while someone you hear is speaking and return about 0.4 s after. Each stream’s own volume stays as you set it.</small></label></div></div>
     </section>
-    <section id="settingsChat" class="settingsPane" role="tabpanel" aria-labelledby="settingsTabChat" hidden><div class="settingsPageHead"><h3>Notifications and chat</h3><p>What makes a sound, what links do, and when you show as Away.</p></div>
+    <section id="settingsChat" class="settingsPane" role="tabpanel" aria-labelledby="settingsTabChat" hidden><div class="settingsPageHead"><h3>Notifications and chat</h3><p>What makes a sound and what links do.</p></div>
       <fieldset id="notifyPrefs" class="settingsGroup"><legend>Notifications and links</legend><label><input type="checkbox" id="chimes">Notification sounds<small>Messages, mentions, people joining or leaving your channel. Silent while deafened.</small></label><label><input type="checkbox" id="quietMode">Quiet mode · do not disturb<small>Holds back notification sounds and overlay chat toasts. Messages still arrive.</small></label><label><input type="checkbox" id="muteSounds">Mute &amp; deafen sounds<small>Soft tones when you mute, unmute, deafen or undeafen. Off with Notification sounds or in Quiet mode.</small></label><label><input type="checkbox" id="links">Clickable web links<small>Always asks before opening your browser. No previews.</small></label></fieldset>
       <div class="settingsGroup" id="notifyLevel"><label class="proSlider">Notification volume<output id="notifyVolumeValue" for="notifyVolume">70%</output><input type="range" id="notifyVolume" min="0" max="100" step="5" value="70"></label></div>
-      <fieldset id="awayPrefs" class="settingsGroup"><legend>Auto-Away</legend>
-        <label>Auto-Away after idle<select id="awayAfter" aria-describedby="awayHelp"><option value="0">Off</option><option value="300">5 min</option><option value="600">10 min</option><option value="900">15 min</option><option value="1800">30 min</option></select></label>
-        <label class="qolCheck"><input type="checkbox" id="awayOnLock">Set Away when screen locks<small>Windows and macOS report screen locks; on Linux it works where the desktop reports a locked session.</small></label>
-        <label class="qolCheck"><input type="checkbox" id="awayMute">Also mute mic on Auto-Away<small>Your microphone stays muted when you come back; unmute when ready.</small></label>
-        <p id="awayHelp">Sets your TeamSpeak status to Away (“Idle”) and clears it when you return. An Away you set yourself is never changed. Your own voice counts as activity.</p>
-        <p id="awayState" role="status"></p>
-      </fieldset>
+    </section>
+    <!-- Settings › Behavior (design-behavior-027): the day in order. Copy that
+         differs on Linux is switched by ui/behavior.js; nothing here runs or
+         stores anything until the user changes it. -->
+    <section id="settingsBehavior" class="settingsPane" role="tabpanel" aria-labelledby="settingsTabBehavior" hidden><div class="settingsPageHead"><h3>Behavior</h3><p id="bhLead">What Soundstage does when you sign in, when it opens, when you close it and when you step away. Nothing runs in the background until you choose it here.</p></div>
+      <div class="bh-page">
+        <section class="bh-sect" aria-labelledby="bhSignH"><h4 class="bh-h" id="bhSignH">When you sign in to Windows</h4>
+          <div class="bh-ans" id="bhStartup" role="radiogroup" aria-labelledby="bhSignH">
+            <div class="bh-a" role="radio" data-value="off" aria-checked="true" tabindex="0"><span class="oa-radio"></span><b>Stay closed</b><small>Open Soundstage yourself when you want it.</small></div>
+            <div class="bh-a" role="radio" data-value="open" aria-checked="false" tabindex="-1"><span class="oa-radio"></span><b>Open</b><small>The window opens, ready to connect.</small></div>
+            <div class="bh-a" role="radio" data-value="background" aria-checked="false" tabindex="-1"><span class="oa-radio"></span><b>Open in the background</b><small id="bhBgOutcome">Starts minimized, out of your way.</small></div>
+          </div>
+          <div class="oa-note" id="bhStartupNote" hidden><span id="bhStartupNoteText"></span></div>
+          <p class="bh-state" id="bhStartupState" role="status" hidden></p>
+        </section>
+        <section class="bh-sect" aria-labelledby="bhOpenH"><h4 class="bh-h" id="bhOpenH">When Soundstage opens</h4>
+          <div class="bh-row is-first" id="bhConnectRow"><div><b id="bhConnL">Connect to a server</b><span class="oa-hint" id="bhConnH">Always joins with your microphone muted. If the server asks for a password, Soundstage stops and asks you. Server passwords are never saved.</span></div>
+            <div class="bh-ctl"><select id="bhConnect" class="oa-input bh-select" aria-labelledby="bhConnL" aria-describedby="bhConnH"><option value="">Don’t connect</option></select></div></div>
+          <div class="bh-row" id="bhUpdateRow"><div><b id="bhUpdL">Check for updates</b><span class="oa-hint" id="bhUpdH">Asks GitHub for the newest release a few seconds after opening. Nothing downloads or installs without you.</span></div>
+            <div class="bh-ctl"><button type="button" class="oa-switch" role="switch" id="updateAuto" aria-checked="false" aria-labelledby="bhUpdL" aria-describedby="bhUpdH"></button></div>
+            <div class="bh-sub"><span id="bhVersion" role="status"></span><button type="button" class="oa-btn oa-btn--sm oa-btn--primary" id="bhSeeNew" hidden>See what’s new</button><button type="button" class="oa-btn oa-btn--sm oa-btn--outline" id="bhCheckNow" aria-haspopup="dialog">Check now</button></div>
+            <p class="bh-state is-attn" id="bhUpdateError" role="alert" hidden></p></div>
+        </section>
+        <section class="bh-sect" aria-labelledby="bhCloseH"><h4 class="bh-h" id="bhCloseH">When you close the window</h4>
+          <div class="bh-ans" id="bhClose" role="radiogroup" aria-labelledby="bhCloseH">
+            <div class="bh-a" role="radio" data-value="quit" aria-checked="true" tabindex="0"><span class="oa-radio"></span><b>Quit Soundstage</b><small>Leaves your call and closes completely.</small></div>
+            <div class="bh-a" role="radio" data-value="tray" aria-checked="false" tabindex="-1"><span class="oa-radio"></span><b>Keep running in the tray</b><small>You stay in your call. Open it again from the tray icon.</small></div>
+          </div>
+          <div class="oa-note" id="bhTrayNote" hidden><span><b>Check that the Soundstage icon shows in your tray.</b> GNOME needs the AppIndicator extension for tray icons. Opening Soundstage from your app menu always brings the window back.</span></div>
+          <div class="bh-row" id="bhTrayRow"><div><b id="bhTrayL">Show Soundstage in the system tray</b><span class="oa-hint" id="bhTrayH">Mute, deafen, set Away or quit from the icon by the clock.</span><span class="bh-why" id="bhTrayWhy" hidden>Stays on while closing keeps Soundstage running.</span></div>
+            <div class="bh-ctl"><button type="button" class="oa-switch" role="switch" id="dkTray" aria-checked="false" aria-labelledby="bhTrayL" aria-describedby="bhTrayH"></button></div></div>
+          <div class="bh-row" id="bhAskRow"><div><b id="bhAskL">Ask before quitting during a call</b><span class="oa-hint" id="bhAskH">Only while you’re in voice, sharing, recording or Clip That is holding a replay. Signing out or shutting down Windows never waits.</span></div>
+            <div class="bh-ctl"><button type="button" class="oa-switch" role="switch" id="bhAskQuit" aria-checked="true" aria-labelledby="bhAskL" aria-describedby="bhAskH"></button></div></div>
+        </section>
+        <section class="bh-sect" id="awayPrefs" aria-labelledby="bhAwayH"><h4 class="bh-h" id="bhAwayH">When you step away</h4>
+          <div class="bh-row is-first is-wide"><div><b id="bhAfterL">Set me Away after</b><span class="oa-hint" id="awayHelp">Sets your TeamSpeak status to Away and clears it when you’re back. An Away you set yourself is never changed. Talking counts as activity.</span></div>
+            <div class="bh-ctl"><div class="oa-seg" id="awayAfter" role="radiogroup" aria-labelledby="bhAfterL" aria-describedby="awayHelp"><span role="radio" data-value="0" aria-checked="true" tabindex="0">Off</span><span role="radio" data-value="300" aria-checked="false" tabindex="-1">5 min</span><span role="radio" data-value="600" aria-checked="false" tabindex="-1">10 min</span><span role="radio" data-value="900" aria-checked="false" tabindex="-1">15 min</span><span role="radio" data-value="1800" aria-checked="false" tabindex="-1">30 min</span></div></div></div>
+          <div class="bh-row"><div><b id="bhLockL">Set me Away when my screen locks</b><span class="oa-hint" id="bhLockH">Windows reports every lock.</span></div>
+            <div class="bh-ctl"><button type="button" class="oa-switch" role="switch" id="awayOnLock" aria-checked="false" aria-labelledby="bhLockL" aria-describedby="bhLockH"></button></div></div>
+          <div class="bh-row"><div><b id="bhMuteL">Also mute my microphone</b><span class="oa-hint" id="bhMuteH">It stays muted when you’re back. Unmute when you’re ready.</span></div>
+            <div class="bh-ctl"><button type="button" class="oa-switch" role="switch" id="awayMute" aria-checked="false" aria-labelledby="bhMuteL" aria-describedby="bhMuteH"></button></div></div>
+          <p class="bh-state" id="awayState" role="status"></p>
+        </section>
+        <section class="bh-sect" aria-labelledby="bhLinkH"><h4 class="bh-h" id="bhLinkH">When you open a TeamSpeak link</h4>
+          <div class="settingsSlot" id="settingsSlotProtocol" data-slot="protocol"></div>
+        </section>
+      </div>
     </section>
     <section id="settingsAppearance" class="settingsPane" role="tabpanel" aria-labelledby="settingsTabAppearance" hidden><div class="settingsPageHead"><h3>Appearance</h3><p>Theme, density and text size. Changes show right away and stay on this PC.</p></div></section>
     <section id="settingsKeybinds" class="settingsPane" role="tabpanel" aria-labelledby="settingsTabKeybinds" hidden><div class="settingsPageHead"><h3>Keybinds</h3></div><div class="settingsSlot" id="settingsSlotKeybinds" data-slot="keybinds"></div></section>
@@ -151,28 +193,12 @@
     <section id="settingsClip" class="settingsPane" role="tabpanel" aria-labelledby="settingsTabClip" hidden><div class="settingsPageHead"><h3>Clip That</h3></div><div class="settingsSlot" id="settingsSlotClip" data-slot="clip-that"></div></section>
     <section id="settingsAgents" class="settingsPane" role="tabpanel" aria-labelledby="settingsTabAgents" hidden><div class="settingsPageHead"><h3>AI agents</h3></div><div class="settingsSlot" id="settingsSlotAgents" data-slot="ai-agents"></div></section>
     <section id="settingsStreamer" class="settingsPane" role="tabpanel" aria-labelledby="settingsTabStreamer" hidden><div class="settingsPageHead"><h3>Streamer Mode</h3></div><div class="settingsSlot" id="settingsSlotStreamer" data-slot="streamer-mode"></div></section>
-    <section id="settingsAccount" class="settingsPane" role="tabpanel" aria-labelledby="settingsTabAccount" hidden><div class="settingsPageHead"><h3>Account and app</h3><p>Your TeamSpeak identity, updates, the tray and global hotkeys, and the in-game overlay.</p></div>
+    <section id="settingsAccount" class="settingsPane" role="tabpanel" aria-labelledby="settingsTabAccount" hidden><div class="settingsPageHead"><h3>Account</h3><p>Your TeamSpeak identity, how servers see you, and the server images kept on this PC.</p></div>
       <div class="settingsCard settingsIdentity"><b>TeamSpeak identity</b><p class="settingsHint">Your identity is how servers recognise you. View, export or replace it here.</p><button type="button" id="identitySettings" class="identityChip" aria-haspopup="dialog">Identity</button></div>
-      <div class="settingsCard settingsAbout" id="settingsAbout" hidden><b>Soundstage</b><span id="appVersion"></span></div>
       <div class="settingsSlot" id="settingsSlotProfile" data-slot="profile"></div>
-      <fieldset id="linkPrefs" class="settingsGroup"><legend>Links, banners and icons</legend><div class="settingsSlot" id="settingsSlotLinks" data-slot="links"></div></fieldset>
-      <div class="settingsSlot" id="settingsSlotUpdates" data-slot="updates"><div class="settingsCard settingsUpdates"><b>Updates</b><p class="settingsHint">Check for new Soundstage releases, inspect changelogs, and install on your schedule.</p><button type="button" id="updatesSettings" class="updatesChip" aria-haspopup="dialog">Updates</button></div></div>
-      <div class="settingsSlot" id="settingsSlotDesktop" data-slot="desktop"><fieldset id="desktopPrefs" class="settingsGroup"><legend>Desktop &amp; Hotkeys</legend>
-        <label class="dkCheck"><input type="checkbox" id="dkTray">Show system tray icon<small>Open Soundstage, mute, deafen, set Away or quit from the tray.<span id="dkTrayLinux" hidden> On Linux your desktop needs a system tray (StatusNotifier / AppIndicator).</span></small></label>
-        <label class="dkCheck"><input type="checkbox" id="dkMinimize">Minimize to tray on close<small>Closing the window keeps you connected; open it again from the tray icon. Keeps the tray icon on.</small></label>
-        <label class="dkCheck"><input type="checkbox" id="dkLogin">Start Soundstage when I log in<small id="dkLoginNote"></small></label>
-        <label class="dkCheck"><input type="checkbox" id="dkHotkeys">Global hotkeys<small>Work while you are connected, even when Soundstage is in the background or in the tray.</small></label>
-        <div class="dkKeys" role="group" aria-label="Global hotkeys">
-          <div class="dkRow"><span id="dkMuteName">Global Toggle Mute</span><button type="button" id="dkMuteKey" class="dkKey" data-action="mute" aria-pressed="false" aria-describedby="dkMuteState"></button><button type="button" id="dkMuteClear" class="dkClear" data-action="mute">Clear</button></div>
-          <p id="dkMuteState" class="dkState" role="status"></p>
-          <div class="dkRow"><span id="dkDeafenName">Global Toggle Deafen</span><button type="button" id="dkDeafenKey" class="dkKey" data-action="deafen" aria-pressed="false" aria-describedby="dkDeafenState"></button><button type="button" id="dkDeafenClear" class="dkClear" data-action="deafen">Clear</button></div>
-          <p id="dkDeafenState" class="dkState" role="status"></p>
-          <div class="dkRow"><span id="dkAwayName">Global Toggle Away</span><button type="button" id="dkAwayKey" class="dkKey" data-action="away" aria-pressed="false" aria-describedby="dkAwayState"></button><button type="button" id="dkAwayClear" class="dkClear" data-action="away">Clear</button></div>
-          <p id="dkAwayState" class="dkState" role="status"></p>
-        </div>
-        <p id="dkStatus" role="status"></p>
-        <p id="dkNote">Global hotkeys work system-wide on Windows and X11; on Wayland the desktop compositor controls global shortcuts.</p>
-      </fieldset></div>
+      <fieldset id="linkPrefs" class="settingsGroup"><legend>Server banners and icons</legend><div class="settingsSlot" id="settingsSlotLinks" data-slot="links"></div></fieldset>
+    </section>
+    <section id="settingsOverlay" class="settingsPane" role="tabpanel" aria-labelledby="settingsTabOverlay" hidden><div class="settingsPageHead"><h3>Overlay</h3><p>Who is talking, on top of games and apps while you are connected.</p></div>
       <div class="settingsSlot" id="settingsSlotOverlay" data-slot="overlay"><fieldset id="overlayPrefs" class="settingsGroup"><legend>Overlay</legend>
         <label class="ovCheck"><input type="checkbox" id="ovEnabled">Show overlay<small>Who is talking, on top of games and apps while connected. Clicks pass through it.</small></label>
         <div class="ovGrid">
@@ -191,13 +217,22 @@
         <p id="ovState" role="status"></p>
         <p id="ovNote">Zero-hook transparent overlay — works over Borderless Fullscreen games and desktop apps with minimal GPU usage. Classic exclusive-fullscreen games may hide desktop overlays.</p>
       </fieldset></div>
-      <div class="settingsSlot" id="settingsSlotStreaming" data-slot="streaming" hidden></div>
     </section>
+    <!-- Capture placeholder, kept hidden until a streaming settings lane fills it. -->
+    <section id="settingsStreaming" class="settingsPane" hidden><div class="settingsSlot" id="settingsSlotStreaming" data-slot="streaming" hidden></div></section>
   </div>
 </form></dialog>
 <dialog id="linkConfirm" aria-labelledby="linkTitle" aria-describedby="linkHref linkNote"><h2 id="linkTitle">Open external link in your browser?</h2>
   <dl><dt>Address</dt><dd><bdi id="linkHref"></bdi></dd><dt>Host</dt><dd><bdi id="linkHost"></bdi></dd></dl><p id="linkNote" hidden></p>
   <p>Soundstage does not load or preview links. Only open addresses you trust.</p>
   <div class="linkActions"><button id="linkCancel" autofocus>Cancel</button><button id="linkOpen" class="primary">Open in browser</button></div></dialog>
+<!-- Closing the window while live (Settings › Behavior › Ask before quitting
+     during a call). Filled by ui/behavior.js; Esc is Stay. -->
+<dialog id="quitConfirm" class="bh-quit" role="alertdialog" aria-labelledby="quitTitle" aria-describedby="quitLead quitList">
+  <h2 id="quitTitle">Quit Soundstage?</h2>
+  <p id="quitLead">You’re live. Quitting ends all of this:</p>
+  <ul class="bh-live" id="quitList"></ul>
+  <footer><label><input type="checkbox" id="quitNoAsk" class="bh-cb"><span class="oa-check is-off" aria-hidden="true"></span>Don’t ask again</label><button type="button" class="oa-btn" id="quitGo">Quit</button><button type="button" class="oa-btn oa-btn--primary" id="quitStay">Stay</button></footer>
+</dialog>
 <div role="alert" hidden id="notice"></div><div id="whisperBanner" role="status" hidden></div><div id="whisperIncoming" role="status" hidden></div><div id="fileDropHint" role="status" hidden></div>
 <section id="editor" class="ed-app" aria-label="Clip editor" hidden></section></body></html>

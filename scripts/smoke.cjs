@@ -28,6 +28,13 @@ const SAFE_ENTRY = ['id', 'inUse', 'isDefault', 'label', 'level', 'uid', 'uid3']
 const IDENTITY_CHANGES = ['create', 'rename', 'set-default', 'delete', 'upgrade', 'export', 'import', 'import-confirm', 'reset', 'scan-teamspeak', 'import-teamspeak', 'export-ini']
 const UNSANDBOXED = ['--no-sandbox', '--disable-seccomp-filter-sandbox', '--disable-namespace-sandbox', '--disable-setuid-sandbox']
 const $ = id => `document.getElementById(${JSON.stringify(id)})`
+// Settings › Behavior's Linux startup file ($XDG_CONFIG_HOME or ~/.config).
+// Its state before and after a run must match: a fresh profile writes nothing.
+function autostartSnapshot() {
+  const base = path.isAbsolute(process.env.XDG_CONFIG_HOME ?? '') ? process.env.XDG_CONFIG_HOME : path.join(os.homedir(), '.config')
+  const file = path.join(base, 'autostart', 'soundstage-ts6.desktop')
+  try { const s = fs.statSync(file); return {file, exists: true, size: s.size, mtimeMs: s.mtimeMs} } catch { return {file, exists: false} }
+}
 // Checks after the walkthrough are collected, so one run reports every failure.
 const failures = []
 const expect = new Proxy(assert, {get: (target, name) => (...args) => {
@@ -147,14 +154,34 @@ const probes = {
       status: $('nsStatus').textContent,
       // Desktop overlay: off on a fresh profile, with its honest scope note.
       overlay: {enabled: $('ovEnabled').checked, edit: $('ovEdit').disabled, note: /^Zero-hook transparent overlay/.test($('ovNote').textContent)},
-      // Desktop & Hotkeys: everything off and unset; status is main's own report.
-      desktop: {tray: $('dkTray').checked, minimize: $('dkMinimize').checked, login: $('dkLogin').checked, hotkeys: $('dkHotkeys').checked,
-        keys: ['dkMuteKey', 'dkDeafenKey', 'dkAwayKey'].map(id => $(id).textContent), status: $('dkStatus').textContent,
-        loginNote: $('dkLoginNote').textContent, wayland: /on Wayland the desktop compositor controls global shortcuts\.$/.test($('dkNote').textContent)},
-      // Auto-Away off, mic clicks on (push to talk / whisper only), nothing stored.
-      qol: {awayAfter: $('awayAfter').value, awayOnLock: $('awayOnLock').checked, awayMute: $('awayMute').checked, micClicks: $('micClicks').checked,
-        preview: !!$('micClickPreview'), stored: localStorage.getItem('soundstage.qol.v1'), collapsed: localStorage.getItem('soundstage.tree.collapsed.v1')},
+      // Mic clicks on (push to talk / whisper only), nothing stored.
+      qol: {micClicks: $('micClicks').checked, preview: !!$('micClickPreview'), stored: localStorage.getItem('soundstage.qol.v1'), collapsed: localStorage.getItem('soundstage.tree.collapsed.v1')},
+      // Settings sidebar, App group in order (design-behavior-027 §3).
+      appTabs: [...document.querySelectorAll('[data-group=app] [role=tab]')].map(t => t.textContent),
     }
+  },
+  // Settings › Behavior as a fresh profile shows it (design-behavior-027 §6).
+  // Switches report aria-checked; radiogroups the checked radio's data-value.
+  behavior: () => {
+    const $ = id => document.getElementById(id)
+    const checked = id => $(id).querySelector('[role=radio][aria-checked=true]')?.dataset.value
+    const sw = id => $(id).getAttribute('aria-checked')
+    return {
+      startup: checked('bhStartup'), connect: $('bhConnect').value, connectDisabled: $('bhConnect').disabled, updateAuto: sw('updateAuto'),
+      close: checked('bhClose'), tray: sw('dkTray'), trayLocked: $('dkTray').getAttribute('aria-disabled') === 'true', ask: sw('bhAskQuit'),
+      awayAfter: checked('awayAfter'), awayOnLock: sw('awayOnLock'), awayMute: sw('awayMute'), awayMuteDisabled: $('awayMute').getAttribute('aria-disabled') === 'true',
+      startupNote: $('bhStartupNote').hidden ? '' : $('bhStartupNote').textContent, startupState: $('bhStartupState').hidden ? '' : $('bhStartupState').textContent,
+      version: $('bhVersion').textContent, protocol: !!$('settingsSlotProtocol').querySelector('#protocolSwitch'),
+      stored: {desktop: localStorage.getItem('soundstage.desktop.v1'), updater: localStorage.getItem('soundstage.updater.v1'), qol: localStorage.getItem('soundstage.qol.v1')},
+    }
+  },
+  // Settings › Keybinds: one Global keys master, three groups, every key unset.
+  keybinds: () => {
+    const $ = id => document.getElementById(id)
+    return {global: $('hkGlobal').getAttribute('aria-checked'), name: $('hkGlobalName').textContent,
+      groups: [...document.querySelectorAll('#settingsKeybinds .hk-group > .hk-h')].map(n => n.textContent),
+      rows: [...document.querySelectorAll('#settingsKeybinds .hk-row')].map(n => [n.dataset.action, n.querySelector('.hk-key').textContent]),
+      traySummary: !!$('hkTraySection'), stored: localStorage.getItem('soundstage.keybinds.v1')}
   },
   // The bundled FastEnhancer worklet under the page's real CSP, without any
   // microphone: one second of seeded noise (plus a voiced burst) rendered
@@ -318,6 +345,18 @@ async function exercise(page) {
   r.settings = await page.eval(probes.settings)
   r.pro = await page.eval(proAudio)
   await shot('voice-settings')
+  // Behavior and Keybinds as a fresh profile shows them. Opening Behavior
+  // may read the OS (startup entry, link handler); it must write nothing.
+  await page.eval(`${$('settingsTabBehavior')}.click()`)
+  await until(`!${$('settingsBehavior')}.hidden && !!${$('bhVersion')}.textContent`, 'Settings › Behavior')
+  await new Promise(resolve => setTimeout(resolve, 800))
+  r.behavior = await page.eval(probes.behavior)
+  await shot('behavior')
+  await page.eval(`${$('settingsTabKeybinds')}.click()`)
+  await until(`!${$('settingsKeybinds')}.hidden`, 'Settings › Keybinds')
+  r.keybinds = await page.eval(probes.keybinds)
+  await shot('keybinds')
+  await page.eval(`${$('settingsTabVoice')}.click()`)
   await page.eval(`${$('identitySettings')}.click()`)
   await until(`${$('identityPanel')}.open && !!${$('identityUid')}.value`, 'identity over settings')
   seen.push(await page.eval(probes.strings))
@@ -451,11 +490,18 @@ function check({r, seen}, secrets) {
   expect.ok(Math.abs(nf.modes.off?.noiseReductionDb) < 0.1, 'Off leaves noise untouched')
   expect.deepEqual(r.afterNoiseFilter, {captures: 0, stored: 0}, 'noise filter self-test opens no microphone and stores nothing')
   expect.deepEqual(s.overlay, {enabled: false, edit: true, note: true}, 'overlay off by default')
-  const {loginNote, ...desktop} = s.desktop ?? {}
-  expect.deepEqual(desktop, {tray: false, minimize: false, login: false, hotkeys: false, keys: ['Not set', 'Not set', 'Not set'],
-    status: 'No tray icon · no global hotkeys active', wayland: true}, 'tray, minimize to tray, startup and global hotkeys off by default')
-  expect.ok(['Available in installed Windows builds', 'Opens Soundstage when you sign in to Windows.'].includes(loginNote), `launch on login note (${loginNote})`)
-  expect.deepEqual(s.qol, {awayAfter: '0', awayOnLock: false, awayMute: false, micClicks: true, preview: true, stored: null, collapsed: null}, 'Auto-Away off and mic clicks on by default, nothing stored')
+  expect.deepEqual(s.qol, {micClicks: true, preview: true, stored: null, collapsed: null}, 'mic clicks on by default, nothing stored')
+  expect.deepEqual(s.appTabs, ['Appearance', 'Behavior', 'Notifications and chat', 'Overlay', 'Account'], 'Settings App group: Appearance, Behavior, Notifications and chat, Overlay, Account')
+  const {startupNote, version, ...behavior} = r.behavior ?? {}
+  expect.deepEqual(behavior, {startup: 'off', connect: '', connectDisabled: true, updateAuto: 'false', close: 'quit', tray: 'false', trayLocked: false, ask: 'true',
+    awayAfter: '0', awayOnLock: 'false', awayMute: 'false', awayMuteDisabled: true, startupState: '', protocol: true, stored: {desktop: null, updater: null, qol: null}},
+  'Behavior on a fresh profile: Stay closed, Don’t connect, no startup check, Quit on close, no tray, ask before quitting, Auto-Away off; nothing stored')
+  // Source runs and the portable build say why startup is unavailable; installed builds have no note.
+  expect.ok(startupNote === '' || /^Not available (when running from source|in the portable app|in this copy of Soundstage)\./.test(startupNote), `startup availability note (${startupNote})`)
+  expect.match(version ?? '', /^Soundstage \S+, .+\. Not checked yet\.$/, 'version line, nothing checked')
+  expect.deepEqual(r.keybinds, {global: 'false', name: 'Global keys', groups: ['Talking', 'Your voice state', 'Clips and sounds'],
+    rows: [['ptt', 'Not set'], ['ptw', 'Not set'], ['mute', 'Not set'], ['deafen', 'Not set'], ['away', 'Not set'], ['clip', 'Not set'], ['sbStop', 'Not set']], traySummary: false, stored: null},
+  'Keybinds: one Global keys master (off), three groups, every key unset, nothing stored')
   expect.deepEqual(r.pro, PRO_DEFAULTS, 'pro voice & audio defaults shown; nothing stored')
   expect.deepEqual(r.settingsAfterIdentity, {open: true, focus: 'identitySettings'}, 'identity closes back into Voice settings')
   expect.equal(r.after.captures, 0, 'no microphone capture without connecting')
@@ -633,7 +679,7 @@ async function inProcess(profile) {
   Identity.prototype.uid = function (...args) { used.add(this); return uid.apply(this, args) }
   // Tripwires: a fresh profile creates no tray, registers no global shortcut
   // and never touches the OS login items.
-  const {Tray, globalShortcut} = require('electron')
+  const {Tray, globalShortcut, Notification} = require('electron')
   const desktopCalls = []
   const trip = (target, name, label) => {
     const original = target[name]
@@ -642,6 +688,9 @@ async function inProcess(profile) {
   for (const name of ['setToolTip', 'setContextMenu', 'setImage']) trip(Tray.prototype, name, `Tray.${name}`)
   for (const name of ['register', 'registerAll']) trip(globalShortcut, name, `globalShortcut.${name}`)
   trip(app, 'setLoginItemSettings', 'app.setLoginItemSettings')
+  trip(Notification.prototype, 'show', 'Notification.show')
+  // The Linux autostart entry (Settings › Behavior) under this run's HOME.
+  const autostartBefore = autostartSnapshot()
   // Load main.mjs before ready, matching real app startup so its session-created hooks run first.
   const {windowReady} = await import('../main.mjs')
   const {activity} = await import('../tray-hotkeys.mjs')
@@ -746,8 +795,9 @@ async function inProcess(profile) {
   win.close()
   await quitting
   const desktop = {calls: desktopCalls, activity: activity(), shortcutsRegistered: ['CommandOrControl+Shift+O', 'CommandOrControl+Shift+M', 'CommandOrControl+Shift+D'].filter(a => globalShortcut.isRegistered(a))}
-  expect.deepEqual(desktop, {calls: [], activity: {traysCreated: 0, registerCalls: 0, trays: 0, shortcuts: 0, loginChanges: 0}, shortcutsRegistered: []},
-    'fresh profile: no tray, no global shortcut, no login item change; close quits')
+  expect.deepEqual(desktop, {calls: [], activity: {traysCreated: 0, registerCalls: 0, trays: 0, shortcuts: 0, loginChanges: 0, autostartWrites: 0, notifications: 0}, shortcutsRegistered: []},
+    'fresh profile: no tray, no global shortcut, no login item change, no autostart write, no notification; close quits')
+  expect.deepEqual(autostartSnapshot(), autostartBefore, 'fresh profile: the autostart entry is untouched (absent unless it was there before)')
   const input = app.getAppMetrics().filter(m => m.type === 'Utility' && (m.serviceName || m.name) === 'Soundstage Input').length
   expect.deepEqual({hotkeys: hotkeys.activity(), native: native.activity(), input},
     {hotkeys: {workersStarted: 0, workers: 0, workerMessages: 0, workerErrors: 0, portalSessions: 0, portalOpen: 0, delivered: 0}, native: {resolved: 0, loaded: 0}, input: 0},

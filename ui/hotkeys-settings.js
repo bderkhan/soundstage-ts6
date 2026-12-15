@@ -1,18 +1,22 @@
-// Settings → Keybinds (On Air): global hold keys that work while another app
-// or game has focus. The engine is ui/hotkeys.js + hotkeys.mjs; this page
-// only edits soundstage.keybinds.v1 through hotkeys.set() and shows the
-// engine's status. Nothing is stored until the user changes something.
-//   - Global hold keys master switch and a live backend readout
+// Settings → Keybinds (On Air): every key that works while another app or
+// game has focus, in one place under one "Global keys" switch.
+//   - Talking (push to talk, push to whisper) and Clips and sounds (Clip
+//     That, Stop all sounds): the hold-key engine, ui/hotkeys.js +
+//     hotkeys.mjs (soundstage.keybinds.v1). Keys or Mouse 3/4/5.
+//   - Your voice state (Toggle mute / deafen / Away): Electron global
+//     shortcuts in tray-hotkeys.mjs (soundstage.desktop.v1, ui/tray-hotkeys.js).
+//     Ctrl/Alt/Win with a key, or an F-key; no mouse buttons.
 //   - Wayland: the desktop's own shortcut dialog, its trigger names, the
-//     keyboard-only note and the XWayland mouse option
-//   - one row per action: record a key or Mouse 3/4/5, clear, test
-//   - a summary of the tray Mute / Deafen / Away hotkeys (Account and app)
-// While a row records, hotkeys.recording(true) stops the input hook, so the
-// pressed key reaches this page and nothing stays held. Built from DOM nodes
-// only (no markup parsing).
+//     keyboard-only note and the XWayland mouse option.
+// The master writes both stores' flags. Older profiles where only one was on
+// show the switch on; rows of the store that was off keep their keys and say
+// so until that store is turned on (Change on the row, or the master).
+// While a row records, the hook worker and the global shortcuts are paused,
+// so the pressed key reaches this page and nothing stays held. Nothing is
+// stored until the user changes something. Built from DOM nodes only.
 import {hotkeys,bindFromEvent} from './hotkeys.js'
 import {ptt,keyName} from './diagnostics.js'
-import {desktopPrefs} from './tray-hotkeys.js'
+import {desktopPrefs,accelLabel,acceleratorFromEvent,canonical} from './tray-hotkeys.js'
 import {overlayPrefs} from './prefs.js'
 import {icon} from './icons.js'
 
@@ -30,17 +34,23 @@ function h(tag,attrs={},...kids){
 }
 const svg=(name,cls='ic')=>{ const s=icon(name); s.setAttribute('class','icon '+cls); return s }
 
-// Actions this page binds (the engine also knows mute/deafen/away and the
-// soundboard slots; their binds are read only for conflicts).
-const ROWS=[
-  {action:'ptt',name:'Push to talk',hold:true},
-  {action:'ptw',name:'Push to whisper',hold:true},
-  {action:'clip',name:'Clip That'},
-  {action:'sbStop',name:'Stop all sounds'},
+// kind 'hold' / 'press': the hold-key engine; 'acc': a desktop accelerator.
+const GROUPS=[
+  {id:'talk',name:'Talking',rows:[
+    {action:'ptt',name:'Push to talk',kind:'hold',detail:'Hold to talk.'},
+    {action:'ptw',name:'Push to whisper',kind:'hold',detail:'Hold to whisper to your list.'}]},
+  {id:'voice',name:'Your voice state',rows:[
+    {action:'mute',name:'Toggle mute',kind:'acc',detail:'Mutes or unmutes your microphone.'},
+    {action:'deafen',name:'Toggle deafen',kind:'acc',detail:'Stops all sound coming in and mutes you.'},
+    {action:'away',name:'Toggle Away',kind:'acc',detail:'Sets or clears Away. Auto-Away is in Behavior.'}]},
+  {id:'clips',name:'Clips and sounds',rows:[
+    {action:'clip',name:'Clip That',kind:'press',detail:'Saves a clip while Clip That is on.'},
+    {action:'sbStop',name:'Stop all sounds',kind:'press',detail:'Stops every soundboard sound.'}]},
 ]
-const NAMES={ptt:'Push to talk',ptw:'Push to whisper',clip:'Clip That',sbStop:'Stop all sounds',mute:'Toggle mute',deafen:'Toggle deafen',away:'Toggle away'}
+const ROWS=GROUPS.flatMap(g=>g.rows)
+const NAMES={ptt:'Push to talk',ptw:'Push to whisper',clip:'Clip That',sbStop:'Stop all sounds',mute:'Toggle mute',deafen:'Toggle deafen',away:'Toggle Away'}
 const nameOf=a=>NAMES[a] ?? (/^sb\d+$/.test(a)?`Soundboard slot ${a.slice(2)}`:a)
-const TRAY={mute:'Toggle mute',deafen:'Toggle deafen',away:'Toggle away'}
+const ACC_ACTIONS=['mute','deafen','away']
 const MODS=['ctrl','alt','shift','meta']
 const FAMILY={ControlLeft:'ctrl',ControlRight:'ctrl',AltLeft:'alt',AltRight:'alt',ShiftLeft:'shift',ShiftRight:'shift',MetaLeft:'meta',MetaRight:'meta'}
 // Same rules as hotkeys.mjs plan(): checked here first so a refusal shows
@@ -58,7 +68,6 @@ function accelerator(acc){
   const map={Control:'ctrl',CommandOrControl:'ctrl',Alt:'alt',Shift:'shift',Super:'meta'}
   return {type:'key',code,mods:MODS.filter(m=>parts.some(p=>map[p]===m))}
 }
-const accLabel=acc=>{ const b=accelerator(acc); return b?hotkeys.label(b):'' }
 const isWindows=/Windows/.test(navigator.userAgent)
 const MODIFIER_CODES=new Set(Object.keys(FAMILY))
 
@@ -85,12 +94,12 @@ for(const type of ['mouseup','auxclick']) addEventListener(type,e=>{
 addEventListener('contextmenu',e=>{ if(rec){ e.preventDefault(); e.stopImmediatePropagation() } },true)
 addEventListener('blur',()=>{ if(rec) onCancel?.('Stopped listening: Soundstage lost focus.') })
 
-export function mountKeybinds({whisperKey=()=>null}={}){
+export function mountKeybinds({whisperKey=()=>null,desktop=null}={}){
   const tab=$('settingsTabKeybinds'), pane=$('settingsKeybinds'), slot=$('settingsSlotKeybinds')
   if(!tab || !pane || !slot || slot.dataset.mounted) return null
   slot.dataset.mounted='1'
   tab.hidden=false
-  pane.querySelector('.settingsPageHead')?.append(h('p',{text:'Keys that work while another app or game has focus. Your in-app keys stay in Voice and audio.'}))
+  pane.querySelector('.settingsPageHead')?.append(h('p',{text:'Keys that work while another app or game has focus. Your in-app push-to-talk key stays in Voice and audio.'}))
   // The Voice and audio pane still said system-wide push to talk was missing.
   const scope=$('pttScope')
   if(scope){
@@ -100,12 +109,12 @@ export function mountKeybinds({whisperKey=()=>null}={}){
   }
 
   // ---------- master ----------
-  const masterSwitch=h('button',{type:'button',role:'switch',class:'oa-switch',id:'hkGlobal','aria-checked':'false','aria-labelledby':'hkGlobalName','aria-describedby':'hkReadout'})
+  const masterSwitch=h('button',{type:'button',role:'switch',class:'oa-switch',id:'hkGlobal','aria-checked':'false','aria-labelledby':'hkGlobalName','aria-describedby':'hkGlobalHint hkReadout'})
   const readout=h('p',{class:'hk-readout',id:'hkReadout',role:'status'})
   const master=h('div',{class:'hk-master'},
     svg('keyboard'),
-    h('div',{class:'hk-mtext'},h('b',{id:'hkGlobalName',text:'Global hold keys'}),
-      h('span',{class:'hk-sub',text:'Push to talk, whisper, Clip That and Stop all sounds while another app or game has focus. Off until you turn it on.'}),readout),
+    h('div',{class:'hk-mtext'},h('b',{id:'hkGlobalName',text:'Global keys'}),
+      h('span',{class:'hk-sub',id:'hkGlobalHint',text:'Push to talk, whisper, mute, deafen, Away, Clip That and Stop all sounds while another app or game has focus. Off until you turn it on.'}),readout),
     masterSwitch)
 
   // ---------- Wayland ----------
@@ -123,43 +132,41 @@ export function mountKeybinds({whisperKey=()=>null}={}){
     h('div',{class:'hk-toggle'},xwSwitch,h('div',{class:'hk-mtext'},h('span',{id:'hkXwName',class:'hk-tname',text:'Allow XWayland mouse buttons'}),
       h('span',{id:'hkXwHint',class:'hk-sub',text:'Also listen in X11 and Proton games, so Mouse 3, 4 and 5 work while one of them has focus.'}))))
 
-  // ---------- action rows ----------
+  // ---------- action rows, in three groups ----------
   const rows={}
-  const table=h('div',{class:'hk-table',role:'list','aria-label':'Global keys'})
-  for(const r of ROWS){
-    const id='hkRow-'+r.action
-    const record=h('button',{type:'button',class:'oa-btn oa-btn--sm hk-record','aria-pressed':'false','aria-describedby':id+'-msg',text:'Record'})
-    const clear=h('button',{type:'button',class:'oa-btn oa-btn--sm oa-btn--quiet',text:'Clear'})
-    const test=h('button',{type:'button',class:'oa-btn oa-btn--sm oa-btn--quiet',text:'Test'})
-    const key=h('span',{class:'hk-key',id:id+'-key'})
-    const detail=h('span',{class:'hk-sub'})
-    const msg=h('p',{class:'hk-msg',id:id+'-msg',role:'status'})
-    const row=h('div',{class:'hk-row',role:'listitem',id,'data-action':r.action},
-      h('div',{class:'hk-what'},h('b',{id:id+'-name',text:r.name}),detail),
-      key,h('div',{class:'hk-acts',role:'group','aria-labelledby':id+'-name'},record,clear,test),msg)
-    record.setAttribute('aria-label',`Record a global key for ${r.name}`)
-    clear.setAttribute('aria-label',`Clear the global key for ${r.name}`)
-    test.setAttribute('aria-label',`Test the global key for ${r.name}`)
-    rows[r.action]={...r,row,record,clear,test,key,detail,msg,note:null,testing:false}
-    table.append(row)
-  }
+  const sections=GROUPS.map(g=>{
+    const table=h('div',{class:'hk-table',role:'list','aria-labelledby':'hkGroup-'+g.id})
+    for(const r of g.rows){
+      const id='hkRow-'+r.action
+      const record=h('button',{type:'button',class:'oa-btn oa-btn--sm hk-record','aria-pressed':'false','aria-describedby':id+'-msg',text:'Record'})
+      const clear=h('button',{type:'button',class:'oa-btn oa-btn--sm oa-btn--quiet',text:'Clear'})
+      const test=h('button',{type:'button',class:'oa-btn oa-btn--sm oa-btn--quiet',text:'Test'})
+      const key=h('span',{class:'hk-key',id:id+'-key'})
+      const detail=h('span',{class:'hk-sub'})
+      const msg=h('p',{class:'hk-msg',id:id+'-msg',role:'status'})
+      const row=h('div',{class:'hk-row',role:'listitem',id,'data-action':r.action},
+        h('div',{class:'hk-what'},h('b',{id:id+'-name',text:r.name}),detail),
+        key,h('div',{class:'hk-acts',role:'group','aria-labelledby':id+'-name'},record,clear,test),msg)
+      record.setAttribute('aria-label',`Record a global key for ${r.name}`)
+      clear.setAttribute('aria-label',`Clear the global key for ${r.name}`)
+      test.setAttribute('aria-label',`Test the global key for ${r.name}`)
+      rows[r.action]={...r,row,record,clear,test,key,detail,msg,note:null,testing:false}
+      table.append(row)
+    }
+    return h('section',{class:'hk-section hk-group',id:'hkGroup-'+g.id+'-sect','aria-labelledby':'hkGroup-'+g.id},h('h4',{class:'hk-h',id:'hkGroup-'+g.id,text:g.name}),table)
+  })
   const notes=h('div',{class:'hk-notes',id:'hkNotes'})
-
-  // ---------- tray Mute / Deafen / Away (owned by Account and app) ----------
-  const trayList=h('dl',{class:'hk-tray',id:'hkTray'})
-  const trayState=h('p',{class:'hk-sub',id:'hkTrayState'})
-  const trayGo=h('button',{type:'button',class:'oa-btn oa-btn--sm',id:'hkTrayGo',text:'Change in Account and app'})
-  const tray=h('section',{class:'hk-section',id:'hkTraySection','aria-labelledby':'hkTrayHead'},
-    h('div',{class:'hk-shead'},h('h4',{class:'hk-h',id:'hkTrayHead',text:'Mute, deafen and away'}),trayGo),
-    trayState,trayList)
-
-  slot.replaceChildren(master,wayland,
-    h('section',{class:'hk-section','aria-labelledby':'hkActHead'},h('h4',{class:'hk-h',id:'hkActHead',text:'Actions'}),table,notes),
-    tray)
+  slot.replaceChildren(master,wayland,...sections,notes)
 
   // ---------- rendering ----------
   const prefs=()=>hotkeys.prefs
   const status=()=>hotkeys.status
+  const dprefs=()=>desktopPrefs.get()
+  // One switch over both stores: on when either is on.
+  const masterOn=()=>prefs().global || dprefs().globalHotkeys
+  const storeOn=r=>r.kind==='acc' ? dprefs().globalHotkeys : prefs().global
+  const bindOf=r=>r.kind==='acc' ? dprefs().hotkeys[r.action] || '' : prefs().binds[r.action]?.global ?? null
+  const labelOf=r=>{ const b=bindOf(r); return !b ? '' : r.kind==='acc' ? accelLabel(b) : hotkeys.label(b) }
   function chips(node,label){
     if(!label){ node.replaceChildren(h('span',{class:'hk-unset',text:'Not set'})); return }
     node.replaceChildren(...label.split('+').map(part=>h('kbd',{class:'oa-kbd',text:part})))
@@ -170,10 +177,17 @@ export function mountKeybinds({whisperKey=()=>null}={}){
     if(!text){ node.replaceChildren(); return }
     node.replaceChildren(...(kind==='ok'?[svg('circle-check')]:kind==='err'?[svg('circle-alert')]:[]),h('span',{text}))
   }
+  // Only voice-state keys (desktop store) are in use: say what they do.
+  function voiceOnly(){
+    const n=dprefs().globalHotkeys ? desktop?.view?.shortcuts ?? 0 : 0
+    if(n) return ['ok',`Active: ${n} voice-state key${n===1?'':'s'} system-wide.`]
+    return ACC_ACTIONS.some(a=>dprefs().hotkeys[a]) ? ['hint','Ready. Your voice-state keys work while you are connected.'] : ['hint','On. Set a key below.']
+  }
   function readoutText(p,s){
     if(!s) return ['hint','Checking…']
+    if(!masterOn()) return s.backend==='none' ? ['err','Not available on this system. In-app keys keep working.'] : ['hint','Off. Only in-app keys work.']
+    if(!p.global) return voiceOnly()
     if(s.backend==='none') return ['err','Not available on this system. In-app keys keep working.']
-    if(!p.global) return ['hint','Off. Only in-app keys work.']
     const binds=Object.values(s.binds ?? {})
     if(s.wayland){
       const pt=s.portal ?? {}
@@ -182,44 +196,53 @@ export function mountKeybinds({whisperKey=()=>null}={}){
       if(binds.some(b=>b.state==='paused')) return ['hint','Paused while you record a key.']
       if(pt.state==='open' && pt.needsSetup) return ['err','Waiting for you: select “Set up desktop shortcuts…” below.']
       if(binds.some(b=>b.state==='active')) return ['ok','Active: XWayland input hook (mouse buttons in X11 apps).']
-      if(!binds.length) return ['hint','On. Set a key below.']
+      if(!binds.length) return voiceOnly()
       return ['hint','Ready. Your desktop’s shortcut session starts when you connect to a server.']
     }
     const failed=binds.find(b=>b.state==='error' && /^Global keys/.test(b.error ?? ''))
     if(failed) return ['err',failed.error]
     if(s.live) return ['ok',isWindows?'Active: Windows keyboard and mouse hook running.':'Active: X11 keyboard and mouse hook running.']
     if(binds.some(b=>b.state==='paused')) return ['hint','Paused while you record a key. The input hook is stopped.']
-    if(!binds.length) return ['hint','On. Set a key below.']
+    if(!binds.length) return voiceOnly()
     if(binds.every(b=>b.state==='error')) return ['err','None of your keys can be used yet. See the rows below.']
     return ['hint','Ready. The input hook starts when you connect to a server.']
   }
-  const STATE_TEXT={off:'Turn on Global hold keys to use it.',waiting:'Works once you are connected to a server.',paused:'Paused while you record a key.',unsupported:'Not available on this system.'}
+  const STATE_TEXT={off:'Turn on Global keys to use it.',waiting:'Works once you are connected to a server.',paused:'Paused while you record a key.',unsupported:'Not available on this system.'}
+  const STORE_OFF='Off. Select Change to use this key again.'
   function renderRow(r,p,s){
-    const bind=p.binds[r.action]?.global ?? null, view=s?.binds?.[r.action]
+    const bind=bindOf(r)
+    const view=r.kind==='acc' ? desktop?.view?.hotkeys?.[r.action] : s?.binds?.[r.action]
     const recording=rec?.action===r.action
+    const on=masterOn(), live=on && storeOn(r)
     r.record.setAttribute('aria-pressed',String(recording))
     r.record.classList.toggle('oa-btn--primary',recording)
     r.record.textContent=recording?'Listening…':bind?'Change':'Record'
     r.clear.disabled=!bind || recording
-    r.test.disabled=!bind || !p.global || recording || r.testing
-    r.test.title=!bind?'Set a key first.':!p.global?'Turn on Global hold keys first.':''
-    if(recording) r.key.replaceChildren(h('span',{class:'hk-listen',text:rec.pending?hotkeys.label({type:'key',code:rec.pending,mods:[]})+'…':'Press a key or Mouse 3, 4, 5'}))
-    else chips(r.key,bind?hotkeys.label(bind):'')
+    r.test.disabled=!bind || !live || recording || r.testing
+    r.test.title=!bind?'Set a key first.':!on?'Turn on Global keys first.':!live?'Select Change to use this key again.':''
+    if(recording) r.key.replaceChildren(h('span',{class:'hk-listen',text:rec.pending?hotkeys.label({type:'key',code:rec.pending,mods:[]})+'…':r.kind==='acc'?'Press a key combination':'Press a key or Mouse 3, 4, 5'}))
+    else chips(r.key,labelOf(r))
     const inApp=r.action==='ptt'?ptt.label:r.action==='ptw'&&whisperKey()?keyName(whisperKey()):''
-    r.detail.textContent=(r.action==='ptt'?'Hold to talk.':r.action==='ptw'?'Hold to whisper to your list.':r.action==='clip'?'Saves a clip while Clip That is on.':'Stops every soundboard sound.')+
-      (inApp?` In app: ${inApp}.`:'')+(view?.trigger?` Desktop: ${view.trigger}.`:'')
+    r.detail.textContent=r.detail0+(inApp?` In app: ${inApp}.`:'')+(r.kind!=='acc' && view?.trigger?` Desktop: ${view.trigger}.`:'')
     if(recording || r.testing || r.note) return
     if(!bind) return line(r.msg,'','')
-    if(!p.global) return line(r.msg,'hint',STATE_TEXT.off)
+    if(!on) return line(r.msg,'hint',STATE_TEXT.off)
+    if(!live) return line(r.msg,'hint',STORE_OFF)
     if(!view) return line(r.msg,'hint','')
+    if(r.kind==='acc'){
+      if(view.state==='active') return line(r.msg,'ok','Active system-wide.')
+      if(view.state==='error') return line(r.msg,'err',view.error)
+      return line(r.msg,'hint',STATE_TEXT[view.state] ?? '')
+    }
     // The engine names the XWayland option by its older label.
     if(view.state==='error') return line(r.msg,'err',/^Mouse buttons need/.test(view.error ?? '')?'On Wayland, mouse buttons need “Allow XWayland mouse buttons” above.':view.error)
     if(view.state==='active') return line(r.msg,'ok','Active'+(view.note?'. '+view.note:'.'))
     line(r.msg,'hint',(STATE_TEXT[view.state] ?? '')+(view.note?' '+view.note:''))
   }
+  for(const r of Object.values(rows)) r.detail0=r.detail0 ?? ROWS.find(x=>x.action===r.action).detail
   function render(){
     const p=prefs(), s=status()
-    masterSwitch.setAttribute('aria-checked',String(p.global))
+    masterSwitch.setAttribute('aria-checked',String(masterOn()))
     line(readout,...readoutText(p,s))
     readout.classList.add('hk-readout')
     const wl=!!s?.wayland
@@ -227,10 +250,10 @@ export function mountKeybinds({whisperKey=()=>null}={}){
     if(wl){
       const pt=s.portal ?? {}
       xwSwitch.setAttribute('aria-checked',String(p.xwaylandMouse))
-      setupBtn.disabled=!p.global
-      setupBtn.title=p.global?'':'Turn on Global hold keys first.'
+      setupBtn.disabled=!masterOn()
+      setupBtn.title=masterOn()?'':'Turn on Global keys first.'
       if(!setupState.dataset.sticky){
-        if(!p.global) line(setupState,'hint','Turn on Global hold keys first.')
+        if(!masterOn()) line(setupState,'hint','Turn on Global keys first.')
         else if(pt.state==='open' && !pt.needsSetup) line(setupState,'ok','Confirmed by your desktop.')
         else if(pt.state==='error') line(setupState,'err',pt.error)
         else if(pt.needsSetup) line(setupState,'hint','Your desktop shows its own dialog once. Soundstage remembers your answer.')
@@ -244,30 +267,21 @@ export function mountKeybinds({whisperKey=()=>null}={}){
     for(const r of Object.values(rows)) renderRow(r,p,s)
     const extra=(s?.notes ?? []).filter(n=>!/^On Wayland/.test(n))
     notes.replaceChildren(...extra.map(n=>h('div',{class:'oa-note'},svg('circle-alert'),h('span',{text:n}))))
-    // Tray hotkeys: read from their own store (Account and app owns them).
-    const d=desktopPrefs.get()
-    const set=Object.keys(TRAY).filter(a=>d.hotkeys[a])
-    trayState.textContent=!d.globalHotkeys?'Global hotkeys are off in Account and app.':!set.length?'On, but no key is set.':
-      s?.wayland?'On. On Wayland they go through your desktop’s shortcuts too.':'On. They work while you are connected.'
-    trayList.replaceChildren(...Object.entries(TRAY).flatMap(([a,name])=>{
-      const dd=h('dd',{}); chips(dd,d.hotkeys[a]?accLabel(d.hotkeys[a]):'')
-      return [h('dt',{text:name}),dd]
-    }))
   }
 
   // ---------- validation ----------
   function conflict(action,bind){
     const p=prefs()
     if(bind.type==='key'){
-      const c=combo(bind), hold=ROWS.find(r=>r.action===action)?.hold, hasMod=bind.mods.some(m=>m!=='shift')
+      const c=combo(bind), hold=ROWS.find(r=>r.action===action)?.kind==='hold', hasMod=bind.mods.some(m=>m!=='shift')
       if(RESERVED.has(c)) return `${hotkeys.label(bind)} is reserved by your system or other apps. Press another key, or Esc to cancel.`
       if(!hold && typing(bind.code) && !hasMod) return `${hotkeys.label(bind)} would block typing in other apps. Add Ctrl, Alt or Super, or use an F-key or a mouse button.`
       const ov=overlayPrefs.get()
       if(ov.enabled && combo(accelerator(ov.hotkey.replace('CommandOrControl','Control')) ?? {type:'mouse',button:0})===c) return `${hotkeys.label(bind)} is the overlay lock hotkey. Press another key, or Esc to cancel.`
-      const d=desktopPrefs.get()
-      if(d.globalHotkeys) for(const [a,name] of Object.entries(TRAY)){
+      const d=dprefs()
+      for(const a of ACC_ACTIONS){
         const t=accelerator(d.hotkeys[a])
-        if(t && combo(t)===c) return `${hotkeys.label(bind)} is already ${name} (Account and app). Press another key, or Esc to cancel.`
+        if(t && combo(t)===c) return `${hotkeys.label(bind)} is already ${NAMES[a]}. Press another key, or Esc to cancel.`
       }
       // The window's own hold keys: a global key that is another action's
       // in-app key would fire both while Soundstage has focus.
@@ -285,12 +299,23 @@ export function mountKeybinds({whisperKey=()=>null}={}){
     }
     return ''
   }
+  // A voice-state accelerator against the hold-key binds (the other
+  // voice-state keys and the overlay are checked by acceleratorFromEvent).
+  function accConflict(action,acc){
+    const b=accelerator(acc), c=b && combo(b)
+    for(const [a,entry] of Object.entries(prefs().binds)){
+      const other=entry?.global
+      if(other?.type==='key' && combo(other)===c) return `${accelLabel(acc)} is already ${nameOf(a)}. Choose another or clear that one first.`
+    }
+    return ''
+  }
 
   // ---------- recording ----------
   function stopRec(text='',kind='hint'){
     const r=rec && rows[rec.action]
     rec=null; onKey=onButton=onCancel=null
     hotkeys.recording(false)
+    desktop?.recording(false)
     if(r){ r.note=null; render(); line(r.msg,kind,text); if(text){ r.note=text; setTimeout(()=>{ if(r.note===text){ r.note=null; render() } },6000) } }
   }
   function startRec(action){
@@ -299,7 +324,29 @@ export function mountKeybinds({whisperKey=()=>null}={}){
     for(const t of Object.values(rows)) t.note=null
     rec={action,pending:null}
     hotkeys.recording(true)
+    desktop?.recording(true)
     onCancel=text=>stopRec(text)
+    if(r.kind==='acc'){
+      onKey=e=>{
+        if(e.type==='keyup') return
+        if(e.code==='Escape' && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) return stopRec('Cancelled. Nothing changed.')
+        if(['Control','Shift','Alt','Meta','OS','AltGraph'].includes(e.key)) return
+        const d=dprefs()
+        const others=Object.fromEntries(ACC_ACTIONS.filter(a=>a!==action).map(a=>[NAMES[a],d.hotkeys[a]]))
+        const out=acceleratorFromEvent(e,{others,overlay:overlayPrefs.get().hotkey})
+        const problem=out.error || accConflict(action,out.accelerator)
+        if(problem) return refuse(problem)
+        commitAcc(out.accelerator)
+      }
+      onButton=e=>{
+        if(e.button===0){ if(!r.record.contains(e.target)) stopRec('Cancelled. Nothing changed.'); return }
+        e.preventDefault(); e.stopImmediatePropagation()
+        refuse('Mouse buttons can’t be used for this key. Press a key combination, or Esc to cancel.')
+      }
+      render()
+      line(r.msg,'hint',`Hold Ctrl, Alt or ${isWindows?'Win':'Super'} (Shift optional) and press a letter, digit or F-key, or press an F-key (F1–F24).`)
+      return
+    }
     onKey=e=>{
       if(e.type==='keyup'){
         // A modifier pressed and released alone is the bind (e.g. Right Ctrl).
@@ -341,8 +388,19 @@ export function mountKeybinds({whisperKey=()=>null}={}){
     recordedAt=performance.now()
     const same=physical(bind)===physical(prefs().binds[action]?.global ?? {type:'none'}) && combo(bind)===combo(prefs().binds[action].global)
     // Save first (main handles requests in order), then resume the hook.
-    const saved=same?null:hotkeys.set({binds:{[action]:bind}})
+    // With Global keys on, a Change also turns this store on (migration).
+    const saved=same && (prefs().global || !masterOn())?null:hotkeys.set({binds:{[action]:bind},...(masterOn()?{global:true}:{})})
     stopRec(same?`Still ${hotkeys.label(bind)}.`:`${nameOf(action)} is now ${hotkeys.label(bind)}.`,'ok')
+    rows[action].record.focus()
+    await saved
+    render()
+  }
+  async function commitAcc(acc){
+    const action=rec.action
+    recordedAt=performance.now()
+    const same=canonical(dprefs().hotkeys[action])===canonical(acc)
+    const saved=desktop?.apply({hotkeys:{[action]:acc},...(masterOn()?{globalHotkeys:true}:{})})
+    stopRec(same?`Still ${accelLabel(acc)}.`:`${nameOf(action)} is now ${accelLabel(acc)}.`,'ok')
     rows[action].record.focus()
     await saved
     render()
@@ -350,7 +408,15 @@ export function mountKeybinds({whisperKey=()=>null}={}){
 
   // ---------- wiring ----------
   // Older row notes (a test result, "Cleared.") no longer describe the new state.
-  masterSwitch.onclick=async()=>{ if(rec) stopRec(); for(const r of Object.values(rows)) r.note=null; await hotkeys.set({global:!prefs().global}); render() }
+  masterSwitch.onclick=async()=>{
+    if(rec) stopRec()
+    for(const r of Object.values(rows)) r.note=null
+    const next=!masterOn()
+    await Promise.all([hotkeys.set({global:next}),desktop?.apply({globalHotkeys:next})])
+    render()
+    // Wayland, first time: the desktop's own dialog for the shortcuts.
+    if(next && hotkeys.status?.wayland && !prefs().portalSetup && navigator.userActivation.isActive) void hotkeys.setupPortal()
+  }
   xwSwitch.onclick=async()=>{ await hotkeys.set({xwaylandMouse:!prefs().xwaylandMouse}); render() }
   setupBtn.onclick=async()=>{
     setupBtn.disabled=true
@@ -364,36 +430,43 @@ export function mountKeybinds({whisperKey=()=>null}={}){
   for(const r of Object.values(rows)){
     r.record.onclick=()=>rec?.action===r.action?stopRec('Cancelled. Nothing changed.'):startRec(r.action)
     r.clear.onclick=async()=>{
-      await hotkeys.set({binds:{[r.action]:null}})
+      if(r.kind==='acc') await desktop?.apply({hotkeys:{[r.action]:''}})
+      else await hotkeys.set({binds:{[r.action]:null}})
       r.note=null; render()
       r.note='Cleared.'; line(r.msg,'hint','Cleared.'); setTimeout(()=>{ if(r.note==='Cleared.'){ r.note=null; render() } },4000)
       r.record.focus()
     }
     r.test.onclick=async()=>{
-      const label=hotkeys.label(prefs().binds[r.action]?.global)
+      const label=labelOf(r)
       r.testing=true; render()
       line(r.msg,'hint',`Press and release ${label} now. Waiting 10 s…`)
-      const out=await hotkeys.test(r.action)
+      let text, ok
+      if(r.kind==='acc'){
+        // Main reports the press instead of toggling anything.
+        const out=await (desktop?.test(r.action) ?? Promise.resolve({error:'Unavailable'}))
+        ok=!out?.error && !!out?.value?.pressed
+        text=out?.error ? out.error : ok ? `Works: Soundstage saw ${label}.` : `No press of ${label} arrived in 10 s.`
+      } else {
+        const out=await hotkeys.test(r.action)
+        const v=out?.value, hold=r.kind==='hold'
+        ok=!out?.error && !!v?.pressed && (!hold || v.released)
+        text=out?.error ? out.error
+          : !v?.pressed ? `No press of ${label} arrived in 10 s.`
+          : hold && !v.released ? `${label} was pressed, but no release arrived.`
+          : `Works: Soundstage saw ${label}${hold?' pressed and released':''}.`
+      }
       r.testing=false
-      const v=out?.value
-      const text=out?.error ? out.error
-        : !v?.pressed ? `No press of ${label} arrived in 10 s.`
-        : r.hold && !v.released ? `${label} was pressed, but no release arrived.`
-        : `Works: Soundstage saw ${label}${r.hold?' pressed and released':''}.`
-      r.note=text; render(); line(r.msg,out?.error || !v?.pressed || (r.hold && !v.released)?'err':'ok',text)
+      r.note=text; render(); line(r.msg,ok?'ok':'err',text)
       setTimeout(()=>{ if(r.note===text){ r.note=null; render() } },8000)
     }
-  }
-  trayGo.onclick=()=>{
-    $('settingsTabAccount')?.click()
-    const target=$('dkHotkeys')
-    target?.scrollIntoView({block:'center'}); target?.focus()
   }
   // Leaving the page, the dialog or the window ends a recording.
   new MutationObserver(()=>{ if(pane.hidden){ if(rec) stopRec() } else render() }).observe(pane,{attributes:true,attributeFilter:['hidden']})
   $('settings')?.addEventListener('close',()=>{ if(rec) stopRec() })
   $('settings')?.addEventListener('cancel',e=>{ if(rec) e.preventDefault() })
   hotkeys.onStatus(render)
+  desktop?.onView(render)
+  desktopPrefs.watch(render)
   render()
   return {render,get recording(){ return rec?.action ?? null }}
 }

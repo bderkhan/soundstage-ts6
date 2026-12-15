@@ -59,6 +59,8 @@ let activeAddress=null
 // (never a connection by itself), anything else only focuses the window.
 const invites=createInvites()
 const primary=requestInstanceLock(app,{v:1})
+// Started by the OS login entry in "Open in the background" mode.
+const background=process.argv.includes('--background')
 if (!primary) app.quit()
 else app.on('second-instance',(_e,argv)=>{ invites.secondInstance(argv) })
 // [lane-B] [lane-C] [lane-E] per-window and per-connection engines (openWindow).
@@ -316,6 +318,8 @@ ipcMain.handle('stream',async(e,request)=>{
 // asks Wait, Reload or Quit and stays connected while you wait. Reload opens the
 // start screen and never reconnects by itself. Repeated crashes offer Quit only.
 let prompt, crashed=false, quitting=false
+// The quit confirmation answered Quit (or found nothing live); OS session end.
+let quitConfirmed=false, sessionEnding=false
 const failures=[]
 app.on('before-quit',()=>{quitting=true})
 const settle=()=>Promise.race([leave().catch(()=>{}),new Promise(r=>setTimeout(r,3000))])
@@ -383,7 +387,10 @@ async function openWindow() {
     const icon=app.isPackaged ? join(process.resourcesPath,'icon.png') : join(import.meta.dirname,'assets/icon.png')
     app.on('browser-window-created',(_,window)=>window.setIcon(icon))
   }
-  win=new BrowserWindow({width:1210,height:780,minWidth:840,minHeight:570,autoHideMenuBar:true,backgroundColor:'#14161c',webPreferences:{preload:join(import.meta.dirname,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}})
+  // Behavior › "Open in the background": only the login entry adds
+  // --background. The window starts hidden; tray-hotkeys.mjs keeps it hidden
+  // with the tray on, or shows it minimized. A manual launch always shows it.
+  win=new BrowserWindow({width:1210,height:780,minWidth:840,minHeight:570,show:!background,autoHideMenuBar:true,backgroundColor:'#14161c',webPreferences:{preload:join(import.meta.dirname,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}})
   // [lane-E] A whole-screen share arms Streamer Mode before Chromium captures.
   capture=installCapturePolicy({win,page,trusted,isLive:()=>!!active?.live,streamer:()=>streamer})
   detached=installDetached({win,page})
@@ -394,9 +401,12 @@ async function openWindow() {
   // and removes entries on a gesture; nothing is read before it asks.
   passwords.install({trusted})
   overlay=installOverlay({win,trusted,isLive:()=>!!active?.live,hotkeyChanged:()=>desktop?.sync()})
-  // Tray, minimize to tray, global hotkeys, launch on login: all off by default.
-  // Quit from the tray disconnects first, then quits.
-  desktop=installTrayHotkeys({win,trusted,isLive:()=>!!active?.live,overlayHotkey:()=>overlay.hotkey(),quit:async()=>{await settle();app.quit()}})
+  // Tray, close to tray, global hotkeys, startup entry, quit confirmation:
+  // all off by default (Settings › Behavior). Quit from the tray disconnects
+  // first, then quits. launch: what this process was started with, for the
+  // page's one-time "Connect to a server" (skipped for an invite link).
+  desktop=installTrayHotkeys({win,trusted,isLive:()=>!!active?.live,overlayHotkey:()=>overlay.hotkey(),quit:async()=>{await settle();app.quit()},
+    launch:{background,invite:process.argv.some(a=>/^(?:ts3server|tsserver):/i.test(a))}})
   idle=installIdle({win,trusted,isLive:()=>!!active?.live})
   avatars=installAvatars({win,trusted,session:()=>active})
   recording=installRecording({win,trusted,session:()=>active})
@@ -477,8 +487,22 @@ async function openWindow() {
   })
   win.on('unresponsive',()=>void recover(true))
   // Closing the main window removes the overlay first, so quitting still follows.
-  // With Minimize to tray on, closing only hides the window and stays connected.
-  win.on('close',e=>{if (desktop.intercept(e)) return;identity.abort();overlay.close();idle.stop();resetMedia('closed')})
+  // With close = tray, closing only hides the window and stays connected.
+  // Otherwise, while connected and "Ask before quitting during a call" is on,
+  // the page lists what is live (no answer within 1.5 s quits) and asks.
+  // Never for the tray's Quit, the updater, the crash prompt or the OS
+  // ending the session: those set quitting/sessionEnding first.
+  for (const name of ['query-session-end','session-end']) win.on(name,()=>{sessionEnding=true})
+  win.on('close',e=>{
+    if (desktop.intercept(e)) return
+    if (!quitConfirmed && !quitting && !sessionEnding && !prompt && (active || connecting) && desktop.askBeforeQuit()
+      && !win.webContents.isCrashed() && win.webContents.getURL()===page) {
+      e.preventDefault()
+      void desktop.askQuit().then(ok=>{ if (ok && !win.isDestroyed()) { quitConfirmed=true; win.close() } })
+      return
+    }
+    identity.abort();overlay.close();idle.stop();resetMedia('closed')
+  })
   app.on('window-all-closed',()=>void leave().finally(()=>app.quit()))
   await win.loadURL(page)
 }

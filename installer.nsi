@@ -294,6 +294,32 @@ SectionEnd
   ${EndIf}
 !macroend
 
+; Settings > Behavior "When you sign in to Windows" writes the HKCU Run value
+; "Soundstage" (Windows keeps its on/off switch in StartupApproved\Run under
+; the same name). Builds before it used Electron's default value name. Remove
+; a value only when its command runs THIS installation's Soundstage.exe, and
+; its StartupApproved twin with it; anything else is left exactly as it is.
+!macro RemoveStartupEntry name
+  ClearErrors
+  ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${name}"
+  ${IfNot} ${Errors}
+    StrLen $1 "$INSTDIR\Soundstage.exe"
+    StrCpy $2 0
+    ${Do}
+      StrCpy $3 $0 $1 $2
+      ${If} $3 == ""
+        ${Break}
+      ${EndIf}
+      ${If} $3 == "$INSTDIR\Soundstage.exe"
+        DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${name}"
+        DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "${name}"
+        ${Break}
+      ${EndIf}
+      IntOp $2 $2 + 1
+    ${Loop}
+  ${EndIf}
+!macroend
+
 Section "Uninstall"
   !insertmacro BeginChange remove
   !insertmacro Backup "Soundstage.exe"
@@ -306,6 +332,8 @@ Section "Uninstall"
   !insertmacro RemoveLink "$DESKTOP\Soundstage.lnk"
   !insertmacro RemoveLinkHandler "ts3server"
   !insertmacro RemoveLinkHandler "tsserver"
+  !insertmacro RemoveStartupEntry "Soundstage"
+  !insertmacro RemoveStartupEntry "electron.app.Soundstage"
   SetOutPath "$TEMP"
   RMDir /r "$work"
   RMDir "$INSTDIR\locales"

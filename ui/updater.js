@@ -50,7 +50,7 @@ function notes(text){
   return out
 }
 
-export function createUpdater({api,openers,indicators,connected}) {
+export function createUpdater({api,openers,indicators,connected,openBehavior=()=>{}}) {
   let view=null, prefs=read(), dismissed=null, returnFocus=null, confirming=false, busy=false, cancelling=false
   const $=id=>panel.querySelector('#'+id)
   const panel=make('dialog',{id:'updateDialog','aria-labelledby':'updateTitle','aria-describedby':'updateStatus'},
@@ -83,11 +83,14 @@ export function createUpdater({api,openers,indicators,connected}) {
       make('button',{type:'button',id:'updateReveal',hidden:true},'Show in folder'),
       make('button',{type:'button',id:'updateDownload',className:'primary',hidden:true},'Download update'),
       make('button',{type:'button',id:'updateInstall',className:'primary',hidden:true},'Install & Restart')),
-    make('label',{className:'upAuto'},make('input',{type:'checkbox',id:'updateAuto'}),
-      make('span',{},'Check for updates on startup',make('small',{},'Only checks, a few seconds after Soundstage opens. Never downloads or installs without you.'))),
+    // The startup check itself is a Settings › Behavior switch (#updateAuto).
+    make('p',{id:'updateAutoLine',className:'upSub upAutoLine'},make('span',{id:'updateAutoText'}),' ',
+      make('button',{type:'button',id:'updateAutoGo',className:'oa-btn oa-btn--sm oa-btn--quiet'},'Change in Behavior')),
     make('p',{id:'updateSource',className:'upSub upSource'}))
   document.body.append(panel)
-  $('updateAuto').checked=prefs.autoCheck
+  // When this run last finished a check (Behavior's version line).
+  let checkedAt=null
+  const viewWatchers=new Set()
 
   function save(){
     try { localStorage.setItem(storageEntry,JSON.stringify({v:1,autoCheck:prefs.autoCheck,skipped:prefs.skipped})) } catch { /* memory only */ }
@@ -187,14 +190,18 @@ export function createUpdater({api,openers,indicators,connected}) {
     $('updateInstall').textContent=ready?.kind==='portable' ? 'Launch new version' : 'Install & Restart'
     $('updateInstall').disabled=working || confirming
     $('updateReveal').hidden=!ready || !ready.folder
-    $('updateAuto').checked=prefs.autoCheck
+    $('updateAutoText').textContent=prefs.autoCheck ? 'Soundstage checks at startup.' : 'Startup check is off.'
     // The main-process test hook (SOUNDSTAGE_UPDATE_URL) is never silent.
     $('updateSource').textContent=v?.test ? 'Releases come from a local test server (SOUNDSTAGE_UPDATE_URL), not GitHub. Every download is still checked against its SHA-256 checksums.'
       : 'Releases come from github.com/bderkhan/soundstage-ts6. Every download is checked against the release’s SHA-256 checksums before it can be used.'
     badge()
+    for(const fn of viewWatchers){ try { fn(view) } catch { /* watcher */ } }
   }
   function apply(next){
-    if(next && typeof next==='object' && next.version) view=next
+    if(next && typeof next==='object' && next.version){
+      if(view?.status==='checking' && ['current','available','ready'].includes(next.status)) checkedAt=Date.now()
+      view=next
+    }
     render()
     // An action that needed a fresh gesture explains itself in place.
     if(next?.error && !next.version){ $('updateError').hidden=false; $('updateError').textContent=next.error }
@@ -204,6 +211,7 @@ export function createUpdater({api,openers,indicators,connected}) {
     let r
     try { r=await api.updater(op,arg) } catch { r={error:'The update request failed.'} }
     busy=false
+    if(op==='check' && ['current','available','ready'].includes(r?.status)) checkedAt=Date.now()
     apply(r)
     return r
   }
@@ -281,7 +289,7 @@ export function createUpdater({api,openers,indicators,connected}) {
     $('updateCopy').textContent=copied ? 'Copied' : 'Select and copy'
     setTimeout(()=>{ $('updateCopy').textContent='Copy install command' },2000)
   }
-  $('updateAuto').onchange=()=>{ prefs.autoCheck=$('updateAuto').checked; save(); render() }
+  $('updateAutoGo').onclick=()=>{ panel.close(); openBehavior() }
 
   async function open(from){
     if(panel.open) return
@@ -296,6 +304,15 @@ export function createUpdater({api,openers,indicators,connected}) {
   }
   void api.updater('state').then(apply)
   // Opt-in only: one quiet check a few seconds after the window opens.
-  if(prefs.autoCheck) setTimeout(()=>{ void api.updater('check-startup').then(r=>{ if(r?.version) apply(r) }) },3000)
-  return {open,close:()=>{ if(panel.open) panel.close() }}
+  if(prefs.autoCheck) setTimeout(()=>{ void api.updater('check-startup').then(r=>{ if(r?.version){ if(['current','available','ready'].includes(r.status)) checkedAt=Date.now(); apply(r) } }) },3000)
+  return {open,close:()=>{ if(panel.open) panel.close() },
+    // Settings › Behavior: the startup switch, the version line, Check now.
+    get view(){ return view },
+    get checkedAt(){ return checkedAt },
+    onView(fn){ viewWatchers.add(fn); return ()=>viewWatchers.delete(fn) },
+    get autoCheck(){ return prefs.autoCheck },
+    setAutoCheck(on){ prefs.autoCheck=on===true; save(); render() },
+    // Opens the dialog and checks, in the same click (the check needs it).
+    checkNow(from){ const checking=run('check'); void open(from); return checking },
+  }
 }
