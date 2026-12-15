@@ -378,7 +378,7 @@ async function exercise(page) {
   await page.escape()
   await until(`${$('settingsSearch')}.hidden && ${$('ssInput')}.value === ''`, 'Escape to clear the settings search')
   r.searchEsc = await page.eval(`({open: ${$('settings')}.open, tab: document.querySelector('#settingsTabs [aria-selected=true]')?.id, keybinds: !${$('settingsKeybinds')}.hidden, focus: document.activeElement?.id})`)
-  await page.eval(`${$('settingsTabVoice')}.click()`)
+  await page.eval(`${$('settingsTabAccount')}.click()`)
   await page.eval(`${$('identitySettings')}.click()`)
   await until(`${$('identityPanel')}.open && !!${$('identityUid')}.value`, 'identity over settings')
   seen.push(await page.eval(probes.strings))
