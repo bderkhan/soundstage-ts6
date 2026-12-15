@@ -1,0 +1,177 @@
+/* Soundstage Wave 028: Home, saved-server rail, Add/Edit server, saved
+   password recovery and automatic updates (wave028-ux contract).
+   Ship as ui/server-home.css, linked after onair.css, desktop.css and
+   servers.css. Prefix .sh-*. Tokens only (no hex, no rgb literals), no blur,
+   no glow, no infinite animation, no one-edge bars. State lives in
+   attributes: [data-sh=home|connecting|ask|failed|connected] on <main>,
+   [data-state] on rail discs. */
+
+/* ---------- Rail: saved servers, always visible, stable order ---------- */
+.sh-rail{display:flex;flex-direction:column;align-items:center;gap:10px;min-height:0;padding:12px 0;background:var(--oa-s0)}
+.sh-rail .sh-list{display:flex;flex-direction:column;align-items:center;gap:10px;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:4px 0;width:100%;scrollbar-width:none}
+.sh-rail .sh-sep{width:28px;height:2px;border-radius:1px;background:var(--oa-rule);flex:none}
+.sh-rail .sh-foot{margin-top:auto;display:flex;flex-direction:column;align-items:center;gap:10px;padding-top:6px}
+/* Home: the brand squircle. Plate when Home is the view. */
+.sh-home-btn{width:44px;height:44px;border-radius:var(--oa-r-srv);display:grid;place-items:center;background:var(--oa-s3);color:var(--oa-ink);flex:none;position:relative}
+.sh-home-btn i{display:flex;gap:3px}.sh-home-btn i b{width:4px;height:20px;background:currentColor;border-radius:1px;transform:skewX(-14deg)}
+.sh-home-btn[aria-current=page]{background:var(--oa-plate);color:var(--oa-plate-ink)}
+.sh-home-btn:not([aria-current=page]):hover,.sh-home-btn.is-hover{background:var(--oa-s4)}
+/* A saved server. Identity tint at rest (servers.css .tintN), plate when it is
+   where you are or where you are going. Order never changes on connect. */
+.sh-srv{width:44px;height:44px;border-radius:var(--oa-r-srv);display:grid;place-items:center;flex:none;position:relative;
+  background:var(--disc,var(--oa-s3));color:var(--ink,var(--oa-ink));font-size:13px;font-weight:700;font-stretch:var(--oa-w-cnd);font-variant-numeric:tabular-nums;cursor:pointer}
+.sh-srv.tint0{--disc:var(--oa-id1);--ink:var(--oa-id-ink)}.sh-srv.tint1{--disc:var(--oa-id2);--ink:var(--oa-id-ink)}
+.sh-srv.tint2{--disc:var(--oa-id3);--ink:var(--oa-id-ink)}.sh-srv.tint3{--disc:var(--oa-id4);--ink:var(--oa-id-ink)}.sh-srv.tint4{--disc:var(--oa-id5);--ink:var(--oa-id-ink)}
+.sh-srv:hover,.sh-srv.is-hover{box-shadow:0 0 0 2px var(--oa-s0),0 0 0 4px var(--oa-edge)}
+.sh-srv:is([data-state=current],[data-state=connecting],[data-state=ask]){background:var(--oa-plate);color:var(--oa-plate-ink)}
+/* Not saved (opened from an invite): dashed outline until saved. */
+.sh-srv[data-state=unsaved]{background:none;color:var(--oa-ink2);box-shadow:inset 0 0 0 1.5px var(--oa-edge);outline:1.5px dashed var(--oa-edge);outline-offset:-1.5px}
+.sh-srv.is-drag{opacity:.5}
+.sh-srv.is-focus{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+/* Drop slot while reordering: a full-width hairline between discs (not an edge bar). */
+.sh-slot{width:36px;height:2px;border-radius:1px;background:var(--oa-focus);flex:none}
+.sh-add{width:44px;height:44px;border-radius:var(--oa-r-srv);display:grid;place-items:center;background:var(--oa-s3);color:var(--oa-ink2);flex:none}
+.sh-add:hover,.sh-add.is-hover{background:var(--oa-s4);color:var(--oa-ink)}
+.sh-add .ic{width:20px;height:20px}
+/* Update ready: quiet, bottom of the rail, one press restarts. */
+.sh-upd{width:44px;height:44px;border-radius:var(--oa-r-srv);display:grid;place-items:center;background:var(--oa-s3);color:var(--oa-ink);flex:none;box-shadow:inset 0 0 0 1.5px var(--oa-edge)}
+.sh-upd:hover,.sh-upd.is-hover{background:var(--oa-s4)}
+.sh-upd .ic{width:20px;height:20px}
+/* Rail tooltip: name, then what a click does. */
+.sh-tip{position:absolute;z-index:25;left:76px;min-width:160px;max-width:300px;padding:8px 12px;border-radius:var(--oa-r-ctl);background:var(--oa-s1);box-shadow:0 0 0 1px var(--oa-edge);color:var(--oa-ink)}
+.sh-tip b{display:block;font-size:14px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sh-tip small{display:block;font-size:12.5px;color:var(--oa-ink2);margin-top:2px}
+
+/* ---------- Home sidebar (not connected): app places + you ---------- */
+.sh-side{grid-row:1;background:var(--oa-s1);display:flex;flex-direction:column;min-height:0;min-width:0}
+:root[data-theme=onyx] .sh-side{box-shadow:inset -1px 0 var(--oa-rule)}
+.sh-sidehd{height:var(--oa-head);display:flex;align-items:center;padding:0 14px;border-bottom:1px solid var(--oa-rule);flex:none;font-size:18px;font-weight:700;font-stretch:var(--oa-w-cnd);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sh-sidehd small{margin-left:8px;font-size:13px;font-weight:500;font-stretch:100%;color:var(--oa-ink3)}
+.sh-places{flex:1;min-height:0;padding:8px;display:flex;flex-direction:column;gap:1px}
+.sh-places .oa-row[aria-current=page]{background:var(--oa-s3);color:var(--oa-ink);font-weight:600}
+.sh-places .oa-row[aria-current=page] .ic{color:var(--oa-ink)}
+:root[data-theme=onyx] .sh-places .oa-row[aria-current=page]{box-shadow:inset 0 0 0 1px var(--oa-rule)}
+.sh-dock{background:var(--oa-s0);padding:8px;display:flex;align-items:center;gap:6px;flex:none;border-top:1px solid var(--oa-rule);min-width:0}
+.sh-dock .sh-me{display:flex;align-items:center;gap:9px;min-width:0;flex:1;padding:2px 4px}
+.sh-dock .oa-av{width:32px;height:32px;font-size:13px}
+.sh-dock b{display:block;font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sh-dock small{display:block;font-size:12px;color:var(--oa-ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sh-dock .oa-icbtn{width:34px;height:32px}
+
+/* ---------- Main pane states ---------- */
+.sh-pane{flex:1;min-height:0;overflow:auto;display:grid;place-items:safe center;padding:24px}
+.sh-col{width:min(460px,100%);display:flex;flex-direction:column;gap:14px;min-width:0}
+.sh-col h2{font-size:var(--oa-t-30);font-stretch:var(--oa-w-cnd);font-weight:700;line-height:1.1}
+.sh-col h2.sm{font-size:24px}
+.sh-col .lead{font-size:14.5px;color:var(--oa-ink2);line-height:var(--oa-lh)}
+.sh-col .lead b{color:var(--oa-ink);font-weight:600}
+/* Last joined: one row, one Join. */
+.sh-last{display:flex;align-items:center;gap:12px;padding:12px;border-radius:var(--oa-r-pop);background:var(--oa-s1);box-shadow:inset 0 0 0 1px var(--oa-rule);min-width:0}
+.sh-last .sh-srv{cursor:default}
+.sh-last .sh-txt{flex:1;min-width:0}
+.sh-last .sh-txt b{display:block;font-size:15px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sh-last .sh-txt small{display:block;font-size:12.5px;color:var(--oa-ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.sh-links{display:flex;gap:8px;flex-wrap:wrap}
+.sh-meta{font-size:12.5px;color:var(--oa-ink3);display:flex;align-items:center;gap:6px}
+.sh-meta .ic{width:14px;height:14px}
+/* Status line (connecting, failed): words, never a spinner. */
+.sh-status{display:flex;align-items:flex-start;gap:10px;font-size:14px;color:var(--oa-ink2);line-height:var(--oa-lh)}
+.sh-status .ic{width:18px;height:18px;margin-top:2px;flex:none;color:var(--oa-ink3)}
+.sh-status.attn .ic{color:var(--oa-attn-text)}
+.sh-status b{color:var(--oa-ink);font-weight:600}
+.sh-steps{display:grid;gap:8px;margin:0;padding:0;list-style:none}
+.sh-steps li{display:flex;align-items:center;gap:10px;font-size:13.5px;color:var(--oa-ink3)}
+.sh-steps li .ic{width:16px;height:16px;flex:none}
+.sh-steps li.done{color:var(--oa-ink2)}.sh-steps li.done .ic{color:var(--oa-live-text)}
+.sh-steps li.now{color:var(--oa-ink);font-weight:600}
+.sh-steps li .tag{margin-left:auto;font-size:12px;color:var(--oa-ink3);font-weight:500;font-variant-numeric:tabular-nums}
+.sh-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.sh-actions .sh-left{margin-right:auto}
+.sh-card{padding:20px;border-radius:var(--oa-r-pop);background:var(--oa-s1);box-shadow:inset 0 0 0 1px var(--oa-rule);display:flex;flex-direction:column;gap:14px;min-width:0}
+
+/* ---------- Forms (Add, Edit, password ask, first run) ---------- */
+.sh-form{display:grid;gap:12px;min-width:0}
+.sh-form .oa-field>label{font-weight:600;color:var(--oa-ink)}
+.sh-form .oa-input{height:38px}
+.sh-form .oa-input b{font-weight:500}
+.sh-two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+.sh-pwline{display:flex;align-items:center;gap:8px;min-height:38px;padding:0 4px 0 12px;border-radius:var(--oa-r-ctl);background:var(--oa-s2);box-shadow:inset 0 0 0 1px var(--oa-rule);font-size:13.5px;color:var(--oa-ink2);min-width:0}
+.sh-pwline .ic{width:16px;height:16px;color:var(--oa-live-text);flex:none}
+.sh-pwline span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sh-save{display:flex;align-items:flex-start;gap:9px;font-size:13.5px;color:var(--oa-ink);font-weight:500}
+.sh-save .oa-check{margin-top:1px}
+.sh-save small{display:block;font-size:12.5px;color:var(--oa-ink3);font-weight:400;margin-top:2px}
+.sh-save.is-session small{color:var(--oa-attn-text)}
+.sh-more{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:var(--oa-ink2);width:max-content}
+.sh-more .ic{width:14px;height:14px}
+.sh-err{display:flex;gap:6px;align-items:flex-start;font-size:13px;color:var(--oa-attn-text);font-weight:500}
+.sh-err .ic{width:15px;height:15px;flex:none;margin-top:1px}
+/* OS-specific copy: one source, two renders. */
+:root[data-os=linux] .w,:root:not([data-os=linux]) .l{display:none}
+
+/* ---------- Dialog (Add / Edit / Forget) ---------- */
+.sh-dim{position:absolute;inset:0;z-index:20;background:var(--oa-dim);display:grid;place-items:safe center;padding:16px;overflow:auto}
+.sh-dlg{width:min(480px,100%);background:var(--oa-s1);border-radius:var(--oa-r-pop);box-shadow:0 0 0 1px var(--oa-edge);padding:22px 22px 18px;display:flex;flex-direction:column;gap:16px;min-width:0}
+.sh-dlghd{display:flex;align-items:flex-start;gap:12px}
+.sh-dlghd h2{font-size:24px;font-stretch:var(--oa-w-cnd);font-weight:700;line-height:1.1;flex:1;min-width:0}
+.sh-dlghd p{font-size:13.5px;color:var(--oa-ink2);margin-top:4px}
+.sh-dlghd .oa-icbtn{margin:-6px -8px 0 0}
+.sh-dlg hr{border:0;height:1px;background:var(--oa-rule)}
+
+/* ---------- Anchored popover (switch while in voice) and menus ---------- */
+.sh-pop{position:absolute;z-index:30;width:300px;background:var(--oa-s1);border-radius:var(--oa-r-pop);box-shadow:0 0 0 1px var(--oa-edge);padding:14px;display:flex;flex-direction:column;gap:10px}
+.sh-pop h3{font-size:17px;font-stretch:var(--oa-w-cnd);font-weight:700}
+.sh-pop p{font-size:13.5px;color:var(--oa-ink2);line-height:var(--oa-lh)}
+.sh-pop ul{margin:0;padding:0;list-style:none;display:grid;gap:4px}
+.sh-pop li{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--oa-ink)}
+.sh-pop li .ic{width:15px;height:15px;color:var(--oa-ink3)}
+.sh-pop li .ic.live{color:var(--oa-live-text)}.sh-pop li .ic.rec{color:var(--oa-rec)}
+.sh-menuhd{padding:6px 10px 8px;border-bottom:1px solid var(--oa-rule);margin-bottom:4px;min-width:0}
+.sh-menuhd b{display:block;font-size:14px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sh-menuhd small{display:block;font-size:12px;color:var(--oa-ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* ---------- Updates ---------- */
+/* Startup install screen: only when a verified update is already on disk. */
+.sh-splash{height:100%;display:grid;place-items:center;background:var(--oa-s0);padding:24px}
+.sh-splash .sh-card{width:min(420px,100%);background:var(--oa-s1);gap:16px}
+.sh-splash .sh-brand{display:flex;align-items:center;gap:10px;font-size:20px;font-weight:700;font-stretch:var(--oa-w-cnd)}
+.sh-splash .sh-brand i{display:flex;gap:3px}.sh-splash .sh-brand i b{width:4px;height:20px;background:currentColor;border-radius:1px;transform:skewX(-14deg)}
+.sh-ver{font-size:13.5px;color:var(--oa-ink2);font-variant-numeric:tabular-nums}
+.sh-ver b{color:var(--oa-ink);font-weight:650}
+.sh-bar{height:6px;border-radius:3px;background:var(--oa-s3);overflow:hidden}
+.sh-bar i{display:block;height:100%;width:var(--p,0%);background:var(--oa-plate)}
+/* Settings › Behavior row (matches behavior.css .bh-row rhythm). */
+.sh-setrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 18px;align-items:start;padding:14px 0;border-top:1px solid var(--oa-rule)}
+.sh-setrow b{font-size:14.5px;font-weight:600}
+.sh-setrow .oa-hint{display:block;margin-top:3px;font-size:13px;line-height:1.45}
+.sh-setstate{grid-column:1/-1;display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px;color:var(--oa-ink2)}
+.sh-setstate .ic{width:15px;height:15px}
+.sh-setstate .ok{color:var(--oa-live-text)}.sh-setstate .attn{color:var(--oa-attn-text)}
+/* Toast (bottom-right of the main pane). */
+.sh-toast{position:absolute;z-index:22;right:16px;bottom:16px;width:min(360px,calc(100% - 32px));background:var(--oa-s1);border-radius:var(--oa-r-pop);box-shadow:0 0 0 1px var(--oa-edge);padding:14px;display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;align-items:start}
+.sh-toast>.ic{width:18px;height:18px;margin-top:1px;color:var(--oa-ink2);grid-row:span 2}
+.sh-toast b{font-size:14px;font-weight:650}
+.sh-toast p{font-size:13px;color:var(--oa-ink2);line-height:1.4}
+.sh-toast .sh-actions{grid-column:2;justify-content:flex-start;margin-top:6px}
+
+/* ---------- Compact (840 x 570, Windows 150 % at 1280 x 688) ---------- */
+@media (max-width:900px){
+  .sh-col h2{font-size:26px}
+  .sh-pane{padding:16px}
+  .sh-dlg{padding:18px 18px 14px;gap:12px}
+}
+@media (max-height:640px){
+  .sh-pane{place-items:safe center;padding-block:12px}
+  .sh-col{gap:10px}
+  .sh-form{gap:9px}
+  .sh-form .oa-input{height:34px}
+  .sh-dlg{gap:12px;padding-block:16px 12px}
+  .sh-dlghd h2{font-size:21px}
+  .sh-dlghd p{display:none}
+}
+@media (max-width:560px){ .sh-two{grid-template-columns:minmax(0,1fr)} }
+/* Windows update splash window (480 x 270, frameless): the card fills it. */
+@media (max-width:560px) and (max-height:400px){
+  .sh-splash{padding:0;place-items:stretch}
+  .sh-splash .sh-card{width:100%;border-radius:0;box-shadow:none;padding:22px 24px;gap:14px}
+}

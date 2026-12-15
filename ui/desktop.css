@@ -26,11 +26,7 @@ main button svg{pointer-events:none}
    plate-filled squircle (no pill: shell-nav-ux-027 S1) ---- */
 nav{background:var(--oa-s0);gap:10px;padding-top:12px}
 nav hr{width:28px;height:2px;margin:0;border:0;border-radius:1px;background:var(--oa-rule)}
-#home,#badge{width:44px;height:44px;border-radius:var(--oa-r-srv);background:var(--oa-s3);color:var(--oa-ink2);padding:0}
-#home i{height:22px;width:5px}
-#home:hover{background:var(--oa-s4);color:var(--oa-ink)}
-#badge{position:relative;font-size:16px;font-stretch:var(--oa-w-cnd);font-weight:700;background:var(--oa-plate);color:var(--oa-plate-ink)}
-#badge:hover{background:var(--oa-plate);color:var(--oa-plate-ink)}
+/* Home, saved servers, + and the update button: server-home.css (.sh-rail). */
 
 /* ---- Columns and 52 px heads ---- */
 aside{background:var(--oa-s1)}

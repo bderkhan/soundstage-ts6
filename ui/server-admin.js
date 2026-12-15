@@ -101,7 +101,7 @@ export function createServerAdmin({api}){
     if(id==='clips') clips.show()
   }
   function show(){
-    if(main.hidden || dialog.open) return
+    if(!main.dataset.live || dialog.open) return
     gen++
     data.bans=null;data.groups=null;data.keys=null;data.invites=null;data.info=null
     // Answers to an earlier opening are dropped; start from a clean state.
@@ -121,7 +121,7 @@ export function createServerAdmin({api}){
     if(confirm.open) confirm.close()
     // Keys and passwords shown in this dialog are dropped with it.
     resetKey();resetPro();clips.reset()
-    if(!main.hidden && opener.isConnected) opener.focus()
+    if(main.dataset.live && opener.isConnected) opener.focus()
   }
 
   // ---- Bans
@@ -543,7 +543,7 @@ export function createServerAdmin({api}){
 
   // ---- Session
   document.body.append(dialog,confirm,copyLive)
-  new MutationObserver(()=>{if(main.hidden){if(confirm.open) confirm.close();if(dialog.open) dialog.close()}}).observe(main,{attributes:true,attributeFilter:['hidden']})
+  new MutationObserver(()=>{if(!main.dataset.live){if(confirm.open) confirm.close();if(dialog.open) dialog.close()}}).observe(main,{attributes:true,attributeFilter:['data-live']})
   api.listen((kind,value)=>{
     if(kind==='state'){server=value.server;if(dialog.open) where.textContent=server}
     else if(kind==='ended'){if(confirm.open) confirm.close();if(dialog.open) dialog.close()}

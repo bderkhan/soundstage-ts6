@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; media-src 'self' blob: ssmedia:; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'">
-<title>Soundstage</title><link rel="stylesheet" href="onair-tokens.css"><link rel="stylesheet" href="onair.css"><link rel="stylesheet" href="behavior.css"><link rel="stylesheet" href="media-library.css"><link rel="stylesheet" href="clip-access.css"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="desktop.css">
+<title>Soundstage</title><link rel="stylesheet" href="onair-tokens.css"><link rel="stylesheet" href="onair.css"><link rel="stylesheet" href="behavior.css"><link rel="stylesheet" href="media-library.css"><link rel="stylesheet" href="clip-access.css"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="desktop.css"><link rel="stylesheet" href="server-home.css">
 <link rel="stylesheet" href="speaker-cue.css">
 <link rel="stylesheet" href="mic-cue.css">
 <link rel="stylesheet" href="files.css">
@@ -21,50 +21,59 @@
 <link rel="stylesheet" href="ts-icons.css"><link rel="stylesheet" href="invites.css"><link rel="stylesheet" href="server-branding.css"><link rel="stylesheet" href="profile-depth.css"><link rel="stylesheet" href="streamer-settings.css">
 <link rel="stylesheet" href="theater.css"><link rel="stylesheet" href="call.css"><link rel="stylesheet" href="channel-tree.css"><link rel="stylesheet" href="rich-message.css"><link rel="stylesheet" href="chat-extras.css"><link rel="stylesheet" href="diagnostics.css"><link rel="stylesheet" href="whisper.css"><link rel="stylesheet" href="mic-test.css"><link rel="stylesheet" href="updater.css"><link rel="stylesheet" href="overlay-settings.css"><link rel="stylesheet" href="chat-search.css"><link rel="stylesheet" href="user-pop.css"><link rel="stylesheet" href="user-audio.css"><link rel="stylesheet" href="recorder.css"><link rel="stylesheet" href="qol.css"><link rel="stylesheet" href="appearance.css"><link rel="stylesheet" href="streamer-mode.css"><link rel="stylesheet" href="editor/editor-imovie.css"><link rel="stylesheet" href="admin-auth.css"><link rel="stylesheet" href="settings-search.css"><link rel="stylesheet" href="shell-nav.css"><script src="appearance.js"></script><script type="module" src="app.js"></script></head>
 <body>
-<section id="welcome" aria-labelledby="loginTitle">
-  <div class="serverDesk">
-    <div class="serverShelf">
-      <div class="brand"><i></i> Soundstage</div>
-      <div id="intro">
-        <svg viewBox="0 0 440 200" aria-hidden="true" id="wave"></svg>
-        <h2>Need an address?</h2><p>Ask the server owner for the host or IP and a password if they use one.</p>
-      </div>
-      <section id="bookmarks" hidden aria-labelledby="savedTitle">
-        <h2 id="savedTitle">Saved servers</h2>
-        <div id="savedServers"></div>
-        <button id="newServer"><span class="plus" aria-hidden="true"></span>New server</button>
-      </section>
-    </div>
-    <form id="login" autocomplete="off">
-      <h1 id="loginTitle">Join a server</h1><p>Connect directly to a TeamSpeak 6 server.</p>
-      <label>Server address<input id="address" data-sensitive="address" required placeholder="Host or IP, optional :port" autocomplete="off" spellcheck="false" maxlength="256" autofocus></label>
-      <label>Nickname<input id="nick" placeholder="How you’ll appear" required minlength="3" maxlength="30" autocomplete="off" spellcheck="false"></label>
-      <label>Identity<select id="serverIdentity" aria-describedby="serverIdentityNote"><option value="">Default</option></select></label><p id="serverIdentityNote" role="status" hidden></p>
-      <label>Server password<input id="password" data-sensitive="password" placeholder="If required" type="password" maxlength="256" autocomplete="off"></label><button type="button" id="forgetPassword" class="aaLink" hidden>Remove saved password</button>
-      <details id="moreOptions"><summary>More options (alias, channels, privilege key)</summary>
-        <label>Server alias<input id="alias" placeholder="Optional, e.g. Squad TS" maxlength="40" autocomplete="off" spellcheck="false"></label>
-        <label>Default channel<input id="defaultChannel" placeholder="Optional, you land there with voice off" maxlength="40" autocomplete="off" spellcheck="false"></label>
-        <label>When I leave voice, go to<input id="leaveChannel" placeholder="Optional, e.g. AFK (empty = stay in the channel)" maxlength="40" autocomplete="off" spellcheck="false"></label>
-        <label>Privilege key<input id="privilegeKey" data-sensitive="password" type="password" placeholder="Optional, used once when you connect" maxlength="256" autocomplete="off" spellcheck="false"></label>
-        <button type="button" id="becomeAdminConnect" class="aaLink" aria-haspopup="dialog">Become admin…</button>
-      </details>
-      <label class="remember"><input type="checkbox" id="remember" aria-describedby="rememberNote">Remember this server, nickname and password on this PC</label>
-      <small id="rememberNote" class="aaNote">The password is saved encrypted on this PC, never in plain text.</small>
-      <p id="loginError" role="alert"></p>
-      <button type="submit" id="connect">Connect</button>
-      <small id="joinHint">You’ll arrive with voice off. Pick a channel to join.</small>
-      <div class="startTools"><button type="button" id="identityOpen" class="identityChip" aria-haspopup="dialog">Identity</button><button type="button" id="voiceSettingsOpen" aria-haspopup="dialog">Voice settings</button><button type="button" id="updatesOpen" class="updatesChip" aria-haspopup="dialog">Updates</button><button type="button" id="editorOpen">Clip editor</button></div>
-    </form>
-  </div>
-</section>
-<main hidden tabindex="-1">
-  <nav aria-label="Servers">
-    <button title="Soundstage · Voice settings" aria-label="Voice settings" id="home" class="brand"><i></i></button><hr>
-    <button id="badge" aria-current="true"></button>
-    <div id="serverRail"></div>
-    <button id="addServer" aria-label="Join another server" aria-haspopup="dialog"><span class="plus" aria-hidden="true"></span></button>
-    <div id="serverTip" aria-hidden="true" hidden></div>
+<main tabindex="-1" data-sh="home">
+  <!-- Wave 028 Home shell (wave028-ux contract A + U3): the rail is always
+       there, saved servers in your order; Home, joining, password ask and
+       failure panes show in #homeView until you are in a server. -->
+  <nav aria-label="Servers" class="sh-rail">
+    <button type="button" id="home" class="sh-home-btn" aria-label="Home" aria-current="page"><i aria-hidden="true"><b></b><b></b><b></b></i></button>
+    <div class="sh-sep" aria-hidden="true"></div>
+    <div id="serverRail" class="sh-list" role="toolbar" aria-orientation="vertical" aria-label="Saved servers"><button type="button" id="addServer" class="sh-add" aria-label="Add a server" aria-haspopup="dialog"></button></div>
+    <div class="sh-foot"><button type="button" id="updateReady" class="sh-upd" hidden></button></div>
+    <div id="serverTip" class="sh-tip" aria-hidden="true" hidden><b id="serverTipName"></b><small id="serverTipLine"></small></div>
   </nav>
+  <aside id="homeSide" class="sh-side" aria-label="Soundstage">
+    <div class="sh-sidehd" id="homeSideHead">Soundstage</div>
+    <div class="sh-places" id="homePlaces">
+      <button type="button" class="oa-row" id="homePlace" aria-current="page"><span class="lbl">Home</span></button>
+      <button type="button" class="oa-row" id="editorPlace"><span class="lbl">Clip editor</span></button>
+      <p class="sh-meta" id="homeSideNote" hidden>Channels and people show here once you’re in.</p>
+    </div>
+    <div class="sh-dock"><div class="sh-me"><span class="oa-av t6" id="homeAv" aria-hidden="true">?</span><div class="sh-who"><b id="homeMe">You</b><small id="homeMeState">Not connected</small></div></div>
+      <button type="button" class="oa-icbtn" id="voiceSettingsOpen" aria-haspopup="dialog"></button><button type="button" class="oa-icbtn" id="homeSettings" aria-haspopup="dialog"></button></div>
+  </aside>
+  <section id="homeView" aria-labelledby="homeTitle">
+    <header class="sn-bar" id="homeBar"><div class="sn-place"><span id="homeKind"></span><h1 id="homeTitle">Home</h1></div><span class="sn-topic" id="homeTopic">Not connected</span><div class="oa-rack"></div><button type="button" class="oa-icbtn compact-only" id="homeGear" aria-haspopup="dialog"></button></header>
+    <div class="sh-pane" id="homePane"><div class="sh-col">
+      <h2 id="homeH">Not connected</h2>
+      <p class="lead" id="homeLead">Your servers are on the left. Click one to join it. Soundstage never joins a server by itself.</p>
+      <div class="sh-last" id="homeLast" hidden><span class="sh-srv" id="homeLastDisc" aria-hidden="true"></span><div class="sh-txt"><b id="homeLastName"></b><small id="homeLastWhen"></small></div><button type="button" class="oa-btn oa-btn--primary" id="homeJoin">Join</button></div>
+      <div id="homeFirst" hidden></div>
+      <div class="sh-links" id="homeLinks"><button type="button" class="oa-btn oa-btn--quiet" id="homeAdd" aria-haspopup="dialog">Add a server</button><button type="button" class="oa-btn oa-btn--quiet" id="editorOpen">Open clip editor</button></div>
+      <div class="sh-actions sh-start" id="homeConn" hidden><button type="button" class="oa-btn oa-btn--primary" id="homeBack"></button><button type="button" class="oa-btn" id="homeDisconnect">Disconnect</button></div>
+    </div></div>
+    <div class="sh-pane" id="joinPane" hidden><div class="sh-col" role="status" aria-live="polite">
+      <h2 class="sm" id="joinTitle"></h2>
+      <ul class="sh-steps" id="joinSteps"></ul>
+      <p class="sh-meta" id="joinLand"></p>
+      <div class="sh-actions sh-start"><button type="button" class="oa-btn" id="joinCancel">Cancel</button></div>
+    </div></div>
+    <div class="sh-pane" id="askPane" hidden><div class="sh-col"><form class="sh-card" id="askForm" autocomplete="off" novalidate>
+      <h2 class="sm" id="askTitle"></h2>
+      <p class="lead sh-cardlead" id="askLead"></p>
+      <div class="sh-form">
+        <div class="oa-field"><label for="askPassword">Password</label><div class="oa-input"><input id="askPassword" type="password" data-sensitive="password" maxlength="256" autocomplete="off" placeholder="Server password"></div></div>
+        <label class="sh-save" id="askSaveRow"><input type="checkbox" id="askSave" class="sh-cb" checked><span class="oa-check" aria-hidden="true"></span><span>Save password on this PC<small id="askSaveNote"></small></span></label>
+        <p class="sh-err" id="askError" role="alert"></p>
+      </div>
+      <div class="sh-actions"><button type="button" class="oa-btn oa-btn--quiet sh-left" id="askEdit" aria-haspopup="dialog">Edit server…</button><button type="button" class="oa-btn" id="askCancel">Cancel</button><button type="submit" class="oa-btn oa-btn--primary" id="askJoin">Join</button></div>
+    </form></div></div>
+    <div class="sh-pane" id="failPane" hidden><div class="sh-col"><div class="sh-card" role="alert">
+      <h2 class="sm" id="failTitle"></h2>
+      <div class="sh-status attn" id="failStatus"><div id="failText"></div></div>
+      <div class="sh-actions"><button type="button" class="oa-btn oa-btn--quiet sh-left" id="failEdit" aria-haspopup="dialog">Edit server…</button><button type="button" class="oa-btn" id="failClose">Close</button><button type="button" class="oa-btn oa-btn--primary" id="failRetry">Try again</button></div>
+    </div></div></div>
+  </section>
   <aside id="sidebar" aria-label="Channels and voice controls"><header id="server"></header><div class="stack"><div class="search"><input type="search" id="filter" placeholder="Find a channel" aria-label="Find channel" aria-keyshortcuts="Control+k"><kbd>Ctrl K</kbd></div><div id="textChat" class="navSection"><h4 id="textChatHead">Text chat</h4><button id="channelChatBtn" class="item"></button></div><button id="category" aria-expanded="true" aria-controls="channels">Voice Channels</button><div id="channels"></div><div id="dms" class="navSection" aria-label="Direct messages" role="group"></div><div id="serverNotices" class="navSection"><button id="serverBroadcastBtn" class="item"></button></div></div>
     <footer><button id="stopShare" hidden></button><div class="row sn-vp" id="voicePanel" data-state="browse"><button id="connection"><b id="ping"></b><span id="where"></span></button><button id="connectionInfo">Connection info</button><button id="leave" class="sn-leave">Leave voice</button></div>
     <div class="controls"><button type="button" id="me" aria-haspopup="dialog" aria-expanded="false" aria-controls="userPop"></button><button id="mic">Unmute</button><button id="ears">Deafen</button><button id="whisper" aria-haspopup="dialog"></button><button id="record" aria-pressed="false">Record</button><button id="prefs">Voice settings</button></div></footer>
@@ -104,10 +113,65 @@
     <div class="whisperFoot"><button id="whisperClear">Clear list</button><button id="whisperDone" class="primary">Done</button></div>
   </dialog>
 </main>
-<dialog id="serverConfirm" aria-labelledby="confirmTitle" aria-describedby="confirmDetail confirmEffect">
-  <h2 id="confirmTitle"></h2><p id="confirmDetail"></p><p id="confirmEffect"></p>
-  <div><button id="cancelServer" autofocus>Cancel</button><button id="confirmServer"></button></div>
+<dialog id="serverConfirm" class="sh-dlg sh-dlg--sm" aria-labelledby="confirmTitle" aria-describedby="confirmDetail confirmEffect">
+  <div class="sh-dlghd"><h2 id="confirmTitle"></h2></div><p class="sh-dlglead sh-strong" id="confirmDetail"></p><p class="sh-dlglead" id="confirmEffect"></p>
+  <div class="sh-actions"><button type="button" class="oa-btn" id="cancelServer" autofocus>Cancel</button><button type="button" class="oa-btn" id="confirmServer"></button></div>
 </dialog>
+<dialog id="addServerDialog" class="sh-dlg" aria-labelledby="addTitle" aria-describedby="addSub">
+  <div class="sh-dlghd"><div class="sh-grow"><h2 id="addTitle">Add a server</h2><p id="addSub">It’s saved on the left. Join now or later.</p></div><button type="button" class="oa-icbtn" id="addClose" aria-label="Close"></button></div>
+  <div id="addSlot"><form id="login" class="sh-form" autocomplete="off" novalidate>
+    <div class="oa-field"><label for="address">Server address</label><div class="oa-input"><input id="address" data-sensitive="address" required placeholder="Host or IP, optional :port" autocomplete="off" spellcheck="false" maxlength="256"></div></div>
+    <div class="sh-two">
+      <div class="oa-field"><label for="nick">Nickname</label><div class="oa-input"><input id="nick" placeholder="How you’ll appear" required minlength="3" maxlength="30" autocomplete="off" spellcheck="false"></div></div>
+      <div class="oa-field"><label for="password">Password</label><div class="oa-input"><input id="password" data-sensitive="password" placeholder="Only if the server has one" type="password" maxlength="256" autocomplete="off"></div></div>
+    </div>
+    <label class="sh-save" id="savePasswordRow"><input type="checkbox" id="savePassword" class="sh-cb" checked aria-describedby="savePasswordNote"><span class="oa-check" aria-hidden="true"></span><span>Save password on this PC<small id="savePasswordNote">Encrypted on this PC, never in plain text.</small></span></label>
+    <details id="moreOptions"><summary class="sh-more">More options: name on the rail, identity, channels, privilege key</summary>
+      <div class="sh-form sh-morebody">
+        <div class="sh-two">
+          <div class="oa-field"><label for="alias">Name on the rail</label><div class="oa-input"><input id="alias" placeholder="Optional, e.g. Squad TS" maxlength="40" autocomplete="off" spellcheck="false"></div></div>
+          <div class="oa-field"><label for="serverIdentity">Identity</label><div class="oa-input"><select id="serverIdentity" aria-describedby="serverIdentityNote"><option value="">Default</option></select></div></div>
+        </div>
+        <p id="serverIdentityNote" class="sh-meta" role="status" hidden></p>
+        <div class="sh-two">
+          <div class="oa-field"><label for="defaultChannel">Land in channel</label><div class="oa-input"><input id="defaultChannel" placeholder="Server default" maxlength="40" autocomplete="off" spellcheck="false"></div></div>
+          <div class="oa-field"><label for="leaveChannel">When I leave voice, go to</label><div class="oa-input"><input id="leaveChannel" placeholder="Stay in the channel" maxlength="40" autocomplete="off" spellcheck="false"></div></div>
+        </div>
+        <div class="oa-field"><label for="privilegeKey">Privilege key</label><div class="oa-input"><input id="privilegeKey" data-sensitive="password" type="password" placeholder="Optional, used once when you join" maxlength="256" autocomplete="off" spellcheck="false"></div></div>
+        <button type="button" id="becomeAdminConnect" class="oa-btn oa-btn--quiet oa-btn--sm sh-self" aria-haspopup="dialog">Become admin…</button>
+      </div>
+    </details>
+    <p id="loginError" class="sh-err" role="alert"></p>
+    <div class="sh-actions"><button type="button" class="oa-btn oa-btn--quiet sh-left" id="addSaveOnly">Save without joining</button><button type="button" class="oa-btn" id="addCancel">Cancel</button><button type="submit" class="oa-btn oa-btn--primary" id="connect">Join</button></div>
+  </form></div>
+</dialog>
+<dialog id="editServerDialog" class="sh-dlg" aria-labelledby="editTitle" aria-describedby="editSub"><form id="editForm" class="sh-dlgform" autocomplete="off" novalidate>
+  <div class="sh-dlghd"><div class="sh-grow"><h2 id="editTitle"></h2><p id="editSub">Changes apply the next time you join.</p></div><button type="button" class="oa-icbtn" id="editClose" aria-label="Close"></button></div>
+  <div class="sh-form">
+    <div class="sh-two">
+      <div class="oa-field"><label for="editAlias">Name on the rail</label><div class="oa-input"><input id="editAlias" maxlength="40" placeholder="Optional" autocomplete="off" spellcheck="false"></div></div>
+      <div class="oa-field"><label for="editNick">Nickname</label><div class="oa-input"><input id="editNick" maxlength="30" minlength="3" required autocomplete="off" spellcheck="false"></div></div>
+    </div>
+    <div class="oa-field"><label for="editAddress">Server address</label><div class="oa-input"><input id="editAddress" data-sensitive="address" maxlength="256" required autocomplete="off" spellcheck="false"></div><p class="sh-meta" id="editAddressNote" hidden>The saved password stays with the old address and is removed.</p></div>
+    <div class="oa-field"><span class="sh-label" id="editPwLabel">Password</span><div class="sh-pwline" id="editPassword" role="group" aria-labelledby="editPwLabel"></div></div>
+    <div class="sh-two">
+      <div class="oa-field"><label for="editIdentity">Identity</label><div class="oa-input"><select id="editIdentity"></select></div></div>
+      <div class="oa-field"><label for="editChannel">Land in channel</label><div class="oa-input"><input id="editChannel" maxlength="40" placeholder="Server default" autocomplete="off" spellcheck="false"></div></div>
+    </div>
+    <details id="editMore"><summary class="sh-more">When I leave voice</summary>
+      <div class="oa-field sh-morebody"><label for="editLeave">When I leave voice, go to</label><div class="oa-input"><input id="editLeave" maxlength="40" placeholder="Stay in the channel" autocomplete="off" spellcheck="false"></div></div>
+    </details>
+    <p class="sh-err" id="editError" role="alert"></p>
+  </div>
+  <div class="sh-actions"><button type="button" class="oa-btn oa-btn--quiet sh-left" id="editForget" aria-haspopup="dialog">Forget server</button><button type="button" class="oa-btn" id="editCancel">Cancel</button><button type="submit" class="oa-btn oa-btn--primary" id="editSave">Save</button></div>
+</form></dialog>
+<div id="serverMenu" class="sn-menu" role="menu" popover aria-labelledby="serverMenuName"><div class="sh-menuhd"><b id="serverMenuName"></b><small id="serverMenuSub"></small></div><div id="serverMenuItems" class="sh-menuitems"></div></div>
+<div id="switchPop" class="sh-pop" role="dialog" popover aria-labelledby="switchTitle" aria-describedby="switchLead switchList">
+  <h3 id="switchTitle"></h3><p id="switchLead"></p><ul id="switchList"></ul>
+  <div class="sh-actions"><button type="button" class="oa-btn" id="switchStay">Stay</button><button type="button" class="oa-btn" id="switchGo">Switch</button></div>
+</div>
+<div id="updateToast" class="sh-toast" role="status" hidden><span class="sh-ti" id="updateToastIcon"></span><b id="updateToastTitle"></b><p id="updateToastText"></p><div class="sh-actions"><button type="button" class="oa-btn oa-btn--sm oa-btn--primary" id="updateToastRestart">Restart now</button><button type="button" class="oa-btn oa-btn--sm oa-btn--quiet" id="updateToastNotes">What’s new</button></div></div>
+<div id="updatedToast" class="sh-toast" role="status" hidden><span class="sh-ti" id="updatedToastIcon"></span><b id="updatedToastTitle"></b><p>Your servers, passwords and identity are as you left them.</p><div class="sh-actions"><button type="button" class="oa-btn oa-btn--sm oa-btn--quiet" id="updatedToastNotes">What’s new</button></div></div>
 <dialog id="locked"><form method="dialog"><h2>Channel password</h2><p id="keyNote" class="aaNote" hidden></p><input type="password" id="key" autocomplete="off" aria-label="Channel password"><label class="aaCheck" id="keyRememberRow" hidden><input type="checkbox" id="keyRemember">Remember this channel’s password</label><button type="button" id="keyCancel">Cancel</button> <button class="primary" value="join">Join</button></form></dialog>
 <dialog id="settings" aria-labelledby="settingsTitle"><form method="dialog" class="settingsShell">
   <div class="settingsNav"><h2 id="settingsTitle">Settings</h2>
@@ -168,9 +232,9 @@
           <p class="bh-state" id="bhStartupState" role="status" hidden></p>
         </section>
         <section class="bh-sect" aria-labelledby="bhOpenH"><h4 class="bh-h" id="bhOpenH">When Soundstage opens</h4>
-          <div class="bh-row is-first" id="bhUpdateRow"><div><b id="bhUpdL">Update automatically</b><span class="oa-hint" id="bhUpdH">Checks GitHub when Soundstage opens, downloads new versions in the background and checks them against their SHA-256 checksums. They install when you start Soundstage next, never during a call.</span></div>
+          <div class="bh-row is-first" id="bhUpdateRow"><div><b id="bhUpdL">Update automatically</b><span class="oa-hint" id="bhUpdH">Downloads new versions in the background, checks each file against the release’s SHA-256 list, and installs the next time Soundstage starts. Never during a call.</span></div>
             <div class="bh-ctl"><button type="button" class="oa-switch" role="switch" id="updateAuto" aria-checked="true" aria-labelledby="bhUpdL" aria-describedby="bhUpdH"></button></div>
-            <div class="bh-sub"><span id="bhVersion" role="status"></span><button type="button" class="oa-btn oa-btn--sm oa-btn--primary" id="bhSeeNew" hidden>See what’s new</button><button type="button" class="oa-btn oa-btn--sm oa-btn--outline" id="bhCheckNow" aria-haspopup="dialog">Check now</button></div>
+            <div class="bh-sub"><span id="bhVersion" role="status"></span><button type="button" class="oa-btn oa-btn--sm oa-btn--outline" id="bhCheckNow" aria-haspopup="dialog">Check now</button><button type="button" class="oa-btn oa-btn--sm oa-btn--quiet" id="bhSeeNew" aria-haspopup="dialog" hidden>Release notes</button></div>
             <p class="bh-state is-attn" id="bhUpdateError" role="alert" hidden></p></div>
         </section>
         <section class="bh-sect" aria-labelledby="bhCloseH"><h4 class="bh-h" id="bhCloseH">When you close the window</h4>

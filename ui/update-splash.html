@@ -3,17 +3,19 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'none'; font-src 'self'; base-uri 'none'; form-action 'none'">
 <title>Updating Soundstage</title>
 <script src="appearance.js"></script>
-<link rel="stylesheet" href="onair-tokens.css"><link rel="stylesheet" href="update-splash.css">
+<link rel="stylesheet" href="onair-tokens.css"><link rel="stylesheet" href="server-home.css"><link rel="stylesheet" href="update-splash.css">
 <script type="module" src="update-splash.js"></script></head>
 <body>
-<main class="us-card" aria-labelledby="usTitle" aria-describedby="usSteps">
-  <p class="us-brand"><i aria-hidden="true"><b></b><b></b><b></b></i>Soundstage</p>
-  <h1 id="usTitle">Updating</h1>
-  <p class="us-ver" id="usVersion"></p>
-  <ul id="usSteps" class="us-steps">
-    <li class="is-done" data-icon="circle-check">Downloaded last time you used Soundstage</li>
-    <li class="is-done" data-icon="circle-check">Checksum matches the release (SHA-256)</li>
-    <li class="is-now" data-icon="download" role="status">The installer takes over, then reopens Soundstage</li>
+<!-- wave028-ux u-splash: design's .sh-splash card (server-home.css) fills
+     this 480x270 frameless window for about 1.5 s; then the installer's own
+     progress-only window takes over. No progress bar, no buttons. -->
+<main class="sh-splash"><div class="sh-card" role="status" aria-live="polite" aria-labelledby="usTitle">
+  <div class="sh-brand"><i aria-hidden="true"><b></b><b></b><b></b></i>Soundstage</div>
+  <div><h1 id="usTitle">Updating</h1><p class="sh-ver" id="usVersion"></p></div>
+  <ul class="sh-steps" id="usSteps">
+    <li class="done" data-icon="circle-check">Downloaded last time you used Soundstage</li>
+    <li class="done" data-icon="circle-check">Checksum matches the release (SHA-256)</li>
+    <li class="now" data-icon="hard-drive-download">The installer takes over, then reopens Soundstage</li>
   </ul>
-</main>
+</div></main>
 </body></html>

@@ -79,7 +79,7 @@ export function createOfflineMessages({api}){
   document.body.append(dialog)
 
   function show(){
-    if(main.hidden || !live || dialog.open) return
+    if(!main.dataset.live || !live || dialog.open) return
     where.textContent=state?.server ?? ''
     error.textContent=''
     dialog.showModal()
@@ -89,7 +89,7 @@ export function createOfflineMessages({api}){
   dialog.onclose=()=>{
     toggleForm(false,false)
     selected=null; clearTimeout(confirmTimer)
-    if(!main.hidden && opener.isConnected && !opener.hidden) opener.focus()
+    if(main.dataset.live && opener.isConnected && !opener.hidden) opener.focus()
   }
 
   // One inbox request at a time: opening during the first check waits for it.
@@ -249,7 +249,7 @@ export function createOfflineMessages({api}){
     // The recipient list follows the roster only when it really changed.
     if(dialog.open){ where.textContent=state.server; if(!form.hidden && JSON.stringify(state.people.map(p=>[p.id,p.ref,p.name]))!==roster) people() }
   })
-  new MutationObserver(()=>{ if(main.hidden && live) reset() }).observe(main,{attributes:true,attributeFilter:['hidden']})
+  new MutationObserver(()=>{ if(!main.dataset.live && live) reset() }).observe(main,{attributes:true,attributeFilter:['data-live']})
   badge()
   return {open:show}
 }

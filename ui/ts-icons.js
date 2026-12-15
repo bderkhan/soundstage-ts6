@@ -184,7 +184,7 @@ api.listen((kind,value)=>{
 })
 function forget(){ connected=false; images.clear(); table={s:{},c:{}}; serverIcon=0; for(const d of [picker,groupsDialog]) if(d.open) d.close() }
 // The page also returns to the start screen without an 'ended' push (Disconnect).
-new MutationObserver(()=>{ if(document.querySelector('main')?.hidden) forget() }).observe(document.querySelector('main'),{attributes:true,attributeFilter:['hidden']})
+new MutationObserver(()=>{ if(!document.querySelector('main')?.dataset.live) forget() }).observe(document.querySelector('main'),{attributes:true,attributeFilter:['data-live']})
 
 // ---- Admin: choose an icon for a channel, the server or a group
 const KINDS={channel:'Channel icon',server:'Server icon',serverGroup:'Server group icon',channelGroup:'Channel group icon'}

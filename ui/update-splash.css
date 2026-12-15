@@ -1,18 +1,11 @@
 /* The short "Updating" card shown before a staged Windows update installs
-   (updater.mjs applyStagedUpdate). Soundstage closes ~1.5 s later so the
-   installer can replace its files; the installer's own window takes over.
-   Tokens only, no blur, no glow, no infinite animation. */
+   (updater.mjs applyStagedUpdate). The card itself is design's .sh-splash
+   (server-home.css, wave028-ux u-splash); this file only sets the page up.
+   Soundstage closes ~1.5 s later so the installer can replace its files; the
+   installer's own progress-only window takes over. Tokens only. */
 html,body{margin:0;height:100%;background:var(--oa-s0);color:var(--oa-ink);font-family:var(--oa-font);-webkit-user-select:none;user-select:none}
-body{display:grid;place-items:center;overflow:hidden}
-.us-card{box-sizing:border-box;width:100%;height:100%;padding:22px 20px;background:var(--oa-s1);box-shadow:inset 0 0 0 1px var(--oa-rule)}
-.us-brand{display:flex;align-items:center;gap:8px;margin:0 0 18px;font-size:18px;font-weight:700;font-stretch:var(--oa-w-cnd)}
-.us-brand i{display:flex;gap:3px}
-.us-brand i b{width:4px;height:20px;background:currentColor;border-radius:1px;transform:skewX(-14deg)}
-h1{margin:0;font-size:22px;font-weight:700;font-stretch:var(--oa-w-cnd)}
-.us-ver{margin:4px 0 16px;font-size:13px;color:var(--oa-ink2)}
-.us-ver b{color:var(--oa-ink);font-weight:650}
-.us-steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:9px;font-size:13px;color:var(--oa-ink2)}
-.us-steps li{display:flex;align-items:center;gap:10px}
-.us-steps .icon{width:16px;height:16px;flex:none}
-.us-steps .is-done .icon{color:var(--oa-live-text)}
-.us-steps .is-now{color:var(--oa-ink);font-weight:650}
+body{overflow:hidden}
+*{box-sizing:border-box}
+h1,p,ul{margin:0}
+h1{font-size:24px;font-stretch:var(--oa-w-cnd);font-weight:700;line-height:1.1}
+.icon{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}

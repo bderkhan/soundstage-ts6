@@ -133,26 +133,46 @@ export function mountBehavior({desktop,updater,live=()=>[]}){
 
   // ---------- When Soundstage opens ----------
   const auto=$('updateAuto'), version=$('bhVersion'), seeNew=$('bhSeeNew'), updateError=$('bhUpdateError')
+  // wave028-ux §3.11 status line: "Up to date · v… · checked 2 minutes ago",
+  // or what is happening, or (amber) why it could not check or update.
+  const ago=at=>{
+    const s=Math.max(0,Math.round((Date.now()-at)/1000))
+    if(s<45) return 'just now'
+    if(s<5400) return `${Math.max(1,Math.round(s/60))} minute${Math.round(s/60)===1?'':'s'} ago`
+    if(new Date(at).toDateString()===new Date().toDateString()) return `today at ${window.soundstageAppearance?.time?.(at) ?? new Date(at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}`
+    return `on ${new Date(at).toLocaleDateString()}`
+  }
   function paintVersion(){
     setSwitch(auto,updater.autoCheck)
     const v=updater.view
     if(!v){ version.replaceChildren(); seeNew.hidden=true; updateError.hidden=true; return }
-    const base=['Soundstage ',el('span',{class:'num',text:v.version}),`, ${v.modeLabel ?? ''}.`]
-    const r=v.release, ready=v.status==='ready' ? v.ready : null
-    seeNew.hidden=!((v.status==='available' && r?.newer) || ready)
-    updateError.hidden=v.status!=='error'
-    if(v.status==='error') updateError.replaceChildren(svg('circle-alert'),el('span',{text:'Couldn’t reach GitHub. Try again later.'}))
-    if(v.status==='checking') return version.replaceChildren(...base,' Checking…')
-    if(v.status==='available' && r?.newer) return version.replaceChildren(el('b',{text:`${r.version} is ready to download.`}))
-    if(ready) return version.replaceChildren(el('b',{text:`${ready.version} is downloaded and verified.`}))
+    // Portable and Debian copies download and check, but can't install themselves.
+    $('bhUpdL').textContent=v.selfUpdating===false?'Check and download updates automatically':'Update automatically'
+    $('bhUpdH').textContent=v.selfUpdating===false
+      ?'Downloads new versions in the background and checks each file against the release’s SHA-256 list. This copy can’t install them by itself, so Soundstage tells you when one is ready.'
+      :'Downloads new versions in the background, checks each file against the release’s SHA-256 list, and installs the next time Soundstage starts. Never during a call.'
+    const num=el('span',{class:'num',text:`v${v.version}`})
+    const r=v.release, ready=v.status==='ready' || v.status==='installing' ? v.ready : null
+    seeNew.hidden=!r
+    // Failures: no connection (silent at launch, said here) or a bad file.
+    const failed=v.status==='error' || (v.error && v.status!=='checking')
+    const offline=failed && /reach GitHub|did not answer|limiting update checks/.test(v.error ?? '')
+    const text=!failed ? '' : /checksum|did not match|changed (on disk|while saving)/i.test(v.error ?? '') ? 'The download didn’t match its checksum and was deleted. Soundstage will try again.'
+      : offline ? `Couldn’t check: no connection.${updater.autoCheck && !v.autoOffByEnv?' Tries again in 6 hours.':''}`
+      : `Couldn’t update: ${v.error ?? 'the last check did not finish.'}`
+    updateError.hidden=!text
+    if(text) updateError.replaceChildren(svg('circle-alert'),el('span',{text}))
+    const ok=()=>{ const s=svg('circle-check'); s.classList.add('ok'); return s }
+    if(v.status==='checking') return version.replaceChildren(num,' · checking…')
+    if(v.status==='downloading') return version.replaceChildren(el('b',{text:`Downloading v${r?.version ?? ''}…`}))
+    if(ready) return version.replaceChildren(ok(),el('b',{text:`v${ready.version} is downloaded and checked`}),ready.kind==='deb'||ready.kind==='portable'?'':' · installs next time Soundstage starts')
+    if(v.status==='available' && r?.newer) return version.replaceChildren(el('b',{text:`v${r.version} is available`}),r.installable?'':` · ${r.reason ?? ''}`)
     const at=updater.checkedAt
-    if(v.status==='current' && at){
-      const time=window.soundstageAppearance?.time?.(at) ?? new Date(at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})
-      const today=new Date(at).toDateString()===new Date().toDateString()
-      return version.replaceChildren(...base,` Up to date, checked ${today?'today':'on '+new Date(at).toLocaleDateString()} at ${time}.`)
-    }
-    version.replaceChildren(...base,' Not checked yet.')
+    if(v.status==='current' && at) return version.replaceChildren(ok(),'Up to date · ',num,` · checked ${ago(at)}`)
+    version.replaceChildren(num,` · ${v.modeLabel ?? ''} · not checked yet`)
   }
+  // "checked 2 minutes ago" stays true while Behavior is open.
+  setInterval(()=>{ if(!pane.hidden && dialog.open) paintVersion() },30000)
   auto.onclick=()=>{ updater.setAutoCheck(!updater.autoCheck); paintVersion() }
   $('bhCheckNow').onclick=e=>{ void updater.checkNow(e.currentTarget) }
   seeNew.onclick=e=>{ void updater.open(e.currentTarget) }

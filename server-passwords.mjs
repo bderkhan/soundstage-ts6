@@ -252,6 +252,15 @@ export function createServerPasswords({userData} = {}) {
           return {value: {removed, ...(await state({addresses: [arg.address]}))}}
         }
         if (op === 'forget-all') return {value: {forgotten: await forgetAll(), ...(await state())}}
+        // Save without joining / Edit › Change (wave028-ux §3.6, §3.7): a
+        // typed password, encrypted like an accepted one. The server checks it
+        // at the next join; a refused one is asked for again, never dropped.
+        if (op === 'save') {
+          if (typeof arg?.address !== 'string' || typeof arg?.password !== 'string' || arg.password.length > 512) return {error: 'Invalid request.'}
+          if (locked) return {error: locks[locked]}
+          const saved = await remember(arg.address, arg.password)
+          return saved ? {value: {saved, ...(await state({addresses: [arg.address]}))}} : {error: 'Enter a password to save.'}
+        }
         return {error: 'Unavailable'}
       } catch {
         // Fixed wording: nothing about the file or its contents.

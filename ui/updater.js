@@ -71,7 +71,7 @@ export function createUpdater({api,openers,indicators,connected,openBehavior=()=
       make('progress',{id:'updateBar',max:100,value:0,'aria-label':'Download progress'}),
       make('span',{id:'updateBytes'}),
       make('button',{type:'button',id:'updateCancel'},'Cancel')),
-    make('div',{id:'updateReady',className:'upReady',hidden:true},
+    make('div',{id:'updateReadyBox',className:'upReady',hidden:true},
       make('p',{id:'updateVerified',className:'upVerified'}),
       make('div',{id:'updateCommandRow',className:'upCommand',hidden:true},make('code',{id:'updateCommand'}),make('button',{type:'button',id:'updateCopy'},'Copy install command')),
       make('p',{id:'updateWhere',className:'upSub',hidden:true})),
@@ -176,7 +176,7 @@ export function createUpdater({api,openers,indicators,connected,openBehavior=()=
     }
     // Verified file.
     const ready=s==='ready' || s==='installing' ? v.ready : null
-    $('updateReady').hidden=!ready
+    $('updateReadyBox').hidden=!ready
     if(ready){
       $('updateVerified').textContent=`SHA-256 verified · ${ready.name}`
       $('updateVerified').title=ready.sha256

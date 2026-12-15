@@ -109,9 +109,9 @@ main.snEditor article>:is(#callBody,#callBar,#catalog,#mlStage){display:none}
 main.snViewerOnly #callBody>:is(#catalog,#theater,#stage){display:none}
 main.inCall.mlPlaying.snViewerOnly article{grid-template-rows:var(--head) auto minmax(0,1fr) 0 auto}
 /* Pre-connect: only the editor tab (no rail, channel list or columns). */
-main.snSolo{grid-template-columns:minmax(0,1fr)}
-main.snSolo>:not(article){display:none}
-main.snSolo article{grid-column:1}
+/* Before you join, the editor sits beside the rail and the Home sidebar (wave028-ux §3.5). */
+main.snSolo>:not(article,nav,#homeSide){display:none}
+main.snSolo article{grid-column:3/-1}
 main.snSolo .sn-bar>:not(.sn-wtabs,#snEditor){display:none}
 main.snSolo .sn-bar>.sn-wtabs{display:flex}
 
@@ -160,5 +160,5 @@ main.withSounds{--side:clamp(300px,26vw,360px)}
 /* ---------- S1 rail: the current server is its plate squircle (the pills
    are removed in place in desktop.css and servers.css). Ash rail: unselected squircles were s3 on s0 (near invisible once nothing
    else marks them): s1 with a 1 px rule ring. ---------- */
-:root[data-theme=ash] :is(#home,#serverRail button,.srv:not(.on):not(.add)){background:var(--oa-s1);box-shadow:inset 0 0 0 1px var(--oa-rule)}
-:root[data-theme=ash] :is(#home,#serverRail button,.srv:not(.on):not(.add)):is(:hover,:focus-visible){background:var(--oa-s4)}
+:root[data-theme=ash] :is(#home:not([aria-current=page]),#addServer,#updateReady,.srv:not(.on):not(.add)){background:var(--oa-s1);box-shadow:inset 0 0 0 1px var(--oa-rule)}
+:root[data-theme=ash] :is(#home:not([aria-current=page]),#addServer,#updateReady,.srv:not(.on):not(.add)):is(:hover,:focus-visible){background:var(--oa-s4)}

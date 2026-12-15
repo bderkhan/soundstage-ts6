@@ -109,7 +109,7 @@ export function mountProfile(slot){
     if(kind==='ended') reset()
   })
   function reset(){ connected=false; loaded=false; refusedDesc=false; saved={phonetic:'',description:''}; phon.value=desc.value=''; okLine(phonSaid,''); okLine(descSaid,''); errorLine(phonErr,''); errorLine(descErr,''); paint() }
-  new MutationObserver(()=>{ if(main.hidden) reset() }).observe(main,{attributes:true,attributeFilter:['hidden']})
+  new MutationObserver(()=>{ if(!main.dataset.live) reset() }).observe(main,{attributes:true,attributeFilter:['data-live']})
   // Asked for only when this page is showing.
   const pane=document.getElementById('settingsAccount'), dialog=document.getElementById('settings')
   const watch=()=>{ if(dialog.open && !pane.hidden) void load() }

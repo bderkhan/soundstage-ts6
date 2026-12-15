@@ -61,8 +61,13 @@ export class Session {
     const channel = typeof defaultChannel === 'string' && defaultChannel.trim() && defaultChannel.length <= 64 && !/[\p{Cc}\p{Bidi_Control}]/u.test(defaultChannel) ? defaultChannel.trim() : undefined
     const channelPassword = channel && typeof defaultChannelPassword === 'string' && defaultChannelPassword && defaultChannelPassword.length <= 512 ? defaultChannelPassword : undefined
     const token = typeof privilegeKey === 'string' && privilegeKey.trim() && privilegeKey.trim().length <= 256 && !/[\s\x00-\x1f\x7f]/.test(privilegeKey.trim()) ? privilegeKey.trim() : undefined
+    // The page's Joining steps (wave028-ux dom-map: Finding host / Reaching
+    // the server / Logging in / Loading channels) follow the SDK's own trace
+    // milestones; nothing secret is passed on.
+    const stage = name => () => { if (!this.live) this.emit?.('connecting', {stage: name}) }
+    const trace = {resolveStart: stage('find'), resolveDone: stage('reach'), handshakeDone: stage('login'), sessionStart: stage('channels')}
     this.client = new Client(identity, address, nickname.trim(), { serverPassword: password, nicknameLookup: false,
-      defaultChannel: channel, defaultChannelPassword: channelPassword, privilegeKey: token })
+      defaultChannel: channel, defaultChannelPassword: channelPassword, privilegeKey: token, trace })
     this.#serverPassword = password
     this.emit = emit
     this.muted = true

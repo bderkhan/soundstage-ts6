@@ -162,12 +162,12 @@ export function mountInvites({join,leave,warn,serverName}){
   // when the server refused temporary invites.
   let opening=false
   async function openInvite(ch){
-    if(main.hidden || !state || opening) return
+    if(!main.dataset.live || !state || opening) return
     channel=typeof ch==='string' && state.channels.some(c=>c.id===ch) ? ch : null
     confirming=false; confirmNote.hidden=true; said.textContent=''; channelBox.checked=false
     opening=true
     try { await refresh() } finally { opening=false }
-    if(main.hidden || !state) return
+    if(!main.dataset.live || !state) return
     if(!dialog.open) dialog.showModal()
     ;(temp.disabled?link.button:temp).focus()
   }
@@ -252,7 +252,7 @@ export function mountInvites({join,leave,warn,serverName}){
     if(kind==='ended') { state=null; if(dialog.open) dialog.close() }
     if(kind==='invite') offered(value?.pending ?? null)
   })
-  new MutationObserver(()=>{ if(main.hidden){ state=null; if(dialog.open) dialog.close() } }).observe(main,{attributes:true,attributeFilter:['hidden']})
+  new MutationObserver(()=>{ if(!main.dataset.live){ state=null; if(dialog.open) dialog.close() } }).observe(main,{attributes:true,attributeFilter:['data-live']})
   // A link the app was started with (or one that arrived before this page).
   void api.invite('state').then(r=>{ if(r?.value?.pending) offered(r.value.pending) },()=>{})
 

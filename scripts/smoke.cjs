@@ -60,17 +60,21 @@ const probes = {
     return {
       title: document.title,
       blank: ['address', 'nick', 'password', 'alias', 'defaultChannel'].every(id => $(id).value === ''),
-      rememberOn: $('remember').checked,
+      // "Save password on this PC" is ticked by default (wave028-ux §3.6).
+      savePasswordOn: $('savePassword').checked,
       // Server alias and default channel stay folded away on first run.
       moreOptionsClosed: !$('moreOptions').open,
-      formShown: shown($('login')) && shown($('connect')),
-      mainHidden: document.querySelector('main').hidden,
-      noBookmarks: $('savedServers').children.length === 0 && $('bookmarks').hidden,
+      // First run: Home is the Add form itself (no dialog), nothing connected.
+      formShown: shown($('login')) && shown($('connect')) && !!$('login').closest('#homeFirst'),
+      shell: document.querySelector('main').dataset.sh,
+      live: !!document.querySelector('main').dataset.live,
+      // Rail: Home and + only, Home is the place.
+      rail: [...$('serverRail').children].map(n => n.id || n.className),
+      homeCurrent: $('home').getAttribute('aria-current'),
       storedKeys: localStorage.length + sessionStorage.length,
       error: $('loginError').textContent,
       openDialogs: document.querySelectorAll('dialog[open]').length,
       joinMuted: $('joinMuted').checked,
-      joinHint: $('joinHint').textContent,
     }
   },
   // Join servers muted: checkbox, start-screen hint, stored value, and every
@@ -79,8 +83,8 @@ const probes = {
     const $ = id => document.getElementById(id)
     let stored
     try { stored = JSON.parse(localStorage.getItem('soundstage.prefs.v1'))?.joinMuted } catch { stored = 'corrupt' }
-    return {checked: $('joinMuted').checked, hint: $('joinHint').textContent, stored: stored ?? null,
-      captures: window.smokeDocumentCaptures ?? -1, welcome: !$('welcome').hidden && document.querySelector('main').hidden}
+    return {checked: $('joinMuted').checked, stored: stored ?? null,
+      captures: window.smokeDocumentCaptures ?? -1, home: document.querySelector('main').dataset.sh === 'home' && !document.querySelector('main').dataset.live}
   },
   isolation: () => ({
     nodeGlobals: ['require', 'process', 'module', 'exports', 'Buffer', 'global', '__dirname', 'ipcRenderer', 'electron']
@@ -132,7 +136,7 @@ const probes = {
       uid3: $('identityUid3').textContent,
       level: $('identityLevel').textContent,
       badge: $('identityBadge').dataset.mode,
-      chip: $('identityOpen').textContent,
+      chip: $('identitySettings').textContent,
       actions: ['identityExport', 'identityImport', 'identityReset'].every(id => !$(id).disabled && !$(id).hidden),
       error: $('identityNote').classList.contains('error'),
     }
@@ -179,7 +183,7 @@ const probes = {
     const checked = id => $(id).querySelector('[role=radio][aria-checked=true]')?.dataset.value
     const sw = id => $(id).getAttribute('aria-checked')
     return {
-      startup: checked('bhStartup'), connectRow: !!$('bhConnect'), updateAuto: sw('updateAuto'),
+      startup: checked('bhStartup'), connectRow: !!$('bhConnect') || !!$('bhConnectRow'), updateAuto: sw('updateAuto'),
       close: checked('bhClose'), tray: sw('dkTray'), trayLocked: $('dkTray').getAttribute('aria-disabled') === 'true', ask: sw('bhAskQuit'),
       awayAfter: checked('awayAfter'), awayOnLock: sw('awayOnLock'), awayMute: sw('awayMute'), awayMuteDisabled: $('awayMute').getAttribute('aria-disabled') === 'true',
       startupNote: $('bhStartupNote').hidden ? '' : $('bhStartupNote').textContent, startupState: $('bhStartupState').hidden ? '' : $('bhStartupState').textContent,
@@ -314,7 +318,7 @@ async function exercise(page) {
     }
   }
   const shot = async name => { if (evidence) fs.writeFileSync(path.join(evidence, `${name}.png`), await page.screenshot()) }
-  await until(`typeof ${$('login')}?.onsubmit === 'function' && !!${$('identityOpen')}?.dataset.mode`, 'the first-run form')
+  await until(`typeof ${$('login')}?.onsubmit === 'function' && !!${$('identitySettings')}?.dataset.mode`, 'the first-run form')
   r.firstRun = await page.eval(probes.firstRun)
   r.isolation = await page.eval(probes.isolation)
   r.painted = await page.eval(probes.painted)
@@ -329,19 +333,24 @@ async function exercise(page) {
   r.identityAfterGestures = await page.eval(`window.stage.identity('info').then(r => r.info.identities.length)`)
   // The server form's identity picker: Default (its name) plus each identity.
   r.picker = await page.eval(`(() => { const s = ${$('serverIdentity')}; return {value: s.value, options: [...s.options].map(o => [o.value, o.textContent]), note: ${$('serverIdentityNote')}.hidden} })()`)
-  await page.eval(`${$('identityOpen')}.click()`)
+  // Identity lives in Settings › Account (the Home dock's Settings opens there).
+  await page.eval(`${$('homeSettings')}.click()`)
+  await until(`${$('settings')}.open && !${$('settingsAccount')}.hidden`, 'Settings › Account from the Home dock')
+  await page.eval(`${$('identitySettings')}.click()`)
   await until(`${$('identityPanel')}.open && !!${$('identityUid')}.value`, 'identity details')
   r.identity = await page.eval(probes.identity)
   await shot('identity')
   const seen = [await page.eval(probes.strings)]
   // The close event, which restores focus, follows the open state change.
   await page.eval(`${$('identityClose')}.click()`)
-  await until(`!${$('identityPanel')}.open && document.activeElement?.id === 'identityOpen'`, 'identity to close and return focus')
+  await until(`!${$('identityPanel')}.open && document.activeElement?.id === 'identitySettings'`, 'identity to close and return focus')
   r.identityClosed = await page.eval(`document.activeElement?.id`)
-  await page.eval(`${$('identityOpen')}.click()`)
+  await page.eval(`${$('identitySettings')}.click()`)
   await until(`${$('identityPanel')}.open`, 'identity to reopen')
   await page.escape()
   await until(`!${$('identityPanel')}.open`, 'Escape to close identity')
+  await page.escape()
+  await until(`!${$('settings')}.open && document.activeElement?.id === 'homeSettings'`, 'Escape to close Settings back to the Home dock')
 
   // Voice settings from its visible start-screen button, beside Identity.
   // Count capture requests: listing devices must never open the microphone.
@@ -399,11 +408,8 @@ async function exercise(page) {
 // "Join voice muted" preference: off by default, set through Voice
 // settings like a user, kept across reloads, and unreadable or wrong-typed
 // storage falls back to off. Counts getUserMedia from the start of every
-// document: the welcome screen must never open the microphone. Connecting
-// starts in Browse (voice off) by default, so the start-screen hint names
-// Browse whether or not voice joins muted.
-const JOIN_LIVE_HINT = 'You’ll arrive with voice off. Pick a channel to join.'
-const JOIN_MUTED_HINT = JOIN_LIVE_HINT
+// document: Home must never open the microphone (and never joins a server:
+// main[data-sh=home], no live session).
 const CAPTURE_COUNTER = `(() => {
   const proto = MediaDevices.prototype, capture = proto.getUserMedia
   window.smokeDocumentCaptures = 0
@@ -421,7 +427,7 @@ async function joinPrefs(page) {
   const reload = async () => {
     await page.eval('window.smokeOldDocument = true')
     await page.reload()
-    await until(`!window.smokeOldDocument && document.readyState === 'complete' && typeof ${$('login')}?.onsubmit === 'function' && !!${$('identityOpen')}?.dataset.mode`, 'the reloaded start screen')
+    await until(`!window.smokeOldDocument && document.readyState === 'complete' && typeof ${$('login')}?.onsubmit === 'function' && !!${$('identitySettings')}?.dataset.mode`, 'the reloaded start screen')
     await new Promise(resolve => setTimeout(resolve, 300))
   }
   await page.onNewDocument(CAPTURE_COUNTER)
@@ -447,18 +453,18 @@ async function joinPrefs(page) {
   return j
 }
 function checkJoin(j) {
-  const off = {checked: false, hint: JOIN_LIVE_HINT, captures: 0, welcome: true}
+  const off = {checked: false, captures: 0, home: true}
   expect.deepEqual(j.initial, {...off, stored: null}, 'joinMuted defaults to off (join live on voice activity)')
-  expect.deepEqual(j.toggled, {checked: true, hint: JOIN_MUTED_HINT, stored: true, captures: 0, welcome: true}, 'Join servers muted saved and hint updated')
-  expect.deepEqual(j.reloaded, {checked: true, hint: JOIN_MUTED_HINT, stored: true, captures: 0, welcome: true}, 'Join servers muted persisted across reload')
+  expect.deepEqual(j.toggled, {checked: true, stored: true, captures: 0, home: true}, 'Join servers muted saved')
+  expect.deepEqual(j.reloaded, {checked: true, stored: true, captures: 0, home: true}, 'Join servers muted persisted across reload')
   expect.deepEqual(j.corrupt, {...off, stored: 'corrupt'}, 'corrupt prefs fall back to joining live')
   expect.deepEqual(j.wrongType, {...off, stored: 'yes'}, 'wrong-typed joinMuted falls back to off')
   expect.deepEqual(j.cleared, {...off, stored: null}, 'cleared prefs join live')
 }
 
 function check({r, seen}, secrets) {
-  expect.deepEqual(r.firstRun, {title: 'Soundstage', blank: true, rememberOn: true, moreOptionsClosed: true, formShown: true, mainHidden: true,
-    noBookmarks: true, storedKeys: 0, error: '', openDialogs: 0, joinMuted: false, joinHint: JOIN_LIVE_HINT}, 'first-run screen')
+  expect.deepEqual(r.firstRun, {title: 'Soundstage', blank: true, savePasswordOn: true, moreOptionsClosed: true, formShown: true, shell: 'home', live: false,
+    rail: ['addServer'], homeCurrent: 'page', storedKeys: 0, error: '', openDialogs: 0, joinMuted: false}, 'first-run Home: the Add form inline, rail with Home and + only, nothing connected')
   expect.deepEqual(r.isolation, {nodeGlobals: [], bridge: true, bridgeFrozen: true}, 'renderer isolation')
   expect.equal(r.painted, true, 'first-run form painted and hit-testable')
   expect.deepEqual(r.mediaExtras, {buttons: [true, true], recording: 0, chunk: {error: 'Not recording.'}, stop: {error: 'Not recording.'}, snapshot: 'string'},
@@ -482,7 +488,7 @@ function check({r, seen}, secrets) {
   const i = r.identity
   expect.ok(i.open && i.focus === 'identityClose' && i.uid === info.uid && i.uid3 === info.uid3 && i.level === String(info.level), 'identity dialog shows the same metadata')
   expect.ok(i.badge === info.storage && i.chip.startsWith('Identity · ') && i.actions && !i.error, 'identity dialog state')
-  expect.equal(r.identityClosed, 'identityOpen', 'focus returns to the Identity button')
+  expect.equal(r.identityClosed, 'identitySettings', 'focus returns to the Identity button')
   const s = r.settings
   expect.ok(s.open && s.focusInside && s.inputs >= 1 && s.outputs >= 1 && s.chip.startsWith('Identity · ') && s.warnings === 0, 'Voice settings')
   expect.deepEqual(s.joinMuted, {checked: false, label: 'Join voice mutedStart muted whenever you join voice. Off by default.'}, 'Join voice muted setting, off by default')
@@ -520,7 +526,7 @@ function check({r, seen}, secrets) {
   'Behavior on a fresh profile: Stay closed, Don’t connect, no startup check, Quit on close, no tray, ask before quitting, Auto-Away off; nothing stored')
   // Source runs and the portable build say why startup is unavailable; installed builds have no note.
   expect.ok(startupNote === '' || /^Not available (when running from source|in the portable app|in this copy of Soundstage)\./.test(startupNote), `startup availability note (${startupNote})`)
-  expect.match(version ?? '', /^Soundstage \S+, .+\. Not checked yet\.$/, 'version line, nothing checked')
+  expect.match(version ?? '', /^v\S+ · .+ · not checked yet$/, 'version line, nothing checked')
   expect.deepEqual(r.keybinds, {global: 'false', name: 'Global keys', groups: ['Talking', 'Your voice state', 'Clips and sounds', 'AI agents'],
     rows: [['ptt', 'Not set'], ['ptw', 'Not set'], ['mute', 'Not set'], ['deafen', 'Not set'], ['away', 'Not set'], ['clip', 'Not set'], ['clipKeep', 'Not set'], ['sbStop', 'Not set'], ['aiToggle', 'Not set']], traySummary: false, stored: null},
   'Keybinds: one Global keys master (off), four groups, every key unset, nothing stored')
@@ -712,7 +718,12 @@ async function inProcess(profile) {
   let expectingCrash = false
   dialog.showMessageBox = async (_, options) => { prompts.push(options); return {response: 0} }
   app.on('web-contents-created', (_, contents) => {
-    contents.on('console-message', (event, legacyLevel) => { if (event.level === 'error' || legacyLevel === 3) errors.push('console') })
+    contents.on('console-message', (event, legacyLevel, legacyMessage) => {
+      if (event.level !== 'error' && legacyLevel !== 3) return
+      errors.push('console')
+      // The renderer's own words, so a failing smoke says what broke (lab data only).
+      console.error('[renderer error]', String(event.message ?? legacyMessage ?? '').slice(0, 400))
+    })
     contents.on('preload-error', () => errors.push('preload'))
     contents.on('render-process-gone', () => { if (!expectingCrash) errors.push('renderer gone') })
   })
@@ -846,7 +857,7 @@ async function inProcess(profile) {
   expectingCrash = false
   expect.equal(prompts.length, 1, 'crash recovery prompted once')
   expect.deepEqual(prompts[0]?.buttons, ['Reload', 'Quit'], 'crash recovery prompt buttons')
-  expect.deepEqual(await page.eval(`({blank: ['address','nick','password'].every(id => !document.getElementById(id).value), rememberOn: document.querySelector('#remember').checked, connected: !document.querySelector('main').hidden, ready: typeof document.querySelector('#login').onsubmit === 'function'})`), {blank: true, rememberOn: true, connected: false, ready: true}, 'crash recovery returned to blank start screen')
+  expect.deepEqual(await page.eval(`({blank: ['address','nick','password'].every(id => !document.getElementById(id).value), savePasswordOn: document.querySelector('#savePassword').checked, connected: !!document.querySelector('main').dataset.live, home: document.querySelector('main').dataset.sh, ready: typeof document.querySelector('#login').onsubmit === 'function'})`), {blank: true, savePasswordOn: true, connected: false, home: 'home', ready: true}, 'crash recovery returned to a blank first-run Home')
   const linux = process.platform === 'linux' ? linuxSandbox(process.pid) : null
   expect.deepEqual(requests, [], 'no network requests')
   if (linux) checkLinux(linux)

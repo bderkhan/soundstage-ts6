@@ -1,125 +1,107 @@
-/* The connection desk and the call rail share the same destination marks. */
-#welcome{height:100vh;display:grid;place-items:safe center;overflow:auto;background:var(--oa-s0);color:var(--oa-ink);--soft:var(--oa-ink2);padding:20px}
-.serverDesk{width:min(860px,100%);display:grid;grid-template-columns:minmax(0,1fr) minmax(390px,52%);border-radius:var(--oa-r-pop);overflow:hidden;box-shadow:0 0 0 1px var(--oa-edge)}
-.serverShelf{padding:34px 28px;min-width:0;background:var(--oa-s1);display:flex;flex-direction:column}
-.serverShelf .brand{margin-inline:6px;font-size:22px}
-#intro{margin:auto 6px}
-#wave{display:block;width:100%;margin:16px 0 30px}
-#wave rect{fill:var(--oa-ink3)}
-.serverShelf h2{font-size:18px}
-#intro p{max-width:34ch;margin-bottom:0}
-#login{background:var(--oa-s2);padding:32px 38px;min-width:0}
-#login h1{font-size:26px}
-#login label{color:var(--oa-ink);font-size:13px}
-#login :is(input:not([type=checkbox]),select){border:0;border-radius:var(--oa-r-ctl);color:var(--oa-ink);background:var(--oa-s2);box-shadow:inset 0 0 0 1px var(--oa-edge);caret-color:var(--oa-ink)}
-#login :is(input:not([type=checkbox]),select):focus{outline:none;box-shadow:inset 0 0 0 2px var(--oa-focus)}
-#login input::placeholder{color:var(--oa-ink3)}
-#login .remember{display:flex;align-items:center;gap:9px;font-weight:500;cursor:pointer;min-height:24px;margin-bottom:0}
-.remember input{flex:none;inline-size:17px;block-size:17px;margin:0;cursor:pointer}
-#connect{width:100%;margin:18px 0 12px;padding:13px;background:var(--oa-plate);color:var(--oa-plate-ink);border-radius:var(--oa-r-ctl);font-size:15px}
-#connect:hover{background:color-mix(in srgb,var(--oa-plate) 86%,var(--oa-s4))}
-#login small{font-size:12px}
-#loginError{color:var(--oa-attn-text);margin:10px 0 0;font-size:13px}
-#loginError:empty{margin:0}
-/* Errors: amber text with the Lucide circle-alert icon (never colour alone). */
-:is(#loginError,.savedEditError):not(:empty)::before{content:'';display:inline-block;flex:none;width:14px;height:14px;margin-inline-end:6px;vertical-align:-2px;background:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M12 8L12 12M12 16L12.01 16'/%3E%3C/svg%3E") center/contain no-repeat}
-/* Secondary start actions: identity status and Voice settings share one row of matching chips. */
-.startTools{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:14px}
-.startTools>button{min-height:30px;margin:0}
-#voiceSettingsOpen,#editorOpen{display:flex;align-items:center;gap:7px;padding:7px 12px;border-radius:var(--oa-r-ctl);background:var(--oa-s3);color:var(--oa-ink);font-size:12px;font-weight:600}
-#voiceSettingsOpen:hover,#editorOpen:hover{background:var(--oa-s4)}
-#voiceSettingsOpen .icon,#editorOpen .icon{flex:none;width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-#welcome :focus-visible,#serverConfirm :focus-visible,main nav button:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
-#welcome ::selection{background:var(--oa-select);color:var(--oa-ink)}
-#bookmarks{margin-top:36px;display:flex;flex-direction:column;min-height:0;flex:1}
-#savedTitle{margin:0 6px 12px}
-#savedServers,#serverRail{overflow-y:auto;overscroll-behavior:contain}
-#savedServers{height:0;flex:1;min-height:112px;contain:size;padding:4px;scroll-padding:4px;margin-inline:-4px;scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent}
-.savedRow{display:flex;align-items:center;gap:4px;margin-bottom:6px}
-.savedRow>button,#newServer{background:none}
-.savedRow>button:first-child,#newServer{display:flex;align-items:center;gap:12px;text-align:start;padding:10px 8px;min-width:0;flex:1;overflow-wrap:anywhere}
-.savedRow bdi{display:block;font-variant-numeric:tabular-nums}
-.savedRow bdi+bdi{font-size:13px;font-weight:400;color:var(--oa-ink2);margin-top:2px}
-/* Forget is neutral (D3); the confirm dialog guards it. */
-.savedRow>button:last-child{color:var(--oa-ink2);padding:9px 7px;font-size:12px;font-weight:500}
-.savedRow>button:hover,#newServer:hover{background:var(--oa-s3)}
-.savedRow>button[aria-pressed=true]{background:var(--oa-s3);box-shadow:inset 0 0 0 2px var(--oa-plate)}
-.savedRow>button:last-child:hover{color:var(--oa-ink);background:var(--oa-s3)}
-/* Edit sits between the server and Forget; neutral, not destructive. */
-.savedRow .savedEditButton{flex:none;color:var(--oa-ink2);padding:9px 7px;font-size:12px;font-weight:500}
-.savedRow .savedEditButton:hover{color:var(--oa-ink);background:var(--oa-s3)}
-.savedRow.editing{display:block;margin-bottom:10px}
-.savedEdit{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px;padding:12px;border-radius:var(--oa-r-pop);background:var(--oa-s2);box-shadow:inset 0 0 0 1px var(--oa-rule)}
-.savedEdit label{margin:0;font-size:12px;font-weight:600;color:var(--oa-ink2);min-width:0}
-.savedEdit :is(input,select){display:block;width:100%;box-sizing:border-box;margin-top:4px;padding:7px 9px;border-radius:var(--oa-r-ctl);border:0;background:var(--oa-s2);box-shadow:inset 0 0 0 1px var(--oa-edge);color:var(--oa-ink);font:inherit;font-size:13px;font-weight:400}
-.savedEdit :is(input,select):focus{outline:none;box-shadow:inset 0 0 0 2px var(--oa-focus)}
-.savedEditError{grid-column:1/-1;margin:0;color:var(--oa-attn-text);font-size:12.5px}
-.savedEditError:empty{display:none}
-.savedEditActions{grid-column:1/-1;display:flex;justify-content:flex-end;gap:8px}
-.savedEditActions button{padding:7px 14px;border-radius:var(--oa-r-ctl);background:var(--oa-s3);color:var(--oa-ink);font-size:13px}
-.savedEditActions button:hover{background:var(--oa-s4)}
-.savedEditActions .primary{background:var(--oa-plate);color:var(--oa-plate-ink)}
-.savedEditActions .primary:hover{background:color-mix(in srgb,var(--oa-plate) 86%,var(--oa-s4))}
-/* Identity per server: a select beside the text fields, same shape and colours (rule above). */
-#login select{cursor:pointer}
-/* A deleted identity is a note (needs you): .oa-note look (neutral box, leading alert icon). */
-#serverIdentityNote,.savedEditNote{padding:6px 10px;border-radius:var(--oa-r-bug);background:var(--oa-s2);color:var(--oa-ink2)}
-:is(#serverIdentityNote,.savedEditNote)::before{content:"";display:inline-block;flex:none;width:16px;height:16px;margin-inline-end:8px;vertical-align:-3px;background:var(--oa-attn-text);-webkit-mask:var(--nlb-alert) center/16px no-repeat;mask:var(--nlb-alert) center/16px no-repeat}
-#serverIdentityNote{margin:6px 0 0;font-size:12.5px}
-.savedEditNote{display:block;margin-top:4px;font-size:12px;font-weight:400}
-:root:is([data-theme=onyx],[data-theme=ash]) :is(#serverIdentityNote,.savedEditNote){box-shadow:inset 0 0 0 1px var(--oa-rule)}
-@media(max-width:900px){.savedEdit{grid-template-columns:1fr}}
-/* Login form: alias and default channel stay folded away on first run. */
-#moreOptions{margin-top:14px;border-radius:var(--oa-r-ctl)}
-#moreOptions summary{width:max-content;max-width:100%;cursor:pointer;color:var(--oa-ink2);font-size:13px;font-weight:600;padding:2px 0;list-style-position:inside}
-#moreOptions summary:hover{color:var(--oa-ink)}
-#moreOptions[open] summary{margin-bottom:2px}
-#moreOptions label{margin-top:10px}
-#newServer{margin-top:12px;flex:none;color:var(--oa-ink);gap:22px;padding:12px 18px}
-.plus{display:grid;place-items:center;width:20px;height:20px;flex:none}
-.plus:before,.plus:after{content:'';grid-area:1/1;width:18px;height:2px;background:currentColor;border-radius:var(--oa-r-bug)}
-.plus:after{transform:rotate(90deg)}
-#serverConfirm{width:min(420px,90vw);background:var(--oa-s1);padding:24px;border:0;border-radius:var(--oa-r-pop);box-shadow:0 0 0 1px var(--oa-edge);color:var(--oa-ink);overscroll-behavior:contain}
-#serverConfirm h2{font-size:22px}
-#serverConfirm p{margin:12px 0;color:var(--oa-ink2);overflow-wrap:anywhere}
-#serverConfirm #confirmDetail{color:var(--oa-ink);font-weight:600}
-#serverConfirm>div{display:flex;justify-content:end;gap:10px;margin-top:24px}
-/* Forget / Disconnect are neutral (D3): the dialog itself is the confirm. */
-#cancelServer,#confirmServer{background:var(--oa-s3);color:var(--oa-ink)}
-#cancelServer:hover,#confirmServer:hover{background:var(--oa-s4)}
+/* Wave 028 Home shell glue (ui/servers.js, wave028-ux contract A + U3).
+   The look is design's ui/server-home.css; this file only places the Home
+   pieces in main's grid per main[data-sh], puts real form controls inside
+   design's .oa-input / .oa-check, resets native <dialog> and popover boxes,
+   and overrides older shell rules (main button, #home). Tokens only; no
+   blur, glow, gradient or infinite animation; no one-edge bars. */
 
-main nav{min-height:0;padding-bottom:12px}
-main nav>*{flex:none}
-#serverRail{display:flex;flex-direction:column;align-items:center;gap:10px;flex:0 1 auto;width:100%;min-height:0;scroll-padding-block:4px}
-#serverRail:empty{display:none}
-#serverRail::-webkit-scrollbar{width:4px}
-#serverRail::-webkit-scrollbar-thumb{background:var(--oa-s4);border-radius:var(--oa-r-bug)}
-/* Rail (contract §5): 44 px squircles with identity tints; the current server
-   is the plate with its 4 px pill (desktop.css); + is a quiet s3 square. */
-.serverMark,main nav .serverMark,#addServer{display:grid;place-items:center;width:48px;height:48px;flex:none;border-radius:var(--oa-r-srv);font-size:13px;font-weight:700;font-stretch:var(--oa-w-cnd);font-variant-numeric:tabular-nums;padding:0;letter-spacing:0}
-main nav :is(.serverMark,#addServer){width:44px;height:44px}
-.savedRow .serverMark{width:40px;height:40px;font-size:12px}
-.serverMark.tint0{--disc:var(--oa-id1);--ink:var(--oa-id-ink)}
-.serverMark.tint1{--disc:var(--oa-id2);--ink:var(--oa-id-ink)}
-.serverMark.tint2{--disc:var(--oa-id3);--ink:var(--oa-id-ink)}
-.serverMark.tint3{--disc:var(--oa-id4);--ink:var(--oa-id-ink)}
-.serverMark.tint4{--disc:var(--oa-id5);--ink:var(--oa-id-ink)}
-.serverMark,main nav .serverMark{background:var(--disc);color:var(--ink)}
-main #badge.serverMark{background:var(--oa-plate);color:var(--oa-plate-ink);font-size:13px}
-#addServer{background:var(--oa-s3);color:var(--oa-ink2)}
-#addServer:hover{background:var(--oa-s4);color:var(--oa-ink)}
-#serverRail button:is(:hover,:focus-visible){background:var(--oa-s4);color:var(--oa-ink)}
-main nav button:focus-visible{outline-color:var(--oa-focus);outline-offset:-2px}
-/* Rail: hover/focus is the --oa-s4 fill above, the current server its plate squircle. No pill (no left-edge bars). */
-#home,#serverRail button{position:relative}
-#serverTip{position:fixed;inset-inline-start:calc(var(--servers) + 6px);background:var(--oa-s1);color:var(--oa-ink);padding:9px 12px;font-weight:600;font-size:14px;border-radius:var(--oa-r-ctl);box-shadow:0 0 0 1px var(--oa-edge);max-width:360px;overflow-wrap:anywhere;z-index:5;pointer-events:none}
-#serverRail button,#addServer{transition:background-color var(--oa-dur-hover) linear}
-@media(max-width:900px){#login{padding-inline:26px}.serverShelf{padding-inline:20px}}
-@media(max-height:640px){
-  #welcome{padding-block:12px}#login,.serverShelf{padding-block:22px}#login label{margin-top:12px}
-  #login input:not([type=checkbox]){padding:9px 11px}#connect{margin:13px 0 9px;padding:11px}#bookmarks{margin-top:26px}
+/* ---- Grid. The rail is column 1 in every state, at every width. Not
+   connected (or Home while connected): the Home sidebar in column 2 and
+   #homeView across 3-4; the connected shell's columns stay out of view. */
+#homeSide{grid-column:2;grid-row:1/-1}
+#homeView{grid-column:3/-1;grid-row:1/-1;display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--oa-s2);position:relative}
+main[data-sh]:not([data-sh=connected])>:not(nav,#homeSide,#homeView){display:none}
+main[data-sh=connected]>:is(#homeSide,#homeView){display:none}
+/* The Clip editor before you join: beside the rail and the Home sidebar. */
+main.snSolo:not([data-sh=connected])>article{display:grid}
+main.snSolo:not([data-sh=connected])>#homeView{display:none}
+.compact-only{display:none}
+@media (max-width:900px){
+  main[data-sh]:not([data-sh=connected]){--channels:0px}
+  main[data-sh]:not([data-sh=connected])>#homeSide{display:none}
+  .compact-only{display:grid}
 }
-@media(max-width:720px){
-  .serverDesk{grid-template-columns:minmax(0,1fr);max-width:460px}.serverShelf,#login{padding:20px}
-  #intro{display:none}#bookmarks{margin-top:16px}#savedServers{max-height:160px;flex:auto;height:auto;contain:none}
-}
+/* [hidden] beats the display of design's boxes (.sh-pane, .sh-last, ...). */
+:is(#homeView,#homeSide,.sh-rail,.sh-dlg,.sh-toast) [hidden],.sh-toast[hidden],.sh-rail [hidden]{display:none}
+
+/* ---- Rail: older shell rules (main button, #home) yield to the rail. */
+main nav.sh-rail{min-height:0;padding:12px 0}
+main nav.sh-rail>*{flex:none}
+main nav.sh-rail>.sh-list{flex:0 1 auto}
+main .sh-rail button{padding:0}
+main .sh-rail .sh-srv:hover{background:var(--disc,var(--oa-s3));color:var(--ink,var(--oa-ink))}
+main .sh-rail .sh-srv:is([data-state=current],[data-state=connecting],[data-state=ask]):hover{background:var(--oa-plate);color:var(--oa-plate-ink)}
+main .sh-rail .sh-srv[data-state=unsaved]:hover{background:none;color:var(--oa-ink2)}
+main .sh-rail button:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+.sh-rail .sh-list::-webkit-scrollbar{width:0}
+#serverTip{position:fixed;left:0;top:0;z-index:60;pointer-events:none;overflow-wrap:anywhere}
+#serverTip small[hidden]{display:none}
+#serverRail,#addServer,#home,#updateReady{transition:background-color var(--oa-dur-hover) linear}
+
+/* ---- Home sidebar and bar. */
+main #homeSide .oa-row{justify-content:flex-start;width:100%;padding:0 8px;font-size:14.5px;font-weight:500}
+main #homeSide .oa-row .ic{width:18px;height:18px}
+#homeSide .sh-places .sh-meta{padding:4px 6px}
+#homeSide .sh-who{min-width:0}
+main #homeSide .sh-dock .oa-icbtn{padding:7px}
+#homeBar .sn-place h1{font-size:var(--oa-t-20);font-stretch:var(--oa-w-cnd);font-weight:700;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+#homeKind{display:flex;flex:none;color:var(--oa-ink2)}
+#homeKind .ic{width:20px;height:20px}
+#homeView .sh-pane{flex:1}
+.sh-start{justify-content:flex-start}
+.sh-cardlead{margin-top:-6px}
+.sh-steps li .ic{flex:none}
+
+/* ---- Forms: real inputs inside design's .oa-input boxes. */
+.oa-input :is(input,select){flex:1;min-width:0;height:100%;padding:0;margin:0;border:0;border-radius:0;background:none;box-shadow:none;color:inherit;font:inherit}
+.oa-input :is(input,select):focus{outline:none;box-shadow:none}
+.oa-input select option{background:var(--oa-s1);color:var(--oa-ink)}
+.sh-form .oa-field>.sh-label{font-size:12.5px;font-weight:600;color:var(--oa-ink)}
+.sh-form .sh-pwline.is-input{padding:0;background:none;box-shadow:none}
+.sh-form .sh-pwline.is-input .oa-input{flex:1}
+.sh-save{position:relative;cursor:pointer}
+.sh-save>.sh-cb{position:absolute;left:0;top:1px;width:18px;height:18px;margin:0;padding:0;opacity:0;cursor:pointer}
+.sh-save>.sh-cb:not(:checked)+.oa-check{background:none;box-shadow:inset 0 0 0 1.5px var(--oa-edge)}
+.sh-save>.sh-cb:not(:checked)+.oa-check>svg{visibility:hidden}
+.sh-save>.sh-cb:focus-visible+.oa-check{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+.sh-save small:empty{display:none}
+details>summary.sh-more{list-style:none;cursor:pointer;border-radius:var(--oa-r-ctl);padding:2px 0}
+details>summary.sh-more::-webkit-details-marker{display:none}
+details[open]>summary.sh-more .ic{transform:rotate(90deg)}
+details>summary.sh-more:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+.sh-morebody{margin-top:12px}
+.sh-self{justify-self:start;width:max-content}
+.sh-err:empty{display:none}
+.sh-err .oa-btn{height:auto;padding:0 6px;margin-left:4px;text-decoration:underline}
+
+/* ---- Native dialogs (Add, Edit, Forget/Disconnect). */
+dialog.sh-dlg{max-width:calc(100vw - 32px);max-height:calc(100vh - 32px);overflow:auto;overscroll-behavior:contain;border:0;color:var(--oa-ink)}
+dialog.sh-dlg:not([open]){display:none}
+dialog.sh-dlg--sm{width:min(420px,calc(100vw - 32px))}
+.sh-dlg .sh-grow{flex:1;min-width:0}
+.sh-dlg .sh-dlghd h2{margin:0}
+.sh-dlglead{font-size:14px;color:var(--oa-ink2);line-height:var(--oa-lh);overflow-wrap:anywhere}
+.sh-dlglead.sh-strong{color:var(--oa-ink);font-weight:600}
+.sh-dlglead[hidden]{display:none}
+.sh-dlgform{display:flex;flex-direction:column;gap:16px;min-width:0}
+.sh-dlg .oa-icbtn .ic{width:18px;height:18px}
+@media (max-height:640px){.sh-dlgform{gap:12px}}
+
+/* ---- Popovers: server menu and the switch question. */
+#serverMenu,#switchPop{position:fixed;inset:auto;margin:0;border:0;color:var(--oa-ink);overscroll-behavior:contain}
+#switchPop:not(:popover-open){display:none}
+#serverMenu{width:256px;max-width:calc(100vw - 8px);max-height:calc(100vh - 8px);overflow-y:auto;padding:6px;background:var(--oa-s1);border-radius:var(--oa-r-pop);box-shadow:0 0 0 1px var(--oa-edge)}
+.sh-menuitems{display:flex;flex-direction:column}
+#serverMenu [role=menuitem]{display:flex;align-items:center;gap:9px;width:100%;background:transparent;color:var(--oa-ink);text-align:left;font-size:14px;font-weight:500;padding:7px 9px;border-radius:var(--oa-r-ctl);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#serverMenu [role=menuitem] .ic{width:16px;height:16px;flex:none;color:var(--oa-ink3)}
+#serverMenu [role=menuitem]:is(:hover,:focus){background:var(--oa-s3);outline:none}
+#serverMenu [role=menuitem]:focus-visible{box-shadow:inset 0 0 0 2px var(--oa-focus)}
+.sh-menusep{height:1px;background:var(--oa-rule);margin:4px 6px;flex:none}
+#switchPop li .ic{flex:none}
+
+/* ---- Update toasts: bottom right of the window, above the shell. */
+#updateToast,#updatedToast{position:fixed;z-index:40}
+.sh-toast>.sh-ti{grid-row:span 2;display:flex}
+.sh-toast>.sh-ti .ic{width:18px;height:18px;margin-top:1px;color:var(--oa-ink2)}
+.sh-toast .sh-actions{flex-wrap:wrap}
+.sh-upd.hasUpdate::after{content:none}

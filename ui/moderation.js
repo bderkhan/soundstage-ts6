@@ -155,7 +155,7 @@ export function createModeration({api,select,onPoke,user={}}){
       return {channel:{id:c.id,name:c.name,locked:!!c.locked},row}
     }
     // The server name and, in the rail, the current server's squircle.
-    const srv=node.closest('#server,#badge')
+    const srv=node.closest('#server')
     if(srv) return {server:true,row:srv}
     // Empty space in the channel tree.
     const tree=node.closest('#channels')
@@ -611,7 +611,7 @@ export function createModeration({api,select,onPoke,user={}}){
   }
   function refocus(){
     const a=document.activeElement
-    if((!a || a===document.body) && !main.hidden && !document.querySelector('dialog[open]')) rowFor(origin)?.focus()
+    if((!a || a===document.body) && main.dataset.live && !document.querySelector('dialog[open]')) rowFor(origin)?.focus()
   }
   // The open menu and its open submenus, root first (panels[0]===menu).
   let panels=[], hoverTimer=0
@@ -768,7 +768,7 @@ export function createModeration({api,select,onPoke,user={}}){
   // From elsewhere: a person's menu (registered sections apply), or a menu
   // that is only a section (no TeamSpeak client behind it).
   function openPerson(id,{x,y,anchor}={}){
-    if(main.hidden || !state) return false
+    if(!main.dataset.live || !state) return false
     const p=state.people.find(q=>q.id===id)
     if(!p) return false
     const t={person:{id:p.id,ref:p.ref,name:p.name,channel:p.channel,uid:p.uid ?? ''},self:p.id===state.self}
@@ -784,7 +784,7 @@ export function createModeration({api,select,onPoke,user={}}){
     return true
   }
   document.addEventListener('contextmenu',e=>{
-    if(main.hidden || document.querySelector('dialog[open]')) return
+    if(!main.dataset.live || document.querySelector('dialog[open]')) return
     const t=targetOf(e.target)
     if(!t) return
     e.preventDefault();e.stopPropagation()
@@ -795,7 +795,7 @@ export function createModeration({api,select,onPoke,user={}}){
   // The server-name menu from a plain click or Enter (same items as its
   // right-click): Server tools, Leave voice, and Disconnect last.
   function serverMenu(anchor){
-    if(main.hidden || !state || !anchor) return
+    if(!main.dataset.live || !state || !anchor) return
     if(menu?.target.server){ closeMenu(true); return }
     const r=anchor.getBoundingClientRect()
     openMenu({server:true,row:anchor},r.left+8,r.bottom+2)
@@ -808,7 +808,7 @@ export function createModeration({api,select,onPoke,user={}}){
   const dialog=el('dialog',{id:'modDialog','aria-labelledby':'modTitle','aria-describedby':'modLead'})
   dialog.onclose=()=>{turn++;active=null;dialog.replaceChildren();refocus()}
   function open({title,lead,fields=[],submit,tone='primary',target,run,note}){
-    if(main.hidden || !state) return
+    if(!main.dataset.live || !state) return
     turn++
     const mine=turn
     const error=el('p',{class:'modError',role:'alert'})
@@ -1090,7 +1090,7 @@ export function createModeration({api,select,onPoke,user={}}){
     return {node,flush:()=>{ if(alias.isConnected) commit() },focus:()=>alias.focus(),external}
   }
   function userInfo(p,{edit=false}={}){
-    if(main.hidden || !state) return
+    if(!main.dataset.live || !state) return
     shownUser?.flush?.()
     const mine=shownUser={person:p}
     const body=el('div',{class:'modInfoBody',role:'document','aria-busy':'true'},el('p',{text:'Loading…'}))
@@ -1151,7 +1151,7 @@ export function createModeration({api,select,onPoke,user={}}){
   let shown=null
   infoDialog.onclose=()=>{shown=null;infoDialog.replaceChildren();refocus()}
   async function info(c,refresh=false){
-    if(main.hidden || !state) return
+    if(!main.dataset.live || !state) return
     const mine=shown={id:c.id}
     const body=el('div',{class:'modInfoBody',role:'document','aria-busy':'true'},el('p',{text:'Loading…'}))
     const close=el('button',{type:'button',text:'Close'}), change=el('button',{type:'button',text:'Edit…'})
@@ -1216,10 +1216,10 @@ export function createModeration({api,select,onPoke,user={}}){
     if(expectJoin && state?.channel===expectJoin.id){
       const id=expectJoin.id;expectJoin=null
       // After the app has handled this roster, open the channel the user made.
-      setTimeout(()=>{if(state?.channel===id && !main.hidden) select(id)})
+      setTimeout(()=>{if(state?.channel===id && main.dataset.live) select(id)})
     }else if(expectJoin && Date.now()>expectJoin.until) expectJoin=null
   }
-  new MutationObserver(()=>{if(main.hidden){closeMenu();state=null;expectJoin=null}}).observe(main,{attributes:true,attributeFilter:['hidden']})
+  new MutationObserver(()=>{if(!main.dataset.live){closeMenu();state=null;expectJoin=null}}).observe(main,{attributes:true,attributeFilter:['data-live']})
   document.body.append(dialog,infoDialog,userDialog,alert,status)
   api.listen((kind,value)=>{
     if(kind==='state'){
@@ -1236,7 +1236,8 @@ export function createModeration({api,select,onPoke,user={}}){
     if(kind==='ended'){
       closeMenu();state=null
       const text=removal;removal=null
-      if(text) setTimeout(()=>{$('loginError').textContent=text})
+      // The failure card (ui/servers.js) names the kick or ban.
+      if(text) setTimeout(()=>document.dispatchEvent(new CustomEvent('soundstage:removed',{detail:text})))
       return
     }
     if(kind!=='moderation' || !value) return
@@ -1247,7 +1248,7 @@ export function createModeration({api,select,onPoke,user={}}){
         ? `${value.by||'The server'} banned you from this server${value.seconds?` for about ${span(value.seconds)}`:value.seconds===0?' permanently':''}.${because(value.reason)}`
         : `${value.by||'The server'} kicked you from the server.${because(value.reason)} You can connect again.`
       removal=text
-      if(main.hidden) $('loginError').textContent=text
+      document.dispatchEvent(new CustomEvent('soundstage:removed',{detail:text}))
     }
     else if(value.type==='moved') say(`${value.by||'Someone'} moved you to ${value.channel}.`)
     else if(value.type==='description' && shown?.id===value.channel && infoDialog.open) info({id:value.channel},true)

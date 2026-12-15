@@ -31,8 +31,9 @@ main .watchLink{grid-column:1/-1;margin:0 0 4px 36px;font-size:12.5px;gap:6px;pa
 .watchLink[title^="Leave "] strong{color:var(--oa-ink);background:var(--oa-s3)}
 .watchLink:hover strong{background:color-mix(in srgb,var(--oa-plate) 86%,var(--oa-s4))}
 .watchLink[title^="Leave "]:hover strong{background:var(--oa-s4)}
-.wideCall{--servers:0px;--channels:0px}
-.wideCall nav,.wideCall #sidebar,.inCall #liveCount{display:none}
+.wideCall{--channels:0px}
+/* The server rail stays at every width (wave028-ux §3.3); only the channel list folds. */
+.wideCall #sidebar,.inCall #liveCount{display:none}
 .inCall article{grid-row:1/-1;grid-template-rows:var(--head) auto minmax(0,1fr) auto;background:var(--oa-wall);box-shadow:none}
 .inCall article header{padding-left:12px;background:var(--oa-s2);box-shadow:inset 0 -1px 0 var(--oa-rule)}
 /* The theater's own header row is not used in the main window: its Layout

@@ -1,16 +1,24 @@
+// Saved servers, the server rail and the Home shell (wave028-ux contract
+// A + U3, dom-map.md). The rail is always there with your saved servers in
+// your order; one click joins with what is saved (address, nickname,
+// identity, landing channel and, in main, the encrypted password). Nothing
+// joins by itself. main[data-sh] says what the window shows:
+// home | connecting | ask | failed | connected.
 // Compare destinations, not server names (shared with main, which keys saved
 // passwords the same way and never takes a key from this page).
 import {endpoint} from './endpoint.js'
+import {icon} from './icons.js'
 const $=id=>document.getElementById(id)
+const ic=name=>{ const svg=icon(name); svg.classList.add('ic'); return svg }
 const storageKey='soundstage.servers.v1'
-// Optional per-server fields, saved only with "Remember" (never a password;
-// the password goes to main's encrypted server-passwords.bin instead):
-// label, a friendly alias shown instead of the address; defaultChannel, the
-// channel you land in (sent at connect, voice off); leaveChannel, where Leave
-// voice takes you (empty = stay in the channel); identityId, the saved
-// identity this server connects with (none = Default).
+// Optional per-server fields (never a password; that goes to main's
+// encrypted server-passwords.bin): label, the name on the rail;
+// defaultChannel, where you land (voice off); leaveChannel, where Leave voice
+// takes you; identityId, the saved identity this server joins with; lastAt
+// and lastChannel, for Home's "Last joined" row; needsPw, the server asked
+// for a password last time and none is saved (the tooltip says so).
 const LABEL_MAX=40, CHANNEL_MAX=40, IDENTITY=/^[0-9a-f]{16}$/
-const SAVED_PLACEHOLDER='Saved password · type to replace', EMPTY_PLACEHOLDER='If required'
+const STEPS=['find','reach','login','channels']
 // An optional text field: trimmed, bounded, no control or direction characters.
 // undefined = invalid; '' = not set.
 function optional(value,max){
@@ -21,10 +29,12 @@ function optional(value,max){
   return text
 }
 export const serverName=record=>record?.label || record?.key || ''
+const hostOf=key=>key.slice(0,key.lastIndexOf(':'))
 
 function store(list){
-  if(list.length) localStorage.setItem(storageKey,JSON.stringify(list.map(({address,nickname,label,defaultChannel,leaveChannel,identityId})=>({address,nickname,
-    ...(label?{label}:{}),...(defaultChannel?{defaultChannel}:{}),...(leaveChannel?{leaveChannel}:{}),...(identityId?{identityId}:{})}))))
+  if(list.length) localStorage.setItem(storageKey,JSON.stringify(list.map(({address,nickname,label,defaultChannel,leaveChannel,identityId,lastAt,lastChannel,needsPw})=>({address,nickname,
+    ...(label?{label}:{}),...(defaultChannel?{defaultChannel}:{}),...(leaveChannel?{leaveChannel}:{}),...(identityId?{identityId}:{}),
+    ...(lastAt?{lastAt}:{}),...(lastChannel?{lastChannel}:{}),...(needsPw?{needsPw:true}:{})}))))
   else localStorage.removeItem(storageKey)
   for(const key of ['address','nickname','remember']) localStorage.removeItem(key)
 }
@@ -37,39 +47,66 @@ function load(){
   for(const row of records){
     if(typeof row?.address!=='string' || typeof row.nickname!=='string') continue
     const address=row.address.trim(), nickname=row.nickname.trim(), key=endpoint(address)
-    // Older bookmarks have neither field; a damaged field is dropped, not the server.
+    // Older bookmarks lack the newer fields; a damaged field is dropped, not the server.
     const label=optional(row.label,LABEL_MAX)??'', defaultChannel=optional(row.defaultChannel,CHANNEL_MAX)??''
     const leaveChannel=optional(row.leaveChannel,CHANNEL_MAX)??''
     const identityId=typeof row.identityId==='string' && IDENTITY.test(row.identityId)?row.identityId:''
-    if(key && nickname && nickname.length<=30 && !saved.has(key)) saved.set(key,{address,nickname,key,label,defaultChannel,leaveChannel,identityId})
+    const lastAt=Number.isSafeInteger(row.lastAt) && row.lastAt>0 && row.lastAt<Date.now()+864e5?row.lastAt:0
+    const lastChannel=optional(row.lastChannel,CHANNEL_MAX)??''
+    if(key && nickname && nickname.length<=30 && !saved.has(key)) saved.set(key,{address,nickname,key,label,defaultChannel,leaveChannel,identityId,lastAt,lastChannel,needsPw:row.needsPw===true})
   }
   const list=[...saved.values()]
   if(data || ['address','nickname','remember'].some(k=>localStorage.getItem(k)!==null)) store(list)
   return list
 }
 
-// A disc for a destination: alias initials when one is set, otherwise the
-// host's first letters (or the port of a numeric address).
-function mark(node,key,label=''){
-  const host=key.slice(0,key.lastIndexOf(':')), port=key.slice(host.length+1)
+// A disc's text: alias initials when one is set, otherwise the host's first
+// letters (or the port of a numeric address). Tint: the same hash as before.
+function initials(key,label=''){
+  const host=hostOf(key), port=key.slice(host.length+1)
   const numeric=host.startsWith('[') || /^[\d.]+$/.test(host)
   const words=label.split(/\s+/).filter(Boolean)
-  node.textContent=label?(words.length>1?words.slice(0,2).map(w=>Array.from(w)[0]).join(''):Array.from(label).slice(0,2).join('')).toUpperCase()
+  return label?(words.length>1?words.slice(0,2).map(w=>Array.from(w)[0]).join(''):Array.from(label).slice(0,2).join('')).toUpperCase()
     :numeric?port:Array.from(host.toUpperCase()).slice(0,2).join('')
-  node.className='serverMark tint'+(Array.from(key).reduce((n,c)=>n*31+c.codePointAt(0)>>>0,0)%5)
+}
+const tintOf=key=>'tint'+(Array.from(key).reduce((n,c)=>n*31+c.codePointAt(0)>>>0,0)%5)
+function relative(at){
+  const now=new Date(), then=new Date(at), days=Math.round((new Date(now.toDateString())-new Date(then.toDateString()))/864e5)
+  const time=window.soundstageAppearance?.time?.(at) ?? then.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})
+  if(days<=0) return `today at ${time}`
+  if(days===1) return `yesterday at ${time}`
+  if(days<7) return `${then.toLocaleDateString([],{weekday:'long'})} at ${time}`
+  return then.toLocaleDateString([],{month:'short',day:'numeric',...(then.getFullYear()!==now.getFullYear()?{year:'numeric'}:{})})
 }
 
-// passwords: api.serverPasswords (main answers booleans only).
-export function createServers({el,disconnect,warn,identities,passwords}){
-  const address=$('address'), nick=$('nick'), password=$('password'), remember=$('remember')
+// deps from app.js:
+//   connect(record,{password,remember,privilegeKey,save}) -> error|null (runs start())
+//   cancel() stops a connection in progress; disconnect() leaves the server
+//   askDisconnect() leaves, asking first while live; live() what a switch ends
+//   place() shows the connected server; editor() opens the Clip editor
+//   where() {channel, voice} of the live session; joinsVoice() "Join voice right away"
+//   openIdentity(from), say(text), warn(text)
+export function createServers({el,warn,say,identities,passwords,connect,cancel,disconnect,askDisconnect,live,place,editor,where,joinsVoice,openIdentity}){
+  const main=document.querySelector('main')
+  const address=$('address'), nick=$('nick'), password=$('password'), savePw=$('savePassword')
   const alias=$('alias'), channel=$('defaultChannel'), leaveTo=$('leaveChannel'), more=$('moreOptions')
-  const picker=$('serverIdentity'), pickerNote=$('serverIdentityNote')
-  const rail=$('serverRail'), nav=rail.closest('nav'), list=$('savedServers'), dialog=$('serverConfirm'), tip=$('serverTip')
-  let saved=[], selected, current, unavailable=false, editing=null, wanted=''
+  const picker=$('serverIdentity'), pickerNote=$('serverIdentityNote'), form=$('login'), formError=$('loginError')
+  const rail=$('serverRail'), nav=rail.closest('nav'), addBtn=$('addServer'), tip=$('serverTip')
+  const dialog=$('serverConfirm'), addDialog=$('addServerDialog'), editDialog=$('editServerDialog')
+  const menu=$('serverMenu'), pop=$('switchPop')
+  let saved=[], current=null, unavailable=false, wanted=''
+  // Shell: phase while not connected; target = the server being joined,
+  // asked about or failed; homeView = Home shown while connected.
+  let phase='home', target=null, homeView=false, from='rail', broken=false
+  let stage='find', waitEnd=0, waitTimer=0, startedAt=0, usedSaved=false
+  let running=null, cancelled=false, retryEnd=0, retryTimer=0, failAction='retry', removal=''
   try {saved=load()} catch {unavailable=true}
+  addBtn.append(ic('plus'))
+  for(const n of document.querySelectorAll('.sh-save .oa-check')) n.replaceChildren(ic('check'))
+  for(const n of document.querySelectorAll('summary.sh-more')) n.prepend(ic('chevron-right'))
 
-  // ---- Saved passwords: which saved servers have one (booleans from main),
-  // and how they are protected (for the Remember copy). Never the password.
+  // ---- Saved passwords: which saved servers have one (booleans from main)
+  // and how they are protected (for the honest storage copy).
   const withPassword=new Set()
   let protection=null, turn=0
   async function refreshSaved(){
@@ -81,29 +118,29 @@ export function createServers({el,disconnect,warn,identities,passwords}){
     withPassword.clear()
     rows.forEach((s,i)=>{ if(r.value.saved[i]) withPassword.add(s.key) })
     protection=r.value
-    rememberCopy()
-    if(!editing && !$('welcome').hidden) bookmarks()
-    placeholder()
+    storageCopy()
+    paint()
   }
   const hasPassword=record=>!!record && withPassword.has(record.key)
-  function placeholder(){
-    const on=hasPassword(selected) && endpoint(address.value.trim())===selected.key
-    password.placeholder=on?SAVED_PLACEHOLDER:EMPTY_PLACEHOLDER
-    password.dataset.saved=on?'1':''
-    const forgetPw=$('forgetPassword')
-    if(forgetPw) forgetPw.hidden=!on
+  // §3.9: one source for the note under every "Save password on this PC".
+  function storageNote(short){
+    const by=protection?.by, tail=short?'':' Change it any time from the server’s menu.'
+    if(protection?.locked) return {text:protection.lockNote,session:true}
+    if(by==='windows') return {text:'Encrypted by Windows for your account.'+tail}
+    if(by==='keychain') return {text:'Encrypted by your Keychain.'+tail}
+    if(by==='keyring') return {text:'Encrypted by your system keyring.'+tail}
+    if(by==='session') return {text:'No system keyring is running, so it’s kept until you quit. Soundstage never stores passwords in plain text.',session:true}
+    return {text:'Encrypted on this PC, never in plain text.'}
   }
-  // Honest Remember copy: what is saved, and how it is protected here.
-  function rememberCopy(){
-    const note=$('rememberNote')
-    if(!note) return
-    const by=protection?.by
-    note.textContent=protection?.locked ? protection.lockNote
-      : by==='windows' ? 'The password is encrypted by Windows for your account on this PC.'
-      : by==='keychain' ? 'The password is encrypted by your Keychain on this PC.'
-      : by==='keyring' ? 'The password is encrypted by your system keyring on this PC.'
-      : by==='session' ? (protection?.note || 'No system keyring: the password is kept for this session only.')
-      : 'The password is saved encrypted on this PC, never in plain text.'
+  function storageCopy(){
+    const n=storageNote(form.parentElement===$('homeFirst'))
+    $('savePasswordNote').textContent=n.text
+    $('savePasswordRow').classList.toggle('is-session',!!n.session)
+    // The ask card only needs the note when it says something unusual.
+    const a=storageNote(true)
+    $('askSaveNote').textContent=a.session?a.text:''
+    $('askSaveNote').hidden=!a.session
+    $('askSaveRow').classList.toggle('is-session',!!a.session)
   }
   async function removePassword(record){
     if(!passwords || !record) return true
@@ -111,15 +148,23 @@ export function createServers({el,disconnect,warn,identities,passwords}){
     try { r=await passwords('remove',{address:record.address}) } catch { r={error:'Saved passwords are unavailable right now.'} }
     if(r?.error){ warn(r.error); return false }
     withPassword.delete(record.key)
-    placeholder()
+    paint()
+    return true
+  }
+  async function savePassword(record,text){
+    if(!passwords || !record || !text) return true
+    let r
+    try { r=await passwords('save',{address:record.address,password:text}) } catch { r={error:'Saved passwords are unavailable right now.'} }
+    if(r?.error){ warn(`The password wasn’t saved: ${r.error}`); return false }
+    withPassword.add(record.key)
+    paint()
     return true
   }
 
-  // Identity picker: "Default (<name>)" plus every saved identity, safe
+  // ---- Identity picker: "Default (<name>)" plus every saved identity, safe
   // metadata only. A server bound to an identity that no longer exists
-  // connects with the default and says so.
+  // joins with the default and says so.
   const known=()=>{ const info=identities?.info; return info && !info.locked ? info.identities ?? [] : null }
-  const identityName=id=>known()?.find(i=>i.id===id)?.label
   function options(select,want){
     const all=known(), fallback=all?.find(i=>i.isDefault)
     const rows=[el('option',fallback?`Default (${fallback.label})`:'Default')]
@@ -132,99 +177,128 @@ export function createServers({el,disconnect,warn,identities,passwords}){
   }
   function showPicker(){
     const missing=options(picker,wanted), fallback=known()?.find(i=>i.isDefault)
-    pickerNote.textContent=missing?`The identity saved for this server was deleted. It will connect with your default identity${fallback?` (${fallback.label})`:''}.`:''
+    pickerNote.textContent=missing?`The identity saved for this server was deleted. It will join with your default identity${fallback?` (${fallback.label})`:''}.`:''
     pickerNote.hidden=!missing
   }
   picker.onchange=()=>{ wanted=picker.value; pickerNote.hidden=true }
-  identities?.onchange(()=>{
-    showPicker()
-    // Saved rows name their identity; keep an open editor as it is.
-    if(!editing && !$('welcome').hidden) bookmarks()
-  })
 
   function update(next){
     try {store(next)} catch {
-      const text='Could not update saved servers. Check local storage and try again.'
-      if($('welcome').hidden) warn(text)
-      else $('loginError').textContent=text
+      warn('Could not update saved servers. Check local storage and try again.')
       return false
     }
     saved=next
     return true
   }
+  const savedFor=record=>record ? saved.find(s=>s.key===record.key) : undefined
+  const isSaved=record=>!!savedFor(record)
+  // The server you joined last (Home's row; Add prefills its nickname).
+  const lastUsed=()=>saved.reduce((a,s)=>s.lastAt>(a?.lastAt??0)?s:a,null)
+  const lastNick=()=>current?.nickname || lastUsed()?.nickname || saved.at(-1)?.nickname || ''
+
+  // ---- The Add form (#login): inline on first run, otherwise in a dialog.
+  function clearErrors(){
+    formError.replaceChildren()
+    for(const n of form.querySelectorAll('.oa-input[aria-invalid]')) n.removeAttribute('aria-invalid')
+  }
   function fill(record){
-    password.value=''
+    password.value=''; $('privilegeKey').value=''
     address.value=record?.address??''
-    nick.value=record?.nickname??''
+    nick.value=record?.nickname??lastNick()
     alias.value=record?.label??''
     channel.value=record?.defaultChannel??''
-    if(leaveTo) leaveTo.value=record?.leaveChannel??''
+    leaveTo.value=record?.leaveChannel??''
     wanted=record?.identityId??''
     showPicker()
-    // The extra fields stay folded away unless this server uses them.
+    savePw.checked=true
     more.open=!!(record?.label || record?.defaultChannel || record?.leaveChannel)
+    clearErrors()
+    if(unavailable) formError.textContent='Saved servers are unavailable on this PC right now. You can still join.'
   }
-  function pressed(){
-    for(const row of list.children) row.querySelector('.savedPick')?.setAttribute('aria-pressed',String(row.record===selected))
+  form.oninput=()=>{ if(!unavailable) clearErrors() }
+  function placeForm(){
+    // First run (nothing saved, not connected): the form is Home itself.
+    const first=!saved.length && !current
+    const slot=first?$('homeFirst'):$('addSlot')
+    if(form.parentElement!==slot){ slot.append(form); storageCopy() }
+    $('addSaveOnly').hidden=first
+    $('addCancel').hidden=first
+    if(first && addDialog.open) addDialog.close()
   }
-  function choose(record){
-    selected=record
+  function openAdd(record=null){
+    tipHide(); closeMenus()
+    placeForm()
+    if(form.parentElement===$('homeFirst')){ goHome(); address.focus(); return }
     fill(record)
-    // Saved by default, like Discord: the server, nickname and (encrypted)
-    // password are kept once the server accepts them. Untick to connect once.
-    remember.checked=!unavailable
-    remember.disabled=unavailable
-    $('loginError').textContent=unavailable?'Saved servers unavailable. You can still connect without saving.':''
-    pressed()
-    placeholder()
-    for(const row of list.children) if(row.record===record) row.scrollIntoView({block:'nearest'})
-    // A saved password means Connect is one press: focus it.
-    if(!$('welcome').inert) (record?(hasPassword(record)?$('connect'):password):address).focus()
+    if(!addDialog.open) addDialog.showModal()
+    address.focus()
   }
-  // The destination a typed password belongs to (normalized endpoint, or
-  // undefined while no address was valid when it was typed). A password is
-  // dropped only when the committed address names a different destination,
-  // so re-typing the same address keeps it.
-  let pwFor
-  password.addEventListener('input',()=>{ pwFor=endpoint(address.value.trim()) })
-  function commitAddress(){
-    const key=endpoint(address.value.trim())
-    if(!password.value) pwFor=key
-    else if(pwFor===undefined) pwFor=key
-    else if(key!==pwFor){ password.value=''; pwFor=key }
+  $('addClose').append(ic('close'))
+  $('addClose').onclick=$('addCancel').onclick=()=>addDialog.close()
+  addDialog.addEventListener('close',()=>{ password.value=''; $('privilegeKey').value='' })
+  function fieldError(input,text){
+    input.closest('.oa-input')?.setAttribute('aria-invalid','true')
+    formError.textContent=text
+    if(more.contains(input)) more.open=true
+    input.focus()
   }
-  function changeAddress(){
-    // Same destination (e.g. re-typed or re-pasted): nothing changes.
-    if(selected && endpoint(address.value.trim())===selected.key) return
-    if(selected){
-      if(nick.value===selected.nickname) nick.value=''
-      if(alias.value===selected.label) alias.value=''
-      if(channel.value===selected.defaultChannel) channel.value=''
-      if(leaveTo && leaveTo.value===selected.leaveChannel) leaveTo.value=''
-      if(wanted===selected.identityId){ wanted=''; showPicker() }
-      selected=null
-      pressed()
-      // A new destination is saved by default too (untick to connect once).
-      remember.checked=!unavailable
-    }
-    placeholder()
+  function read(){
+    const key=endpoint(address.value.trim()), nickname=nick.value.trim()
+    const label=optional(alias.value,LABEL_MAX), defaultChannel=optional(channel.value,CHANNEL_MAX)
+    const leaveChannel=optional(leaveTo.value,CHANNEL_MAX)
+    const problem=!key?[address,'Enter a host or IP with an optional port (1–65535).']
+      :nickname.length<3 || nickname.length>30?[nick,'Use 3 to 30 characters for your nickname.']
+      :label===undefined?[alias,'Use up to 40 plain characters for the name on the rail.']
+      :defaultChannel===undefined?[channel,'Use up to 40 plain characters for the channel name.']
+      :leaveChannel===undefined?[leaveTo,'Use up to 40 plain characters for the channel name.']:null
+    if(problem){ fieldError(problem[0],problem[1]); return }
+    // '' = Default. A deleted identity already shows (and joins as) Default.
+    const identityId=known()?picker.value:wanted
+    return {address:address.value.trim(),nickname,key,label,defaultChannel,leaveChannel,identityId,lastAt:0,lastChannel:'',needsPw:false}
   }
-  address.oninput=changeAddress
-  address.onchange=commitAddress
-  $('newServer').onclick=()=>choose(null)
-  $('login').oninput=()=>{if(!unavailable) $('loginError').textContent=''}
-  // "Remove saved password" beside the password field (saved servers only).
-  const forgetPw=$('forgetPassword')
-  if(forgetPw) forgetPw.onclick=async()=>{
-    if(!selected) return
-    if(await removePassword(selected)){ $('loginError').textContent=''; password.focus(); refreshSaved() }
+  // Same address already on the rail: say so, offer to join it instead.
+  function duplicate(record){
+    const dup=savedFor(record)
+    if(!dup) return false
+    const link=el('button','Join it','oa-btn oa-btn--sm oa-btn--quiet')
+    link.type='button'
+    link.onclick=()=>{ addDialog.close(); void click(dup) }
+    formError.replaceChildren(el('span',`${serverName(dup)} is already on the left.`),link)
+    address.closest('.oa-input')?.setAttribute('aria-invalid','true')
+    return true
+  }
+  form.onkeydown=e=>{ if(e.key==='Enter' && e.repeat) e.preventDefault() }
+  form.onsubmit=e=>{
+    e.preventDefault()
+    if(running || broken || $('connect').disabled) return
+    const record=read()
+    if(!record || duplicate(record)) return
+    const typed=password.value, privilegeKey=$('privilegeKey').value.trim(), remember=savePw.checked
+    const inline=form.parentElement===$('homeFirst')
+    password.value=''; $('privilegeKey').value=''
+    if(addDialog.open) addDialog.close()
+    void join(record,{password:typed,remember,privilegeKey,from:inline?'first':'add'})
+  }
+  $('addSaveOnly').onclick=async()=>{
+    const record=read()
+    if(!record || duplicate(record)) return
+    const typed=password.value
+    if(!update([...saved,record])) return
+    if(typed && savePw.checked) await savePassword(record,typed)
+    password.value=''
+    addDialog.close()
+    void refreshSaved()
+    paint()
+    railButton(record)?.focus()
   }
 
+  // ---- Forget (reuses #serverConfirm) and other confirmations.
   function confirm(title,detail,effect,action,accept){
-    tip.hidden=true
+    tipHide()
     $('confirmTitle').textContent=title
     $('confirmDetail').textContent=detail
     $('confirmEffect').textContent=effect
+    $('confirmDetail').hidden=!detail; $('confirmEffect').hidden=!effect
     $('confirmServer').textContent=action
     $('confirmServer').onclick=()=>{
       if(!dialog.open) return
@@ -232,247 +306,691 @@ export function createServers({el,disconnect,warn,identities,passwords}){
       accept()
     }
     dialog.showModal()
+    $('cancelServer').focus()
   }
   $('cancelServer').onclick=()=>dialog.close()
-  const described=record=>record.label?`${record.label} (${record.key})`:record.key
   function forget(record){
-    confirm('Forget this server?',described(record),`Remove its address, nickname, alias and default channel${hasPassword(record)?', and its saved password,':''} from this device.`,'Forget',()=>{
+    record=savedFor(record)
+    if(!record) return
+    confirm(`Forget ${serverName(record)}?`,'','Removes it from the left, with its saved password and settings on this PC. Your identity and the server itself are not affected.','Forget',()=>{
       if(!update(saved.filter(s=>s!==record))) return
       // The saved password (and any channel passwords) go with it.
       void removePassword(record)
-      bookmarks()
-      choose(record===selected?null:selected)
+      if(editDialog.open) editDialog.close()
+      if(target?.key===record.key && phase!=='connecting'){ phase='home'; target=null }
+      paint()
+      ;(railButton(saved[0]) ?? addBtn).focus()
     })
   }
-  remember.onchange=()=>{
-    if(selected && !remember.checked){remember.checked=true;forget(selected)}
-  }
 
-  // Inline editor in the saved list: alias, address, nickname and default
-  // channel, changed on this device without connecting.
-  function field(labelText,value,attrs){
-    const label=el('label',labelText,'savedEditField'), input=el('input')
-    Object.assign(input,{value,autocomplete:'off',spellcheck:false,...attrs})
-    label.append(input)
-    return [label,input]
+  // ---- Edit (§3.7)
+  let editing=null, editPwMode='line'
+  $('editClose').append(ic('close'))
+  function pwLine(){
+    const line=$('editPassword')
+    if(editPwMode==='input'){
+      const box=el('div','','oa-input'), input=el('input')
+      Object.assign(input,{id:'editPwInput',type:'password',maxLength:256,autocomplete:'off',placeholder:'New server password'})
+      input.dataset.sensitive='password'
+      input.setAttribute('aria-labelledby','editPwLabel')
+      box.append(input)
+      line.replaceChildren(box)
+      line.classList.add('is-input')
+      return input
+    }
+    line.classList.remove('is-input')
+    const b=(id,text)=>{ const n=el('button',text,'oa-btn oa-btn--sm oa-btn--quiet'); n.type='button'; n.id=id; return n }
+    if(hasPassword(editing)){
+      const change=b('editPwChange','Change'), remove=b('editPwRemove','Remove')
+      change.onclick=()=>{ editPwMode='input'; pwLine().focus() }
+      remove.onclick=async()=>{ if(await removePassword(editing)){ pwLine(); line.querySelector('span').textContent='Password removed.'; $('editPwAdd')?.focus() } }
+      line.replaceChildren(ic('lock-keyhole'),el('span','Saved, encrypted on this PC'),change,remove)
+    }else{
+      const add=b('editPwAdd','Add')
+      add.onclick=()=>{ editPwMode='input'; pwLine().focus() }
+      line.replaceChildren(el('span','Not saved'),add)
+    }
   }
   function edit(record){
-    if(editing) bookmarks()
-    const row=[...list.children].find(r=>r.record===record)
-    if(!row) return
-    editing=record
-    const form=el('form','','savedEdit'); form.noValidate=true
-    form.setAttribute('aria-label',`Edit ${serverName(record)}`)
-    const [aliasLabel,aliasInput]=field('Server alias',record.label,{maxLength:LABEL_MAX,placeholder:'Optional, e.g. Squad TS',id:'editAlias'})
-    const [addressLabel,addressInput]=field('Server address',record.address,{maxLength:256,required:true,id:'editAddress'})
-    const [nickLabel,nickInput]=field('Nickname',record.nickname,{maxLength:30,minLength:3,required:true,id:'editNick'})
-    const [channelLabel,channelInput]=field('Default channel',record.defaultChannel,{maxLength:CHANNEL_MAX,placeholder:'Optional, you land there with voice off',id:'editChannel'})
-    const [leaveLabel,leaveInput]=field('When I leave voice, go to',record.leaveChannel ?? '',{maxLength:CHANNEL_MAX,placeholder:'Optional, e.g. AFK (empty = stay)',id:'editLeave'})
-    const identityLabel=el('label','Identity','savedEditField'), identitySelect=el('select')
-    identitySelect.id='editIdentity'
-    const gone=options(identitySelect,record.identityId)
-    identityLabel.append(identitySelect)
-    if(gone) identityLabel.append(el('small','Its identity was deleted: Default is used.','savedEditNote'))
-    const error=el('p','','savedEditError'); error.setAttribute('role','alert')
-    const actions=el('div','','savedEditActions'), cancel=el('button','Cancel'), save=el('button','Save','primary')
-    cancel.type='button'; save.type='submit'; save.id='editSave'
-    actions.append(cancel,save)
-    // The saved password: shown as saved, removable here.
-    const pwRow=el('div','','savedEditPassword')
-    if(hasPassword(record)){
-      const drop=el('button','Remove saved password','savedEditDrop'); drop.type='button'; drop.id='editDropPassword'
-      pwRow.append(el('span','Password saved, encrypted on this PC.'),drop)
-      drop.onclick=async()=>{ if(await removePassword(record)){ pwRow.replaceChildren(el('span','No saved password.')); refreshSaved() } }
-    }else pwRow.append(el('span','No saved password. Connect with Remember ticked to save one.'))
-    form.append(aliasLabel,addressLabel,nickLabel,channelLabel,leaveLabel,identityLabel,pwRow,error,actions)
-    row.replaceChildren(form)
-    row.classList.add('editing')
-    const close=focusRecord=>{
-      editing=null
-      bookmarks()
-      const target=[...list.children].find(r=>r.record===focusRecord)
-      target?.querySelector('.savedEditButton')?.focus()
-    }
-    cancel.onclick=()=>close(record)
-    form.onkeydown=e=>{ if(e.key==='Escape'){ e.preventDefault(); e.stopPropagation(); close(record) } }
-    form.oninput=()=>{ error.textContent='' }
-    form.onsubmit=e=>{
-      e.preventDefault()
-      const nextAddress=addressInput.value.trim(), key=endpoint(nextAddress), nickname=nickInput.value.trim()
-      const label=optional(aliasInput.value,LABEL_MAX), defaultChannel=optional(channelInput.value,CHANNEL_MAX)
-      const leaveChannel=optional(leaveInput.value,CHANNEL_MAX)
-      const problem=!key?[addressInput,'Enter a host or IP with an optional port (1–65535).']
-        :nickname.length<3 || nickname.length>30?[nickInput,'Use 3 to 30 characters for your nickname.']
-        :label===undefined?[aliasInput,'Use up to 40 plain characters for the alias.']
-        :defaultChannel===undefined?[channelInput,'Use up to 40 plain characters for the channel name.']
-        :leaveChannel===undefined?[leaveInput,'Use up to 40 plain characters for the channel name.']
-        :saved.some(s=>s!==record && s.key===key)?[addressInput,'Another saved server already uses this address.']:null
-      if(problem){ error.textContent=problem[1]; problem[0].focus(); return }
-      // Identities not loaded yet: keep the saved choice as it was.
-      const identityId=known()?identitySelect.value:record.identityId
-      const next={address:nextAddress,nickname,key,label,defaultChannel,leaveChannel,identityId}
-      // A different address is a different destination: its password is
-      // never sent there, so the old one is removed (this Save is the gesture).
-      if(key!==record.key && hasPassword(record)) void removePassword(record)
-      if(!update(saved.map(s=>s===record?next:s))){ error.textContent='Could not save. Check local storage and try again.'; return }
-      if(selected===record){
-        selected=next
-        // Keep a password being typed for this same destination.
-        const keep=record.key===key?password.value:''
-        fill(next); password.value=keep
-      }
-      close(next)
-    }
-    aliasInput.focus()
+    record=savedFor(record)
+    if(!record) return
+    closeMenus()
+    editing=record; editPwMode='line'
+    $('editTitle').textContent=`Edit ${serverName(record)}`
+    $('editAlias').value=record.label; $('editNick').value=record.nickname; $('editAddress').value=record.address
+    $('editChannel').value=record.defaultChannel; $('editLeave').value=record.leaveChannel ?? ''
+    $('editMore').open=!!record.leaveChannel
+    options($('editIdentity'),record.identityId)
+    $('editAddressNote').hidden=true
+    $('editError').textContent=''
+    pwLine()
+    if(!editDialog.open) editDialog.showModal()
+    $('editAlias').focus()
   }
-  function bookmarks(){
-    editing=null
-    $('intro').hidden=!!saved.length
-    $('bookmarks').hidden=!saved.length
-    list.replaceChildren()
-    for(const record of saved){
-      const row=el('div','','savedRow'), pick=el('button','','savedPick'), badge=el('span'), label=el('span')
-      row.record=record
-      mark(badge,record.key,record.label);badge.setAttribute('aria-hidden','true')
-      // Alias first when set; the address always stays visible beneath it.
-      // A bound identity is named; one deleted since says Default is used.
-      const bound=record.identityId?identityName(record.identityId) ?? (known()?'Default identity':''):''
-      const detail=[record.label?record.key:'',record.nickname,record.defaultChannel?'#'+record.defaultChannel:'',bound?'as '+bound:''].filter(Boolean).join(' · ')
-      label.append(el('bdi',serverName(record)),el('bdi',detail))
-      pick.append(badge,label)
-      // A small "password saved" mark: one press connects.
-      if(hasPassword(record)){
-        const mark=el('span','Password saved','savedMark')
-        mark.title='Password saved, encrypted on this PC'
-        pick.append(mark)
-      }
-      pick.title='Click to join · '+described(record)+(record.defaultChannel?` · lands in #${record.defaultChannel} with voice off`:'')+(bound?` · connects as ${bound}`:'')+(hasPassword(record)?' · password saved':'')
-      pick.setAttribute('aria-pressed',String(record===selected))
-      // One click joins with what is saved (Bder: "click on those and join");
-      // a server that wants a password it doesn't have asks in the form.
-      pick.onclick=()=>join(record)
-      const change=el('button','Edit','savedEditButton')
-      change.type='button'
-      change.setAttribute('aria-label','Edit '+serverName(record))
-      change.onclick=()=>edit(record)
-      const remove=el('button','Forget','savedForget')
-      remove.type='button'
-      remove.setAttribute('aria-label','Forget '+serverName(record))
-      remove.setAttribute('aria-haspopup','dialog')
-      remove.onclick=()=>forget(record)
-      row.append(pick,change,remove);list.append(row)
-    }
-  }
-  // Connect to a saved server now: its address, nickname, identity and
-  // saved password (main fills that in; nothing secret on this page).
-  function join(record){
-    choose(record)
-    if(!$('welcome').hidden && !$('welcome').inert && !$('connect').disabled) $('login').requestSubmit()
-  }
-  function switchTo(record){
-    confirm('Leave this server?',`Disconnect from ${serverName(current)}${record?' and join '+serverName(record):' to add another server'}?`,
-      'This ends the call, stops sharing and transfers, and discards unsent drafts.',
-      record?'Switch':'Disconnect',async()=>{ await disconnect(record); if(record && !current) join(record) })
-  }
-  function tooltip(button,label){
-    button.setAttribute('aria-label',label)
-    button.onmouseenter=button.onfocus=()=>{
-      if(dialog.open) return
-      tip.textContent=label
-      tip.hidden=false
-      const rect=button.getBoundingClientRect()
-      tip.style.top=Math.max(8,Math.min(innerHeight-tip.offsetHeight-8,rect.top+(rect.height-tip.offsetHeight)/2))+'px'
-    }
-    button.onmouseleave=button.onblur=()=>{tip.hidden=true}
-  }
-  rail.onscroll=()=>{
-    const button=document.activeElement
-    if(button.parentElement===rail && button.matches(':focus-visible')){
-      const r=button.getBoundingClientRect(), box=rail.getBoundingClientRect()
-      if(r.top>=box.top && r.bottom<=box.bottom) return button.onfocus()
-    }
-    tip.hidden=true
-  }
-  nav.onkeydown=e=>{
-    if(e.key==='Escape' && !tip.hidden){tip.hidden=true;e.stopPropagation()}
-    if(!['Home','End','ArrowUp','ArrowDown'].includes(e.key)) return
-    const buttons=[...nav.querySelectorAll('button')], index=buttons.indexOf(e.target)
-    const next={Home:0,End:buttons.length-1,ArrowUp:index-1,ArrowDown:index+1}
+  identities?.onchange(()=>{ showPicker(); if(editDialog.open && editing) options($('editIdentity'),$('editIdentity').value || editing.identityId) })
+  $('editAddress').oninput=()=>{ $('editAddressNote').hidden=!(hasPassword(editing) && endpoint($('editAddress').value.trim())!==editing?.key) }
+  $('editClose').onclick=$('editCancel').onclick=()=>editDialog.close()
+  editDialog.addEventListener('close',()=>{ const was=editing; editing=null; $('editPassword').replaceChildren(); if(was && !dialog.open && phase==='home') railButton(was)?.focus() })
+  $('editForget').onclick=()=>forget(editing)
+  $('editForm').onsubmit=async e=>{
     e.preventDefault()
-    buttons[next[e.key]]?.focus()
-  }
-  tooltip($('addServer'),'Join another server')
-  $('addServer').onclick=()=>switchTo(null)
-  function connected(record,save){
-    current=record
-    nav.inert=false
-    if(save){ update([record,...saved.filter(s=>s.key!==record.key)]); void refreshSaved() }
-    mark($('badge'),record.key,record.label)
-    tooltip($('badge'),`Connected to ${described(record)} · Show channel chat`)
-    rail.replaceChildren()
-    for(const other of saved){
-      if(other.key===record.key) continue
-      const button=el('button')
-      mark(button,other.key,other.label)
-      tooltip(button,`Join ${described(other)}`)
-      button.setAttribute('aria-haspopup','dialog')
-      button.onclick=()=>switchTo(other)
-      rail.append(button)
-    }
-    rail.scrollTop=0
-  }
-  function show(record=saved[0]){
-    current=null
-    nav.inert=true
-    tip.hidden=true
-    rail.replaceChildren()
-    bookmarks()
-    choose(record)
+    const record=editing
+    if(!record) return
+    const nextAddress=$('editAddress').value.trim(), key=endpoint(nextAddress), nickname=$('editNick').value.trim()
+    const label=optional($('editAlias').value,LABEL_MAX), defaultChannel=optional($('editChannel').value,CHANNEL_MAX)
+    const leaveChannel=optional($('editLeave').value,CHANNEL_MAX)
+    const problem=!key?[$('editAddress'),'Enter a host or IP with an optional port (1–65535).']
+      :nickname.length<3 || nickname.length>30?[$('editNick'),'Use 3 to 30 characters for your nickname.']
+      :label===undefined?[$('editAlias'),'Use up to 40 plain characters for the name on the rail.']
+      :defaultChannel===undefined?[$('editChannel'),'Use up to 40 plain characters for the channel name.']
+      :leaveChannel===undefined?[$('editLeave'),'Use up to 40 plain characters for the channel name.']
+      :saved.some(s=>s!==record && s.key===key)?[$('editAddress'),'Another saved server already uses this address.']:null
+    if(problem){ $('editError').textContent=problem[1]; if($('editMore').contains(problem[0])) $('editMore').open=true; problem[0].focus(); return }
+    // Identities not loaded yet: keep the saved choice as it was.
+    const identityId=known()?$('editIdentity').value:record.identityId
+    const next={...record,address:nextAddress,nickname,key,label,defaultChannel,leaveChannel,identityId}
+    const typed=$('editPwInput')?.value ?? ''
+    // A different address is a different destination: its password is never
+    // sent there, so the old one is removed (this Save is the gesture).
+    if(key!==record.key && hasPassword(record)) await removePassword(record)
+    if(!update(saved.map(s=>s===record?next:s))){ $('editError').textContent='Could not save. Check local storage and try again.'; return }
+    if(typed) await savePassword(next,typed)
+    if(current?.key===record.key) current={...current,...next}
+    if(target?.key===record.key) target=next
+    editing=next
+    editDialog.close()
     void refreshSaved()
+    paint()
   }
-  show()
+
+  // ---- Server menu (§3.7): right-click, Shift+F10 or the Menu key on a disc.
+  let menuFor=null
+  function menuItem(act,text,name,run){
+    const b=el('button','','')
+    b.type='button'
+    b.setAttribute('role','menuitem'); b.dataset.act=act
+    b.append(ic(name),el('span',text))
+    b.onclick=()=>{ closeMenus(); run() }
+    return b
+  }
+  function openMenu(record,anchor){
+    tipHide()
+    closeMenus()
+    menuFor=record
+    const live=current?.key===record.key, keep=isSaved(record)
+    $('serverMenuName').textContent=serverName(record)
+    $('serverMenuSub').textContent=`${record.address} · ${record.nickname}`
+    const items=[]
+    if(!keep) items.push(menuItem('save','Save to the rail','plus',()=>{ if(update([...saved,{...record}])){ void refreshSaved(); paint() } }))
+    items.push(live?menuItem('disconnect','Disconnect','log-out',()=>askDisconnect()):menuItem('join','Join','log-in',()=>void click(record)))
+    if(keep) items.push(menuItem('edit','Edit server…','pencil',()=>edit(record)))
+    items.push(menuItem('copy','Copy address','copy',async()=>{
+      try { await navigator.clipboard.writeText(record.address); say('Address copied.') } catch { warn('Could not copy the address.') }
+    }))
+    if(hasPassword(record)) items.push(menuItem('forgetPassword','Forget saved password','key-round',async()=>{ if(await removePassword(record)){ say('Password removed.'); void refreshSaved() } }))
+    if(keep){ const hr=el('div','','sh-menusep'); hr.setAttribute('role','separator'); items.push(hr,menuItem('forget','Forget server…','trash-2',()=>forget(record))) }
+    $('serverMenuItems').replaceChildren(...items)
+    anchor.setAttribute('aria-expanded','true')
+    menu.showPopover()
+    const r=anchor.getBoundingClientRect(), m=menu.getBoundingClientRect()
+    menu.style.left=Math.round(Math.min(r.right+8,innerWidth-m.width-4))+'px'
+    menu.style.top=Math.round(Math.max(4,Math.min(r.top,innerHeight-m.height-4)))+'px'
+    menu.querySelector('[role=menuitem]')?.focus()
+  }
+  menu.addEventListener('toggle',e=>{
+    if(e.newState!=='closed') return
+    const b=menuFor && railButton(menuFor)
+    b?.setAttribute('aria-expanded','false')
+    if(menu.contains(document.activeElement) || document.activeElement===document.body) b?.focus()
+    menuFor=null
+  })
+  menu.onkeydown=e=>{
+    const items=[...menu.querySelectorAll('[role=menuitem]')], i=items.indexOf(document.activeElement)
+    const go={ArrowDown:i+1,ArrowUp:i-1,Home:0,End:items.length-1}[e.key]
+    if(go===undefined) return
+    e.preventDefault()
+    items[(go+items.length)%items.length]?.focus()
+  }
+  function closeMenus(){
+    if(menu.matches(':popover-open')) menu.hidePopover()
+    if(pop.matches(':popover-open')) pop.hidePopover()
+  }
+
+  // ---- Switch popover (§3.4): only when switching would stop something.
+  const STOPS={voice:['speaker','live'],rec:['circle-dot','rec'],live:['monitor-up',''],file:['upload','']}
+  function stops(){
+    const out=[]
+    for(const item of live?.() ?? []){
+      if(!STOPS[item.kind]) continue
+      const text=item.kind==='voice'?`Voice in ${item.channel}`:item.kind==='rec'?'Your recording (saved so far)':item.kind==='live'?'Your screen share':'An upload in progress'
+      out.push({kind:item.kind,text})
+    }
+    return out
+  }
+  let popFor=null, popAnchor=null
+  function switchPop(record,anchor,items){
+    tipHide()
+    closeMenus()
+    popFor=record; popAnchor=anchor
+    $('switchTitle').textContent=`Switch to ${serverName(record)}?`
+    $('switchLead').textContent=`This leaves ${serverName(current)} and stops:`
+    $('switchList').replaceChildren(...items.map(i=>{
+      const li=el('li'), svg=ic(STOPS[i.kind][0])
+      if(STOPS[i.kind][1]) svg.classList.add(STOPS[i.kind][1])
+      li.append(svg,el('span',i.text))
+      return li
+    }))
+    anchor.setAttribute('aria-expanded','true')
+    pop.showPopover()
+    const r=anchor.getBoundingClientRect(), m=pop.getBoundingClientRect()
+    pop.style.left=Math.round(Math.min(r.right+8,innerWidth-m.width-4))+'px'
+    pop.style.top=Math.round(Math.max(4,Math.min(r.top,innerHeight-m.height-4)))+'px'
+    $('switchStay').focus()
+  }
+  pop.addEventListener('toggle',e=>{
+    if(e.newState!=='closed') return
+    popAnchor?.setAttribute('aria-expanded','false')
+    if(pop.contains(document.activeElement) || document.activeElement===document.body) popAnchor?.focus()
+    popFor=popAnchor=null
+  })
+  $('switchStay').onclick=()=>pop.hidePopover()
+  $('switchGo').onclick=()=>{ const record=popFor; pop.hidePopover(); if(record) void switchTo(record) }
+
+  // ---- Clicks (§3.4)
+  async function switchTo(record){
+    await disconnect()
+    if(!current) return join(record)
+  }
+  async function click(record){
+    if(broken) return
+    if(phase==='connecting' && running){
+      if(target?.key===record.key) return
+      cancelled=true
+      await cancel()
+      await running
+      return join(record)
+    }
+    if(current){
+      if(current.key===record.key){ homeView=false; paint(); place(); return }
+      const items=stops(), anchor=railButton(record)
+      if(items.length && anchor) return switchPop(record,anchor,items)
+      return switchTo(record)
+    }
+    return join(record)
+  }
+  // Join: the saved password unless one is typed (main never hands it here).
+  function join(record,{password:typed='',remember=true,privilegeKey='',from:origin='rail'}={}){
+    usedSaved=!typed && hasPassword(record)
+    return attempt(record,()=>connect(record,{password:typed,remember,privilegeKey,save:true}),{from:origin})
+  }
+  // One attempt at a time: the Joining pane, then the result decides the shell.
+  async function attempt(record,run,{from:origin='rail'}={}){
+    if(running || broken) return 'Busy'
+    closeMenus(); tipHide()
+    cancelled=false; from=origin; phase='connecting'; target=record; homeView=false
+    stage='find'; waitEnd=0; clearInterval(waitTimer); clearInterval(retryTimer); startedAt=Date.now()
+    if(origin==='invite') usedSaved=false
+    paint()
+    $('joinCancel').focus({preventScroll:true})
+    const job=(async()=>{ try { return await run() } catch { return 'Connection failed. Check server, password and nickname.' } })()
+    running=job
+    const error=await job
+    running=null
+    clearInterval(waitTimer); waitEnd=0
+    if(cancelled){
+      cancelled=false
+      if(!current){ phase='home'; target=null; paint() }
+      return error
+    }
+    if(error) fail(record,error,origin)
+    return error
+  }
+  function stageAt(name){
+    if(phase!=='connecting' || !STEPS.includes(name) || STEPS.indexOf(name)<STEPS.indexOf(stage)) return
+    stage=name; paintJoin()
+  }
+  // TeamSpeak's anti-flood wait, counted down on the current step.
+  function waitFor(seconds){
+    if(phase!=='connecting' || !(seconds>0)) return
+    waitEnd=Date.now()+seconds*1000
+    clearInterval(waitTimer)
+    waitTimer=setInterval(()=>{ if(Date.now()>=waitEnd){ clearInterval(waitTimer); waitEnd=0 } paintJoin() },500)
+    paintJoin()
+  }
+  $('joinCancel').onclick=async()=>{ if(!running || cancelled) return; cancelled=true; $('joinCancel').disabled=true; try { await cancel() } finally { $('joinCancel').disabled=false } }
+
+  // ---- After a failed attempt: ask, the Add form again, or a failure card.
+  const PASSWORD=/^(Incorrect server password\.|The saved password was refused)/
+  function fail(record,error,origin){
+    if(PASSWORD.test(error)){
+      const refused=error.startsWith('The saved')
+      if(origin==='add' || origin==='first') return backToForm('That password was refused. Check it with the server owner.',password)
+      if(origin==='ask'){
+        phase='ask'; target=record; paint()
+        $('askError').textContent='That password was refused. Check it with the server owner.'
+        $('askPassword').closest('.oa-input').setAttribute('aria-invalid','true')
+        $('askPassword').focus()
+        return
+      }
+      // Remembered for the tooltip: this server asks for a password.
+      if(!refused && isSaved(record)) update(saved.map(s=>s.key===record.key?{...s,needsPw:true}:s))
+      return ask(record,refused)
+    }
+    if(origin==='add' || origin==='first') return backToForm(failure(record,error).line,error.startsWith('Enter a host')?address:error==='Nickname is taken.'?nick:null)
+    showFailure(record,error)
+  }
+  function backToForm(text,field){
+    phase='home'; target=null
+    paint()
+    if(form.parentElement===$('addSlot') && !addDialog.open) addDialog.showModal()
+    formError.textContent=text
+    if(field){ field.closest('.oa-input')?.setAttribute('aria-invalid','true'); field.focus() } else $('connect').focus()
+  }
+  function ask(record,refused){
+    phase='ask'; target=record
+    const name=serverName(record)
+    $('askTitle').textContent=refused?`${name} has a new password`:`${name} needs a password`
+    $('askLead').textContent=protection?.locked?protection.lockNote
+      :refused?'The saved one was refused. The owner may have changed it. Enter the new one and it replaces the old.':'Enter the server password to join.'
+    $('askPassword').value=''
+    $('askPassword').closest('.oa-input').removeAttribute('aria-invalid')
+    $('askSave').checked=true
+    $('askError').textContent=''
+    $('askEdit').hidden=!isSaved(record)
+    paint()
+    $('askPassword').focus()
+  }
+  $('askForm').oninput=()=>{ $('askError').textContent=''; $('askPassword').closest('.oa-input').removeAttribute('aria-invalid') }
+  $('askForm').onsubmit=e=>{
+    e.preventDefault()
+    if(running || !target) return
+    const typed=$('askPassword').value
+    if(!typed){ $('askError').textContent='Enter the server password.'; $('askPassword').focus(); return }
+    $('askPassword').value=''
+    void join(target,{password:typed,remember:$('askSave').checked,from:'ask'})
+  }
+  // Cancel keeps the old saved password (never deleted silently).
+  $('askCancel').onclick=()=>{ const was=target; phase='home'; target=null; paint(); (railButton(was) ?? $('home')).focus() }
+  $('askEdit').onclick=()=>edit(target)
+  // What happened, in a sentence; the main.mjs message stays the detail.
+  function failure(record,error){
+    const name=serverName(record), host=hostOf(record.key)
+    const seconds=Math.max(1,Math.round((Date.now()-startedAt)/1000))
+    if(/limiting (requests|connections)/.test(error)){
+      const wait=Number(/in (\d+) s\b/.exec(error)?.[1] ?? (/30 seconds/.test(error)?30:0))
+      return {title:`${name} is limiting new connections`,text:'Try again in a moment.',wait,line:error}
+    }
+    if(/banned you/.test(error)) return {title:`You’re banned from ${name}`,text:error,retry:false,line:error}
+    if(error==='Nickname is taken.') return {title:`Your nickname is taken on ${name}`,text:'Someone there is using it. Change your nickname for this server, or try again later.',line:'That nickname is taken on this server. Pick another.'}
+    if(error==='Identity not accepted.') return {title:`${name} didn’t accept your identity`,text:'The server may want a higher identity security level. Open Identity to raise it, then try again.',identity:true,line:error}
+    if(/identity is locked/i.test(error)) return {title:'Your identity is locked',text:error,identity:true,line:error}
+    if(/closed the connection/.test(error)) return {title:`${name} closed the connection`,text:error,line:error}
+    if(error.startsWith('Enter a host')) return {title:'That address doesn’t work',text:error,line:error}
+    if(error.startsWith('Connection failed') && (stage==='find' || stage==='reach')){
+      const after=`after ${seconds} second${seconds===1?'':'s'}. Check your internet, or ask the owner if the server is up.`
+      return {title:`Couldn’t reach ${name}`,host,text:after,line:`No answer from ${host} ${after}`}
+    }
+    return {title:`Couldn’t join ${name}`,text:error,line:error}
+  }
+  function showFailure(record,error,{title}={}){
+    const f=failure(record,error)
+    phase='failed'; target=record
+    $('failTitle').textContent=title ?? f.title
+    $('failText').replaceChildren(...(f.host?['No answer from ',el('b',f.host),' '+f.text]:[f.text]))
+    $('failStatus').replaceChildren(ic(f.host?'wifi-off':'circle-alert'),$('failText'))
+    $('failEdit').hidden=!isSaved(record)
+    $('failRetry').hidden=f.retry===false
+    failAction=f.identity?'identity':'retry'
+    retryEnd=f.wait?Date.now()+f.wait*1000:0
+    clearInterval(retryTimer)
+    if(retryEnd) retryTimer=setInterval(paintRetry,500)
+    paintRetry()
+    paint()
+    ;($('failRetry').disabled || $('failRetry').hidden?$('failClose'):$('failRetry')).focus()
+  }
+  function paintRetry(){
+    const left=retryEnd?Math.ceil((retryEnd-Date.now())/1000):0
+    if(retryEnd && left<=0){ retryEnd=0; clearInterval(retryTimer) }
+    $('failRetry').disabled=left>0
+    $('failRetry').textContent=failAction==='identity'?'Open Identity':left>0?`Try again in ${left} s`:'Try again'
+  }
+  $('failRetry').onclick=()=>{
+    if(failAction==='identity'){ openIdentity?.($('failRetry')); return }
+    if(target && !broken) void join(target,{from:'retry'})
+  }
+  $('failClose').onclick=()=>{ const was=target; phase='home'; target=null; clearInterval(retryTimer); paint(); (railButton(was) ?? $('home')).focus() }
+  $('failEdit').onclick=()=>edit(target)
+  // A kick or ban arrives just before the session ends (moderation.js).
+  document.addEventListener('soundstage:removed',e=>{
+    removal=String(e.detail ?? '')
+    if(phase==='failed' && removal) $('failText').textContent=removal
+  })
+
+  // ---- Rail (§3.3)
+  const railButtons=()=>[...rail.querySelectorAll('.sh-srv')]
+  const railButton=record=>record ? railButtons().find(b=>b.dataset.key===record.key) : undefined
+  let focusKey=null, drag=null, dragged=false
+  function discState(record){
+    const key=record.key
+    if(phase==='connecting' && target?.key===key) return 'connecting'
+    if(phase==='ask' && target?.key===key) return 'ask'
+    if(current?.key===key) return 'current'
+    if(!isSaved(record)) return 'unsaved'
+    return ''
+  }
+  const STATE_TEXT={current:', connected',connecting:', connecting',ask:', needs password',unsaved:', not saved'}
+  function renderRail(){
+    const list=[...saved]
+    if(current && !isSaved(current)) list.push(current)
+    const had=rail.contains(document.activeElement) ? document.activeElement.dataset.key : undefined
+    const buttons=list.map(record=>{
+      const b=el('button',initials(record.key,record.label),'sh-srv '+tintOf(record.key))
+      b.type='button'; b.dataset.key=record.key; b.record=record
+      const s=discState(record)
+      if(s) b.dataset.state=s
+      if(s==='current') b.setAttribute('aria-current','true')
+      b.setAttribute('aria-label',serverName(record)+(STATE_TEXT[s]??''))
+      b.setAttribute('aria-haspopup','menu')
+      b.setAttribute('aria-expanded','false')
+      return b
+    })
+    if(drag?.on) return
+    rail.replaceChildren(...buttons,addBtn)
+    roving()
+    if(had) railButtons().find(b=>b.dataset.key===had)?.focus({preventScroll:true})
+  }
+  // One tab stop for the whole rail (roving tabindex).
+  const navItems=()=>[$('home'),...railButtons(),addBtn,...($('updateReady').hidden?[]:[$('updateReady')])]
+  function roving(){
+    const items=navItems()
+    const pick=(focusKey && items.find(b=>b.dataset.key===focusKey)) || items.find(b=>b.dataset.state==='current') || $('home')
+    for(const b of items) b.tabIndex=b===pick?0:-1
+  }
+  nav.addEventListener('focusin',e=>{
+    const b=e.target.closest('button')
+    if(!b || !navItems().includes(b)) return
+    focusKey=b.dataset.key ?? null
+    for(const n of navItems()) n.tabIndex=n===b?0:-1
+    if(b.matches(':focus-visible')) tipShow(b)
+  })
+  nav.addEventListener('focusout',()=>tipHide())
+  nav.addEventListener('pointerover',e=>{ const b=e.target.closest('button'); if(b && navItems().includes(b) && !drag?.on) tipShow(b) })
+  nav.addEventListener('pointerout',e=>{ const b=e.target.closest('button'); if(b && !b.contains(e.relatedTarget)) tipHide() })
+  nav.addEventListener('keydown',e=>{
+    if(e.key==='Escape' && drag?.on){ endDrag(false); e.preventDefault(); e.stopPropagation(); return }
+    if(e.key==='Escape' && !tip.hidden){ tipHide(); e.stopPropagation(); return }
+    const items=navItems(), i=items.indexOf(e.target)
+    if(i<0) return
+    const record=e.target.record
+    if(record && e.altKey && (e.key==='ArrowUp' || e.key==='ArrowDown')){ e.preventDefault(); move(record,e.key==='ArrowUp'?-1:1); return }
+    if(record && ((e.shiftKey && e.key==='F10') || e.key==='ContextMenu')){ e.preventDefault(); openMenu(record,e.target); return }
+    if(record && e.key==='Delete' && isSaved(record)){ e.preventDefault(); forget(record); return }
+    if(e.altKey || e.ctrlKey || e.metaKey) return
+    const next={Home:0,End:items.length-1,ArrowUp:i-1,ArrowDown:i+1}[e.key]
+    if(next===undefined) return
+    e.preventDefault()
+    items[Math.max(0,Math.min(items.length-1,next))]?.focus()
+  })
+  rail.addEventListener('click',e=>{
+    const b=e.target.closest('.sh-srv')
+    if(!b?.record) return
+    if(dragged){ dragged=false; return }
+    void click(b.record)
+  })
+  rail.addEventListener('contextmenu',e=>{
+    const b=e.target.closest('.sh-srv')
+    if(!b?.record) return
+    e.preventDefault(); e.stopPropagation()
+    openMenu(b.record,b)
+  })
+  addBtn.onclick=()=>openAdd()
+  $('home').onclick=()=>goHome()
+  function move(record,by){
+    const i=saved.findIndex(s=>s.key===record.key), j=i+by
+    if(i<0 || j<0 || j>=saved.length) return
+    const next=saved.slice(); next.splice(j,0,next.splice(i,1)[0])
+    if(update(next)){ focusKey=record.key; paint(); railButton(record)?.focus() }
+  }
+  // Drag to reorder: past 6 px a hairline slot shows where it lands.
+  rail.addEventListener('pointerdown',e=>{
+    const b=e.target.closest('.sh-srv')
+    if(e.button!==0 || !b?.record || !isSaved(b.record)) return
+    drag={b,record:b.record,y:e.clientY,on:false,id:e.pointerId,slot:null,to:-1}
+  })
+  rail.addEventListener('pointermove',e=>{
+    if(!drag || e.pointerId!==drag.id) return
+    if(!drag.on){
+      if(Math.abs(e.clientY-drag.y)<=6) return
+      drag.on=true; tipHide()
+      try { rail.setPointerCapture(e.pointerId) } catch { /* released */ }
+      drag.b.classList.add('is-drag')
+      drag.slot=el('div','','sh-slot'); drag.slot.setAttribute('aria-hidden','true')
+    }
+    const discs=railButtons().filter(b=>b.record && isSaved(b.record))
+    let to=discs.length
+    for(const [n,d] of discs.entries()){ const r=d.getBoundingClientRect(); if(e.clientY<r.top+r.height/2){ to=n; break } }
+    drag.to=to
+    rail.insertBefore(drag.slot,discs[to] ?? addBtn)
+  })
+  function endDrag(apply){
+    const d=drag
+    drag=null
+    if(!d?.on) return
+    dragged=true
+    setTimeout(()=>{ dragged=false },0)
+    d.slot?.remove(); d.b.classList.remove('is-drag')
+    if(!apply) return paint()
+    const at=saved.findIndex(s=>s.key===d.record.key)
+    let to=d.to
+    if(at<0 || to<0) return paint()
+    if(to>at) to--
+    if(to===at) return paint()
+    const next=saved.slice(); next.splice(to,0,next.splice(at,1)[0])
+    if(update(next)) focusKey=d.record.key
+    paint()
+  }
+  rail.addEventListener('pointerup',e=>{ if(drag && e.pointerId===drag.id){ if(drag.on) endDrag(true); else drag=null } })
+  rail.addEventListener('pointercancel',()=>endDrag(false))
+  // Tooltip: the name, then what a click does (§3.3).
+  function tipFor(b){
+    if(b===$('home')) return ['Home',current?`Connected to ${serverName(current)}`:'Your servers and the Clip editor']
+    if(b===addBtn) return ['Add a server','It’s saved on the left. Join now or later.']
+    if(b===$('updateReady')) return [b.dataset.tipName ?? '',b.dataset.tipLine ?? '']
+    const record=b.record
+    if(!record) return null
+    const s=discState(record), w=where?.() ?? {}
+    if(s==='current') return [serverName(record),w.voice?`In voice · ${w.channel}`:`Connected${w.channel?` · ${w.channel}`:''}`]
+    if(s==='connecting') return [serverName(record),'Joining…']
+    if(s==='ask') return [serverName(record),'Needs its password']
+    if(current && w.voice) return [serverName(record),`Click to switch · leaves voice in ${w.channel}`]
+    if(current) return [serverName(record),'Click to switch']
+    if(record.needsPw && !hasPassword(record)) return [serverName(record),'Click to join · you’ll be asked for its password']
+    return [serverName(record),'Click to join']
+  }
+  function tipShow(b){
+    const t=tipFor(b)
+    if(!t || menu.matches(':popover-open') || pop.matches(':popover-open') || document.querySelector('dialog[open]')) return
+    $('serverTipName').textContent=t[0]; $('serverTipLine').textContent=t[1]
+    $('serverTipLine').hidden=!t[1]
+    tip.hidden=false
+    const r=b.getBoundingClientRect()
+    tip.style.left=Math.round(r.right+10)+'px'
+    tip.style.top=Math.round(Math.max(8,Math.min(innerHeight-tip.offsetHeight-8,r.top+(r.height-tip.offsetHeight)/2)))+'px'
+  }
+  function tipHide(){ tip.hidden=true }
+  rail.addEventListener('scroll',tipHide)
+
+  // ---- Shell (§3.2, §3.5)
+  const shell=()=>current?(homeView?'home':'connected'):phase
+  function goHome(){
+    closeMenus()
+    if(current){ homeView=true; paint(); $('homeBack').focus(); return }
+    if(phase==='connecting') return
+    if(phase==='ask' || phase==='failed'){ phase='home'; target=null; clearInterval(retryTimer) }
+    document.dispatchEvent(new CustomEvent('soundstage:home'))
+    paint()
+  }
+  function paintJoin(){
+    if(!target) return
+    const host=hostOf(target.key), now=STEPS.indexOf(stage)
+    const wait=waitEnd?Math.max(0,Math.ceil((waitEnd-Date.now())/1000)):0
+    $('joinTitle').textContent=`Joining ${serverName(target)}`
+    const text={find:now>0?`Found ${host}`:`Finding ${host}`,reach:'Reaching the server',
+      login:`Logging in as ${target.nickname}${usedSaved?' with your saved password':''}`,channels:'Loading channels'}
+    $('joinSteps').replaceChildren(...STEPS.map((s,n)=>{
+      const li=el('li'); li.dataset.step=s
+      if(n<now) li.classList.add('done'); else if(n===now) li.classList.add('now')
+      li.append(ic(n<now?'circle-check':n===now && s==='login'?'log-in':'circle-dot'),el('span',text[s]))
+      if(n===now && wait) li.append(el('span',`Waiting ${wait} s`,'tag'))
+      return li
+    }))
+    const land=target.defaultChannel || 'the server’s default channel'
+    $('joinLand').textContent=from==='invite'?'You land where the invite points, with voice off':`You land in ${land} ${joinsVoice?.()?'and join voice':'with voice off'}`
+  }
+  function paint(){
+    const sh=shell()
+    main.dataset.sh=sh
+    placeForm()
+    renderRail()
+    const home=$('home')
+    if(sh==='home' || sh==='failed') home.setAttribute('aria-current','page'); else home.removeAttribute('aria-current')
+    // Panes.
+    $('homePane').hidden=sh!=='home'
+    $('joinPane').hidden=sh!=='connecting'
+    $('askPane').hidden=sh!=='ask'
+    $('failPane').hidden=sh!=='failed'
+    // Top bar and Home sidebar.
+    const named=(sh==='connecting' || sh==='ask') && target
+    $('homeKind').replaceChildren(ic(named?'server':'house'))
+    $('homeTitle').textContent=named?serverName(target):'Home'
+    $('homeTopic').textContent=named?target.key:current?`Connected to ${serverName(current)}`:'Not connected'
+    $('homeSideHead').textContent=named?serverName(target):'Soundstage'
+    $('homeSideNote').hidden=!named
+    for(const id of ['homePlace','editorPlace']) $(id).hidden=!!named
+    const me=named?target.nickname:lastNick()
+    $('homeMe').textContent=me || 'You'
+    $('homeAv').textContent=me?Array.from(me)[0].toUpperCase():'?'
+    $('homeMeState').textContent=sh==='connecting'?'Connecting…':current?`Connected to ${serverName(current)}`:'Not connected'
+    if(sh==='connecting') paintJoin()
+    // Home pane: first run, not connected, or connected (Home view).
+    const first=!saved.length && !current, last=!current && !first ? lastUsed() : null
+    $('homeFirst').hidden=!first
+    $('homeLinks').hidden=first || !!current
+    $('homeConn').hidden=!current
+    $('homeLast').hidden=!last
+    if(current){
+      const w=where?.() ?? {}
+      $('homeH').textContent=`Connected to ${serverName(current)}`
+      $('homeLead').replaceChildren(...(w.voice?['You’re in ',el('b',w.channel || 'your channel'),'.']:['You’re listed in ',el('b',w.channel || 'a channel'),' with voice off. Pick another server on the left to switch.']))
+      $('homeBack').textContent=`Back to ${serverName(current)}`
+    }else if(first){
+      $('homeH').textContent='Add your first server'
+      $('homeLead').textContent='Ask the server owner for its address, and its password if it has one. It goes on the left so next time it’s one click.'
+    }else{
+      $('homeH').textContent='Not connected'
+      $('homeLead').textContent='Your servers are on the left. Click one to join it. Soundstage never joins a server by itself.'
+    }
+    if(last){
+      const disc=$('homeLastDisc')
+      disc.textContent=initials(last.key,last.label); disc.className='sh-srv '+tintOf(last.key)
+      $('homeLastName').textContent=serverName(last)
+      $('homeLastWhen').textContent=`Last joined ${relative(last.lastAt)}${last.lastChannel?` · ${last.lastChannel}`:''}`
+      $('homeJoin').onclick=()=>void click(last)
+    }
+    document.dispatchEvent(new CustomEvent('soundstage:shell',{detail:sh}))
+  }
+  $('homeAdd').prepend(ic('plus'))
+  $('homeAdd').onclick=()=>openAdd()
+  $('homeBack').onclick=()=>{ homeView=false; paint(); place() }
+  $('homeDisconnect').onclick=()=>askDisconnect()
+  $('homePlace').prepend(ic('house'))
+  $('editorPlace').prepend(ic('clapperboard'))
+  $('homePlace').onclick=()=>goHome()
+  $('editorPlace').onclick=()=>editor()
+  // Enter on Home joins the last server (when nothing else has focus).
+  document.addEventListener('keydown',e=>{
+    if(e.key!=='Enter' || e.repeat || e.defaultPrevented || shell()!=='home' || current || running) return
+    const a=document.activeElement
+    if(a && a!==document.body && a!==main) return
+    if(document.querySelector('dialog[open],:popover-open')) return
+    const last=lastUsed()
+    if(last){ e.preventDefault(); void click(last) }
+  })
+
+  // ---- From app.js
+  function connected(record,save){
+    const patch={lastAt:Date.now(),needsPw:false}
+    current={...record,...patch}
+    phase='home'; target=null; homeView=false; removal=''
+    clearInterval(retryTimer)
+    if(save){
+      const known=savedFor(record)
+      // Saved order never changes on join; a new server goes at the end.
+      update(known?saved.map(s=>s===known?{...s,...record,...patch,lastChannel:s.lastChannel}:s):[...saved,{...record,...patch}])
+      void refreshSaved()
+    }
+    paint()
+  }
+  // The live channel, kept for Home's "Last joined" row and the tooltip.
+  function at(channelName){
+    if(!current) return
+    const name=optional(channelName,CHANNEL_MAX) ?? ''
+    if(name && current.lastChannel!==name){
+      current={...current,lastChannel:name}
+      const known=savedFor(current)
+      if(known) update(saved.map(s=>s===known?{...s,lastChannel:name}:s))
+    }
+    if(shell()==='home') paint()
+  }
+  function left(){
+    current=null; homeView=false
+    paint()
+  }
+  // The session ended without you leaving: say so, offer Try again.
+  function ended(record,text){
+    if(!record) return paint()
+    showFailure(record,text || removal || 'The server ended the connection.',{title:`Disconnected from ${serverName(record)}`})
+    removal=''
+  }
+  function fatal(text){
+    broken=true
+    phase='failed'; target=null
+    $('failTitle').textContent='Restart Soundstage'
+    $('failStatus').replaceChildren(ic('circle-alert'),$('failText'))
+    $('failText').textContent=text
+    $('failEdit').hidden=true; $('failRetry').hidden=true
+    paint()
+  }
+  placeForm()
+  storageCopy()
+  fill(null)
+  paint()
+  void refreshSaved()
   // Disconnect, asked first only while it would cut something off (voice,
   // a recording, a share): Cancel is focused.
   function confirmDisconnect(name,accept){
-    confirm(`Disconnect from ${name}?`,'Voice, chat and any recording stop.','You can reconnect from the start screen.'+(hasPassword(current)?' Your password is saved, so it takes one click.':''),'Disconnect',accept)
+    confirm(`Disconnect from ${name}?`,'','Voice, chat and any recording stop.'+(hasPassword(current)?' Your password is saved, so joining again takes one click.':''),'Disconnect',accept)
   }
-  return {show,connected,confirmDisconnect,refreshSaved,get current(){return current},
+  return {connected,left,ended,fatal,confirmDisconnect,refreshSaved,attempt,join,click,paint,openAdd,
+    stage:stageAt,wait:waitFor,where:at,
+    get current(){return current},
+    get busy(){return !!running || broken},
+    get shell(){return shell()},
+    home(on){ if(current){ homeView=!!on; paint() } },
     // Booleans only: whether this record has a saved password.
     hasPassword:record=>hasPassword(record),
-    isSaved:record=>!!record && saved.some(s=>s.key===record.key),
+    isSaved,
     forgetPassword:record=>removePassword(record).then(ok=>{ if(ok) void refreshSaved(); return ok }),
     // Use another identity for this server (Become admin, Reconnect as …):
-    // a saved server keeps the choice; the form shows it either way.
+    // a saved server keeps the choice; the Add form shows it either way.
     setIdentity(record,identityId){
-      // Not connected: the Connect form's identity picker takes it (and a
-      // saved server keeps it once you connect with Remember).
-      if(!current){ wanted=identityId; showPicker(); if(selected?.key===record?.key) selected={...selected,identityId} }
+      if(!current){ wanted=identityId; showPicker() }
       if(!record) return record
       const next={...record,identityId}
-      if(saved.some(s=>s.key===record.key)) update(saved.map(s=>s.key===record.key?next:s))
-      if(current?.key===record.key) current=next
+      if(isSaved(record)) update(saved.map(s=>s.key===record.key?{...s,identityId}:s))
+      if(current?.key===record.key) current={...current,identityId}
       return next
     },
-    read(){
-    // A password typed for another destination never goes to this one,
-    // even when Enter submits before the address field's change fires.
-    commitAddress()
-    const key=endpoint(address.value.trim()), nickname=nick.value.trim()
-    const label=optional(alias.value,LABEL_MAX), defaultChannel=optional(channel.value,CHANNEL_MAX)
-    const leaveChannel=leaveTo ? optional(leaveTo.value,CHANNEL_MAX) : ''
-    const problem=!key?[address,'Enter a host or IP with an optional port (1–65535).']
-      :nickname.length<3?[nick,'Use at least three characters for your nickname.']
-      :label===undefined?[alias,'Use up to 40 plain characters for the server alias.']
-      :defaultChannel===undefined?[channel,'Use up to 40 plain characters for the default channel.']
-      :leaveChannel===undefined?[leaveTo,'Use up to 40 plain characters for the channel name.']:null
-    if(problem){
-      $('loginError').textContent=problem[1]
-      if(problem[0]===alias || problem[0]===channel || problem[0]===leaveTo) more.open=true
-      problem[0].focus()
-      return
-    }
-    // '' = Default. A deleted identity already shows (and connects as) Default.
-    const identityId=known()?picker.value:wanted
-    return {address:address.value.trim(),nickname,key,label,defaultChannel,leaveChannel,identityId}
-  }}
+    note(text){ formError.textContent=text },
+  }
 }

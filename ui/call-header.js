@@ -78,14 +78,14 @@ export function mountCallHeader({$,main,connected=()=>true}){
     if(fitting) return
     fitting=true
     header.classList.remove(...LEVELS)
-    if(!main.hidden) for(const c of LEVELS){ if(!overflowing()) break; header.classList.add(c) }
+    if(main.dataset.live) for(const c of LEVELS){ if(!overflowing()) break; header.classList.add(c) }
     fitting=false
   }
   new ResizeObserver(fit).observe(header)
   new MutationObserver(records=>{
     if(records.some(r=>r.target!==header)) fit()
   }).observe(header,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['hidden','class','aria-pressed']})
-  new MutationObserver(fit).observe(main,{attributes:true,attributeFilter:['class','hidden']})
+  new MutationObserver(fit).observe(main,{attributes:true,attributeFilter:['class','data-sh']})
   fit()
   return {fit,close(){ if(menu.matches(':popover-open')) menu.hidePopover() }}
 }

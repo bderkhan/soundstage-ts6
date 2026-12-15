@@ -199,7 +199,7 @@ export function mountBranding({warn}){
     connected=false; view=null; meta=null; lastKey=''; said=false; shownMessage=''; modal=false
     clearTimeout(timer); paint()
   }
-  new MutationObserver(()=>{ if(main.hidden) end() }).observe(main,{attributes:true,attributeFilter:['hidden']})
+  new MutationObserver(()=>{ if(!main.dataset.live) end() }).observe(main,{attributes:true,attributeFilter:['data-live']})
   // Streamer Mode: hide at once on arming; ask again for the state on disarming.
   streamer.onchange(()=>{ paint(); if(!streamer.hidden('banner') && connected) void refresh(); else clearTimeout(timer) })
   document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible' && connected) schedule() })
