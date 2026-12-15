@@ -186,14 +186,6 @@ This program will not transfer any information to other networked systems unless
 - **Local data location:** `%APPDATA%\Soundstage` on Windows and `~/.config/Soundstage` on Linux. Upgrading, reinstalling, and uninstalling preserve your profile; delete the folder yourself to wipe all local data.
 - **Third-party services:** Unless you turn automatic updates off, Soundstage queries GitHub Releases (`api.github.com`, and GitHub's release download hosts when a new version exists; governed by the [GitHub Privacy Statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)). If you configure a bring-your-own-key AI provider, requests go directly to the provider you choose under that provider's privacy policy.
 
-### Code signing policy
-
-Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
-
-- **Committers, reviewers, and approvers:** Repository owner [`@bderkhan`](https://github.com/bderkhan) (2FA enforced on GitHub and SignPath).
-- **Build provenance:** Signed Windows release binaries are built exclusively from this public repository on GitHub-hosted Actions runners and require manual approval before signing.
-- **Privacy:** As stated above, this program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
-
 ---
 
 ## Build from source

@@ -56,6 +56,11 @@ const IDLE_MS = 30000
 // 0.8 s: with 0.4 s a phrase ending a transmission ("…, stop.") was often
 // decided only when that person spoke again (qa-wave027 HIGH-1 replays).
 const TAIL = new Float32Array(RATE * 0.8)
+// An agent's wake stream starts fresh for every transmission, warmed with
+// this much silence first: the streaming model needs left context, and a bare
+// name at the very start of a transmission ("Nova, what time is it?") was
+// missed far more often on a continuous stream (ai-live-tune-028 replays).
+const LEAD = new Float32Array(RATE * 1.0)
 
 const port = process.parentPort
 const post = m => { try { port.postMessage(m) } catch { /* parent gone */ } }
@@ -123,7 +128,12 @@ function spell(phrase) {
   }
   return [...out]
 }
-const AI_SCORE = 1.5, AI_THRESHOLD = 0.25
+// Per kind: keyword boost and trigger threshold. Wake words (hybrid gating)
+// trigger at 0.20 (with the fresh stream and 6 paths below): about a third
+// of "<name>, ..." asks were missed at 0.25; 0.15 doubled the false wakes on
+// real speech (ai-live-tune-028: live captures, 30 synthetic voices, 5.4 h
+// LibriSpeech = 2 false wakes).
+const AI_SCORE = 1.5, AI_THRESHOLD = {wake: 0.20, stop: 0.25}
 // One kind ('wake' | 'stop') of every agent's keyword lines.
 function aiLines(list, kind) {
   const lines = [], ok = [], failed = []
@@ -132,7 +142,7 @@ function aiLines(list, kind) {
     for (const phrase of a[kind] ?? []) {
       const spelled = spell(phrase)
       if (!spelled) { good = false; continue }
-      for (const s of spelled) lines.push(`${s} :${AI_SCORE} #${AI_THRESHOLD} @ai_${a.n}_${kind}`)
+      for (const s of spelled) lines.push(`${s} :${AI_SCORE} #${AI_THRESHOLD[kind]} @ai_${a.n}_${kind}`)
     }
     ;(good ? ok : failed).push(a.n)
   }
@@ -143,12 +153,14 @@ function aiLines(list, kind) {
 // A spotter reports the FIRST keyword that completes, then starts over. With
 // a hybrid agent's bare name ("Nova") in the same list as "Nova stop", every
 // "Nova, stop" ended as a wake at "Nova" and the stop never completed
-// (qa-wave027 HIGH-1). So two spotters share the one model:
-//   wake  "clip that" (Clip That) and hybrid agents' wake words;
+// (qa-wave027 HIGH-1). So up to three spotters share the one model:
+//   clip  "clip that" (Clip That) only, exactly as without agents;
+//   wake  hybrid agents' wake words: a wider search (6 paths) on a fresh,
+//         warmed stream per transmission (see LEAD);
 //   stop  only the agents' "<name> stop" / "stop <name>".
-// An agent's packets go through both (listen()); everyone else's only through
-// the wake spotter. A spotter exists only while it has keywords.
-const spot = {wake: {kws: null, key: null, field: 'st'}, stop: {kws: null, key: null, field: 'stopSt'}}
+// An agent's packets go through wake and stop (listen()); everyone else's
+// only through clip. A spotter exists only while it has keywords.
+const spot = {clip: {kws: null, key: null, field: 'st', paths: 4}, wake: {kws: null, key: null, field: 'wakeSt', paths: 6}, stop: {kws: null, key: null, field: 'stopSt', paths: 4}}
 let level = null
 // (Re)builds one spotter for `key` (null: none). True when it changed.
 function build(name, key, keywords, {score, threshold}) {
@@ -162,26 +174,27 @@ function build(name, key, keywords, {score, threshold}) {
     featConfig: {samplingRate: RATE, featureDim: 80},
     modelConfig: {transducer: {encoder: MODEL.encoder, decoder: MODEL.decoder, joiner: MODEL.joiner},
       tokens: MODEL.tokens, provider: 'cpu', modelType: '', numThreads: 1, debug: 0, modelingUnit: 'bpe', bpeVocab: ''},
-    maxActivePaths: 4, numTrailingBlanks: 1, keywordsScore: score, keywordsThreshold: threshold, keywords,
+    maxActivePaths: sp.paths, numTrailingBlanks: 1, keywordsScore: score, keywordsThreshold: threshold, keywords,
   })
   sp.key = key
   return true
 }
 function spotter(want, ai = []) {
   const wake = aiLines(ai, 'wake'), stop = aiLines(ai, 'stop')
-  const wakeLines = [...(want ? [`▁C LI P ▁THAT :${(LEVELS[want] ?? LEVELS.medium).score} #${(LEVELS[want] ?? LEVELS.medium).threshold} @clip_that`] : []), ...wake.lines]
+  const clipLine = want ? `▁C LI P ▁THAT :${(LEVELS[want] ?? LEVELS.medium).score} #${(LEVELS[want] ?? LEVELS.medium).threshold} @clip_that` : null
   const started = performance.now()
   let changed
   try {
-    changed = build('wake', wakeLines.length ? JSON.stringify([want, wakeLines]) : null, wakeLines.join('\n'), LEVELS[want] ?? LEVELS.medium)
+    changed = build('clip', clipLine ? JSON.stringify([want]) : null, clipLine ?? '', LEVELS[want] ?? LEVELS.medium)
+    changed = build('wake', wake.lines.length ? JSON.stringify(wake.lines) : null, wake.lines.join('\n'), LEVELS.medium) || changed
     changed = build('stop', stop.lines.length ? JSON.stringify(stop.lines) : null, stop.lines.join('\n'), LEVELS.medium) || changed
   } catch (e) {
-    for (const name of ['wake', 'stop']) build(name, null, '', LEVELS.medium)
+    for (const name of Object.keys(spot)) build(name, null, '', LEVELS.medium)
     level = null
     post({t: 'failed', where: 'model', message: String(e?.message ?? e).slice(0, 200)})
     return false
   }
-  level = spot.wake.kws || spot.stop.kws ? want || 'medium' : null
+  level = spot.clip.kws || spot.wake.kws || spot.stop.kws ? want || 'medium' : null
   if (changed && level) {
     post({t: 'spotter', level, ms: Math.round(performance.now() - started)})
     if (ai.length) { const failed = [...new Set([...wake.failed, ...stop.failed])]; post({t: 'ai-keywords', ok: ai.map(a => a.n).filter(n => !failed.includes(n)), failed}) }
@@ -271,24 +284,33 @@ function drop(who) {
   const s = speakers.get(who)
   if (!s) return
   speakers.delete(who)
-  try { s.st?.free() } catch { /* freed */ }
-  try { s.stopSt?.free() } catch { /* freed */ }
+  for (const sp of Object.values(spot)) { try { s[sp.field]?.free() } catch { /* freed */ } }
   try { s.dec.free() } catch { /* freed */ }
+}
+// A new wake stream that has already heard LEAD (decoded now, off the next
+// transmission's onset; silence completes no keyword).
+function warmed(kws) {
+  const st = kws.createStream()
+  st.acceptWaveform(RATE, LEAD)
+  while (kws.isReady(st)) { kws.decode(st); if (kws.getResult(st).keyword) kws.reset(st) }
+  return st
 }
 // AI streams are "a<n>:<clid>" (agent n hearing a peer on its own
 // connection): they only ever report that agent's own tags; every other
 // stream only "clip that".
 function listen(who, s, pcm, m) {
   const agent = /^a(\d+):/.exec(who)?.[1]
-  // Clip That's streams: the wake spotter ("clip that"). An agent's stream:
-  // both spotters, each on its own continuous stream (a stream fed only now
-  // and then hears much less), so "<name>, stop" completes even when the
-  // bare name, a wake word, completed first. ai-runtime.mjs acts on a stop
-  // only while the agent answers and on a wake only while it is quiet.
-  for (const sp of agent !== undefined ? [spot.wake, spot.stop] : config.phrase ? [spot.wake] : []) {
+  // Clip That's streams: the clip spotter. An agent's stream: wake and stop.
+  // The stop stream is continuous (a stream fed only now and then hears
+  // much less, and "Nova, | stop" can span two transmissions), so
+  // "<name>, stop" completes even when the bare name, a wake word, completed
+  // first. The wake stream is fresh per transmission (LEAD). ai-runtime.mjs
+  // acts on a stop only while the agent answers and on a wake only while it
+  // is quiet.
+  for (const sp of agent !== undefined ? [spot.wake, spot.stop] : config.phrase ? [spot.clip] : []) {
     const kws = sp.kws
     if (!kws) continue
-    const st = s[sp.field] ??= kws.createStream()
+    const st = s[sp.field] ??= sp === spot.wake ? warmed(kws) : kws.createStream()
     st.acceptWaveform(RATE, pcm)
     while (kws.isReady(st)) {
       kws.decode(st)
@@ -299,6 +321,8 @@ function listen(who, s, pcm, m) {
         kws.reset(st)
       }
     }
+    // End of a transmission: the next one starts on a fresh, warmed stream.
+    if (sp === spot.wake && pcm === TAIL) { st.free(); s[sp.field] = warmed(kws) }
   }
   if (who === 'self' && config.moments && pcm !== TAIL) {
     s.moments ??= new Moments()
