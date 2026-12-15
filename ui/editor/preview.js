@@ -74,7 +74,7 @@ const spec=s=>({speed:1,reverse:false,preservePitch:true,fadeIn:0,fadeOut:0,mute
 export function createPlayer({canvas,onTime,onSegment,onEnd,onError}){
   const g2d=canvas.getContext('2d',{alpha:false})
   let ac=null, segs=[], lane=[], total=0, token=null, playing=false, t=0, clock=null, nodes=new Set(), bus=null
-  let stillBusy=false, stillWant=null
+  let stillBusy=false, stillWant=null, vol=1   // vol: preview loudness only, never saved into the movie
   function audio(){
     if(ac) return ac
     ac=new AudioContext({latencyHint:'playback',sampleRate:48000})
@@ -311,7 +311,7 @@ export function createPlayer({canvas,onTime,onSegment,onEnd,onError}){
     const ctx=audio()
     if(ctx.state!=='running') await ctx.resume()
     if(tk!==token) return
-    bus=ctx.createGain(); bus.connect(ctx.destination)
+    bus=ctx.createGain(); bus.gain.value=vol; bus.connect(ctx.destination)
     from=Math.min(Math.max(from,0),Math.max(0,total-0.001))
     const c0=ctx.currentTime+0.12
     clock=()=>from+(ctx.currentTime-c0)
@@ -344,6 +344,7 @@ export function createPlayer({canvas,onTime,onSegment,onEnd,onError}){
     play(at=t){ return play(at) },
     pause(){ stop(); void still(t); return t },
     blank,
+    setVolume(v){ vol=Math.min(Math.max(Number(v)||0,0),1); if(bus) bus.gain.value=vol },
     destroy(){ stop(); ac?.close().catch(()=>{}); ac=null },
   }
 }
