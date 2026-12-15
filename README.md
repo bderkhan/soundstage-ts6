@@ -170,12 +170,23 @@ Press **Ctrl+/** or **?** inside Soundstage for the complete interactive shortcu
 
 ## Privacy & Security
 
+This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
+
 - **Blank first run & zero startup network:** Empty connection form, nothing remembered unless opted in, and the automated smoke test enforces **0 network sockets and an empty Chromium NetLog** on fresh profiles.
 - **No accounts, no telemetry, no saved passwords:** Soundstage connects only to the TeamSpeak 6 server you type (and only to AI providers you explicitly configure with your own key, or GitHub Releases when you ask to check for updates).
 - **Encrypted local stores (`0600`):** Identities (`identities.bin`) and AI keys (`ai-agents.bin`) are encrypted via Windows DPAPI or your Linux keyring (`safeStorage`), falling back honestly to memory-only when no keyring is unlocked.
 - **Strict Chromium sandbox:** Always on with context isolation and strict Content Security Policy; Soundstage refuses to run without a working sandbox.
 - **Ephemeral media caches:** Clip That buffers strictly in RAM (0 SSD writes); large >64 MB server previews use AES-256-CTR ciphertext with a RAM-only key swept on close, disconnect, crash, or startup.
 - **Local data location:** `%APPDATA%\Soundstage` on Windows and `~/.config/Soundstage` on Linux. Upgrading, reinstalling, and uninstalling preserve your profile; delete the folder yourself to wipe all local data.
+- **Third-party services (opt-in only):** If you enable update checks, Soundstage queries GitHub Releases (`api.github.com`, governed by the [GitHub Privacy Statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)). If you configure a bring-your-own-key AI provider, requests go directly to the provider you choose under that provider's privacy policy.
+
+### Code signing policy
+
+Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+- **Committers, reviewers, and approvers:** Repository owner [`@bderkhan`](https://github.com/bderkhan) (2FA enforced on GitHub and SignPath).
+- **Build provenance:** Signed Windows release binaries are built exclusively from this public repository on GitHub-hosted Actions runners and require manual approval before signing.
+- **Privacy:** As stated above, this program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
 
 ---
 
