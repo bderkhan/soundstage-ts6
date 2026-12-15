@@ -162,7 +162,11 @@ function indexBlobs (repo, paths) {
 
 function markersInside (repo, markerFile) {
   if (!markerFile) return false
-  const rel = path.relative(fs.realpathSync(repo), fs.realpathSync(markerFile))
+  const real = p => (fs.realpathSync.native || fs.realpathSync)(p)
+  const a = real(repo), b = real(markerFile)
+  const rel = process.platform === 'win32'
+    ? path.relative(a.toLowerCase(), b.toLowerCase())
+    : path.relative(a, b)
   return !rel.startsWith('..') && !path.isAbsolute(rel)
 }
 
