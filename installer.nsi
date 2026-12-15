@@ -18,6 +18,7 @@ UninstallIcon "${MUI_UNICON}"
 RequestExecutionLevel user
 InstallDir "${HOME_DIR}"
 Page instfiles
+ShowInstDetails nevershow
 UninstPage uninstConfirm
 UninstPage instfiles
 Var work
@@ -41,10 +42,18 @@ Function .onInit
     StrCpy $launch 1
   ${EndIf}
 FunctionEnd
-; An in-app update (/LAUNCH) says what it is in the title bar.
+; An in-app update (/LAUNCH): progress only. Title "Updating Soundstage",
+; no Back/Next/Cancel buttons, no details list (ShowInstDetails nevershow
+; below); it closes by itself and reopens Soundstage.
 Function .onGUIInit
   ${If} $launch == 1
     SendMessage $HWNDPARENT ${WM_SETTEXT} 0 "STR:Updating ${PRODUCT_NAME}"
+    GetDlgItem $0 $HWNDPARENT 1
+    ShowWindow $0 ${SW_HIDE}
+    GetDlgItem $0 $HWNDPARENT 2
+    ShowWindow $0 ${SW_HIDE}
+    GetDlgItem $0 $HWNDPARENT 3
+    ShowWindow $0 ${SW_HIDE}
   ${EndIf}
 FunctionEnd
 
