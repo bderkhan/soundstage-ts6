@@ -5,10 +5,10 @@
 // title; each keeps its full text as aria-label when the header compacts.
 //
 // Feature lanes push state with tally.set(slot, state):
-//   slot  'mic' | 'board' | 'clip' | 'rec' | 'ai' | 'safe'
+//   slot  'mic' | 'board' | 'clip' | 'moments' | 'rec' | 'ai' | 'safe'
 //   state null/false hides the slot (mic always shows), or
 //     {tone:'off'|'live'|'rec'|'attn'|'plate', text, short?, label?, icon?,
-//      title?, disabled?, action?(event)}
+//      title?, disabled?, action?(event), className?, aria?:{'aria-*': value|null}}
 //   'ai' takes an array of such states, one per agent present (any owner);
 //   four or more collapse into one "AI n hear" bug with a menu.
 // Buttons are built once per slot and updated in place (attributes, one text
@@ -16,7 +16,7 @@
 import {icon,retarget} from './icons.js'
 import {streamer} from './streamer-mode.js'
 
-const ORDER=['mic','board','clip','rec','ai','safe']
+const ORDER=['mic','board','clip','moments','rec','ai','safe']
 const TONES=['off','live','rec','attn','plate']
 const root=document.getElementById('tally')
 const slots=new Map()
@@ -54,6 +54,18 @@ function paint(entry,state){
   if(button.title!==title) button.title=title
   const disabled=!!state.disabled
   if(button.disabled!==disabled) button.disabled=disabled
+  // A slot's own look (e.g. the outlined Moments slot) and popup state.
+  const extra=typeof state.className==='string'?state.className.trim():''
+  if(entry.extra!==extra){
+    if(entry.extra) button.classList.remove(...entry.extra.split(/\s+/))
+    if(extra) button.classList.add(...extra.split(/\s+/))
+    entry.extra=extra
+  }
+  for(const [k,v] of Object.entries(state.aria??{})){
+    if(!/^aria-[a-z]+$/.test(k)) continue
+    if(v===null || v===undefined) button.removeAttribute(k)
+    else if(button.getAttribute(k)!==String(v)) button.setAttribute(k,String(v))
+  }
 }
 // Keep DOM order fixed (ORDER, then agents in the order given) without
 // moving nodes that are already in place.
@@ -172,7 +184,7 @@ export const tally=Object.freeze({
   slot(slot){ return slots.get(slot)?.[0]?.button || null },
   reset(){
     clearTimeout(hang); talking=false
-    for(const slot of ['board','clip','ai']) set(slot,null)
+    for(const slot of ['board','clip','moments','ai']) set(slot,null)
     mic={muted:true,deaf:false,unmuting:false,lost:false,disabled:true}
     renderMic()
   }

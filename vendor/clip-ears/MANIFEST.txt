@@ -1,0 +1,26 @@
+vendor/clip-ears: vendored by scripts/vendor-clip-ears.mjs from (sha256 of each input as downloaded):
+  sherpa-onnx 2.0.4 (Apache-2.0)  sherpa-onnx-2.0.4.tgz  93ce683c7464732dc245a7a75574d4195da429b5229015364b91b34da8fcc879
+  opus-decoder 0.7.12 (MIT)  opus-decoder-0.7.12.tgz  da533b53ee80a0c98c58f2ea9e37221c21025145f0b0037def38ae1a31c3d5dc
+  @wasm-audio-decoders/common 9.0.7 (MIT; puff zlib)  common-9.0.7.tgz  052220a48a739f2de5419d35dd393ebd89b06ffa2b69f4e9cd6742bfd7c37070
+  sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01 (Apache-2.0)  sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2  f170013b4716e41b62b9bfd809687c207cef798ef9bc6534d524e17af9b6561a
+  k2-fsa/sherpa-onnx v2.0.4 LICENSE  licenses/sherpa-onnx-v2.0.4-LICENSE  cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
+  xiph/opus v1.5.2 COPYING  licenses/opus-v1.5.2-COPYING  01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551
+  eshaz/simple-yenc LICENSE  licenses/simple-yenc-LICENSE  ce44a03cf2ded9cf1d326c5ffb20a29245375dd1b9f1e95e59cd275c24c00533
+  (model files are pinned one by one; the .tar.bz2 is checked when present)
+Unmodified except: opus-decoder.min.js require("@eshaz/web-worker") -> class{} (x1);
+NOTICE.puff = puff.h licence block; opus-decoder/LICENSE = MIT declaration + holder + terms (see the script).
+sha256  file  <- source
+677afa67e4d3e7ef32bf11af62b62a73fd966b977bf0a25bf52106f87e1a1d3f  sherpa-onnx/sherpa-onnx-wasm-nodejs.js  <- sherpa-onnx-2.0.4.tgz:package/sherpa-onnx-wasm-nodejs.js
+9c3a0caf3091c02b0027c5dfae4253bf9acecee3cd239008a46c0d6afe700b6a  sherpa-onnx/sherpa-onnx-wasm-nodejs.wasm  <- sherpa-onnx-2.0.4.tgz:package/sherpa-onnx-wasm-nodejs.wasm
+1f136505992ae7b2ae758866869a740670eb0b15fe68ad98e880d24ea6c9f857  sherpa-onnx/sherpa-onnx-kws.js  <- sherpa-onnx-2.0.4.tgz:package/sherpa-onnx-kws.js
+cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30  sherpa-onnx/LICENSE  <- licenses/sherpa-onnx-v2.0.4-LICENSE
+1e721676515bcd42a186979733981213c66c80db680e1cc582dfedf3be76e678  kws-model/encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx  <- sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2:encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx
+e40ff43297abe815e8898494c17e71bba2152d9d40fa3eb803f75d0f7533329a  kws-model/decoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx  <- sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2:decoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx
+eae9da0c7e1e6c6a3f4cc42d167899c388f6c6701b94cb96320e4f55df79624c  kws-model/joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx  <- sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2:joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx
+fd2ded4050a55d2b1578870ba8697d02371980217806b7558bd0a5cc60f3ba53  kws-model/tokens.txt  <- sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2:tokens.txt
+cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30  kws-model/LICENSE  <- licenses/sherpa-onnx-v2.0.4-LICENSE
+5860f0288afb06105c7685d88e464b822db07dfc4fa0456973452829bcc47692  opus-decoder/opus-decoder.min.js  <- opus-decoder-0.7.12.tgz:package/dist/opus-decoder.min.js
+01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551  opus-decoder/COPYING.libopus  <- licenses/opus-v1.5.2-COPYING
+ce44a03cf2ded9cf1d326c5ffb20a29245375dd1b9f1e95e59cd275c24c00533  opus-decoder/LICENSE.simple-yenc  <- licenses/simple-yenc-LICENSE
+b63a82ec6a1be554ab3c286f6c62a40ffb0194a478ebe117f27274b0246d4d59  opus-decoder/NOTICE.puff  <- common-9.0.7.tgz:package/src/puff/puff.h
+ad872fe36ef05f3e8d1e910b08ce724792ed730912ed74b4bb59a2d5a553b930  opus-decoder/LICENSE  <- opus-decoder-0.7.12.tgz:package/package.json

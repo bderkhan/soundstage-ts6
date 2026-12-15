@@ -55,6 +55,9 @@ jobs:
       - name: Bundled time-stretch matches signalsmith-stretch 1.3.2
         if: runner.os == 'Linux'
         run: node scripts/vendor-stretch.mjs --check
+      - name: Bundled Clip Ears runtime and model match pinned manifests
+        if: runner.os == 'Linux'
+        run: node scripts/vendor-clip-ears.mjs --check
       - name: Launch Windows UI
         if: runner.os == 'Windows'
         run: npx --no-install electron scripts/smoke.cjs

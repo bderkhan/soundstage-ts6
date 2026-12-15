@@ -500,7 +500,7 @@ function check({r, seen}, secrets) {
   expect.ok(startupNote === '' || /^Not available (when running from source|in the portable app|in this copy of Soundstage)\./.test(startupNote), `startup availability note (${startupNote})`)
   expect.match(version ?? '', /^Soundstage \S+, .+\. Not checked yet\.$/, 'version line, nothing checked')
   expect.deepEqual(r.keybinds, {global: 'false', name: 'Global keys', groups: ['Talking', 'Your voice state', 'Clips and sounds'],
-    rows: [['ptt', 'Not set'], ['ptw', 'Not set'], ['mute', 'Not set'], ['deafen', 'Not set'], ['away', 'Not set'], ['clip', 'Not set'], ['sbStop', 'Not set']], traySummary: false, stored: null},
+    rows: [['ptt', 'Not set'], ['ptw', 'Not set'], ['mute', 'Not set'], ['deafen', 'Not set'], ['away', 'Not set'], ['clip', 'Not set'], ['clipKeep', 'Not set'], ['sbStop', 'Not set']], traySummary: false, stored: null},
   'Keybinds: one Global keys master (off), three groups, every key unset, nothing stored')
   expect.deepEqual(r.pro, PRO_DEFAULTS, 'pro voice & audio defaults shown; nothing stored')
   expect.deepEqual(r.settingsAfterIdentity, {open: true, focus: 'identitySettings'}, 'identity closes back into Voice settings')

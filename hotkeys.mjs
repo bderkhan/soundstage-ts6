@@ -21,14 +21,14 @@ import {createPortalShortcuts, portalTrigger} from './portal-shortcuts.mjs'
 // delivered down gets its release. Nothing runs on a fresh profile.
 export const HOLDS = ['ptt', 'ptw']
 export const SLOTS = Array.from({length: 24}, (_, i) => 'sb' + (i + 1))
-export const PRESSES = ['clip', 'sbStop', 'mute', 'deafen', 'away', ...SLOTS]
+export const PRESSES = ['clip', 'clipKeep', 'sbStop', 'mute', 'deafen', 'away', ...SLOTS]
 export const ACTIONS = [...HOLDS, ...PRESSES]
 const DESKTOP = ['mute', 'deafen', 'away']
-const NAMES = {ptt: 'Push to talk', ptw: 'Push to whisper', clip: 'Clip That', sbStop: 'Stop all sounds', mute: 'Toggle mute', deafen: 'Toggle deafen', away: 'Toggle away'}
+const NAMES = {ptt: 'Push to talk', ptw: 'Push to whisper', clip: 'Clip That', clipKeep: 'Keep the last clip off chat', sbStop: 'Stop all sounds', mute: 'Toggle mute', deafen: 'Toggle deafen', away: 'Toggle away'}
 const nameOf = action => NAMES[action] ?? `Soundboard slot ${action.slice(2)}`
 // Stable portal ids: binding never changes the set (sb1..sb12 only, to keep
 // the desktop's dialog short).
-const PORTAL_IDS = ['ptt', 'ptw', 'clip', 'sbStop', 'mute', 'deafen', 'away', ...SLOTS.slice(0, 12)]
+const PORTAL_IDS = ['ptt', 'ptw', 'clip', 'clipKeep', 'sbStop', 'mute', 'deafen', 'away', ...SLOTS.slice(0, 12)]
 export const APP_ID = 'io.github.soundstage_ts6.Soundstage'
 
 // DOM KeyboardEvent.code -> libuiohook key code (from uiohook-napi's

@@ -18,9 +18,20 @@
 //    the first clip): automatically, ask each time, or never.
 //  - Received clip notices render as an .oa-clip card that downloads nothing
 //    until Play.
+//  - Hands-free (design-voice-trigger-027): "Say “clip that” to save" and
+//    "Mark big moments" are off by default. While Clip That is on with
+//    either switched on, main runs the Clip Ears utility process (clip-ears.mjs)
+//    on the Opus packets you already sent (and, with "Anyone in the channel"
+//    while you show as recording, on friends' received packets). A phrase
+//    saves through the same path as the hotkey: one hands-free save per 10 s,
+//    a friend's trigger wins an echo within 1.5 s and never auto-posts, your
+//    own auto-post waits 5 s for Undo (paused while pointer or focus is on
+//    the toast). A big moment is only a mark: the replay worker holds its
+//    0:30 in memory for the Moments popover in the channel header.
 import {icon} from './icons.js'
 import {chooseSource} from './share.js'
 import {registerDecorator} from './rich-message.js'
+import {startClipTest} from './clip-test.js'
 
 const STORE = 'soundstage.replay.v1'
 // Contract §7.4: seven stops, up to 8:00.
@@ -56,6 +67,11 @@ function el(tag, props = {}, ...kids) {
   node.append(...kids.filter(k => k !== null && k !== undefined && k !== false && k !== ''))
   return node
 }
+// Inline styles through the CSSOM (the page CSP has no 'unsafe-inline' for a style attribute).
+function css(node, props) {
+  for (const [k, v] of Object.entries(props)) node.style.setProperty(k, v)
+  return node
+}
 // Lucide 1.91.0 (ISC) icons this lane needs beyond ui/icons.js, one <path d> each.
 const PATHS = {
   play: 'M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z',
@@ -67,6 +83,9 @@ const PATHS = {
   'message-square-plus': 'M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2zM12 8v6M9 11h6',
   info: 'M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M12 16v-4M12 8h.01',
   x: 'M18 6 6 18M6 6l12 12',
+  check: 'M20 6 9 17l-5-5',
+  'undo-2': 'M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11',
+  'rotate-ccw': 'M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5',
 }
 function ic(name, cls = 'ic') {
   if (!PATHS[name]) { const s = icon(name); s.setAttribute('class', 'icon ' + cls); s.setAttribute('aria-hidden', 'true'); return s }
@@ -102,8 +121,26 @@ function clean(v) {
     shareMaxMB: SHARE_LIMITS.includes(v.shareMaxMB) ? v.shareMaxMB : 10,
     // Include party chat in video clips: on unless turned off.
     partyChat: v.partyChat !== false,
+    // Hands-free: both off until chosen; Only my voice and Medium by default.
+    handsFree: v.handsFree === true,
+    scope: v.scope === 'anyone' ? 'anyone' : 'self',
+    sensitivity: SENSITIVITY.includes(v.sensitivity) ? v.sensitivity : 'medium',
+    moments: v.moments === true,
   }
 }
+const SENSITIVITY = ['low', 'medium', 'high']
+const VOICE_COOLDOWN_MS = 10000
+const ECHO_MS = 1500
+const UNDO_MS = 5000
+const TEST_MS = 60000
+const QUIET_MS = 20000
+// Curly quotes in copy (V11); the plain form only where they can't go.
+const PHRASE = '“clip that”'
+// Hands-free copy (design-voice-trigger-027 §3.2, exact).
+const SAY_HINT = `Saves the same clip as your hotkey. Soundstage listens only for those two words, on this PC, while Clip That is on. It doesn't write down or send anything you say. Works best in a sentence, like “oh, clip that!”`
+const MOMENTS_HINT = 'When you laugh or shout, Clip That marks the moment instead of saving a file, and keeps 0:30 of it in memory. Pick the ones worth keeping from Moments in the channel header. Only your own voice is measured.'
+const SENS_HINT = {low: 'Fewest accidental saves. You may need to say it twice.', medium: 'Recommended. Rarely saves by accident.', high: 'Catches more, and now and then “click that” too.'}
+const ANYONE_WHY = 'Anyone needs Include party chat, so other voices are heard only while you show as recording.'
 function loadPrefs() { try { return clean(JSON.parse(localStorage.getItem(STORE) ?? 'null')) } catch { return clean(null) } }
 
 // ---------- codec ladder (H1): what this PC really records ----------
@@ -136,13 +173,18 @@ function probe(key) {
 }
 
 // ======================================================================
-export function createClipThat({api, voice, state, call, hotkeys, tally, warn, openSettings, openKeybinds}) {
+export function createClipThat({api, voice, state, call, hotkeys, tally, warn, openSettings, openKeybinds, soundboard}) {
   let prefs = loadPrefs()
   let ring = null           // the armed buffer (one at a time)
   let phase = 'off'         // off | arming | on
   let note = null           // {kind:'refused'|'error'|'low', text}
   let lastStats = null, sysInfo = null, specs = {}
   let lastSave = -Infinity, saveJob = null
+  // Hands-free state (design-voice-trigger-027); its code is the "hands-free" section below.
+  const hfs = {ears: {state: 'off', reason: '', running: false, testing: false}, sent: '', boardTx: false,
+    lastVoice: -Infinity, lastPeer: -Infinity, pendingSelf: 0, undo: null, metrics: null, metricsTimer: 0,
+    list: [], held: 0, rows: new Map(), pop: null, popClosedAt: -Infinity, slotDown: -1, queue: [], restarting: false, test: null, asking: false}
+  const hf = {moments: m => onMoments(m), momentWall: id => (hfs.list.find(x => x.id === id) ?? hfs.rows.get(id))?.wall ?? Date.now()}
   const savePrefs = patch => {
     prefs = clean({...prefs, ...patch})
     // partyChat is stored only when turned off (on is the default).
@@ -170,20 +212,27 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
   const placeOn = new ResizeObserver(place)
   for (const n of [document.querySelector('article'), $('conversation')]) if (n) placeOn.observe(n)
   const toastOf = new WeakMap()
-  function toast({title, iconName = 'history', body, actions = [], attn = false, ask = false, progress = null, sticky = false, role}) {
+  // body: text, or a list of nodes/strings (a bold .vt-who lead); extra: a
+  // node under the body (the auto-post countdown rule).
+  const para = body => !body ? null : Array.isArray(body) ? el('p', {}, ...body) : el('p', {text: body})
+  function toast({title, iconName = 'history', body, extra = null, actions = [], attn = false, ask = false, progress = null, sticky = false, role}) {
     const close = el('button', {type: 'button', class: 'oa-icbtn x', 'aria-label': 'Dismiss', title: 'Dismiss'}, ic('x'))
     const head = el('div', {class: 'oa-toast__hd'}, ic(iconName), el('span', {class: 'ct-title', text: title}), close)
     const bar = progress === null ? null : el('div', {class: 'oa-load'}, el('i'))
     const node = el('div', {class: `oa-toast oa-enter${attn ? ' is-attn' : ''}${ask ? ' is-ask' : ''}${sticky ? ' is-sticky' : ''}`, role: role ?? (ask ? 'dialog' : attn ? 'alert' : 'status'), 'aria-label': ask ? title : null},
-      head, body ? el('p', {text: body}) : null, bar, actions.length ? el('div', {class: 'act'}, ...actions) : null)
-    const t = {node, bar, head, timer: 0, closed: false,
+      head, para(body), extra, bar, actions.length ? el('div', {class: 'act'}, ...actions) : null)
+    const t = {node, bar, head, timer: 0, closed: false, sticky,
+      // A sticky toast (saving, a countdown) waits; unstick() starts the normal 6 s.
+      unstick() { t.sticky = false; node.classList.remove('is-sticky'); t.arm() },
       set title(v) { setText(head.querySelector('.ct-title'), v) },
+      set icon(name) { head.firstChild.replaceWith(ic(name)) },
+      set body(v) { const p = para(v), old = node.querySelector(':scope>p'); if (old && p) old.replaceWith(p); else if (old) old.remove(); else if (p) head.after(p) },
       set progress(p) { if (bar) bar.firstChild.style.width = `${Math.round(Math.min(1, Math.max(0, p)) * 100)}%` },
       close() { if (t.closed) return; t.closed = true; clearTimeout(t.timer); node.remove(); t.onclose?.() },
       actions(list) { node.querySelector(':scope>.act')?.remove(); if (list.length) node.append(el('div', {class: 'act'}, ...list)) },
       arm() {
         clearTimeout(t.timer)
-        if (ask || sticky) return
+        if (ask || t.sticky) return
         t.timer = setTimeout(() => { if (!node.matches(':hover,:focus-within')) t.close(); else t.arm() }, 6000)
       },
     }
@@ -351,6 +400,7 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
     const r = ring
     if (!r) { phase = 'off'; return render() }
     ring = null; phase = 'off'
+    endHandsFree()
     clearInterval(r.poll); clearInterval(r.memPoll)
     r.worker.postMessage({t: 'stop'})
     r.worker.terminate()
@@ -441,7 +491,10 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
       case 'stats': if (!m.peaks && lastStats?.peaks) m.peaks = lastStats.peaks; r.stats = lastStats = m; paint(); break
       case 'wiped': r.wipes.push({ms: m.ms, bytes: m.bytes}); break
       case 'error': if (m.where === 'video' && r.video) { note = {kind: 'info', text: 'The video encoder stopped, so Clip That keeps voice only now.'}; render() } break
-      case 'save-begin': case 'chunk': case 'progress': case 'saved': case 'save-error': saveJob?.message(m); break
+      // A part of a save that was cancelled or failed is refused, so the worker stops.
+      case 'chunk': if (saveJob?.id === m.id) void saveJob.message(m); else r.worker.postMessage({t: 'ack', id: m.id, n: m.n, error: CANCELLED}); break
+      case 'save-begin': case 'progress': case 'saved': case 'save-error': saveJob?.message(m); break
+      case 'moments': if (ring === r) hf.moments(m); break
     }
   }
   function tick(r) {
@@ -471,30 +524,40 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
     const r = ring
     if (!r) return
     r.chan = state()?.channel
+    // Held moments go with the ring, at once (the worker drops them too).
+    endHandsFree()
     wipeRing(r)
     if (r.video?.kind === 'stream') queueMicrotask(() => r.video?.follow?.())
     paint()
   }
 
   // ---------------------------------------------------------- saving
-  async function save(from = 'hotkey') {
+  // from: 'hotkey' | 'tally' | 'callbar' | 'api' | 'voice' | 'moment'.
+  // opts.trigger {who:'self'|'peer', name}: a hands-free save (ear toasts).
+  // opts.moment: a held moment's id (0:30; no toasts unless it fails;
+  // opts.onProgress(p) drives its popover row). Resolves {ok, c} or {ok:false, error}.
+  async function save(from = 'hotkey', opts = {}) {
     const r = ring
     if (!r) {
-      if (state()) toast({title: 'Clip That is off', body: 'Turn it on in Settings, Clip That. It keeps the last minutes ready in memory.', iconName: 'history',
+      if (state() && !opts.moment) toast({title: 'Clip That is off', body: 'Turn it on in Settings, Clip That. It keeps the last minutes ready in memory.', iconName: 'history',
         actions: [btn('Open Clip That', () => openSettings())]})
-      return
+      return {ok: false, error: 'Clip That is off.'}
     }
     const now = performance.now()
-    if (now - lastSave < DEBOUNCE_MS || saveJob) return
-    lastSave = now
-    const seconds = Math.min(prefs.seconds, Math.max(1, r.stats?.reach ?? prefs.seconds))
-    const t = toast({title: `Saving ${clock(seconds)} clip, 0%`, progress: 0, sticky: true})
+    if (saveJob || (!opts.moment && now - lastSave < DEBOUNCE_MS)) return {ok: false, error: 'busy'}
+    if (!opts.moment) lastSave = now
+    const trigger = opts.trigger ?? null, moment = typeof opts.moment === 'string' ? opts.moment : null
+    const seconds = moment ? 30 : Math.min(prefs.seconds, Math.max(1, r.stats?.reach ?? prefs.seconds))
+    const lead = trigger ? [whoSaid(trigger)] : null
+    // A moment's row shows its own progress; a voice save says who said it.
+    const t = moment ? silentToast() : toast({title: `Saving ${clock(seconds)} clip, 0%`, progress: 0, sticky: true, iconName: trigger ? 'ear' : 'history', body: lead})
     const id = crypto.randomUUID(), chan = String(r.chan)
-    let mainId = null, begun = null, closed = false
-    const job = saveJob = {ring: r, id, left: false,
+    let mainId = null, begun = null, closed = false, settle
+    const outcome = new Promise(res => { settle = res })
+    const job = saveJob = {ring: r, id, left: false, moment,
       async message(m) {
         if (m.id !== id || closed) return
-        if (m.t === 'progress') { t.title = `Saving ${clock(seconds)} clip, ${Math.round(m.p * 100)}%`; t.progress = m.p }
+        if (m.t === 'progress') { t.title = `Saving ${clock(seconds)} clip, ${Math.round(m.p * 100)}%`; t.progress = m.p; opts.onProgress?.(m.p) }
         else if (m.t === 'save-begin') begun = api.clips('save', {op: 'begin', ext: m.ext, kind: m.kind, seconds, channel: chan})
         else if (m.t === 'chunk') {
           let error = null
@@ -515,11 +578,13 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
         if (mainId) void api.clips('save', {op: 'abort', id: mainId})
         else void begun?.then(b => b?.id && api.clips('save', {op: 'abort', id: b.id}))
         t.close()
-        toast({title: 'Clip not saved', body: text, attn: true, iconName: 'circle-alert'})
+        // A cancelled moment save says nothing; any other failure says which.
+        if (text !== CANCELLED) toast({title: 'Clip not saved', body: moment ? [`The moment from ${ago(hf.momentWall(moment))}: `, text] : text, attn: true, iconName: 'circle-alert'})
+        settle({ok: false, error: text})
       },
     }
     // The ext is fixed by what the ring holds; tell main before the first part.
-    r.worker.postMessage({t: 'save', id, seconds})
+    r.worker.postMessage({t: 'save', id, seconds, moment})
     async function finish(m) {
       if (closed) return
       // Main must know the real kind: a "video" ring without frames saves voice.
@@ -527,22 +592,60 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
       const c = await api.clips('save', {op: 'commit', id: mainId, duration: m.duration})
       closed = true; saveJob = null
       t.close()
-      if (!c || c.error) return toast({title: 'Clip not saved', body: c?.error || 'Could not save the clip.', attn: true, iconName: 'circle-alert'})
-      saved({...c, duration: m.duration, kind: m.kind, video: m.video, channel: chan, channelName: channelName(), left: job.left})
+      if (!c || c.error) {
+        toast({title: 'Clip not saved', body: c?.error || 'Could not save the clip.', attn: true, iconName: 'circle-alert'})
+        return settle({ok: false, error: c?.error || 'Could not save the clip.'})
+      }
+      const clip = {...c, duration: m.duration, kind: m.kind, video: m.video, channel: chan, channelName: channelName(), left: job.left}
+      settle({ok: true, c: clip, posted: saved(clip, {trigger, moment})})
     }
+    return outcome
+  }
+  const CANCELLED = 'Cancelled.'
+  // A stand-in for the saving toast of a moment (its popover row shows progress).
+  const silentToast = () => ({set title(v) {}, set progress(v) {}, close() {}})
+  const whoSaid = trigger => el('b', {class: 'vt-who', text: trigger.who === 'peer' ? `${trigger.name || 'Someone'} said ${PHRASE}.` : `You said ${PHRASE}.`})
+  function ago(wall) {
+    const m = Math.max(0, Math.round((Date.now() - wall) / 60000))
+    return m < 1 ? 'just now' : `${m} min ago`
   }
   // A clip is on disk. Then: the ask-once question, or the remembered choice.
-  function saved(c) {
+  // Hands-free (V5-V7): your own phrase follows the choice, an automatic post
+  // waiting 5 s for Undo; a friend's phrase is never posted for you. A held
+  // moment (a deliberate Save in the Moments popover) follows the choice with
+  // no wait and no toast. Returns a promise of the outcome line for moments.
+  function saved(c, {trigger = null, moment = null} = {}) {
     const edit = typeof window.soundstageEditor?.open === 'function' && c.handle
+    const friend = trigger?.who === 'peer'
+    const waiting = moment ? 0 : unsavedMoments().length
+    let t = null
+    const post = () => btn(`Post to #${c.channelName}`, () => void postClip(c, false, t), {iconName: 'upload'})
     const actions = () => [
+      waiting ? btn('Review', () => openPop(), {iconName: 'flag'}) : null,
+      trigger && (friend || prefs.share === 'ask') ? post() : null,
       btn('Play', () => void api.clips('open', {clipId: c.clipId, how: 'play'}).then(r => r?.error && warn(r.error)), {iconName: 'play'}),
       btn('Show in folder', () => void api.clips('open', {clipId: c.clipId}).then(r => r?.error && warn(r.error)), {iconName: 'folder-open'}),
       edit ? btn('Edit', () => window.soundstageEditor.open({handleId: c.handle, name: c.name}), {iconName: 'scissors'}) : null,
-      prefs.share === 'ask' ? btn(`Post to #${c.channelName}`, () => void postClip(c, false, t), {iconName: 'upload'}) : null,
+      !trigger && prefs.share === 'ask' ? post() : null,
     ].filter(Boolean)
-    const t = toast({title: `Clip saved, ${clock(c.duration)}, ${size(c.bytes)}`, actions: actions()})
+    const title = `Clip saved, ${clock(c.duration)}, ${size(c.bytes)}`
+    if (moment) {
+      if (prefs.share === 'auto') return postClip(c, true, null, {quiet: true})
+      if (prefs.share === null) { const t0 = toast({title, actions: actions()}); askOnce(c, t0, actions) }
+      return Promise.resolve('Saved on this PC')
+    }
+    const lead = trigger ? whoSaid(trigger) : null
+    const waitText = waiting ? `${waiting} big moment${waiting === 1 ? ' is' : 's are'} waiting.` : ''
+    if (friend) {
+      overlayLine(`${trigger.name || 'Someone'} said ${PHRASE}. Saved, ${clock(c.duration)}`)
+      t = toast({title, iconName: 'ear', body: [lead, ' Saved on your PC only, so chat doesn\'t get two copies.', waitText ? ` ${waitText}` : ''], actions: actions()})
+      return Promise.resolve('Saved on this PC')
+    }
+    if (trigger && prefs.share === 'auto') return countdown(c, {title, lead, actions})
+    t = toast({title, iconName: trigger ? 'ear' : 'history', body: trigger ? [lead, waitText ? ` ${waitText}` : ''] : waitText || null, actions: actions()})
     if (prefs.share === null) askOnce(c, t, actions)
     else if (prefs.share === 'auto') void postClip(c, true, t)
+    return Promise.resolve('Saved on this PC')
   }
   // One question at a time: clips saved while it is open join it, and the
   // answer applies to every clip waiting on it.
@@ -582,19 +685,26 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
     password: () => 'This channel\'s files need a password. Use Post to enter it.',
     failed: () => 'Upload failed.',
   }
-  async function postClip(c, auto, saveToast) {
+  // Resolves the outcome line (a moment's row shows it); quiet: no toasts
+  // (the Moments popover row says what happened instead).
+  async function postClip(c, auto, saveToast, {quiet = false} = {}) {
     const r = auto ? await api.clips('save', {op: 'post', clipId: c.clipId, maxBytes: prefs.shareMaxMB * MB}) : await api.clips('share', {clipId: c.clipId})
-    if (!r || r.error) return toast({title: 'Saved on your PC only', body: r?.error || REASONS.failed(c), attn: true, iconName: 'circle-alert'})
+    if (!r || r.error) {
+      if (!quiet) toast({title: 'Saved on your PC only', body: r?.error || REASONS.failed(c), attn: true, iconName: 'circle-alert'})
+      return r?.error || REASONS.failed(c)
+    }
     if (r.posted) {
       saveToast?.close()
-      return toast({title: `Posted to #${c.channelName}, ${size(c.bytes)}`, iconName: 'upload'})
+      if (!quiet) toast({title: `Posted to #${c.channelName}, ${size(c.bytes)}`, iconName: 'upload'})
+      return `Posted to #${c.channelName}`
     }
-    if (r.reason === 'server-off') return
-    if (r.paused && auto) return   // already said once this connection
-    if (r.first && (r.reason === 'permission' || r.reason === 'quota')) return refusedNotice(c, r.reason)
+    if (r.reason === 'server-off') return 'Saved on this PC'
+    if (r.paused && auto) return 'Saved on this PC. Posting is paused until you reconnect.'   // already said once this connection
+    if (r.first && (r.reason === 'permission' || r.reason === 'quota')) { if (!quiet) void refusedNotice(c, r.reason); return REASONS[r.reason](c) }
     const body = r.reason === 'size' ? `${size(c.bytes)} is over your ${prefs.shareMaxMB} MB posting limit.` : (REASONS[r.reason] ?? REASONS.failed)(c)
-    toast({title: 'Saved on your PC only', body, attn: true, iconName: 'circle-alert',
+    if (!quiet) toast({title: 'Saved on your PC only', body, attn: true, iconName: 'circle-alert',
       actions: [r.reason === 'failed' ? btn('Retry', () => void postClip(c, false)) : null, btn('Show in folder', () => void api.clips('open', {clipId: c.clipId}), {iconName: 'folder-open'})].filter(Boolean)})
+    return body
   }
   // One quiet notice per server and connection; automatic posting pauses
   // until the next connect. Admins get a way to the setting that fixes it.
@@ -630,7 +740,7 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
       const reach = ring.effCap ? Math.min(prefs.seconds, (ring.stats?.rate ? ring.effCap / ring.stats.rate : prefs.seconds)) : prefs.seconds
       const text = clock(reach), tone = onAir() ? 'rec' : 'plate'
       tally.set('clip', {tone, icon: 'history', text: `Clip ${text}`, short: text,
-        label: `Clip That on: the last ${text} is kept in memory${tone === 'plate' ? ', your game only. Nobody sees you as recording' : ''}. Save a clip`, title: `Save the last ${text}. Right-click for Clip That settings.`, action: () => void save('tally')})
+        label: clipLabel(text, tone), title: hfLabel(text) ?? `Save the last ${text}. Right-click for Clip That settings.`, action: () => void save('tally')})
       tally.navBug('settingsTabClip', 'Rec', tone)
       const bug = tally.slot('clip')
       if (bug && !bug.dataset.ctMenu) { bug.dataset.ctMenu = '1'; bug.addEventListener('contextmenu', e => { e.preventDefault(); openSettings() }) }
@@ -638,9 +748,20 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
     if (callBtn) {
       callBtn.hidden = !state()
       callBtn.setAttribute('aria-pressed', String(!!ring))
-      const label = ring ? 'Clip That: save the last minutes' : 'Clip That (off): open settings'
+      const label = ring ? hfLabel(clock(prefs.seconds)) ?? 'Clip That: save the last minutes' : 'Clip That (off): open settings'
       if (callBtn.title !== label) { callBtn.title = label; callBtn.setAttribute('aria-label', label) }
     }
+    momentsTally()
+  }
+  // §5.1: with hands-free on, the Clip bug's label and tooltip say how to save (no new colour).
+  function hfLabel(text) {
+    if (!ring || !prefs.handsFree) return null
+    const key = keyName('clip'), e = hfs.ears.state
+    if (e === 'stopped' || e === 'failed') return `Clip That on: the last ${text} is kept in memory. Hands-free stopped${key ? `; press ${key} to save` : ''}.`
+    return `Clip That on: the last ${text} is kept in memory. Say ${PHRASE}${key ? ` or press ${key}` : ''} to save.`
+  }
+  function clipLabel(text, tone) {
+    return hfLabel(text) ?? `Clip That on: the last ${text} is kept in memory${tone === 'plate' ? ', your game only. Nobody sees you as recording' : ''}. Save a clip`
   }
 
   // ---------------------------------------------------------- settings page
@@ -708,19 +829,31 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
         el('div', {class: 'ct-right'}, ui.stops,
           el('div', {class: 'ct-fillbox'}, el('div', {class: 'ct-fillhead'}, ui.fillHead, ui.fillWhere), ui.fill, ui.ticks))),
       ui.opts,
-      el('div', {class: 'ct-sect', text: 'Memory'}), ui.mem,
       el('div', {class: 'ct-two'},
         el('div', {class: 'oa-field'}, el('label', {text: 'Hotkey'}), ui.keys),
         el('div', {class: 'oa-field'}, el('label', {for: 'clipFolder', text: 'Save clips to'}), ui.folder)),
+      // Hands-free (design-voice-trigger-027 V1): how a clip gets saved, then where it goes.
+      ui.hfHead = el('div', {class: 'ct-sect', id: 'clipHandsHead', text: 'Hands-free'}),
+      ui.hfSlot = el('div'),
       el('div', {class: 'ct-sect', text: 'Post clips to channel chat'}),
       el('div', {class: 'ct-share'}, ui.share, ui.maxLabel, ui.max, ui.fit),
       ui.shareNote,
       el('ul', {class: 'ct-plain'},
         el('li', {text: 'Never automatic in channels with a password, or after you\'ve left the channel the clip came from.'}),
-        el('li', {text: 'If a clip is too big, you can\'t upload there, or the server\'s file space is full, it stays on your PC and you\'re told why.'})),
-      ui.serverRow))
+        el('li', {text: 'If a clip is too big, you can\'t upload there, or the server\'s file space is full, it stays on your PC and you\'re told why.'}),
+        el('li', {text: `Hands-free: only clips you said ${PHRASE} for. Someone else's ${PHRASE} is never posted for you.`})),
+      ui.serverRow,
+      // Memory is reference material: last (V1).
+      el('div', {class: 'ct-sect', text: 'Memory'}), ui.mem))
 
-    ui.sw.onclick = () => { if (ring) void disarm('off'); else void arm() }
+    // Turning off with held moments asks first (P3); Esc there keeps it on.
+    ui.sw.onclick = () => {
+      if (!ring) return void arm()
+      if (hfs.asking) return ui.banner.querySelector('.vt-ask__acts .oa-btn--primary')?.focus({preventScroll: true})
+      if (unsavedMoments().length) return askOff()
+      void disarm('off')
+    }
+    ui.banner.addEventListener('keydown', e => { if (hfs.asking && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); keepOn() } })
     const roving = (group, pick) => {
       group.addEventListener('click', e => { const n = e.target.closest('[role=radio]'); if (n && group.contains(n) && n.getAttribute('aria-disabled') !== 'true') pick(n) })
       group.addEventListener('keydown', e => {
@@ -743,6 +876,7 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
     for (const seg of [ui.source, ui.quality]) seg.addEventListener('click', e => e.stopPropagation())
     roving(ui.limits, n => { savePrefs({memLimit: +n.dataset.v}); ring?.worker.postMessage({t: 'config', seconds: prefs.seconds, cap: prefs.memLimit}) })
     roving(ui.share, n => savePrefs({share: n.dataset.v}))
+    ui.hfSlot.replaceWith(buildHandsFree(roving))
     ui.max.onchange = () => savePrefs({shareMaxMB: +ui.max.value})
     ui.folder.onclick = async () => {
       const r = await api.clips('folder')
@@ -755,8 +889,9 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
       paint()
     }
     // Opening the page refreshes the folder, memory and encoder facts once.
-    new MutationObserver(() => { if (!pane.hidden && $('settings')?.open) void refresh() }).observe(pane, {attributes: true, attributeFilter: ['hidden']})
-    $('settings')?.addEventListener('close', () => paint())
+    new MutationObserver(() => { if (!pane.hidden && $('settings')?.open) void refresh(); else if (pane.hidden) stopTest(); pollMetrics() }).observe(pane, {attributes: true, attributeFilter: ['hidden']})
+    // Closing Settings ends a Test (the microphone is released at once).
+    $('settings')?.addEventListener('close', () => { stopTest(); pollMetrics(); paint() })
   }
   async function refresh() {
     const info = await api.clips('state').catch(() => null)
@@ -803,6 +938,7 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
   }
 
   function render() {
+    syncEars()
     renderTally()
     paint()
   }
@@ -818,7 +954,9 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
     const air = onAir()
     ui.bug.classList.toggle('is-rec', !on || air)
     ui.bug.classList.toggle('is-plate', on && !air)
-    ui.bannerText.replaceChildren(...(on && ring.flag ? [el('b', {text: 'Clip That is on.'}), ' People in your channel see you as recording, in Soundstage and in official TeamSpeak clients.']
+    if (on && hfs.asking) paintAsk()
+    else unAsk()
+    if (!(on && hfs.asking)) ui.bannerText.replaceChildren(...(on && ring.flag ? [el('b', {text: 'Clip That is on.'}), ' People in your channel see you as recording, in Soundstage and in official TeamSpeak clients.']
       : on ? [el('b', {text: 'Clip That is on.'}), ' Keeping your game only, without party chat, so nobody sees you as recording.']
       : phase === 'arming' ? [el('b', {text: 'Turning on…'}), wantsFlag() ? ' Asking the server to show you as recording first.' : ' Starting your game capture.']
         : [el('b', {text: 'Clip That is off.'}), s ? ' Nothing is kept.' : ' Nothing is kept. Connect to a server to turn it on.']))
@@ -843,7 +981,7 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
     ui.fillHead.replaceChildren(...(on ? [el('b', {text: `Ready to clip: ${clock(reach)}`}), ` of ${clock(sec)}`] : [el('b', {text: 'Nothing is kept.'})]))
     setText(ui.fillWhere, on ? `Fills while you stay in ${name}. Switching channels clears it.` : 'Turn on Clip That to start keeping the last minutes.')
     ui.done.style.width = `${(reach / sec) * 100}%`
-    ui.fill.setAttribute('aria-label', on ? `Ready to clip ${spoken(reach)} of ${spoken(sec)}` : 'Nothing is kept')
+    ui.fill.setAttribute('aria-label', on ? `Ready to clip ${spoken(reach)} of ${spoken(sec)}.${paintPins(sec, reach)}` : 'Nothing is kept')
     const peaks = on && Array.isArray(lastStats?.peaks) ? lastStats.peaks.slice(-Math.ceil(reach)) : []
     // One 2 px bar every 3 px across the filled part; each shows the loudest second it covers.
     const bars = peaks.length ? Math.max(0, Math.floor((ui.fill.clientWidth || 640) * (reach / sec) / 3)) : 0
@@ -940,7 +1078,599 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
       ui.serverNever.checked = server.share === 'never'
       setText(ui.serverRow.lastChild, `Never post clips on ${s.server || 'this server'}`)
     }
+    paintHandsFree()
+    pollMetrics()
   }
+
+  // ---------------------------------------------------------- hands-free
+  // design-voice-trigger-027: "Say “clip that” to save", Test it, Mark big
+  // moments. Main runs Clip Ears (clip-ears.mjs) from the config sent here;
+  // this page decides what a "heard" or "mark" event does.
+  const hasEars = typeof api.clipEars === 'function'
+  const overlayLine = text => { try { api.overlayFeed?.('toast', {kind: 'clip', author: 'Clip That', text}) } catch { /* overlay gone */ } }
+  // A global key's name, as "Ctrl Shift C" (null when not set or global keys are off).
+  function keyName(action) {
+    const p = hotkeys?.prefs, b = p?.binds?.[action]?.global
+    return b && p.global ? hotkeys.label(b).split('+').join(' ') : null
+  }
+  // P4: friends are listened to only while the ring keeps party chat and the
+  // server shows you recording. Before arming, the option follows the mode.
+  const anyoneAvailable = () => wantsParty() && (!ring || !!ring.flag)
+  const effAnyone = () => prefs.handsFree && prefs.scope === 'anyone' && !!ring && wantsParty() && !!ring.flag
+  function syncEars() {
+    if (!hasEars) return
+    const cfg = {armed: !!ring && phase === 'on', phrase: prefs.handsFree, moments: prefs.moments, anyone: effAnyone(), sensitivity: prefs.sensitivity, board: hfs.boardTx}
+    const key = JSON.stringify(cfg)
+    if (key === hfs.sent) return
+    hfs.sent = key
+    void api.clipEars('config', cfg).then(v => { if (v && !v.error) earsState(v) }).catch(() => {})
+  }
+  function earsState(v) {
+    const was = hfs.ears.state
+    hfs.ears = {state: v.state, reason: v.reason ?? '', running: !!v.running, testing: !!v.testing}
+    if (v.state === 'listening') hfs.restarting = false
+    else if ((v.state === 'stopped' || v.state === 'failed') && was !== v.state && ring && !hfs.test) {
+      if (hfs.restarting) {
+        hfs.restarting = false
+        toast({title: 'Hands-free couldn\'t restart', iconName: 'ear-off', attn: true, role: 'alert',
+          body: 'Clip That is still on, and your hotkey still works. Turn hands-free off and on in Settings to try again.',
+          actions: [btn('Clip That settings', () => openSettings(), {quiet: true})]})
+      } else if (v.state === 'stopped') {
+        overlayLine('Hands-free stopped. Hotkey still works')
+        const t = toast({title: 'Hands-free stopped', iconName: 'ear-off', attn: true, role: 'alert',
+          body: `Saying ${PHRASE} won't save for now. Clip That is still on, and your hotkey still works.`,
+          actions: [btn('Restart hands-free', () => { t.close(); void restartEars() }, {iconName: 'rotate-ccw'}), btn('Clip That settings', () => openSettings(), {quiet: true})]})
+      }
+    }
+    render()
+  }
+  async function restartEars() {
+    hfs.restarting = true
+    const v = await api.clipEars('restart').catch(() => null)
+    if (v && !v.error) earsState(v)
+  }
+  function onEars(ev) {
+    if (!ev || typeof ev !== 'object') return
+    if (ev.t === 'state') return earsState(ev)
+    if (ev.t === 'mark') { if (ring && prefs.moments && !hfs.test) ring.worker.postMessage({t: 'mark', id: crypto.randomUUID(), wall: Number(ev.at) || Date.now()}); return }
+    if (ev.t === 'hit') return heard(ev)
+  }
+  // A phrase. Silent by design: within 10 s of the last hands-free save, while
+  // a save runs, a friend's echo in your own voice (the friend wins within
+  // 1.5 s), or your own while a Test runs. Main already dropped muted,
+  // deafened, whispers, AI agents and the soundboard.
+  function heard(ev) {
+    if (ev.who === 'test') return testHeard(ev)
+    if (!ring || phase !== 'on' || !prefs.handsFree) return
+    const now = performance.now()
+    if (ev.who === 'peer') {
+      if (!effAnyone()) return
+      if (hfs.pendingSelf) { clearTimeout(hfs.pendingSelf); hfs.pendingSelf = 0 }
+      hfs.lastPeer = now
+      return voiceSave({who: 'peer', name: String(ev.name ?? '').slice(0, 64)})
+    }
+    if (ev.who !== 'self' || hfs.test) return
+    if (now - hfs.lastPeer < ECHO_MS || hfs.pendingSelf) return
+    // With friends listened to, wait out the echo window first.
+    if (effAnyone()) { hfs.pendingSelf = setTimeout(() => { hfs.pendingSelf = 0; voiceSave({who: 'self'}) }, ECHO_MS); return }
+    voiceSave({who: 'self'})
+  }
+  function voiceSave(trigger) {
+    const now = performance.now()
+    if (!ring || saveJob || now - hfs.lastVoice < VOICE_COOLDOWN_MS) return
+    hfs.lastVoice = now
+    void save('voice', {trigger})
+  }
+
+  // ---- 5 s Undo before an automatic post (V6, P1)
+  function countdown(c, {title, lead, actions}) {
+    const where = `#${c.channelName}`
+    // Posting can't happen (too big, left the channel): say so now, no countdown.
+    if (c.left || c.bytes > prefs.shareMaxMB * MB) {
+      const t = toast({title, iconName: 'ear', body: [lead], actions: actions().filter(b => !/^Post to/.test(b.textContent))})
+      return postClip(c, true, t)
+    }
+    const pre = el('span', {'aria-hidden': 'true'}), num = el('span', {class: 'num', 'aria-hidden': 'true'}), tail = el('span', {'aria-hidden': 'true', text: ' s.'})
+    // Announced once (the visible number is hidden from screen readers).
+    const sr = el('span', {class: 'vt-sr', text: ` Posting to ${c.channelName} in 5 seconds. Press Undo to keep it on your PC.`})
+    const rule = el('i'), bar = el('div', {class: 'vt-count', 'aria-hidden': 'true'}, rule)
+    const play = () => void api.clips('open', {clipId: c.clipId, how: 'play'}).then(r => r?.error && warn(r.error))
+    const folder = () => void api.clips('open', {clipId: c.clipId}).then(r => r?.error && warn(r.error))
+    let left = UNDO_MS, since = performance.now(), paused = false, over = false, tick = 0, anim = null
+    const undoBtn = btn('Undo', () => undo(), {primary: true, iconName: 'undo-2'})
+    const t = toast({title, iconName: 'ear', body: [lead, pre, num, tail, sr], extra: bar, sticky: true,
+      actions: [undoBtn, btn('Play', play, {iconName: 'play'}), btn('Show in folder', folder, {iconName: 'folder-open'})]})
+    try { anim = rule.animate([{transform: 'scaleX(1)'}, {transform: 'scaleX(0)'}], {duration: UNDO_MS, fill: 'forwards', easing: 'linear'}) } catch { /* no WAAPI */ }
+    const show = () => {
+      pre.textContent = paused ? ` Posting to ${where} when you move away.` : ` Posting to ${where} in `
+      num.textContent = paused ? '' : String(Math.max(1, Math.ceil(left / 1000)))
+      tail.textContent = paused ? '' : ' s.'
+    }
+    const remaining = () => paused ? left : left - (performance.now() - since)
+    function pause() { if (over || paused) return; left = remaining(); paused = true; anim?.pause(); show() }
+    function resume() { if (over || !paused) return; paused = false; since = performance.now(); anim?.play(); show() }
+    const inside = () => t.node.matches(':hover') || t.node.contains(document.activeElement)
+    t.node.addEventListener('pointerenter', pause)
+    t.node.addEventListener('focusin', pause)
+    t.node.addEventListener('pointerleave', () => { if (!t.node.contains(document.activeElement)) resume() })
+    t.node.addEventListener('focusout', () => setTimeout(() => { if (!inside()) resume() }))
+    const finish = () => { over = true; clearInterval(tick); if (hfs.undo === handle) hfs.undo = null }
+    async function go() {
+      finish()
+      bar.remove()
+      const out = await postClip(c, true, t)
+      if (!t.closed) t.close()
+      return out
+    }
+    function undo() {
+      if (over) return false
+      finish()
+      anim?.cancel(); bar.remove()
+      t.title = 'Kept on your PC'
+      t.icon = 'hard-drive'
+      t.body = `Not posted to ${where}.`
+      t.actions([btn('Post anyway', () => { t.close(); void postClip(c, false) }, {iconName: 'upload'}), btn('Show in folder', folder, {iconName: 'folder-open'})])
+      t.unstick()
+      return true
+    }
+    let settle
+    const outcome = new Promise(res => { settle = res })
+    const handle = hfs.undo = {undo: () => { if (undo()) settle('Saved on this PC') },
+      // Disconnect: nothing is posted, nothing more is said.
+      cancel: () => { if (over) return; finish(); anim?.cancel(); settle('Saved on this PC') }}
+    t.onclose = () => { /* dismissing is not Undo: the post still goes at 0 */ }
+    show()
+    tick = setInterval(() => {
+      const ms = remaining()
+      if (ms <= 0) void go().then(settle)
+      else if (!paused) { left = ms; since = performance.now(); show() }
+    }, 200)
+    const key = keyName('clipKeep')
+    overlayLine(key ? `Clip saved, ${clock(c.duration)}. Press ${key} to keep it off chat` : `Clip saved, ${clock(c.duration)}. Posting in 5 s`)
+    return outcome
+  }
+
+  // ---- Settings: the Hands-free section (contract §3; copy at the top of the file)
+  function buildHandsFree(roving) {
+    const sw = (id, label, hint) => el('button', {type: 'button', role: 'switch', class: 'oa-switch', id, 'aria-checked': 'false', 'aria-labelledby': `${id}L`, 'aria-describedby': `${id}H`})
+    ui.hfVoice = sw('clipVoice')
+    ui.hfMoments = sw('clipMoments')
+    ui.hfWho = el('span', {class: 'oa-seg', role: 'radiogroup', 'aria-labelledby': 'clipWhoL'},
+      el('span', {role: 'radio', tabindex: '-1', 'data-v': 'self', text: 'Only my voice'}), el('span', {role: 'radio', tabindex: '-1', 'data-v': 'anyone', text: 'Anyone in the channel'}))
+    ui.hfWhoHint = el('span', {class: 'oa-hint', id: 'clipWhoHint'})
+    ui.hfSens = el('span', {class: 'oa-seg', role: 'radiogroup', 'aria-labelledby': 'clipSensL'},
+      ...SENSITIVITY.map(k => el('span', {role: 'radio', tabindex: '-1', 'data-v': k, text: k[0].toUpperCase() + k.slice(1)})))
+    ui.hfTestLabel = el('span', {text: 'Test it'})
+    ui.hfTestBtn = el('button', {type: 'button', class: 'oa-btn oa-btn--sm vt-test-btn', id: 'clipTest', 'aria-pressed': 'false'}, ic('mic-vocal'), ui.hfTestLabel)
+    ui.hfSensHint = el('span', {class: 'oa-hint'})
+    ui.hfStatus = el('div', {class: 'vt-status', role: 'status'})
+    ui.hfNote = el('div', {class: 'oa-note', role: 'alert', hidden: true})
+    ui.hfTest = el('div', {class: 'vt-test', role: 'group', 'aria-labelledby': 'clipTestH', hidden: true})
+    ui.hfSub = el('div', {class: 'vt-sub', hidden: true},
+      el('div', {class: 'vt-ctl'}, el('span', {class: 'vt-lab', id: 'clipWhoL', text: 'Whose voice'}), el('div', {class: 'vt-line'}, ui.hfWho, ui.hfWhoHint)),
+      el('div', {class: 'vt-ctl'}, el('span', {class: 'vt-lab', id: 'clipSensL', text: 'Sensitivity'}), el('div', {class: 'vt-line'}, ui.hfSens, ui.hfTestBtn, ui.hfSensHint)),
+      ui.hfStatus, ui.hfNote, ui.hfTest)
+    ui.hfBox = el('div', {class: 'vt'},
+      el('div', {class: 'vt-row'}, ui.hfVoice, el('div', {class: 'vt-main'}, el('b', {id: 'clipVoiceL', text: `Say ${PHRASE} to save`}), el('span', {class: 'oa-hint', id: 'clipVoiceH', text: SAY_HINT}), ui.hfSub)),
+      el('div', {class: 'vt-row'}, ui.hfMoments, el('div', {class: 'vt-main'}, el('b', {id: 'clipMomentsL', text: 'Mark big moments'}), el('span', {class: 'oa-hint', id: 'clipMomentsH', text: MOMENTS_HINT}))),
+      el('ul', {class: 'ct-plain'},
+        el('li', {text: 'Muted, you aren\'t listened to. Deafened, nobody else is.'}),
+        el('li', {text: 'Whispers, AI agents and soundboard sounds never trigger it.'}),
+        el('li', {text: `One hands-free save every 10 seconds. “Did you clip that?” counts too, so automatic posts wait 5 seconds for Undo.`})))
+    ui.hfVoice.onclick = () => { if (prefs.handsFree && hfs.test) stopTest(); savePrefs({handsFree: !prefs.handsFree}) }
+    ui.hfMoments.onclick = () => savePrefs({moments: !prefs.moments})
+    roving(ui.hfWho, n => savePrefs({scope: n.dataset.v}))
+    roving(ui.hfSens, n => { savePrefs({sensitivity: n.dataset.v}); hfs.sent = ''; syncEars() })
+    ui.hfTestBtn.onclick = () => { if (hfs.test) stopTest(); else void startTest() }
+    return ui.hfBox
+  }
+  const STATUS_ICONS = {'mic-off': 'mute', 'headphone-off': 'headphoneOff'}
+  // The line is a live region: it is rebuilt only when its state changes.
+  function status(iconName, ...kids) {
+    const line = el('span', {}, ...kids), key = `${iconName}|${line.textContent}`
+    if (ui.hfStatus.dataset.k === key) return
+    ui.hfStatus.dataset.k = key
+    ui.hfStatus.replaceChildren(ic(STATUS_ICONS[iconName] ?? iconName), line)
+  }
+  function paintHandsFree() {
+    if (!ui.hfBox) return
+    ui.hfVoice.setAttribute('aria-checked', String(prefs.handsFree))
+    ui.hfMoments.setAttribute('aria-checked', String(prefs.moments))
+    ui.hfSub.hidden = !prefs.handsFree
+    // Whose voice (P4): the saved choice is kept; the effective scope shows.
+    const avail = anyoneAvailable(), scope = prefs.scope === 'anyone' && avail ? 'anyone' : 'self'
+    for (const n of ui.hfWho.children) {
+      const c = n.dataset.v === scope
+      n.setAttribute('aria-checked', String(c)); n.tabIndex = c ? 0 : -1
+      if (n.dataset.v === 'anyone' && !avail) { n.setAttribute('aria-disabled', 'true'); n.setAttribute('aria-describedby', 'clipWhoHint') }
+      else { n.removeAttribute('aria-disabled'); n.removeAttribute('aria-describedby') }
+    }
+    setText(ui.hfWhoHint, !avail ? ANYONE_WHY : scope === 'anyone' ? `Also saves your copy when someone else in ${channelName()} says it. It stays on your PC until you post it.`
+      : 'Saves when you say it. Friends with Soundstage save their own.')
+    for (const n of ui.hfSens.children) { const c = n.dataset.v === prefs.sensitivity; n.setAttribute('aria-checked', String(c)); n.tabIndex = c ? 0 : -1 }
+    setText(ui.hfSensHint, hfs.test ? 'Changes apply to the test right away.' : SENS_HINT[prefs.sensitivity])
+    ui.hfTestBtn.setAttribute('aria-pressed', String(!!hfs.test))
+    setText(ui.hfTestLabel, hfs.test ? 'Testing' : 'Test it')
+    ui.hfTestBtn.disabled = !hasEars
+    // One of: the test, an alert note, or the status line.
+    const e = hfs.ears.state
+    ui.hfTest.hidden = !hfs.test
+    const noteKind = !hfs.test && ring && (e === 'stopped' || e === 'failed') ? e : null
+    ui.hfNote.hidden = !noteKind
+    ui.hfStatus.hidden = !!hfs.test || !!noteKind
+    if (noteKind === 'stopped') ui.hfNote.replaceChildren(ic('ear-off'), el('span', {}, el('b', {text: 'Hands-free stopped.'}), ` Saying ${PHRASE} won't save for now. Your hotkey still works.`),
+      btn('Restart', () => void restartEars(), {iconName: 'rotate-ccw'}))
+    else if (noteKind === 'failed') ui.hfNote.replaceChildren(ic('circle-alert'), el('span', {}, el('b', {text: 'Hands-free couldn\'t start on this PC.'}), ' Your hotkey still works. Details are in Diagnostics.'),
+      btn('Try again', () => void restartEars(), {iconName: 'rotate-ccw'}))
+    if (!ui.hfStatus.hidden) paintStatus()
+    if (hfs.test) paintTest()
+  }
+  function paintStatus() {
+    const v = voice(), e = hfs.ears.state
+    if (!ring) return status('ear', 'Starts when you turn on Clip That.')
+    if (e === 'starting' || (e === 'off' && prefs.handsFree)) {
+      if (ui.hfStatus.dataset.k === 'starting') return
+      ui.hfStatus.dataset.k = 'starting'
+      // Determinate by real steps: the process exists (1 of 3); then listening.
+      return ui.hfStatus.replaceChildren(ic('ear'), el('span', {}, el('b', {text: 'Starting hands-free'})), el('span', {class: 'oa-load'}, css(el('i'), {width: `${e === 'starting' ? 33 : 0}%`})))
+    }
+    if (v?.deaf && prefs.scope === 'anyone') return status('headphone-off', el('b', {text: 'You\'re deafened,'}), ' so only your own voice is listened to.')
+    if (v?.muted) return status('mic-off', el('b', {text: 'You\'re muted,'}), ' so your voice isn\'t listened to.')
+    if (prefs.scope === 'anyone' && !effAnyone()) return status('info', el('b', {text: 'Only your voice for now.'}), ' Party chat isn\'t kept, so others aren\'t listened to. You chose Anyone; it comes back when party chat is on.')
+    if ($('mode')?.value === 'ptt') return status('keyboard', el('b', {text: `Listening for ${PHRASE}.`}), ' With push-to-talk, hold your key while you say it.')
+    const m = hfs.metrics
+    if (!m) return status('ear', el('b', {text: `Listening for ${PHRASE}.`}))
+    const cpu = m.cpu === null ? null : `${m.cpu < 1 ? m.cpu.toFixed(1) : Math.round(m.cpu)}% of one processor core`
+    const numbers = `${cpu ? `${cpu}, ` : ''}${Math.round(m.memory / MiB)} MB`
+    // Once a second: only the numbers change, and they aren't announced each time.
+    if (ui.hfStatus.dataset.k === 'metrics') return setText(ui.hfStatus.querySelector('.num'), numbers)
+    ui.hfStatus.dataset.k = 'metrics'
+    ui.hfStatus.replaceChildren(ic('ear'), el('span', {}, el('b', {text: `Listening for ${PHRASE}.`}), ' Right now: ', el('span', {class: 'num', 'aria-live': 'off', text: numbers}), ' of memory.'))
+  }
+  // Clip Ears' real CPU and memory, once a second, only while this page is open.
+  function pollMetrics() {
+    const open = !!$('settings')?.open && !!pane && !pane.hidden && hfs.ears.running && prefs.handsFree
+    if (open && !hfs.metricsTimer) {
+      const read = async () => {
+        const r = await api.clipEars('metrics').catch(() => null)
+        hfs.metrics = r?.value ?? null
+        if (ui.hfStatus && !ui.hfStatus.hidden) paintStatus()
+      }
+      hfs.metricsTimer = setInterval(read, 1000)
+      void read()
+    } else if (!open && hfs.metricsTimer) { clearInterval(hfs.metricsTimer); hfs.metricsTimer = 0; hfs.metrics = null }
+  }
+
+  // ---- Test it (contract §4): local mic, never saves, never posts
+  async function startTest() {
+    if (hfs.test || !hasEars) return
+    const on = await api.clipEars('test', {on: true}).catch(() => null)
+    if (!on || on.error) return warn('Test it couldn\'t start. Press it again.')
+    if (ui.hfTest) delete ui.hfTest.dataset.k
+    const t = hfs.test = {kind: 'say', ends: performance.now() + TEST_MS, tries: [], hits: [], quiet: null, result: null, level: 0, heardAt: performance.now(), engine: null, raf: 0, timer: 0}
+    paint()
+    try {
+      t.engine = await startClipTest({voice, send: bytes => api.clipEars('frame', bytes),
+        onLevel: (level, rms) => { t.level = level; if (rms > 0.002) t.heardAt = performance.now() },
+        onBurst: b => burst(t, b)})
+    } catch (e) { stopTest(); return warn(e.message) }
+    if (hfs.test !== t) { t.engine.stop(); return }
+    t.timer = setInterval(() => {
+      if (hfs.test !== t) return
+      if (performance.now() > Math.max(t.ends, t.quiet?.ends ?? 0)) return stopTest()
+      if (t.quiet && performance.now() > t.quiet.ends) endQuiet(t)
+      paintTest()
+    }, 250)
+    const frame = () => {
+      if (hfs.test !== t) return
+      t.raf = requestAnimationFrame(frame)
+      ui.hfTest.querySelector('.vt-lvl>i')?.style.setProperty('transform', `scaleX(${t.level.toFixed(3)})`)
+      ui.hfTest.querySelector('.vt-lvl')?.setAttribute('aria-valuenow', String(Math.round(t.level * 100)))
+    }
+    t.raf = requestAnimationFrame(frame)
+    ui.hfTest.querySelector('.vt-test__hd .oa-btn')?.focus({preventScroll: true})
+  }
+  function stopTest() {
+    const t = hfs.test
+    if (!t) return
+    hfs.test = null
+    clearInterval(t.timer); cancelAnimationFrame(t.raf)
+    t.engine?.stop()
+    void api.clipEars('test', {on: false}).then(v => { if (v && !v.error) earsState(v) }).catch(() => {})
+    paint()
+    if (ui.hfTest?.contains(document.activeElement) || document.activeElement === document.body) ui.hfTestBtn?.focus({preventScroll: true})
+  }
+  function testHeard(ev) {
+    const t = hfs.test
+    if (!t) return
+    const at = performance.now() - Math.max(0, Date.now() - (Number(ev.at) || Date.now()))
+    if (t.quiet) { t.quiet.found.push(at - t.quiet.started); return paintTest() }
+    t.hits.push(at)
+  }
+  // A speech burst of 0.3-2.5 s ends a try; a hit within it (or up to 1.2 s
+  // after it ends) makes it Heard, timed from the end of speech.
+  function burst(t, b) {
+    if (t.quiet || hfs.test !== t) return
+    setTimeout(() => {
+      if (hfs.test !== t || t.quiet) return
+      const i = t.hits.findIndex(h => h >= b.start - 200 && h <= b.end + 1200)
+      const hit = i >= 0 ? t.hits.splice(i, 1)[0] : null
+      if (!hit && (b.ms < 300 || b.ms > 2500)) return
+      t.tries.push(hit ? {hit: true, s: Math.max(0, hit - b.end) / 1000} : {hit: false})
+      if (t.tries.length > 6) t.tries.shift()
+      paintTest()
+    }, 1250)
+  }
+  function startQuiet() {
+    const t = hfs.test
+    if (!t || t.quiet) return
+    // Keeps Clip Ears listening to the test for the whole check (needs this press).
+    void api.clipEars('test', {on: true}).catch(() => {})
+    t.quiet = {started: performance.now(), ends: performance.now() + QUIET_MS, found: []}
+    t.result = null
+    paintTest()
+    ui.hfTest.querySelector('.vt-test__hd .oa-btn')?.focus({preventScroll: true})
+  }
+  function endQuiet(t, stopped = false) {
+    const q = t.quiet
+    t.quiet = null
+    if (!stopped) t.result = q.found.length ? {found: q.found.length, at: q.found[0] / 1000} : {found: 0}
+    t.ends = Math.max(t.ends, performance.now() + 5000)
+    paintTest()
+  }
+  function paintTest() {
+    const t = hfs.test, box = ui.hfTest
+    if (!t || !box) return
+    const s = state(), v = voice()
+    const q = t.quiet, left = Math.max(0, ((q ? q.ends : t.ends) - performance.now()) / 1000)
+    const silent = performance.now() - t.heardAt > 5000
+    // Rebuilt only when what it says changes; the clock ticks in place.
+    const key = JSON.stringify([!!q, silent, t.tries, t.result, prefs.sensitivity, !!v, !!v?.muted, !!s])
+    if (box.dataset.k === key && box.firstChild) { setText(box.querySelector('.vt-left'), `${clock(Math.ceil(left))} left`); return }
+    box.dataset.k = key
+    const head = el('div', {class: 'vt-test__hd'}, ic(q ? 'ear' : 'mic-vocal'), el('h2', {id: 'clipTestH', text: q ? 'Talk normally' : `Say ${PHRASE} now`}),
+      el('span', {class: 'vt-left', text: `${clock(Math.ceil(left))} left`}),
+      btn(q ? 'Stop' : 'Done', () => { if (hfs.test?.quiet) endQuiet(hfs.test, true); else stopTest() }))
+    const lvl = el('div', {class: 'vt-lvl', role: 'meter', 'aria-label': 'Microphone level', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(Math.round(t.level * 100))},
+      css(el('i'), {transform: `scaleX(${t.level.toFixed(3)})`}))
+    const kids = [head, lvl]
+    if (silent) kids.push(el('div', {class: 'oa-note'}, ic('circle-alert'), el('span', {text: 'No sound from your microphone. Check the input in Voice and audio.'})))
+    else if (q) kids.push(el('p', {class: 'oa-hint', text: 'Chat as you would, and try “click that” or “flip that”. Anything it would have saved shows here.'}))
+    else {
+      kids.push(el('p', {class: 'oa-hint', text: v && !v.muted ? `${channelName()} hears you as usual. Nothing is saved while you test, and nothing you say is written down.`
+        : s && v ? `Testing locally. You stay muted in ${channelName()}; nothing is sent and no clip is saved.` : 'Testing locally. Nothing is sent, and no clip is saved.'}))
+      const tries = t.tries
+      kids.push(el('div', {class: 'vt-tries', role: 'list', 'aria-label': 'Tries'}, ...(tries.length ? [
+        ...tries.map(x => el('span', {class: `vt-try ${x.hit ? 'is-hit' : 'is-miss'}`, role: 'listitem'}, ic(x.hit ? 'check' : 'x'), x.hit ? 'Heard' : 'Missed', x.hit ? el('small', {text: `${x.s.toFixed(1)} s`}) : null)),
+        el('span', {class: 'vt-tally', role: 'status'}, el('b', {text: String(tries.filter(x => x.hit).length)}), ` of ${tries.length} heard`)]
+        : [el('span', {class: 'oa-hint', text: 'Say it the way you would in a game. Each try shows here.'})])))
+      if (tries.some(x => !x.hit)) {
+        kids.push(prefs.sensitivity === 'high'
+          ? el('div', {class: 'vt-tip'}, ic('info'), el('span', {text: 'Say it a little louder or closer to the mic, or in a sentence like “oh, clip that!”'}))
+          : el('div', {class: 'vt-tip'}, ic('info'), el('span', {}, 'Missed one. Say it in a sentence, like “oh, clip that!”, or try ', el('b', {text: 'High'}), ', which catches more.'),
+            btn('Use High', () => { savePrefs({sensitivity: 'high'}); hfs.sent = ''; syncEars() })))
+      }
+      const r = t.result
+      kids.push(el('div', {class: 'vt-test__ft'}, btn(r ? 'Check again' : 'Check it stays quiet', () => startQuiet(), {quiet: true, iconName: 'ear'}),
+        r ? (r.found ? el('div', {class: 'vt-result is-found'}, ic('info'), el('span', {}, `Would have saved ${r.found === 1 ? 'once' : `${r.found} times`}, at ${clock(Math.round(r.at))}. If that wasn't ${PHRASE}, try `, el('b', {text: 'Low'}), '.'))
+          : el('div', {class: 'vt-result'}, ic('circle-check'), el('span', {text: `Stayed quiet for ${clock(QUIET_MS / 1000)}.`}))) : null))
+    }
+    // Keep focus on the head button across repaints (it is rebuilt).
+    const hadFocus = box.contains(document.activeElement) ? document.activeElement.textContent : null
+    box.replaceChildren(...kids)
+    if (hadFocus) [...box.querySelectorAll('button')].find(b => b.textContent === hadFocus)?.focus({preventScroll: true})
+  }
+
+  // ---- Mark big moments (contract §6): rack slot, popover, pins, turn-off ask
+  function onMoments(m) {
+    hfs.list = Array.isArray(m.list) ? m.list : []
+    hfs.held = Number(m.held) || 0
+    // A moment that left memory (wiped, cleared, dropped) can't be saved any more.
+    for (const [id, row] of hfs.rows) if (row.state !== 'saved' && !hfs.list.some(x => x.id === id)) hfs.rows.delete(id)
+    if (hfs.asking && !unsavedMoments().length) hfs.asking = false
+    renderMoments()
+  }
+  const unsavedMoments = () => hfs.list.filter(x => hfs.rows.get(x.id)?.state !== 'saved')
+  function renderMoments() {
+    renderTally()
+    if (hfs.pop?.matches(':popover-open')) renderPop()
+    paint()
+  }
+  function openPop() {
+    if (!ring || !unsavedMoments().length && ![...hfs.rows.values()].some(r => r.state === 'saved')) return
+    // A press on the slot while open light-dismisses on pointerdown; its click must not reopen.
+    if (hfs.popClosedAt === hfs.slotDown && performance.now() - hfs.slotDown < 1000) { hfs.slotDown = -1; return }
+    if (!hfs.pop) {
+      hfs.pop = el('div', {class: 'vt-pop', popover: 'auto', role: 'dialog', 'aria-labelledby': 'clipPopH', id: 'clipMomentsPop'})
+      // Pointerdown on the slot while the popover is open: remember it (capture runs before light dismiss).
+      document.addEventListener('pointerdown', e => {
+        if (hfs.pop?.matches(':popover-open') && tally.slot('moments')?.contains(e.target)) hfs.slotDown = hfs.popClosedAt = performance.now()
+      }, true)
+      hfs.pop.addEventListener('toggle', e => {
+        if (e.newState === 'open') return
+        if (performance.now() - hfs.slotDown > 50) hfs.popClosedAt = performance.now()
+        for (const [id, row] of hfs.rows) if (row.state === 'saved') hfs.rows.delete(id)
+        renderTally()
+        const back = tally.slot('moments')
+        if (back && (!document.activeElement || document.activeElement === document.body || hfs.pop.contains(document.activeElement))) back.focus({preventScroll: true})
+      })
+      document.body.append(hfs.pop)
+    }
+    renderPop()
+    hfs.pop.showPopover()
+    placePop()
+    renderTally()
+    hfs.pop.querySelector('.vt-mo [data-act=save]')?.focus({preventScroll: true})
+  }
+  function placePop() {
+    const pop = hfs.pop, anchor = tally.slot('moments')
+    if (!pop || !anchor) return
+    const a = anchor.getBoundingClientRect(), col = (document.querySelector('main') ?? document.body).getBoundingClientRect(), w = pop.offsetWidth
+    const left = Math.max(col.left + 12, Math.min(a.right - w, col.right - 12 - w))
+    pop.style.left = `${Math.round(Math.max(12, left))}px`
+    pop.style.top = `${Math.round(a.bottom + 6)}px`
+  }
+  addEventListener('resize', () => { if (hfs.pop?.matches(':popover-open')) placePop() })
+  function trace(peaks) {
+    const vals = Array.isArray(peaks) ? peaks : [], bars = 28, per = vals.length / bars || 1
+    const out = [], max = Math.max(0.05, ...vals)
+    for (let i = 0; i < bars; i++) {
+      let p = -1
+      for (let k = Math.floor(i * per); k < Math.max(Math.floor(i * per) + 1, Math.floor((i + 1) * per)); k++) p = Math.max(p, vals[k] ?? -1)
+      out.push(css(el('i', {class: p >= 0.6 * max && p > 0 ? 'is-peak' : null}), {height: `${p < 0 ? 2 : Math.max(2, Math.round(Math.sqrt(p) * 26))}px`}))
+    }
+    // The mark: 0:25 into the 0:30.
+    out.push(css(el('span', {class: 'mk'}), {left: '83%'}))
+    return el('span', {class: 'vt-trace', 'aria-hidden': 'true'}, ...out)
+  }
+  const hhmm = wall => new Date(wall).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', hour12: false})
+  function agoWords(wall) { const m = Math.max(0, Math.round((Date.now() - wall) / 60000)); return m < 1 ? 'just now' : `${m} minute${m === 1 ? '' : 's'} ago` }
+  function renderPop() {
+    const pop = hfs.pop
+    if (!pop) return
+    const focusKey = pop.contains(document.activeElement) ? `${document.activeElement.closest('[data-id]')?.dataset.id ?? ''}|${document.activeElement.dataset.act ?? document.activeElement.textContent}` : null
+    // Newest first: held moments, plus rows saved while the popover is open.
+    const items = new Map()
+    for (const m of hfs.list) items.set(m.id, m)
+    for (const [id, row] of hfs.rows) if (!items.has(id) && row.state === 'saved') items.set(id, row)
+    const list = [...items.values()].sort((a, b) => b.wall - a.wall).slice(0, 5)
+    const unsaved = list.filter(m => !hfs.rows.get(m.id)).length
+    const rows = list.map(m => {
+      const row = hfs.rows.get(m.id), when = ago(m.wall), meta = el('small')
+      let act
+      if (row?.state === 'saving') {
+        meta.textContent = `Saving, ${Math.round((row.p ?? 0) * 100)}%`
+        act = btn('Cancel', () => cancelMoment(m.id), {quiet: true}); act.dataset.act = 'cancel'
+      } else if (row?.state === 'saved') {
+        meta.textContent = row.line
+        act = el('button', {type: 'button', class: 'oa-icbtn', 'aria-label': 'Show in folder', title: 'Show in folder', 'data-act': 'folder', onclick: () => void api.clips('open', {clipId: row.clipId})}, ic('folder-open'))
+      } else {
+        meta.textContent = `${hhmm(m.wall)}, ${m.video ? 'with video' : 'voice'}, ${size(m.bytes)}`
+        act = btn('Save', () => void saveMoment(m.id), {iconName: 'download'}); act.dataset.act = 'save'
+        act.setAttribute('aria-label', `Save the moment from ${agoWords(m.wall)}`)
+      }
+      return el('li', {class: 'vt-mo', 'data-id': m.id}, trace(m.peaks), el('div', {}, el('b', {text: when}), meta), act,
+        row?.state === 'saving' ? el('span', {class: 'oa-load'}, css(el('i'), {width: `${Math.round((row.p ?? 0) * 100)}%`})) : null)
+    })
+    const saveAll = btn(`Save all ${unsaved}`, () => void saveAllMoments(), {primary: true, iconName: 'download'})
+    saveAll.disabled = !unsaved
+    pop.replaceChildren(
+      el('div', {class: 'vt-pop__hd'}, el('h2', {id: 'clipPopH', text: 'Big moments'}), el('span', {class: 'oa-hint', text: `${hfs.list.length} marked`}),
+        el('button', {type: 'button', class: 'oa-icbtn', 'aria-label': 'Close (Esc)', title: 'Close (Esc)', onclick: () => pop.hidePopover()}, ic('x'))),
+      el('p', {text: `Marked when you laughed or shouted. Each keeps 0:30 in memory until you save it, turn off Clip That or leave ${channelName()}.`}),
+      el('ul', {class: 'vt-mos'}, ...rows),
+      el('div', {class: 'vt-pop__ft'}, saveAll, btn('Clear', () => { hfs.queue = []; ring?.worker.postMessage({t: 'moments-clear'}) }, {quiet: true}),
+        el('span', {class: 'oa-hint', text: 'Saved moments follow your posting choice. Up to 5 are kept, newest first.'})))
+    if (focusKey) {
+      const [id, what] = focusKey.split('|')
+      const li = id ? pop.querySelector(`[data-id="${CSS.escape(id)}"]`) : null
+      const target = li ? li.querySelector('button') : [...pop.querySelectorAll('button')].find(b => b.textContent === what)
+      ;(target ?? pop.querySelector('.vt-pop__hd .oa-icbtn'))?.focus({preventScroll: true})
+    }
+  }
+  // One save at a time (the same path as the hotkey, file name included).
+  async function saveMoment(id) {
+    if (hfs.rows.get(id) || !hfs.list.some(x => x.id === id)) return
+    const m = hfs.list.find(x => x.id === id)
+    // Carries its id: once saved, the moment leaves memory and the popover draws this row instead.
+    const row = {id, state: 'saving', p: 0, wall: m.wall, peaks: m.peaks, video: m.video, bytes: m.bytes}
+    hfs.rows.set(id, row)
+    renderMoments()
+    while (saveJob && hfs.rows.get(id) === row) await new Promise(res => setTimeout(res, 150))
+    if (hfs.rows.get(id) !== row) return {ok: false, error: CANCELLED}
+    const res = await save('moment', {moment: id, onProgress: p => { row.p = p; if (hfs.pop?.matches(':popover-open')) renderPop() }})
+    if (hfs.rows.get(id) !== row) return res
+    if (res.ok) {
+      row.state = 'saved'; row.clipId = res.c.clipId
+      row.line = 'Saving…'
+      ring?.worker.postMessage({t: 'moment-drop', id})
+      row.line = await res.posted
+    } else hfs.rows.delete(id)
+    renderMoments()
+    return res
+  }
+  function cancelMoment(id) {
+    if (saveJob?.moment === id) saveJob.fail(CANCELLED)
+    hfs.rows.delete(id)
+    renderMoments()
+  }
+  async function saveAllMoments() {
+    const results = []
+    for (const m of [...unsavedMoments()].sort((a, b) => b.wall - a.wall)) {
+      if (!hfs.rows.get(m.id)) results.push(await saveMoment(m.id))
+    }
+    return results
+  }
+  // The rack slot (neutral outline; hidden at 0) and the fill meter pins.
+  function momentsTally() {
+    const n = unsavedMoments().length
+    if (!ring || !n) { tally.set('moments', null); return }
+    const open = !!hfs.pop?.matches(':popover-open')
+    tally.set('moments', {tone: 'off', icon: 'flag', text: `${n} moment${n === 1 ? '' : 's'}`, short: String(n),
+      label: `${n} big moment${n === 1 ? '' : 's'} marked. Review`, title: `${n} big moment${n === 1 ? '' : 's'} marked. Review`,
+      action: () => openPop(), className: 'vt-mobug', aria: {'aria-haspopup': 'dialog', 'aria-expanded': String(open)}})
+  }
+  function paintPins(sec, reach) {
+    if (!ui.fill) return
+    for (const p of ui.fill.querySelectorAll('.vt-pin')) p.remove()
+    if (!ring || !reach) return ''
+    const now = Date.now(), inRing = hfs.list.map(m => (now - m.wall) / 1000).filter(age => age >= 0 && age <= reach).sort((a, b) => b - a)
+    for (const age of inRing) { const pin = el('span', {class: 'vt-pin'}); pin.style.left = `${(1 - age / sec) * 100}%`; ui.fill.append(pin) }
+    if (!inRing.length) return ''
+    const list = inRing.map(a => clock(Math.round(a)))
+    return ` ${inRing.length} big moment${inRing.length === 1 ? '' : 's'} marked, ${list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list[0]} ago.`
+  }
+  // Turning Clip That off with held moments asks first, in the banner (P3).
+  function askOff() {
+    hfs.asking = true
+    paint()
+    ui.banner.querySelector('.vt-ask__acts .oa-btn--primary')?.focus({preventScroll: true})
+  }
+  function paintAsk() {
+    const n = unsavedMoments().length
+    ui.banner.classList.add('vt-ask')
+    ui.banner.setAttribute('role', 'alertdialog')
+    ui.banner.setAttribute('aria-labelledby', 'clipAskT')
+    ui.banner.setAttribute('aria-describedby', 'clipAskD')
+    if (ui.banner.querySelector('.vt-ask__acts')?.dataset.n === String(n)) return
+    ui.bannerText.id = 'clipAskD'
+    ui.bannerText.replaceChildren(el('b', {id: 'clipAskT', text: `${n} big moment${n === 1 ? ' is' : 's are'} still in memory.`}),
+      ` Turning off Clip That clears ${n === 1 ? 'it' : 'them'} with everything else.${ring?.flag ? ' You stay shown as recording until you choose.' : ''}`)
+    const acts = el('div', {class: 'vt-ask__acts', 'data-n': String(n)},
+      btn(`Save ${n}, then turn off`, async () => {
+        hfs.asking = false; paint()
+        await saveAllMoments()
+        if (ring) void disarm('off')
+      }, {primary: true, iconName: 'download'}),
+      btn('Turn off without saving', () => { hfs.asking = false; void disarm('off') }),
+      btn('Keep Clip That on', () => keepOn(), {quiet: true}))
+    ui.banner.querySelector('.vt-ask__acts')?.remove()
+    ui.banner.append(acts)
+  }
+  function keepOn() { hfs.asking = false; paint(); ui.sw?.focus({preventScroll: true}) }
+  function unAsk() {
+    if (!ui.banner?.classList.contains('vt-ask')) return
+    ui.banner.classList.remove('vt-ask')
+    for (const a of ['role', 'aria-labelledby', 'aria-describedby']) ui.banner.removeAttribute(a)
+    ui.bannerText.removeAttribute('id')
+    ui.banner.querySelector('.vt-ask__acts')?.remove()
+  }
+  // Everything hands-free ends with the ring (switch off, channel move, disconnect).
+  function endHandsFree() {
+    if (hfs.pendingSelf) { clearTimeout(hfs.pendingSelf); hfs.pendingSelf = 0 }
+    hfs.list = []; hfs.held = 0; hfs.queue = []
+    for (const [id, row] of hfs.rows) if (row.state !== 'saved') hfs.rows.delete(id)
+    hfs.asking = false
+    if (hfs.pop?.matches(':popover-open')) hfs.pop.hidePopover()
+    hfs.rows.clear()
+  }
+  if (hasEars) api.clipEarsEvents?.(onEars)
+  // Soundboard sounds you send are never listened to (plus a short tail in main).
+  try {
+    const sb = soundboard?.()
+    sb?.on?.('playing', list => { const tx = Array.isArray(list) && list.some(p => p.tx); if (tx !== hfs.boardTx) { hfs.boardTx = tx; syncEars() } })
+  } catch { /* no soundboard */ }
+  hotkeys?.on?.('clipKeep', () => hfs.undo?.undo())
 
   // ---------------------------------------------------------- chat card
   const CARD = /^\[Soundstage Clip\] (?:clips\/)?([\p{L}\p{N}_ .()-]{1,160}\.(webm|mp4)) · (\d{1,2}:\d{2}) · (\d{1,4}(?:\.\d)? (?:KB|MB|GB))$/u
@@ -1052,6 +1782,11 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
     // worker (and every byte it held) is gone before this returns.
     reset() {
       if (ring) void disarm('disconnect')
+      // Disconnect ends a Test too; the Undo countdown and toasts go with the stack.
+      stopTest()
+      endHandsFree()
+      hfs.undo?.cancel()
+      hfs.undo = null
       note = null; sysInfo = sysInfo ? {...sysInfo, server: null} : null
       ask = null
       stack.replaceChildren()

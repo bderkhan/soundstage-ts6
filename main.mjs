@@ -43,6 +43,8 @@ import {installMediaIO} from './media-io.mjs'
 import {installMediaLibrary, MEDIA_SCHEME_PRIVILEGES} from './media-library.mjs'
 import {installServerClipsAdmin} from './server-clips-admin.mjs'
 let mediaIO, mediaLibrary
+import {installClipEars} from './clip-ears.mjs' // [lane-clip-ears]
+let clipEars // [lane-clip-ears]
 import {installClips} from './clips.mjs' // [lane-clips]
 let clips // [lane-clips]
 // [lane-admin-auth] Saved server (and opt-in channel) passwords, encrypted,
@@ -88,6 +90,7 @@ const SEAMS={
   'stream-audio':{},
   soundboard:{list:{clips:[]}},
   clips:{state:{armed:false}},
+  'clip-ears':{state:{state:'off',reason:'',running:false,testing:false}},
   ai:{state:{agents:[],credentials:[]}},
   'media-library':{state:{connected:false,scanning:false,previews:0,locked:[],deleteDenied:[]}},
   media:{},
@@ -141,6 +144,8 @@ async function leave() {
   // [lane-clips] Clip That uploads stop, fetched clips are forgotten, the
   // per-connection "posting paused" state resets (the RAM ring is the page's).
   clips?.reset()
+  // [lane-clip-ears] Nothing is listened to once you leave (a running Test keeps its own mic).
+  clipEars?.reset()
   // [lane-B] [lane-C] icon transfers and banner fetches stop; images forgotten.
   icons?.reset()
   branding?.reset()
@@ -183,6 +188,8 @@ async function connect(options) {
       // Promoted or demoted: refusals cached for this session start over.
       if (kind==='selfGroups') { invites.groupsChanged(s); mediaLibrary?.groupsChanged(s) }
       win.webContents.send('update',kind,value)
+      // [lane-clip-ears] A friend's packet, already received and forwarded above.
+      if (kind==='voice') { try { clipEars?.peer(s,value) } catch { /* never blocks voice */ } }
       if (kind==='ended') void leave()
     })
     active=s
@@ -190,6 +197,11 @@ async function connect(options) {
     // [lane-connect] Wave 026 per-session hooks before start(): e.g. [lane-ai]
     // s.isOwnCompanion=id=>ai.companionIds(s).has(id). Secrets stay in the
     // session (s.secrets(), main only); never copy them to the renderer.
+    // [lane-clip-ears] Hands-free Clip That hears your packet only after it was sent.
+    if (clipEars) {
+      const sent=s.send.bind(s)
+      s.send=bytes=>{ const result=sent(bytes); try { clipEars.own(s,bytes) } catch { /* never blocks voice */ } return result }
+    }
     if (aiRuntime) {
       s.isOwnCompanion=id=>aiRuntime.companionIds(s).has(id)
       aiRuntime.bindSession(s)
@@ -469,6 +481,10 @@ async function openWindow() {
   provide('media-library',mediaLibrary.handle)
   app.on('will-quit',()=>mediaLibrary.sweep())
   provide('server-clips',installServerClipsAdmin({trusted,session:()=>active,userData}).handle)
+  // [lane-clip-ears] Hands-free "clip that" and Mark big moments: the Clip Ears
+  // utility process exists only while the page turns them on (or runs Test it).
+  clipEars=installClipEars({win,trusted,session:()=>active})
+  provide('clip-ears',clipEars.handle)
   // [lane-clips] Clip That: the replay buffer stays in the page's memory;
   // main writes only a saved clip (and clips.json once a choice is made).
   clips=installClips({win,trusted,session:()=>active,userData,mediaIO})

@@ -115,6 +115,15 @@ function soundboard(op,arg) {
 // Clip That: save comes from the replay buffer (also from a hotkey); opening
 // the folder, sharing (upload) and choosing the folder need a gesture.
 const clips = gated('clips', ['state','save','play','open','share','folder'], ['open','share','folder'])
+// Clip That hands-free (Clip Ears): settings and state only. Turning it on
+// follows the Clip That switches; a test starts from the Test it press, and
+// its frames are Opus the page encoded locally (never sent to the server).
+const clipEarsOps = gated('clip-ears', ['state','config','metrics','test','restart'], ['restart'])
+function clipEars(op,arg) {
+  if (op==='frame') { if (arg===null || arg instanceof Uint8Array) ipcRenderer.send('clip-ears-frame',arg); return }
+  if (op==='test' && arg?.on===true && !navigator.userActivation.isActive) return Promise.resolve({error:GESTURE})
+  return clipEarsOps(op,arg)
+}
 // Media Studio. Server media (Space Manager): listing never downloads;
 // opening a preview, saving, deleting, scanning and a channel password
 // need a gesture. Refs are opaque; the page never names a server path.
@@ -219,6 +228,8 @@ if (main) contextBridge.exposeInMainWorld('stage', {
   streamAudioEvents: fn => { if (typeof fn==='function') { events('stream-audio-state',value => fn('state',value)); events('stream-pcm',value => fn('pcm',value)) } },
   soundboard: (op,arg) => soundboard(op,arg),
   clips: (op,arg) => clips(op,arg),
+  clipEars: (op,arg) => clipEars(op,arg),
+  clipEarsEvents: fn => events('clip-ears-event',fn),
   mediaLibrary: (op,arg) => mediaLibrary(op,arg),
   media: (op,arg) => media(op,arg),
   mediaEvents: fn => events('media:library-changed',() => fn('library-changed')),

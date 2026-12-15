@@ -470,3 +470,16 @@ export function mountKeybinds({whisperKey=()=>null,desktop=null}={}){
   render()
   return {render,get recording(){ return rec?.action ?? null }}
 }
+
+// [lane-clip-ears] P1 (design-voice-trigger-027): "Keep the last clip off
+// chat", a press key (not set by default) listed right after Clip That. Added
+// here rather than in the literals above so it merges cleanly with other edits
+// to them; a GROUPS layout (rows with kind/detail) gets the row too.
+{
+  const row={action:'clipKeep',name:'Keep the last clip off chat',kind:'press',detail:'During the 5 s wait, keeps a hands-free clip on your PC instead of posting it.'}
+  NAMES.clipKeep=row.name
+  for(const list of [ROWS,...(typeof GROUPS==='undefined'?[]:GROUPS.map(g=>g.rows))]){
+    const at=list.findIndex(r=>r.action==='clip')
+    if(at>=0 && !list.some(r=>r.action===row.action)) list.splice(at+1,0,row)
+  }
+}

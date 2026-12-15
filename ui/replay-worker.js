@@ -15,8 +15,17 @@
 // Timestamps are moved onto this worker's clock (first-frame offset per
 // source), so audio and video line up and "now" is performance.now().
 //
-// Messages in:  start, video, video-stop, config, cap, wipe, stats, save, ack, stop
-// Messages out: started, error, stats, wiped, chunk, progress, saved, save-error, stopped
+// Big moments (Mark big moments, design-voice-trigger-027 P2 b): a mark keeps
+// REFERENCES to the packets and GOPs from 0:25 before it to 0:05 after it, so
+// they stay in memory after the ring rolls past them (no copy, no disk). Up
+// to 5, oldest dropped first. Bytes that only a moment still holds count
+// toward the memory limit; a wipe (channel change), audio-stop or stop drops
+// every moment with the ring.
+//
+// Messages in:  start, video, video-stop, config, cap, wipe, stats, save, ack, stop,
+//               mark, moment-drop, moments-clear
+// Messages out: started, error, stats, wiped, chunk, progress, saved, save-error, stopped,
+//               moments
 const MB_URL = './vendor/mediabunny/mediabunny.min.mjs'
 globalThis[Symbol.for('mediabunny:workerUrl')] = new URL('./vendor/mediabunny/mediabunny.worker.js', import.meta.url).href
 globalThis[Symbol.for('@mediabunny/aac-encoder:workerUrl')] = new URL('./vendor/mediabunny/mediabunny-aac-encoder.worker.js', import.meta.url).href
@@ -35,6 +44,10 @@ let stopped = false
 let errorCount = 0
 let saving = 0
 const acks = new Map()
+
+const BEFORE_US = 25e6, AFTER_US = 5e6, MOMENTS_MAX = 5
+let moments = []         // {id, at, wall, audio:Set, gops:Set, decoderConfig, peaks, done, timer, finished}
+let heldOut = 0          // bytes held only by moments (already gone from the ring)
 
 function post(msg, transfer) { self.postMessage(msg, transfer ?? []) }
 function fail(where, error) { errorCount++; post({ t: 'error', where, message: String(error?.message ?? error).slice(0, 200) }) }
@@ -191,6 +204,7 @@ function stopVideo() {
   if (!v) return
   try { v.reader?.cancel().catch(() => {}) } catch { /* gone */ }
   try { v.enc?.close() } catch { /* closed */ }
+  for (const g of v.gops) leftRing(g, g.bytes)
   v.gops.length = 0
 }
 
@@ -206,30 +220,107 @@ function measure(bytes) {
   while (rate.length && rate[0][0] < t - 30e6) rate.shift()
 }
 const total = () => (audio?.bytes ?? 0) + (video?.bytes ?? 0)
+// Everything Clip That keeps in memory: the ring plus what only moments hold.
+const used = () => total() + heldOut
+// A packet or GOP leaving the ring stays in memory while a moment holds it.
+function leftRing(item, bytes) { if (item.hold > 0 && !item.out) { item.out = true; heldOut += bytes } }
 function dropGop() {
   const g = video.gops.shift()
   video.bytes -= g.bytes
+  leftRing(g, g.bytes)
 }
 function dropAudioBefore(ts) {
   const a = audio
   if (!a) return
-  while (a.head < a.chunks.length && a.chunks[a.head].ts < ts) { a.bytes -= a.chunks[a.head].data.byteLength; a.chunks[a.head] = null; a.head++ }
+  while (a.head < a.chunks.length && a.chunks[a.head].ts < ts) { const c = a.chunks[a.head]; a.bytes -= c.data.byteLength; leftRing(c, c.data.byteLength); a.chunks[a.head] = null; a.head++ }
   if (a.head > 4096 && a.head * 2 > a.chunks.length) { a.chunks = a.chunks.slice(a.head); a.head = 0 }
 }
-// Keep exactly what a clip of the chosen length needs, within the byte cap.
+// Keep exactly what a clip of the chosen length needs, within the byte cap
+// (held moments included; if they alone take half the limit, the oldest goes).
 function evict() {
   const keepFrom = nowUs() - cfg.seconds * 1e6
   const cap = Math.min(cfg.cap, cfg.effCap)
+  while (moments.length && heldOut > cap / 2) release(moments[0], 'memory')
   if (video) {
     // A GOP goes only once the next one still reaches back far enough.
     while (video.gops.length > 1 && video.gops[1].start <= keepFrom) dropGop()
-    while (total() > cap && video.gops.length > 1) dropGop()
-    if (total() > cap && video.gops.length === 1 && video.gops[0].bytes > cap) dropGop()
+    while (used() > cap && video.gops.length > 1) dropGop()
+    if (used() > cap && video.gops.length === 1 && video.gops[0].bytes > cap) dropGop()
     const first = video.gops[0]?.start
     dropAudioBefore(first !== undefined ? Math.min(first, keepFrom) : keepFrom)
   } else dropAudioBefore(keepFrom)
-  if (audio) while (total() > cap && audio.head < audio.chunks.length) dropAudioBefore(audio.chunks[audio.head].ts + 1)
-  for (const k of peaks.keys()) if (k < Math.floor(keepFrom / 1e6) - 1) peaks.delete(k)
+  if (audio) while (used() > cap && audio.head < audio.chunks.length) dropAudioBefore(audio.chunks[audio.head].ts + 1)
+  const oldest = Math.min(keepFrom, ...moments.map(m => m.at - BEFORE_US))
+  for (const k of peaks.keys()) if (k < Math.floor(oldest / 1e6) - 1) peaks.delete(k)
+}
+
+// ---------------------------------------------------------------- moments
+function hold(m, from, to) {
+  if (audio) {
+    for (let i = audio.head; i < audio.chunks.length; i++) {
+      const c = audio.chunks[i]
+      if (c && c.ts >= from && c.ts <= to && !m.audio.has(c)) { m.audio.add(c); c.hold = (c.hold ?? 0) + 1 }
+    }
+    m.decoderConfig ??= audio.decoderConfig
+  }
+  if (video) {
+    const gops = video.gops
+    for (let i = 0; i < gops.length; i++) {
+      const g = gops[i], end = gops[i + 1]?.start ?? Infinity
+      if (g.start <= to && end > from && !m.gops.has(g)) { m.gops.add(g); g.hold = (g.hold ?? 0) + 1 }
+    }
+    if (m.gops.size) m.spec ??= video.spec
+  }
+  for (let s = Math.floor(from / 1e6); s <= Math.floor(to / 1e6); s++) if (peaks.has(s)) m.peaks.set(s, peaks.get(s))
+}
+function unhold(item, bytes) {
+  item.hold--
+  if (item.hold <= 0) { item.hold = 0; if (item.out) { item.out = false; heldOut -= bytes } }
+}
+function release(m, why = 'dropped') {
+  const i = moments.indexOf(m)
+  if (i < 0) return
+  moments.splice(i, 1)
+  clearTimeout(m.timer)
+  for (const c of m.audio) unhold(c, c.data.byteLength)
+  for (const g of m.gops) unhold(g, g.bytes)
+  m.audio.clear(); m.gops.clear()
+  m.finished?.resolve()
+  if (heldOut < 0) heldOut = 0
+  postMoments(why)
+}
+function clearMoments(why) {
+  for (const m of [...moments]) release(m, why)
+  heldOut = 0
+}
+function momentBytes(m) { let n = 0; for (const c of m.audio) n += c.data.byteLength; for (const g of m.gops) n += g.bytes; return n }
+function postMoments(why) {
+  post({ t: 'moments', why: why ?? null, held: heldOut, list: moments.map(m => {
+    const first = Math.floor((m.at - BEFORE_US) / 1e6), list = []
+    for (let s = first; s < first + 30; s++) list.push(+(m.peaks.get(s) ?? -1).toFixed(3))
+    const ts = [...m.audio].map(c => c.ts).concat([...m.gops].map(g => g.start))
+    const reach = ts.length ? Math.max(0, Math.min(25, (m.at - Math.min(...ts)) / 1e6)) : 0
+    return { id: m.id, wall: m.wall, done: m.done, bytes: momentBytes(m), video: m.gops.size > 0, before: reach, peaks: list }
+  }) })
+}
+function mark({ id, wall }) {
+  if (typeof id !== 'string' || stopped) return
+  const at = nowUs()
+  const m = { id, at, wall: Number(wall) || Date.now(), audio: new Set(), gops: new Set(), decoderConfig: null, peaks: new Map(), done: false, timer: 0 }
+  let done
+  m.finished = { promise: new Promise(r => { done = r }), resolve: () => done() }
+  hold(m, at - BEFORE_US, at)
+  moments.push(m)
+  while (moments.length > MOMENTS_MAX) release(moments[0], 'full')
+  m.timer = setTimeout(() => {
+    if (!moments.includes(m)) return
+    hold(m, at, at + AFTER_US)
+    m.done = true
+    m.finished.resolve()
+    postMoments('done')
+  }, AFTER_US / 1000 + 250)
+  evict()
+  postMoments('marked')
 }
 setInterval(() => { if (!stopped) evict() }, 500)
 
@@ -238,6 +329,7 @@ setInterval(() => { if (!stopped) evict() }, 500)
 // the guard and are dropped; encoders restart so no queued input survives.
 function wipe(guardMs) {
   const t0 = performance.now()
+  clearMoments('wiped')
   guardUntil = nowUs() + Math.max(0, guardMs) * 1000
   peaks.clear(); rate.length = 0
   if (audio) {
@@ -264,7 +356,7 @@ function reach() {
 function stats(withPeaks) {
   const t = nowUs(), span = rate.length ? (t - rate[0][0]) / 1e6 : 0
   const bytes30 = rate.reduce((n, r) => n + r[1], 0)
-  const out = { t: 'stats', bytes: total(), audioBytes: audio?.bytes ?? 0, videoBytes: video?.bytes ?? 0, reach: reach(), seconds: cfg.seconds,
+  const out = { t: 'stats', bytes: used(), held: heldOut, moments: moments.length, audioBytes: audio?.bytes ?? 0, videoBytes: video?.bytes ?? 0, reach: reach(), seconds: cfg.seconds,
     cap: cfg.cap, effCap: Number.isFinite(cfg.effCap) ? cfg.effCap : null, rate: span >= 2 ? bytes30 / span : null, rateSpan: span,
     gops: video?.gops.length ?? 0, audioPackets: audio ? audio.chunks.length - audio.head : 0, audioIn: audio?.frames ?? 0, audioRate: audio?.rateSeen ?? null, audioRebases: audio?.rebases ?? 0, errors: errorCount, saving,
     video: video ? { label: video.spec.label, where: video.spec.where, w: video.encodedW, h: video.encodedH, fps: video.spec.fps, frames: video.frames, dropped: video.dropped, error: video.error } : null }
@@ -283,22 +375,36 @@ async function mediabunny() {
   return MB
 }
 const MB_CODEC = { hevc: 'hevc', av1: 'av1', avc: 'avc', vp9: 'vp9' }
-async function save({ id, seconds }) {
+// The packets a save uses: the last `seconds` of the ring, or one held moment
+// (0:25 before its mark to 0:05 after; waits for the 0:05 if needed).
+async function source(seconds, momentId) {
+  if (!momentId) {
+    const end = nowUs()
+    return { end, from: end - seconds * 1e6, gops: video?.gops ?? [], aChunks: audio ? audio.chunks.slice(audio.head) : [], decoderConfig: audio?.decoderConfig, spec: video?.spec }
+  }
+  const m = moments.find(x => x.id === momentId)
+  if (m && !m.done) await m.finished.promise
+  if (!m || !moments.includes(m)) throw new Error('This moment is no longer in memory.')
+  return { end: m.at + AFTER_US, from: m.at - BEFORE_US, gops: [...m.gops].sort((x, y) => x.start - y.start), aChunks: [...m.audio].sort((x, y) => x.ts - y.ts),
+    decoderConfig: m.decoderConfig ?? audio?.decoderConfig, spec: m.spec ?? video?.spec }
+}
+async function save({ id, seconds, moment }) {
   saving++
   try {
     const mb = await mediabunny()
-    const end = nowUs(), from = end - seconds * 1e6
     // A snapshot of references: the ring keeps rolling while this muxes.
+    const src = await source(seconds, typeof moment === 'string' ? moment : null)
+    const { end, from } = src
     let gops = [], t0
-    if (video?.gops.length) {
-      const last = video.gops.at(-1).config
-      gops = video.gops.filter(g => g.config === last && g.config && g.chunks.length)
+    if (src.gops.length) {
+      const last = src.gops.at(-1).config
+      gops = src.gops.filter(g => g.config === last && g.config && g.chunks.length)
       let i = -1
       for (let k = 0; k < gops.length; k++) if (gops[k].start <= from) i = k
       gops = gops.slice(Math.max(0, i))
     }
-    const a = audio
-    const aChunks = a ? a.chunks.slice(a.head) : []
+    const a = { decoderConfig: src.decoderConfig }
+    const aChunks = src.aChunks
     if (gops.length) t0 = gops[0].start
     else {
       const first = aChunks.find(c => c.ts >= from) ?? aChunks[0]
@@ -309,7 +415,7 @@ async function save({ id, seconds }) {
     const vPackets = gops.flatMap(g => g.chunks).filter(c => c.ts <= end)
     if (!audioPackets.length && !vPackets.length) throw new Error('Nothing is in the buffer yet.')
     const isVideo = vPackets.length > 0
-    const spec = video?.spec
+    const spec = src.spec
     const lastTs = Math.max(audioPackets.at(-1)?.ts ?? t0, vPackets.at(-1)?.ts ?? t0)
     const duration = (lastTs - t0) / 1e6 + (isVideo ? 1 / (spec?.fps || 30) : 0.02)
 
@@ -440,9 +546,14 @@ self.onmessage = async ({ data: m }) => {
         // every audio packet in memory goes with it.
         const a = audio
         audio = null
+        // Held moments go too: nothing that bus carried may outlive it.
+        clearMoments('audio')
         if (a) { try { a.reader?.cancel().catch(() => {}) } catch { /* gone */ } try { a.enc?.close() } catch { /* closed */ } a.chunks = []; a.bytes = 0 }
         break
       }
+      case 'mark': mark(m); break
+      case 'moment-drop': { const mo = moments.find(x => x.id === m.id); if (mo) release(mo, 'dropped'); break }
+      case 'moments-clear': clearMoments('cleared'); break
       case 'video-stop': stopVideo(); break
       case 'config': cfg.seconds = m.seconds; cfg.cap = m.cap; evict(); break
       case 'cap': cfg.effCap = m.effCap ?? Infinity; evict(); break
@@ -452,6 +563,7 @@ self.onmessage = async ({ data: m }) => {
       case 'ack': { const k = `${m.id}:${m.n}`, w = acks.get(k); acks.delete(k); if (m.error) w?.reject(new Error(m.error)); else w?.resolve(); break }
       case 'stop': {
         stopped = true
+        clearMoments('stopped')
         stopVideo()
         if (audio) { try { audio.reader?.cancel().catch(() => {}) } catch { /* gone */ } try { audio.enc?.close() } catch { /* closed */ } audio.chunks = []; audio.bytes = 0; audio = null }
         peaks.clear(); rate.length = 0

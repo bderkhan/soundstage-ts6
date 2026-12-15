@@ -484,7 +484,7 @@ $('micClickPreview').onclick=()=>{ $('micClickState').textContent=chimes.preview
 // 'clip' slot, call-strip Clip button, the 'clip' hotkey and clip chat cards.
 const clipThat=createClipThat({api,voice:()=>voice,state:()=>state,call:()=>call,hotkeys,tally,warn,
   openSettings:()=>{ if(!$('settings').open) $('prefs').click(); settingsTab($('settingsTabClip')) },
-  openKeybinds:()=>settingsTab($('settingsTabKeybinds'))})
+  openKeybinds:()=>settingsTab($('settingsTabKeybinds')),soundboard:()=>board.engine})
 // A member dropped on a channel in the tree: yourself switches channel
 // (password prompt included); anyone else is a server move, which the
 // server allows or refuses.

@@ -72,7 +72,9 @@ export function cleanRoster(value) {
   }
 }
 export function cleanToast(value, hideText) {
-  return {kind: value?.kind === 'dm' ? 'dm' : 'channel', author: text(value?.author, 32) || 'Someone', text: hideText ? '' : text(value?.text, 140)}
+  // 'clip': a Clip That line (hands-free save, posting countdown, stopped).
+  const kind = value?.kind === 'dm' ? 'dm' : value?.kind === 'clip' ? 'clip' : 'channel'
+  return {kind, author: text(value?.author, 32) || (kind === 'clip' ? 'Clip That' : 'Someone'), text: hideText ? '' : text(value?.text, 140)}
 }
 
 export function installOverlay({win, trusted, isLive, hotkeyChanged}) {

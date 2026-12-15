@@ -174,3 +174,148 @@ audio.ct-media{display:none}
 /* ---------- The share picker, when it picks for Clip That ---------- */
 /* Its Sound row stays (the game's own sound joins the clip where the PC can capture it). */
 #share-picker.ct-picker .share-quality{display:none}
+
+/* Clip That, Wave 027: hands-free "clip that", Test it, voice-trigger toasts,
+   and Mark big moments (rack slot, review popover, turn-off confirm, fill-meter
+   pins). design-voice-trigger-027 contract. MERGE INTO ui/clip-that.css after
+   its last rule (one writer: the clip-that lane). Layout only: every colour,
+   size and radius is an --oa-* token; components come from onair.css. */
+
+/* ---------- Settings > Clip That > Hands-free ---------- */
+.vt{display:grid;min-width:0}
+.vt-row{display:grid;grid-template-columns:36px minmax(0,1fr);gap:0 12px;align-items:start;padding:12px 0;box-shadow:inset 0 -1px 0 var(--oa-rule);min-width:0}
+.vt-row:first-child{padding-top:4px}
+.vt-row>.oa-switch{margin-top:1px}
+/* clip-that.css paints every .ct-page switch red; these two don't record, so they are green when on (D2). */
+#settings .ct-page .vt .oa-switch[aria-checked=true],#settings .ct-page .vt .oa-switch[aria-checked=true]:hover{background-color:var(--oa-live)}
+.vt-main{min-width:0;display:grid;gap:2px}
+.vt-main>b{font-weight:600;font-size:13.5px;color:var(--oa-ink)}
+.vt-main>.oa-hint{text-wrap:pretty;max-width:78ch}
+.vt-sub{display:grid;gap:10px;margin-top:10px;min-width:0}
+.vt-sub[hidden]{display:none}
+.vt>.ct-plain{margin:10px 0 0 48px}
+.vt-ctl{display:grid;grid-template-columns:112px minmax(0,1fr);gap:4px 14px;align-items:center;min-width:0}
+.vt-lab{font-size:12.5px;color:var(--oa-ink2);font-weight:500}
+.vt-line{display:flex;gap:8px 12px;align-items:center;flex-wrap:wrap;min-width:0}
+.vt-line>.oa-hint{min-width:0;flex:1 1 220px;text-wrap:pretty}
+.vt .oa-seg>[aria-disabled=true]{opacity:.45;cursor:default}
+.vt .oa-seg>[aria-disabled=true]:hover{background:none;color:var(--oa-ink2)}
+.vt .oa-seg>[role=radio]:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:-2px}
+.vt .oa-btn .ic{width:14px;height:14px}
+.vt-test-btn[aria-pressed=true]{background:var(--oa-plate);color:var(--oa-plate-ink)}
+
+/* Live status line under the controls (role=status). Neutral: listening is not a tally state. */
+.vt-status{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;color:var(--oa-ink2);min-width:0;text-wrap:pretty}
+.vt-status>.ic{width:16px;height:16px;flex:none;color:var(--oa-ink3);margin-top:1px}
+.vt-status b{color:var(--oa-ink);font-weight:600}
+.vt-status .num{font-variant-numeric:tabular-nums}
+.vt-status .oa-btn{margin-left:auto;flex:none}
+.vt-status .oa-load{width:120px;flex:none;align-self:center}
+/* Worker stopped / couldn't start: the On Air note (amber strip), with an action. */
+.vt .oa-note{align-items:center}
+.vt .oa-note>.ic{width:16px;height:16px;flex:none;align-self:flex-start;margin-top:1px}
+.vt .oa-note>span{flex:1;min-width:0;text-wrap:pretty}
+.vt .oa-note .oa-btn{flex:none}
+
+/* ---------- Test it panel (replaces the status line while testing) ---------- */
+.vt-test{display:grid;gap:10px;background:var(--oa-s2);box-shadow:inset 0 0 0 1px var(--oa-edge);border-radius:var(--oa-r-ctl);padding:12px 14px;min-width:0}
+:root[data-theme=ash] .vt-test{background:var(--oa-s1)}
+.vt-test__hd{display:flex;align-items:center;gap:10px;min-width:0}
+.vt-test__hd>.ic{width:18px;height:18px;flex:none;color:var(--oa-ink2)}
+.vt-test__hd h2{font-stretch:var(--oa-w-cnd);font-weight:700;font-size:var(--oa-t-17);line-height:1.1;min-width:0}
+.vt-test__hd .vt-left{font-size:12.5px;color:var(--oa-ink3);font-variant-numeric:tabular-nums;white-space:nowrap}
+.vt-test__hd .oa-btn{margin-left:auto;flex:none}
+/* Input level: one bar, scaleX from the left, driven by the existing mic-test meter value. */
+.vt-lvl{height:6px;border-radius:2px;background:var(--oa-s4);position:relative;overflow:hidden}
+.vt-lvl>i{position:absolute;inset:0;background:var(--oa-ink);transform-origin:left center}
+.vt-test>.oa-hint{text-wrap:pretty}
+.vt-tries{display:flex;gap:6px;flex-wrap:wrap;align-items:center;min-width:0}
+.vt-try{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:var(--oa-r-ctl);background:var(--oa-s3);font-size:12.5px;font-weight:600;color:var(--oa-ink);white-space:nowrap}
+.vt-try>.ic{width:14px;height:14px;flex:none}
+.vt-try.is-hit>.ic{color:var(--oa-live-text)}
+.vt-try.is-miss{background:none;box-shadow:inset 0 0 0 1px var(--oa-edge);color:var(--oa-ink2);font-weight:500}
+.vt-try.is-miss>.ic{color:var(--oa-ink3)}
+.vt-try small{font-size:12px;font-weight:400;color:var(--oa-ink3);font-variant-numeric:tabular-nums}
+.vt-tally{margin-left:auto;font-size:13px;color:var(--oa-ink2);white-space:nowrap}
+.vt-tally b{color:var(--oa-ink);font-weight:700;font-variant-numeric:tabular-nums}
+/* A tip is advice, not an error: the neutral (ink3) strip of .ct-note.is-info. */
+.vt-tip{display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:12.5px;color:var(--oa-ink2);background:var(--oa-s1);padding:8px 10px 8px 12px;border-radius:var(--oa-r-bug);box-shadow:inset 3px 0 0 var(--oa-ink3)}
+:root[data-theme=ash] .vt-tip{background:var(--oa-s2)}
+:root[data-theme=onyx] .vt-tip{box-shadow:inset 3px 0 0 var(--oa-ink3),inset 0 0 0 1px var(--oa-rule)}
+.vt-tip>.ic{width:16px;height:16px;flex:none;color:var(--oa-ink3)}
+.vt-tip>span{flex:1 1 220px;min-width:0;text-wrap:pretty}
+.vt-tip b{color:var(--oa-ink)}
+.vt-test__ft{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.vt-result{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--oa-ink)}
+.vt-result>.ic{width:16px;height:16px;flex:none;color:var(--oa-live-text)}
+.vt-result.is-found>.ic{color:var(--oa-ink2)}
+
+/* ---------- Toasts (on .oa-toast in .ct-toasts) ---------- */
+/* Auto-post countdown: a 2 px rule that empties left to right over 5 s.
+   WAAPI on transform only; paused while hovered/focused; static under reduced motion. */
+.vt-count{height:2px;background:var(--oa-s4);position:relative;overflow:hidden;width:100%}
+.vt-count>i{position:absolute;inset:0;background:var(--oa-ink);transform-origin:left center}
+@media (prefers-reduced-motion:reduce){.vt-count{display:none}}
+.oa-toast .vt-who{color:var(--oa-ink)}
+.oa-toast p .num{font-variant-numeric:tabular-nums}
+
+/* ---------- Rack: Big moments slot (tally slot 'moments', unlit outline) ---------- */
+/* Stays visible in the compact rack (icon + count), unlike other unlit slots. */
+#tally .oa-bug.vt-mobug,.oa-rack .oa-bug.vt-mobug{background:none;box-shadow:inset 0 0 0 1.5px var(--oa-edge);color:var(--oa-ink)}
+#tally .oa-bug.vt-mobug:hover{background:var(--oa-s3)}
+#tally .oa-bug.vt-mobug[aria-expanded=true],.oa-rack .oa-bug.vt-mobug[aria-expanded=true]{background:var(--oa-plate);color:var(--oa-plate-ink);box-shadow:none}
+
+/* ---------- Big moments popover (role=dialog, anchored under the rack slot) ---------- */
+.vt-pop{width:min(368px,calc(100vw - 24px));background:var(--oa-s1);box-shadow:inset 0 0 0 1px var(--oa-edge);border-radius:var(--oa-r-pop);padding:12px 14px 14px;display:grid;gap:10px;color:var(--oa-ink);text-align:start}
+.vt-pop__hd{display:flex;align-items:baseline;gap:8px;min-width:0}
+.vt-pop__hd h2{font-stretch:var(--oa-w-cnd);font-weight:700;font-size:var(--oa-t-17);white-space:nowrap}
+.vt-pop__hd .oa-hint{white-space:nowrap}
+.vt-pop__hd .oa-icbtn{margin-left:auto;align-self:center;width:28px;height:28px}
+.vt-pop>p{font-size:12.5px;color:var(--oa-ink2);text-wrap:pretty}
+.vt-mos{display:grid;list-style:none;margin:0;padding:0;box-shadow:inset 0 1px 0 var(--oa-rule)}
+.vt-mo{display:grid;grid-template-columns:88px minmax(0,1fr) auto;gap:4px 12px;align-items:center;min-height:56px;padding:8px 0;box-shadow:inset 0 -1px 0 var(--oa-rule);min-width:0}
+.vt-mo b{font-weight:600;font-size:13.5px;display:block;font-variant-numeric:tabular-nums}
+.vt-mo small{font-size:12px;color:var(--oa-ink3);display:block;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vt-mo .oa-btn{flex:none}
+.vt-mo .oa-btn .ic{width:14px;height:14px}
+.vt-mo .oa-load{grid-column:2/-1}
+.vt-mo .vt-done{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--oa-ink2);white-space:nowrap}
+.vt-mo .vt-done .ic{width:14px;height:14px;color:var(--oa-ink2)}
+/* Level trace of the moment's 0:30: the replay worker's real 1/s peaks; the mark is a 2 px ink line. */
+.vt-trace{height:32px;width:88px;background:var(--oa-s2);box-shadow:inset 0 0 0 1px var(--oa-rule);border-radius:var(--oa-r-bug);position:relative;display:flex;align-items:center;gap:1px;padding:0 2px;overflow:hidden}
+.vt-trace>i{width:2px;flex:none;background:var(--oa-ink3);border-radius:1px}
+.vt-trace>i.is-peak{background:var(--oa-ink)}
+.vt-trace>.mk{position:absolute;top:3px;bottom:3px;width:2px;background:var(--oa-ink);border-radius:1px}
+.vt-pop__ft{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.vt-pop__ft .oa-hint{flex:1 1 100%;text-wrap:pretty}
+.vt-pop__ft .oa-btn .ic{width:14px;height:14px}
+
+/* ---------- Turn-off confirm inside the arm banner (only while moments are held) ---------- */
+/* Grid, so the switch stays on the first line and the buttons sit under the text at any width. */
+/* :root .ct-page prefix outranks clip-that.css's per-theme .ct-banner rings (Onyx/Ash). */
+:root .ct-page .ct-banner.vt-ask,.cell .ct-banner.vt-ask{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:start;gap:10px 12px;box-shadow:inset 0 0 0 2px var(--oa-plate)}
+.ct-banner.vt-ask>.oa-bug{margin-top:1px}
+.ct-banner.vt-ask>.oa-switch{margin-top:1px}
+.vt-ask__acts{grid-column:2/-1;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.vt-ask__acts .oa-btn .ic{width:14px;height:14px}
+
+/* ---------- Fill meter: one pin per marked moment still inside the buffer ---------- */
+.vt-pin{position:absolute;top:0;bottom:0;width:2px;background:var(--oa-ink);transform:translateX(-1px);pointer-events:none}
+.vt-pin::before{content:"";position:absolute;top:0;left:0;width:8px;height:6px;background:var(--oa-ink);border-radius:0 1px 1px 0}
+
+/* ---------- Compact (840x570 and short windows), settings contract §5 ---------- */
+@media (max-width:1000px),(max-height:640px){
+  .vt-ctl{grid-template-columns:minmax(0,1fr);gap:4px}
+  .vt-tally{margin-left:0}
+}
+
+/* ---------- voice-clip-trigger-027 build additions (layout only) ---------- */
+/* The Moments popover is a native popover in the top layer; clip-that.js
+   places it under its rack slot. .vt-pop sets display:grid, so the closed
+   state needs its display:none back. */
+.vt-pop[popover]{position:fixed;inset:auto;margin:0;border:0;overflow:visible}
+.vt-pop[popover]:not(:popover-open){display:none}
+/* style.css gives every p a 6px/16px margin; the plates have none (grid gaps space them). */
+.vt-test>p,.vt-pop>p{margin:0}
+/* Announced once by screen readers, never shown (the toast countdown). */
+.vt-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}

@@ -85,9 +85,10 @@ function report(){
 function toast({kind,author,text}){
   if(!view.toasts) return
   const node=el('div','toast'), who=el('b','',author)
-  who.append(el('small','',kind==='dm'?'Direct message':'Channel'))
+  // A Clip That line is signed "Clip That" already; chat lines name their kind.
+  if(kind!=='clip') who.append(el('small','',kind==='dm'?'Direct message':'Channel'))
   node.append(who)
-  node.append(el('span','',text || (kind==='dm'?'Sent you a message':'New message')))
+  node.append(el('span','',text || (kind==='dm'?'Sent you a message':kind==='clip'?'Clip saved':'New message')))
   const box=$('toasts')
   box.append(node)
   while(box.childElementCount>TOASTS) box.firstElementChild.remove()

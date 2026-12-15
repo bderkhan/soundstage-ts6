@@ -90,6 +90,7 @@ main:not(.inCall) #tally,#tally:empty{display:none}
    shorten, Mic and Safe go icon-only; very narrow, only Rec/Clip keep text. */
 @container hd (width < 560px){
   #tally .oa-bug.is-off:not([data-slot=mic]){display:none}
+  #tally .oa-bug.is-off.vt-mobug{display:inline-flex}
   #tally .long{display:none}
   #tally .short{display:inline}
   #tally .oa-bug:is([data-slot=mic],[data-slot=safe]){padding:0 5px}

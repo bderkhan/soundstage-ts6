@@ -4,7 +4,7 @@
 //           stays open while either is held; release delay and mic clicks
 //           as for the in-app key; a forced release cuts the delay)
 //   ptw  -> whisper.hold('global', down)
-//   clip, sbStop, sb1..sb24 -> the bus below: hotkeys.on('clip' | 'sbStop'
+//   clip, clipKeep, sbStop, sb1..sb24 -> the bus below: hotkeys.on('clip' | 'clipKeep' | 'sbStop'
 //           | 'sb:N', fn) for Clip That and the soundboard. In-app presses of
 //           the same actions go through hotkeys.trigger(name), so a key seen
 //           by both the window and the global hook fires once.
@@ -15,7 +15,7 @@
 const STORE='soundstage.keybinds.v1'
 const SLOTS=Array.from({length:24},(_,i)=>'sb'+(i+1))
 export const HOLD_ACTIONS=Object.freeze(['ptt','ptw'])
-export const PRESS_ACTIONS=Object.freeze(['clip','sbStop','mute','deafen','away',...SLOTS])
+export const PRESS_ACTIONS=Object.freeze(['clip','clipKeep','sbStop','mute','deafen','away',...SLOTS])
 const ACTIONS=[...HOLD_ACTIONS,...PRESS_ACTIONS]
 const MODS=['ctrl','alt','shift','meta']
 const flag=v=>v===true

@@ -76,6 +76,10 @@
       "ai-companion.mjs",
       "ai-audio-bridge.mjs",
       "clips.mjs",
+      "clip-ears.mjs",
+      "clip-ears-worker.mjs",
+      "vendor/clip-ears/**/*",
+      "!vendor/clip-ears/kws-model/*.onnx",
       "media-io.mjs",
       "media-library.mjs",
       "editor-window.mjs",
@@ -113,6 +117,22 @@
         {
           "from": "native/LICENSES",
           "to": "native/LICENSES"
+        },
+        {
+          "from": "vendor/clip-ears/kws-model/encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx",
+          "to": "clip-ears-encoder.int8.onnx"
+        },
+        {
+          "from": "vendor/clip-ears/kws-model/decoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx",
+          "to": "clip-ears-decoder.int8.onnx"
+        },
+        {
+          "from": "vendor/clip-ears/kws-model/joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx",
+          "to": "clip-ears-joiner.int8.onnx"
+        },
+        {
+          "from": "vendor/clip-ears/kws-model/tokens.txt",
+          "to": "clip-ears-tokens.txt"
         }
       ]
     },
@@ -137,6 +157,22 @@
         {
           "from": "native/LICENSES",
           "to": "native/LICENSES"
+        },
+        {
+          "from": "vendor/clip-ears/kws-model/encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx",
+          "to": "clip-ears-encoder.int8.onnx"
+        },
+        {
+          "from": "vendor/clip-ears/kws-model/decoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx",
+          "to": "clip-ears-decoder.int8.onnx"
+        },
+        {
+          "from": "vendor/clip-ears/kws-model/joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx",
+          "to": "clip-ears-joiner.int8.onnx"
+        },
+        {
+          "from": "vendor/clip-ears/kws-model/tokens.txt",
+          "to": "clip-ears-tokens.txt"
         }
       ]
     },
