@@ -160,6 +160,18 @@ const probes = {
       appTabs: [...document.querySelectorAll('[data-group=app] [role=tab]')].map(t => t.textContent),
     }
   },
+  // Settings search (design-settings-search-027 §4, §9): 20 queries through
+  // the real field change no storage; the last one ("ptt") stays showing.
+  settingsSearch: () => {
+    const $ = id => document.getElementById(id), input = $('ssInput')
+    const count = () => ({local: localStorage.length, session: sessionStorage.length})
+    const before = count()
+    const queries = ['autostart', 'minimize to tray', 'noise cancellation', 'gpu', 'dark mode', 'api key', 'party chat', 'hotkeys', 'mic test', 'streamer',
+      'soundboard', 'update', 'away', 'stream quality', 'browse', 'saved password', 'import teamspeak', 'mark moments', 'clip that', 'ptt']
+    input.focus()
+    for (const q of queries) { input.value = q; input.dispatchEvent(new Event('input', {bubbles: true})) }
+    return {before, after: count(), expanded: input.getAttribute('aria-expanded'), results: !$('settingsSearch').hidden}
+  },
   // Settings › Behavior as a fresh profile shows it (design-behavior-027 §6).
   // Switches report aria-checked; radiogroups the checked radio's data-value.
   behavior: () => {
@@ -356,6 +368,16 @@ async function exercise(page) {
   await until(`!${$('settingsKeybinds')}.hidden`, 'Settings › Keybinds')
   r.keybinds = await page.eval(probes.keybinds)
   await shot('keybinds')
+  // Settings search: drift guard against the live DOM (ids only), zero side
+  // effects, then Esc clears the search first and Settings stays open on
+  // the tab that showed before the search.
+  r.searchAudit = await page.eval(`window.soundstageSettingsSearch?.audit() ?? null`)
+  r.searchRun = await page.eval(probes.settingsSearch)
+  await until(`${$('ssList')}.querySelector('[aria-selected=true]')?.id === 'ssO-mode-ptt'`, 'Settings search results for ptt')
+  await shot('settings-search')
+  await page.escape()
+  await until(`${$('settingsSearch')}.hidden && ${$('ssInput')}.value === ''`, 'Escape to clear the settings search')
+  r.searchEsc = await page.eval(`({open: ${$('settings')}.open, tab: document.querySelector('#settingsTabs [aria-selected=true]')?.id, keybinds: !${$('settingsKeybinds')}.hidden, focus: document.activeElement?.id})`)
   await page.eval(`${$('settingsTabVoice')}.click()`)
   await page.eval(`${$('identitySettings')}.click()`)
   await until(`${$('identityPanel')}.open && !!${$('identityUid')}.value`, 'identity over settings')
@@ -503,6 +525,9 @@ function check({r, seen}, secrets) {
     rows: [['ptt', 'Not set'], ['ptw', 'Not set'], ['mute', 'Not set'], ['deafen', 'Not set'], ['away', 'Not set'], ['clip', 'Not set'], ['clipKeep', 'Not set'], ['sbStop', 'Not set']], traySummary: false, stored: null},
   'Keybinds: one Global keys master (off), three groups, every key unset, nothing stored')
   expect.deepEqual(r.pro, PRO_DEFAULTS, 'pro voice & audio defaults shown; nothing stored')
+  expect.deepEqual(r.searchAudit?.missing, [], 'every Settings search anchor resolves in the live DOM')
+  expect.deepEqual({...r.searchRun, after: undefined}, {before: r.searchRun.after, after: undefined, expanded: 'true', results: true}, 'settings search shows results and stores nothing')
+  expect.deepEqual(r.searchEsc, {open: true, tab: 'settingsTabKeybinds', keybinds: true, focus: 'ssInput'}, 'Esc clears the settings search first and keeps Settings open')
   expect.deepEqual(r.settingsAfterIdentity, {open: true, focus: 'identitySettings'}, 'identity closes back into Voice settings')
   expect.equal(r.after.captures, 0, 'no microphone capture without connecting')
   expect.equal(r.after.focus, 'voiceSettingsOpen', 'focus returns to the Voice settings button')

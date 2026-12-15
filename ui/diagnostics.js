@@ -209,6 +209,8 @@ export function createDiagnostics({request,state,whisperKey,closeOthers}){
   row(['Ctrl','K'],'Quick channel switcher','In app')
   row(['Esc'],'Close the nearest menu, panel or dialog, one layer at a time. Never disconnects.','In app')
   row(['Ctrl','/','|','?'],'Show keyboard shortcuts','In app')
+  row(['Ctrl',','],'Open Settings and search','In app')
+  row(['Ctrl','F','|','/'],'Search settings','Settings')
   row(['Enter','|','Shift','Enter'],'Send message · new line','Chat')
   row(['Ctrl','F'],'Search this conversation; Enter / Shift+Enter for next / previous match, Esc to close','Chat')
   row(['↑','↓','|','Enter'],'Move through and open channel finder results','Channel finder')

@@ -18,7 +18,7 @@
 <link rel="stylesheet" href="hotkeys-settings.css">
 <link rel="stylesheet" href="soundboard.css">
 <link rel="stylesheet" href="ts-icons.css"><link rel="stylesheet" href="invites.css"><link rel="stylesheet" href="server-branding.css"><link rel="stylesheet" href="profile-depth.css"><link rel="stylesheet" href="streamer-settings.css">
-<link rel="stylesheet" href="theater.css"><link rel="stylesheet" href="call.css"><link rel="stylesheet" href="channel-tree.css"><link rel="stylesheet" href="rich-message.css"><link rel="stylesheet" href="chat-extras.css"><link rel="stylesheet" href="diagnostics.css"><link rel="stylesheet" href="whisper.css"><link rel="stylesheet" href="mic-test.css"><link rel="stylesheet" href="updater.css"><link rel="stylesheet" href="overlay-settings.css"><link rel="stylesheet" href="chat-search.css"><link rel="stylesheet" href="user-pop.css"><link rel="stylesheet" href="user-audio.css"><link rel="stylesheet" href="recorder.css"><link rel="stylesheet" href="qol.css"><link rel="stylesheet" href="appearance.css"><link rel="stylesheet" href="streamer-mode.css"><link rel="stylesheet" href="editor/editor-imovie.css"><link rel="stylesheet" href="admin-auth.css"><script src="appearance.js"></script><script type="module" src="app.js"></script></head>
+<link rel="stylesheet" href="theater.css"><link rel="stylesheet" href="call.css"><link rel="stylesheet" href="channel-tree.css"><link rel="stylesheet" href="rich-message.css"><link rel="stylesheet" href="chat-extras.css"><link rel="stylesheet" href="diagnostics.css"><link rel="stylesheet" href="whisper.css"><link rel="stylesheet" href="mic-test.css"><link rel="stylesheet" href="updater.css"><link rel="stylesheet" href="overlay-settings.css"><link rel="stylesheet" href="chat-search.css"><link rel="stylesheet" href="user-pop.css"><link rel="stylesheet" href="user-audio.css"><link rel="stylesheet" href="recorder.css"><link rel="stylesheet" href="qol.css"><link rel="stylesheet" href="appearance.css"><link rel="stylesheet" href="streamer-mode.css"><link rel="stylesheet" href="editor/editor-imovie.css"><link rel="stylesheet" href="admin-auth.css"><link rel="stylesheet" href="settings-search.css"><script src="appearance.js"></script><script type="module" src="app.js"></script></head>
 <body>
 <section id="welcome" aria-labelledby="loginTitle">
   <div class="serverDesk">
@@ -104,6 +104,9 @@
 <dialog id="locked"><form method="dialog"><h2>Channel password</h2><p id="keyNote" class="aaNote" hidden></p><input type="password" id="key" autocomplete="off" aria-label="Channel password"><label class="aaCheck" id="keyRememberRow" hidden><input type="checkbox" id="keyRemember">Remember this channel’s password</label><button type="button" id="keyCancel">Cancel</button> <button class="primary" value="join">Join</button></form></dialog>
 <dialog id="settings" aria-labelledby="settingsTitle"><form method="dialog" class="settingsShell">
   <div class="settingsNav"><h2 id="settingsTitle">Settings</h2>
+    <!-- Settings search (design-settings-search-027): ui/settings-search.js. -->
+    <div class="ss-field" role="search"><input type="search" id="ssInput" role="combobox" aria-autocomplete="list" aria-controls="ssList" aria-expanded="false" aria-keyshortcuts="Control+F /" placeholder="Search settings" aria-label="Search settings" spellcheck="false" autocomplete="off"><span class="oa-kbd" aria-hidden="true">Ctrl F</span><button type="button" class="ss-clear" aria-label="Clear search"></button></div>
+    <button type="button" class="ss-back" id="ssBack" hidden></button>
     <!-- Grouped nav (On Air §5). Wave 026 lanes un-hide their tab and fill its
          pane's .settingsSlot; a group with no visible tab hides itself. -->
     <div id="settingsTabs" role="tablist" aria-orientation="vertical" aria-labelledby="settingsTitle">
@@ -126,6 +129,9 @@
     </div></div>
   <div class="settingsPanes">
     <button class="settingsClose" value="close" aria-label="Close settings" title="Close (Esc)"><kbd>Esc</kbd></button>
+    <section id="settingsSearch" class="settingsPane" aria-labelledby="ssTitle" hidden><div class="settingsPageHead"><h3 id="ssTitle">Search results</h3><p class="ss-lead" id="ssLead"></p></div>
+      <p class="ss-partial" id="ssPartial" hidden></p><div class="ss-list" id="ssList" role="listbox" aria-label="Matching settings"></div><div class="ss-empty" id="ssEmpty" hidden></div></section>
+    <p id="ssStatus" class="ss-sr" role="status"></p>
     <section id="settingsVoice" class="settingsPane" role="tabpanel" aria-labelledby="settingsTabVoice"><div class="settingsPageHead"><h3>Voice and audio</h3><p>Your microphone and speakers, how you transmit, and how voice is processed before anyone hears it.</p></div>
       <div class="settingsGroup"><div class="settingsDevices"><div><label>Microphone<select id="input"></select></label><p id="inputState" role="status" hidden></p></div><div><label>Speakers<select id="output"></select></label><p id="outputState" role="status" hidden></p></div></div>
         <p class="settingsHint">Device labels appear after microphone access. Switching microphones mutes you.</p>
@@ -149,7 +155,7 @@
           <div class="bh-ans" id="bhStartup" role="radiogroup" aria-labelledby="bhSignH">
             <div class="bh-a" role="radio" data-value="off" aria-checked="true" tabindex="0"><span class="oa-radio"></span><b>Stay closed</b><small>Open Soundstage yourself when you want it.</small></div>
             <div class="bh-a" role="radio" data-value="open" aria-checked="false" tabindex="-1"><span class="oa-radio"></span><b>Open</b><small>The window opens, ready to connect.</small></div>
-            <div class="bh-a" role="radio" data-value="background" aria-checked="false" tabindex="-1"><span class="oa-radio"></span><b>Open in the background</b><small id="bhBgOutcome">Starts minimized, out of your way.</small></div>
+            <div class="bh-a" role="radio" id="bhStartup-bg" data-value="background" aria-checked="false" tabindex="-1"><span class="oa-radio"></span><b>Open in the background</b><small id="bhBgOutcome">Starts minimized, out of your way.</small></div>
           </div>
           <div class="oa-note" id="bhStartupNote" hidden><span id="bhStartupNoteText"></span></div>
           <p class="bh-state" id="bhStartupState" role="status" hidden></p>
@@ -164,8 +170,8 @@
         </section>
         <section class="bh-sect" aria-labelledby="bhCloseH"><h4 class="bh-h" id="bhCloseH">When you close the window</h4>
           <div class="bh-ans" id="bhClose" role="radiogroup" aria-labelledby="bhCloseH">
-            <div class="bh-a" role="radio" data-value="quit" aria-checked="true" tabindex="0"><span class="oa-radio"></span><b>Quit Soundstage</b><small>Leaves your call and closes completely.</small></div>
-            <div class="bh-a" role="radio" data-value="tray" aria-checked="false" tabindex="-1"><span class="oa-radio"></span><b>Keep running in the tray</b><small>You stay in your call. Open it again from the tray icon.</small></div>
+            <div class="bh-a" role="radio" id="bhClose-quit" data-value="quit" aria-checked="true" tabindex="0"><span class="oa-radio"></span><b>Quit Soundstage</b><small>Leaves your call and closes completely.</small></div>
+            <div class="bh-a" role="radio" id="bhClose-tray" data-value="tray" aria-checked="false" tabindex="-1"><span class="oa-radio"></span><b>Keep running in the tray</b><small>You stay in your call. Open it again from the tray icon.</small></div>
           </div>
           <div class="oa-note" id="bhTrayNote" hidden><span><b>Check that the Soundstage icon shows in your tray.</b> GNOME needs the AppIndicator extension for tray icons. Opening Soundstage from your app menu always brings the window back.</span></div>
           <div class="bh-row" id="bhTrayRow"><div><b id="bhTrayL">Show Soundstage in the system tray</b><span class="oa-hint" id="bhTrayH">Mute, deafen, set Away or quit from the icon by the clock.</span><span class="bh-why" id="bhTrayWhy" hidden>Stays on while closing keeps Soundstage running.</span></div>

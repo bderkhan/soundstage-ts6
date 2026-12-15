@@ -778,7 +778,8 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
     ui.note = el('div', {class: 'oa-note ct-note', role: 'status', hidden: true})
     ui.tc = el('div', {class: 'ct-tc', 'aria-hidden': 'true'})
     ui.tcHint = el('p', {class: 'oa-hint ct-tchint'})
-    ui.stops = el('div', {class: 'ct-stops', role: 'radiogroup', 'aria-label': 'Clip length'},
+    // Ids clipLen … clipSens anchor Settings search (ui/settings-index.js).
+    ui.stops = el('div', {class: 'ct-stops', role: 'radiogroup', 'aria-label': 'Clip length', id: 'clipLen'},
       ...STOPS.map(s => el('button', {type: 'button', class: 'ct-stop', role: 'radio', 'data-s': s, 'aria-label': spoken(s), text: clock(s)})))
     ui.fillHead = el('span'); ui.fillWhere = el('span', {class: 'ct-where'})
     ui.done = el('div', {class: 'done'})
@@ -787,9 +788,9 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
     ui.optVoice = el('div', {class: 'ct-opt', role: 'radio', tabindex: '0', 'data-mode': 'voice'}, el('span', {class: 'oa-radio'}),
       el('div', {}, el('b', {text: 'Voice only'}), el('small', {text: 'Everyone you hear, mixed'})), el('em', {}, el('span', {class: 'ct-size'}), el('small', {text: 'in memory'})))
     ui.videoSub = el('small')
-    ui.source = el('span', {class: 'oa-seg', role: 'radiogroup', 'aria-label': 'Video'},
+    ui.source = el('span', {class: 'oa-seg', role: 'radiogroup', 'aria-label': 'Video', id: 'clipSource'},
       el('span', {role: 'radio', tabindex: '-1', 'data-v': 'screen', text: 'My game'}), el('span', {role: 'radio', tabindex: '-1', 'data-v': 'stream', text: 'Stream I watch'}))
-    ui.quality = el('span', {class: 'oa-seg', role: 'radiogroup', 'aria-label': 'Quality'},
+    ui.quality = el('span', {class: 'oa-seg', role: 'radiogroup', 'aria-label': 'Quality', id: 'clipQuality'},
       ...Object.entries(QUALITIES).map(([k, q]) => el('span', {role: 'radio', tabindex: '-1', 'data-v': k, text: q.label})))
     ui.qualityWhy = el('span', {class: 'oa-hint ct-why'})
     // Include party chat (video clips; Voice only is party chat already).
@@ -799,10 +800,10 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
     ui.optVideo = el('div', {class: 'ct-opt', role: 'radio', tabindex: '0', 'data-mode': 'video'}, el('span', {class: 'oa-radio'}),
       el('div', {}, el('b', {text: 'Voice and video'}), ui.videoSub), el('em', {}, el('span', {class: 'ct-size'}), el('small', {text: 'in memory'})),
       el('div', {class: 'sub'}, ui.source, ui.quality, ui.qualityWhy, ui.partyRow))
-    ui.opts = el('div', {class: 'ct-opts', role: 'radiogroup', 'aria-label': 'What to keep'}, ui.optVoice, ui.optVideo)
+    ui.opts = el('div', {class: 'ct-opts', role: 'radiogroup', 'aria-label': 'What to keep', id: 'clipKeepMode'}, ui.optVoice, ui.optVideo)
     // Memory block (media-studio §8).
     ui.memNow = el('b'); ui.memOf = el('span')
-    ui.limits = el('span', {class: 'oa-seg', role: 'radiogroup', 'aria-label': 'Memory limit'},
+    ui.limits = el('span', {class: 'oa-seg', role: 'radiogroup', 'aria-label': 'Memory limit', id: 'clipMemLimit'},
       ...LIMITS.map(b => el('span', {role: 'radio', tabindex: '-1', 'data-v': b, text: limitText(b)})))
     ui.use = el('i', {class: 'use'}); ui.full = el('i', {class: 'full'})
     ui.meter = el('div', {class: 'cm-meter', role: 'meter', 'aria-label': 'Clip That memory', 'aria-valuemin': '0'}, ui.use, ui.full, el('i', {class: 'lim'}))
@@ -812,12 +813,12 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
       el('div', {class: 'cm-now'}, ui.memNow, ui.memOf), ui.limits, ui.meter,
       el('div', {class: 'cm-ticks'}, ui.tNow, el('span', {}, ui.tFull), ui.tLim),
       el('div', {class: 'cm-facts'}, el('div', {class: 'cm-fact'}, ic('memory-stick'), ui.factSsd), el('div', {class: 'cm-fact'}, ic('cpu'), ui.factCpu), el('div', {class: 'cm-fact'}, ic('gauge'), ui.factPc)))
-    ui.keys = el('div', {class: 'ct-kbds'})
+    ui.keys = el('div', {class: 'ct-kbds', id: 'clipHotkey'})
     ui.folder = el('button', {type: 'button', class: 'oa-input ct-folder', id: 'clipFolder', title: 'Choose where clips are saved'}, el('span', {text: 'Videos'}), ic('folder', 'ic'))
-    ui.share = el('span', {class: 'oa-seg', role: 'radiogroup', 'aria-label': 'Post clips to channel chat'},
+    ui.share = el('span', {class: 'oa-seg', role: 'radiogroup', 'aria-label': 'Post clips to channel chat', id: 'clipPost'},
       el('span', {role: 'radio', tabindex: '-1', 'data-v': 'auto', text: 'Automatically'}), el('span', {role: 'radio', tabindex: '-1', 'data-v': 'ask', text: 'Ask each time'}), el('span', {role: 'radio', tabindex: '-1', 'data-v': 'off', text: 'Never'}))
     ui.maxLabel = el('span', {class: 'oa-hint', text: 'when the clip is under'})
-    ui.max = el('select', {class: 'ct-max', 'aria-label': 'Posting limit'}, ...SHARE_LIMITS.map(n => el('option', {value: n, text: `${n} MB`})))
+    ui.max = el('select', {class: 'ct-max', 'aria-label': 'Posting limit', id: 'clipPostLimit'}, ...SHARE_LIMITS.map(n => el('option', {value: n, text: `${n} MB`})))
     ui.fit = el('span', {class: 'oa-hint ct-fit'})
     ui.shareNote = el('div', {class: 'oa-note ct-sharenote', hidden: true}, ic('info'), el('span'))
     ui.serverNever = el('input', {type: 'checkbox', id: 'clipServerNever'})
@@ -1235,10 +1236,10 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
     const sw = (id, label, hint) => el('button', {type: 'button', role: 'switch', class: 'oa-switch', id, 'aria-checked': 'false', 'aria-labelledby': `${id}L`, 'aria-describedby': `${id}H`})
     ui.hfVoice = sw('clipVoice')
     ui.hfMoments = sw('clipMoments')
-    ui.hfWho = el('span', {class: 'oa-seg', role: 'radiogroup', 'aria-labelledby': 'clipWhoL'},
+    ui.hfWho = el('span', {class: 'oa-seg', role: 'radiogroup', 'aria-labelledby': 'clipWhoL', id: 'clipWho'},
       el('span', {role: 'radio', tabindex: '-1', 'data-v': 'self', text: 'Only my voice'}), el('span', {role: 'radio', tabindex: '-1', 'data-v': 'anyone', text: 'Anyone in the channel'}))
     ui.hfWhoHint = el('span', {class: 'oa-hint', id: 'clipWhoHint'})
-    ui.hfSens = el('span', {class: 'oa-seg', role: 'radiogroup', 'aria-labelledby': 'clipSensL'},
+    ui.hfSens = el('span', {class: 'oa-seg', role: 'radiogroup', 'aria-labelledby': 'clipSensL', id: 'clipSens'},
       ...SENSITIVITY.map(k => el('span', {role: 'radio', tabindex: '-1', 'data-v': k, text: k[0].toUpperCase() + k.slice(1)})))
     ui.hfTestLabel = el('span', {text: 'Test it'})
     ui.hfTestBtn = el('button', {type: 'button', class: 'oa-btn oa-btn--sm vt-test-btn', id: 'clipTest', 'aria-pressed': 'false'}, ic('mic-vocal'), ui.hfTestLabel)

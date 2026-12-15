@@ -608,6 +608,8 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     const verbosity=seg('Reply length',[['short','Short'],['normal','Normal'],['detailed','Detailed']],()=>d.verbosity,on(v=>{ d.verbosity=v }))
     // Who it listens to
     const audience=seg('Who it listens to',[['owner','Only me'],['everyone','Everyone here'],['allowlist','Chosen people']],()=>d.audience,on(v=>{ d.audience=v }))
+    // Settings search anchors (ui/settings-index.js).
+    verbosity.id='aiReplyLength'; audience.id='aiAudience'
     const answers=h('div',{class:'oa-hint aiAnswers'})
     const allow=h('div',{class:'aiAllow',role:'group','aria-label':'Chosen people'})
     // Triggers
@@ -736,14 +738,14 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     const askRow=h('div',{class:'aiSub aiAskRow'},askKey,askState)
     const listenSec=sec('Who it listens to',audience,answers,allow,
       h('div',{class:'aiToggles'},tMention,tWake,wakeRow,tAsk,askRow,tOpen),
-      field('When you switch channels',sw))
+      field('When you switch channels',sw,{id:'aiSwitchField'}))
     const guardSec=sec('Limits',limits,h('div',{class:'aiToggles'},ai2ai,h('div',{class:'aiSub'},field('Replies in a row to other agents',cap)),links),
       h('p',{class:'oa-hint',text:'Spend is an estimate from list prices. Your provider bills the real amount.'}))
     const idSec=sec('TeamSpeak identity',h('div',{class:'aiIdRow'},level,field('Upgrade to level',target),upgrade),upNote,
       h('p',{class:'oa-hint',text:'Each agent joins with its own TeamSpeak identity. Some servers need a higher security level.'}))
     const head=h('div',{class:'aiGrid'},
       field('Name',name,{hint:nameErr}),field('Nickname',nick),
-      field('Mode',mode),field('Engine',engine))
+      field('Mode',mode,{id:'aiModeField'}),field('Engine',engine,{id:'aiEngineField'}))
     const instrField=field('Instructions',instr,{hint:h('div',{class:'aiRowEnd'},verbosity,count),wide:true})
     const actions=h('div',{class:'aiActions'},dismiss,h('span',{class:'aiGrow'}),del,save)
     main.replaceChildren(h('div',{class:'aiEditor',id:'aiEditor'},head,voiceSec,textSec,instrField,listenSec,guardSec,idSec,err,confirmBox,actions,saved))

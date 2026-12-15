@@ -48,6 +48,7 @@ import {mountBranding,mountBrandingSetting} from './server-branding.js'
 import {phonetic,mountProfile} from './profile-depth.js'
 import {mountStreamer} from './streamer-settings.js'
 import {mountCallHeader,sideTabs} from './call-header.js'
+import {mountSettingsSearch} from './settings-search.js' // [lane-settings-search]
 const $=id=>document.getElementById(id), api=window.stage
 // Theme, density, font scale, clock and channel list width (classic script in <head>).
 const appearance=window.soundstageAppearance
@@ -1287,6 +1288,12 @@ $('prefs').onclick=()=>{
   $('settings').showModal()
   void listDevices()
 }
+// [lane-settings-search] Settings search (ui/settings-search.js): the field
+// at the top of the nav, Ctrl+, from anywhere, Ctrl+F or / inside Settings,
+// Esc clears a search before it closes. It calls settingsTab() to land on a
+// result; a tab the user picks clears the search. Mounted after #prefs's
+// handler so opening Settings lands focus in the field.
+mountSettingsSearch({settingsTab,connected:()=>!!state})
 const deviceAttention=()=>$('settingsTabVoice').classList.toggle('attention',!$('inputState').hidden || !$('outputState').hidden)
 // Start screen entry beside Identity: the same #prefs handler (lists devices,
 // never opens the microphone). Closing returns focus to this button.

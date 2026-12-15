@@ -16,7 +16,7 @@
     "start": "electron .",
     "windows": "electron-builder --win nsis portable --x64 --publish never",
     "linux": "node scripts/linux.mjs",
-    "test": "node scripts/privacy-guard.cjs --git && node scripts/test-privacy-guard.cjs",
+    "test": "node scripts/privacy-guard.cjs --git && node scripts/test-privacy-guard.cjs && node scripts/test-settings-search.cjs",
     "guard": "node scripts/privacy-guard.cjs --git --staged"
   },
   "dependencies": {

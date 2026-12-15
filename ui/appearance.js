@@ -88,8 +88,9 @@ const describe={
 // Settings › Appearance. Native radio groups: Arrow keys move and apply.
 function mountSettings(pane){
   const controls={}
-  const group=(legend,name,options,hint)=>{
-    const box=el('fieldset',{class:'apSection'},el('legend',{text:legend}))
+  // Ids apTheme, apDensity, apFont, apTime anchor Settings search (ui/settings-index.js).
+  const group=(legend,name,options,hint,id)=>{
+    const box=el('fieldset',{class:'apSection',...(id?{id}:{})},el('legend',{text:legend}))
     const row=el('div',{class:'apSeg'})
     controls[name]=options.map(([value,label])=>{
       const input=el('input',{type:'radio',name:'ap'+name,value:String(value)})
@@ -100,11 +101,11 @@ function mountSettings(pane){
     if(hint) box.append(el('p',{class:'apHint',text:hint}))
     return box
   }
-  const themes=el('fieldset',{class:'apSection'},el('legend',{text:'Theme'}))
+  const themes=el('fieldset',{class:'apSection',id:'apTheme'},el('legend',{text:'Theme'}))
   const cards=el('div',{class:'apThemes'})
   controls.theme=THEMES.map(theme=>{
     const [name,note]=describe[theme]
-    const input=el('input',{type:'radio',name:'aptheme',value:theme,'aria-describedby':'apThemeNote-'+theme})
+    const input=el('input',{type:'radio',name:'aptheme',value:theme,id:'apTheme-'+theme,'aria-describedby':'apThemeNote-'+theme})
     const preview=el('span',{class:'apPreview','data-preview':theme,'aria-hidden':'true'},
       el('i',{class:'r'}),el('i',{class:'s'},el('i'),el('i'),el('i')),el('i',{class:'m'},el('i'),el('i'),el('i',{class:'c'})))
     cards.append(el('label',{class:'apTheme'},input,preview,el('b',{text:name}),el('small',{id:'apThemeNote-'+theme,text:note})))
@@ -112,10 +113,10 @@ function mountSettings(pane){
   })
   themes.append(cards)
   const example=new Date(2026,0,1,14,5)
-  const clockHint=group('Timestamps','clock24',[[false,'12-hour'],[true,'24-hour']],' ')
+  const clockHint=group('Timestamps','clock24',[[false,'12-hour'],[true,'24-hour']],' ','apTime')
   const grid=el('div',{class:'apGrid'},
-    group('Density','density',[['compact','Compact'],['default','Default'],['spacious','Spacious']],'Message and channel list spacing.'),
-    group('Chat font size','fontScale',SCALES.map(s=>[s,s+'%']),'Messages, message box, channel names.'),
+    group('Density','density',[['compact','Compact'],['default','Default'],['spacious','Spacious']],'Message and channel list spacing.','apDensity'),
+    group('Chat font size','fontScale',SCALES.map(s=>[s,s+'%']),'Messages, message box, channel names.','apFont'),
     clockHint)
   const width=el('input',{type:'range',id:'apWidth',min:String(MIN),max:String(MAX),step:'2'})
   const widthOut=el('output',{for:'apWidth',id:'apWidthValue'})
