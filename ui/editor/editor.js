@@ -39,6 +39,7 @@ const KEYS=[
   ['Move selected section',['Alt','arrow-up','arrow-down']],
   ['One frame back, forward (Shift: one second)',[',','.']],
   ['Remove selected section',['Del']],
+  ['Rename selected section (or double-click its name)',['F2']],
   ['Mark In, Out (trims the selected section)',['I','O']],
   ['Undo, redo',['Ctrl','Z','Ctrl','Shift','Z']],
   ['Split the selected section at the playhead',['S']],
@@ -75,10 +76,13 @@ export function createEditor({api,where=()=>null,share=null,openers=[]}){
     ui.redo=button('oa-icbtn','Redo (Ctrl+Shift+Z)',icon('redo-2')); ui.redo.id='edRedo'
     ui.keys=button('oa-icbtn ed-help','Keyboard shortcuts (?)',icon('keyboard')); ui.keys.id='edKeys'
     ui.save=button('oa-btn oa-btn--primary','',icon('download'),'Save'); ui.save.id='edSave'
-    const strip=el('header','ed-strip',ui.back,el('span','vline'),el('div','ed-title',ui.title,ui.count),ui.rack,el('span','vline'),ui.undo,ui.redo,ui.keys,ui.save)
+    ui.titleBox=el('div','ed-title',ui.title,ui.count)
+    const strip=ui.strip=el('header','ed-strip',ui.back,el('span','vline'),ui.titleBox,ui.rack,el('span','vline'),ui.undo,ui.redo,ui.keys,ui.save)
     // Source panel
     ui.tabs=el('div','ed-tabs'); ui.tabs.id='edSources'; ui.tabs.setAttribute('role','tablist'); ui.tabs.setAttribute('aria-label','Recordings')
-    ui.add=button('oa-btn oa-btn--quiet oa-btn--sm','',icon('plus'),'Add recording'); ui.add.id='edAddSource'; ui.add.setAttribute('aria-haspopup','menu')
+    // Recordings that don't fit the tab row: '+N', before Add recording (Q3).
+    ui.more=button('oa-btn oa-btn--quiet oa-btn--sm ed-more',''); ui.more.id='edMoreSources'; ui.more.setAttribute('aria-haspopup','menu'); ui.more.hidden=true
+    ui.add=button('oa-btn oa-btn--quiet oa-btn--sm','Add recording',icon('plus'),el('span','ed-addt','Add recording')); ui.add.id='edAddSource'; ui.add.setAttribute('aria-haspopup','menu')
     ui.mode=el('span','oa-seg ed-mode'); ui.mode.id='edMode'; ui.mode.setAttribute('role','radiogroup'); ui.mode.setAttribute('aria-label','Monitor shows (Q)')
     for(const [v,t] of [['source','Source'],['program','Program']]){ const r=el('span','',t); r.setAttribute('role','radio'); r.dataset.v=v; ui.mode.append(r) }
     ui.canvas=el('canvas',''); ui.canvas.id='edMonitor'; ui.canvas.width=1280; ui.canvas.height=720
@@ -108,7 +112,8 @@ export function createEditor({api,where=()=>null,share=null,openers=[]}){
     ui.len=el('span','ed-len')
     ui.addRow=button('oa-btn oa-btn--primary','',icon('plus'),el('span',''),el('span','oa-kbd','Enter')); ui.addRow.id='edAdd'
     ui.ctl=el('div','ed-ctl',ui.stepBack,ui.play,ui.stepFwd,ui.in.label,ui.out.label,ui.len,ui.addRow)
-    const src=el('section','ed-src',el('div','ed-srctop',ui.tabs,ui.add,ui.mode),ui.monbox,ui.empty,ui.ov,ui.ctl)
+    ui.srctop=el('div','ed-srctop',ui.tabs,ui.more,ui.add,ui.mode)
+    const src=el('section','ed-src',ui.srctop,ui.monbox,ui.empty,ui.ov,ui.ctl)
     src.setAttribute('aria-label','Source')
     // Rundown
     ui.rdCount=el('span','')
@@ -133,6 +138,8 @@ export function createEditor({api,where=()=>null,share=null,openers=[]}){
       onError:err=>{ say(`Playback stopped: ${err?.message||err}`); paintPlay() }})
     wire()
     new ResizeObserver(()=>{ paintWave(); paintRuler() }).observe(ui.ov)
+    new ResizeObserver(()=>fitRack()).observe(ui.strip)
+    new ResizeObserver(()=>fitTabs()).observe(ui.srctop)
   }
 
   // ---------------- small helpers ----------------
@@ -295,7 +302,8 @@ export function createEditor({api,where=()=>null,share=null,openers=[]}){
     if(!project.sources.some(s=>s.id===id)) return
     stopAll()
     project.activeSource=id
-    setMode('source')
+    // Already showing Source: setMode is a no-op, so render the new tab here.
+    if(mode==='source'){ renderAll(); showFrame() } else setMode('source')
     changed()
   }
 
@@ -538,42 +546,149 @@ export function createEditor({api,where=()=>null,share=null,openers=[]}){
     ui.undo.disabled=!history.canUndo; ui.redo.disabled=!history.canRedo
     ui.save.disabled=!project?.rundown.length
   }
-  // The rack mirrors #tally: same states, presses go to the real buttons.
+  // The rack mirrors #tally: every bug in its order (Mic, Board, Clip, Rec,
+  // each '<Agent> hears', Safe), same tones and labels; presses go to the
+  // real buttons. Mirrors are updated in place, so a press that spans an
+  // update (the Mic bug lights on every word) still lands.
+  const mirrorOf=new WeakMap()   // mirror button -> {src, icon}
   function mirrorRack(){
     const w=where(), tally=document.getElementById('tally')
     ui.rack.hidden=!w
     if(!w || !tally) { ui.rack.replaceChildren(); return }
     ui.rack.setAttribute('aria-label',`Still live in ${w.channel}`)
-    const kids=[el('span','ed-where',`In ${w.channel}`)]
-    for(const b of tally.querySelectorAll(':scope>button.oa-bug')){
-      const m=button(b.className,b.getAttribute('aria-label')||b.textContent)
-      m.dataset.slot=b.dataset.slot||''
-      const svg=b.querySelector('svg')?.cloneNode(true); svg?.setAttribute('class','icon ic')
-      const long=el('span','long',b.querySelector('.long')?.textContent||b.textContent), short=el('span','short',b.querySelector('.short')?.textContent||'')
-      m.append(...[svg,long,short].filter(Boolean)); m.disabled=b.disabled
-      m.onclick=()=>b.click()
+    ui.where??=el('span','ed-where')
+    if(ui.where.textContent!==`In ${w.channel}`) ui.where.textContent=`In ${w.channel}`
+    const have=[...ui.rack.querySelectorAll(':scope>button.oa-bug')], kids=[ui.where]
+    for(const [k,b] of [...tally.querySelectorAll(':scope>button.oa-bug')].entries()){
+      let m=have[k]
+      if(!m || m.dataset.slot!==(b.dataset.slot||'')){
+        m=el('button','oa-bug',el('span','lbl',el('span','long'),el('span','short'))); m.type='button'
+        m.dataset.slot=b.dataset.slot||''
+        m.onclick=()=>{
+          // Four or more agents share one 'AI n hear' bug whose menu lives in
+          // the hidden header: list them here instead.
+          const list=m.dataset.slot==='ai' && document.getElementById('tallyAiMenu')
+          if(list) openMenu(m,[...list.querySelectorAll('[role=menuitem]')].map(it=>({label:it.textContent,run:()=>it.click()})),'AI agents that hear this channel')
+          else mirrorOf.get(m)?.src.click()
+        }
+        mirrorOf.set(m,{src:b,icon:''})
+      }
+      paintMirror(m,b)
       kids.push(m)
     }
-    ui.rack.replaceChildren(...kids)
+    if(kids.length!==ui.rack.children.length || kids.some((n,k)=>ui.rack.children[k]!==n)) ui.rack.replaceChildren(...kids)
+    fitRack()
+  }
+  function paintMirror(m,b){
+    const rec=mirrorOf.get(m); rec.src=b
+    if(m.className!==b.className) m.className=b.className
+    const label=b.getAttribute('aria-label')||b.textContent, title=b.title||label
+    if(m.getAttribute('aria-label')!==label) m.setAttribute('aria-label',label)
+    if(m.title!==title) m.title=title
+    if(m.disabled!==b.disabled) m.disabled=b.disabled
+    const svg=b.querySelector('svg'), key=svg ? [...svg.querySelectorAll('path')].map(p=>p.getAttribute('d')).join('|') : ''
+    if(key!==rec.icon){
+      rec.icon=key
+      m.querySelector(':scope>svg')?.remove()
+      const copy=svg?.cloneNode(true)
+      if(copy){ copy.setAttribute('class','icon ic'); copy.setAttribute('aria-hidden','true'); m.prepend(copy) }
+    }
+    const long=b.querySelector('.long')?.textContent ?? b.textContent, short=b.querySelector('.short')?.textContent || long
+    const [l,s]=m.querySelector('.lbl').children
+    if(l.textContent!==long) l.textContent=long
+    if(s.textContent!==short) s.textContent=short
+  }
+  // Like #tally under 560 px: when the full rack would squeeze the edit's
+  // name below 140 px, unlit bugs other than Mic/Safe leave, labels go
+  // short and Mic/Safe icon-only ('compact'); narrower still, only Rec and
+  // Clip keep text ('tight'). The rack itself never shrinks, so it can't run
+  // under Undo/Redo.
+  function fitRack(){
+    if(!built || !isOpen || ui.rack.hidden) return
+    const want=Math.min(ui.title.isConnected ? ui.title.scrollWidth : 140,140)
+    for(const f of ['full','compact','tight']){
+      if(ui.rack.dataset.fit!==f) ui.rack.dataset.fit=f
+      if(f==='tight') break
+      if(ui.titleBox.getBoundingClientRect().width>=want-0.5 && ui.strip.scrollWidth<=ui.strip.clientWidth+0.5) break
+    }
   }
   function renderSource(){
     const s=active(), i=s && inf(s)
-    // tabs (roving tabindex)
+    // tabs (roving tabindex); the ones that don't fit go to '+N' (fitTabs)
     const tabs=(project?.sources||[]).map(x=>{
-      const t=button('ed-tab','',el('span','ed-tabn',x.label),el('em','',inf(x).status==='ready'?M.mss(x.duration):inf(x).status==='missing'?'missing':''))
+      const shown=tabText(x), dur=durText(x)
+      const t=button('ed-tab','',shown===x.label ? midCut(x.label,'ed-tabn') : el('span','ed-tabn',shown),el('em','',dur))
       t.setAttribute('role','tab'); t.id='edTab-'+x.id; t.dataset.id=x.id
       t.setAttribute('aria-selected',String(x===s)); t.tabIndex=x===s?0:-1
-      t.title=x.label
+      // The full name stays in the title and the accessible name.
+      const full=shown===x.label ? x.label : `${shown}, ${x.label}`
+      t.title=dur ? `${full}, ${dur}` : full
+      t.setAttribute('aria-label',t.title)
       return t
     })
     ui.tabs.replaceChildren(...tabs)
-    ui.tabs.querySelector('[aria-selected=true]')?.scrollIntoView({block:'nearest',inline:'nearest'})
     for(const r of ui.mode.children){ const on=r.dataset.v===mode; r.setAttribute('aria-checked',String(on)); r.tabIndex=on?0:-1 }
     ui.mode.hidden=!project?.sources.length
     ui.add.hidden=false
+    fitTabs()
     renderMonitor()
     paintOverview()
     renderCtl()
+  }
+  // Q3 source tabs. Clip That recordings read 'Clip 21:41' by capture time
+  // (as on the plate); the name carries the stamp (clips.mjs fileStamp).
+  const STAMPS=[/_(\d{8})-(\d{2})(\d{2})\d{2}(?:-\d+)?$/,/_(\d{4}-\d{2}-\d{2})_(\d{2})-(\d{2})(?:-\d{2})?$/]
+  function clipTime(s){
+    if(!(s.kind==='clip' || /^Soundstage_Clip_/i.test(s.label))) return null
+    for(const re of STAMPS){ const m=re.exec(s.label); if(m) return `${m[2]}:${m[3]}` }
+    return null
+  }
+  const tabText=s=>{ const t=clipTime(s); return t ? `Clip ${t}` : s.label }
+  const durText=s=>{ const st=inf(s).status; return st==='ready' ? M.mss(s.duration) : st==='missing' ? 'missing' : st==='error' ? 'error' : '…' }
+  // A name cut in the middle: the head ellipsizes, the last 8 characters stay.
+  function midCut(text,cls){
+    const keep=8, head=text.length>keep ? text.slice(0,-keep) : ''
+    return el('span',cls+' ed-mid',el('span','ed-mid__h',head),el('span','ed-mid__t',head ? text.slice(-keep) : text))
+  }
+  // Tabs share the row equally (120 to 220 px each, CSS). Those that don't
+  // fit go into '+N' before Add recording; the selected one always shows.
+  const TAB_MIN=120, TAB_GAP=4
+  function fitTabs(){
+    if(!built) return
+    const tabs=[...ui.tabs.children], n=tabs.length
+    for(const t of tabs) t.hidden=false
+    ui.more.hidden=true
+    if(!n) return
+    let show=n
+    if(n>1){
+      const top=ui.srctop, gap=parseFloat(getComputedStyle(top).columnGap)||0
+      let others=0, count=0
+      for(const k of top.children){ if(k===ui.tabs || k===ui.more || k.hidden) continue; others+=k.getBoundingClientRect().width; count++ }
+      const room=w=>Math.max(0,Math.floor((w+TAB_GAP)/(TAB_MIN+TAB_GAP)))
+      const free=top.clientWidth-others-gap*count
+      if(room(free)<n){
+        ui.more.hidden=false
+        ui.more.textContent=`+${n}`
+        show=Math.max(1,room(free-ui.more.getBoundingClientRect().width-gap))
+      }
+    }
+    const act=Math.max(0,tabs.findIndex(t=>t.getAttribute('aria-selected')==='true'))
+    const keep=new Set(tabs.slice(0,show))
+    if(act>=show){ keep.delete(tabs[show-1]); keep.add(tabs[act]) }
+    for(const t of tabs) t.hidden=!keep.has(t)
+    const hidden=n-keep.size
+    ui.tabs.style.setProperty('--ed-ntabs',String(Math.max(1,keep.size)))
+    if(!hidden) return
+    ui.more.textContent=`+${hidden}`
+    const label=plural(hidden,'more recording')
+    ui.more.setAttribute('aria-label',label); ui.more.title=label
+  }
+  function moreMenu(){
+    const hidden=[...ui.tabs.children].filter(t=>t.hidden).map(t=>project.sources.find(s=>s.id===t.dataset.id)).filter(Boolean)
+    openMenu(ui.more,hidden.map(s=>{
+      const shown=tabText(s)
+      return {label:shown,sub:shown===s.label ? durText(s) : `${s.label}, ${durText(s)}`,run:()=>{ pickActive(s.id); document.getElementById('edTab-'+s.id)?.focus() }}
+    }),'More recordings')
   }
   function renderMonitor(){
     if(!built) return
@@ -725,8 +840,10 @@ export function createEditor({api,where=()=>null,share=null,openers=[]}){
       li.setAttribute('role','option'); li.setAttribute('aria-selected',String(on))
       const img=el('img',''); img.alt=''; const thumb=inf(s).thumbs.get(r.in.toFixed(2)); if(thumb) img.src=thumb; else ensureThumb(r)
       const range=`${M.mss(r.in)} to ${M.mss(r.out)}`
-      const meta=r.title ? `${s?.label}, ${range}` : range
-      const small=el('small','',r.mute?icon('volume-x'):null,r.mute?`Muted, ${meta}`:meta)
+      // Times first so they are never cut; the recording's name (renamed
+      // rows only) is cut in the middle after them (D9c).
+      const small=el('small','',r.mute?icon('volume-x'):null,el('span','ed-rtime',`${M.mss(r.in)}–${M.mss(r.out)}`),
+        r.mute?el('span','ed-rtime','· Muted'):null,r.title?el('span','ed-rtime','·'):null,!r.title||!s ? null : clipTime(s) ? el('span','ed-rsrc',tabText(s)) : midCut(s.label,'ed-rsrc'))
       const mute=button('oa-icbtn',r.mute?'Unmute section':'Mute section',icon(r.mute?'volume-x':'volume-2')); mute.dataset.act='mute'; mute.tabIndex=-1
       const del=button('oa-icbtn','Remove section (Del)',icon('trash-2')); del.dataset.act='remove'; del.tabIndex=-1
       const more=button('oa-icbtn','More actions (Shift+F10)',icon('ellipsis')); more.dataset.act='more'; more.tabIndex=-1; more.setAttribute('aria-haspopup','menu')
@@ -908,12 +1025,15 @@ export function createEditor({api,where=()=>null,share=null,openers=[]}){
     ui.keys.onclick=()=>openKeys()
     ui.save.onclick=()=>{ if(project?.rundown.length){ stopAll(); void flushProject(); void save.open(ui.save) } }
     ui.add.onclick=()=>void addMenu()
+    ui.more.onclick=()=>moreMenu()
     ui.tabs.onclick=e=>{ const t=e.target.closest('.ed-tab'); if(t) pickActive(t.dataset.id) }
+    // Arrows walk every recording in order, the ones under '+N' too (the
+    // selected tab is always shown).
     ui.tabs.onkeydown=e=>{
-      const tabs=[...ui.tabs.children], i=tabs.indexOf(document.activeElement), d={ArrowRight:1,ArrowLeft:-1}[e.key]
+      const ids=(project?.sources||[]).map(s=>s.id), i=ids.indexOf(ui.tabs.contains(document.activeElement) ? document.activeElement.dataset.id : null), d={ArrowRight:1,ArrowLeft:-1}[e.key]
       if(i<0 || !d) return
       e.preventDefault(); e.stopPropagation()
-      const n=tabs[(i+d+tabs.length)%tabs.length]; pickActive(n.dataset.id); document.getElementById(n.id)?.focus()
+      const id=ids[(i+d+ids.length)%ids.length]; pickActive(id); document.getElementById('edTab-'+id)?.focus()
     }
     ui.mode.onclick=e=>{ const r=e.target.closest('[role=radio]'); if(r) setMode(r.dataset.v) }
     ui.mode.onkeydown=e=>{ if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)){ e.preventDefault(); e.stopPropagation(); setMode(mode==='source'?'program':'source'); ui.mode.querySelector('[aria-checked=true]')?.focus() } }
@@ -970,7 +1090,11 @@ export function createEditor({api,where=()=>null,share=null,openers=[]}){
       if(act==='more') return rowMenu(li.dataset.id,e.target.closest('button'))
       selectRow(li.dataset.id); ui.list.focus()
     }
-    ui.list.ondblclick=e=>{ const li=e.target.closest('.ed-row'); if(li && !e.target.closest('button')) trimInSource(li.dataset.id) }
+    // Double-click: on the name renames (like F2), elsewhere on the row trims in Source.
+    ui.list.ondblclick=e=>{
+      const li=e.target.closest('.ed-row'); if(!li || e.target.closest('button,input')) return
+      if(e.target.closest('.ed-rname b')) renameRow(li.dataset.id); else trimInSource(li.dataset.id)
+    }
     ui.list.oncontextmenu=e=>{ const li=e.target.closest('.ed-row'); if(!li) return; e.preventDefault(); rowMenu(li.dataset.id,li.querySelector('[data-act=more]')||li) }
     ui.list.onpointerdown=e=>startDrag(e)
     ui.film.onpointerdown=e=>{
@@ -1102,6 +1226,7 @@ export function createEditor({api,where=()=>null,share=null,openers=[]}){
       case ' ': if(onButton && !e.target.closest('#edPlay,#edPPlay')) return; eat(); return void togglePlay()
       case 'Enter': if(onButton) return; eat(); return addMarked()
       case '?': eat(); return openKeys()
+      case 'F2': if(!sel) return; eat(); return renameRow(sel)
       case 'Delete': case 'Backspace': eat(); return removeRow()
       case 'Home': case 'End': if(e.target===ui.list) return; eat(); return jump(k==='End')
       case ',': case '<': eat(); return step(e.shiftKey ? -Math.round(fpsOf(active())) : -1)

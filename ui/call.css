@@ -37,26 +37,77 @@ main .watchLink{grid-column:1/-1;margin:0 0 4px 36px;font-size:12.5px;gap:6px;pa
 .wideCall nav,.wideCall #sidebar,.inCall #liveCount{display:none}
 .inCall article{grid-row:1/-1;grid-template-rows:var(--head) auto minmax(0,1fr) auto;background:var(--oa-wall);box-shadow:none}
 .inCall article header{padding-left:12px;background:var(--oa-s2);box-shadow:inset 0 -1px 0 var(--oa-rule)}
-.inCall .viewTools{background:var(--oa-s2);box-shadow:inset 0 -1px 0 var(--oa-rule);align-self:stretch}
-/* Share a single toolbar with the channel. Leave the engine's DOM and the
-   detached theater alone, including its ResizeObserver and keyboard events. */
+/* The theater's own header row is not used in the main window: its Layout
+   menu and Pop out are hosted in the call header (#layoutTools, §6.2). Leave
+   the engine's DOM and the detached theater alone. */
 #callBody,#theater,#theater .ss-theater{grid-area:1/1/4/-1;display:grid;grid-template:subgrid/subgrid;min-width:0;min-height:0}
 #theater .ss-theater{container-type:normal;--ss-base:var(--oa-wall);--ss-panel:var(--oa-s1);--ss-selected:var(--oa-plate);--ss-live:var(--oa-wall-live)}
-#theater .ss-header{grid-area:1/2;gap:6px;padding:0 8px 0 0;background:var(--oa-s2);color:var(--oa-ink);box-shadow:inset 0 -1px 0 var(--oa-rule)}
-#theater .ss-header>:is(svg,.ss-title,.ss-count),#theater .ss-header:not(:has(>button:not([hidden]),.ss-modes:not([hidden]))){display:none}
-#theater .ss-header button{color:var(--oa-ink2)}
-#theater .ss-header button:hover{background:var(--oa-s3);color:var(--oa-ink)}
-#theater .ss-modes{padding:3px;border-radius:5px;background:var(--oa-s2);box-shadow:inset 0 0 0 1px var(--oa-edge)}
-#theater .ss-modes button{min-height:28px;font-size:13px}
+#theater .ss-header{display:none}
 #theater .ss-stage,#stage{grid-area:3/1/4/-1}
+
+/* ---- Layout tools: hairline, Layout menu button, Pop out (contract §6.2) ---- */
+#layoutTools{flex:none;display:flex;align-items:center;gap:6px}
+main:not(.inCall) #layoutTools,#layoutTools:not(:has(>button:not([hidden]))){display:none}
+#layoutTools::before{content:'';flex:none;width:1px;height:20px;margin-inline-end:2px;background:var(--oa-rule)}
+#layoutTools button .ss-caption,.ss-layoutmenu .ss-caption{display:inline}
+#layoutTools svg{flex:none;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#layoutTools .ss-layout{gap:6px;height:var(--oa-ctl);padding:0 10px 0 8px;font-size:var(--oa-t-13);font-weight:600;color:var(--oa-ink)}
+#layoutTools .ss-layout[aria-expanded=true]{background:var(--oa-s3)}
+#layoutTools .ss-popout{width:var(--oa-ctl);height:var(--oa-ctl);padding:7px}
+#layoutTools .ss-layout{anchor-name:--ss-layout}
+/* The menu: an app popover (s1 + 1 px edge ring); the chosen layout is the
+   plate (D2: >= 4.5:1 in Dark, Onyx and Ash). */
+.ss-layoutmenu{position-anchor:--ss-layout;position-area:block-end span-inline-start;position-try-fallbacks:flip-block,flip-inline;inset:auto;margin:6px 0;padding:6px;width:min(248px,calc(100vw - 16px));border:0;border-radius:var(--oa-r-pop);background:var(--oa-s1);color:var(--oa-ink);box-shadow:0 0 0 1px var(--oa-edge);font:500 var(--oa-t-14)/1.3 var(--oa-font)}
+.ss-layoutmenu:popover-open{display:grid;gap:4px}
+.ss-layoutmenu:focus{outline:none}
+.ss-layoutmenu .ss-modes{display:grid;gap:2px;margin:0;padding:0;background:none;border-radius:0}
+.ss-layoutmenu button{display:flex;align-items:center;justify-content:flex-start;gap:10px;width:100%;height:var(--oa-row);padding:0 10px;border-radius:var(--oa-r-ctl);background:none;color:var(--oa-ink2);font-size:var(--oa-t-14);font-weight:500;text-align:start}
+.ss-layoutmenu button:hover{background:var(--oa-s3);color:var(--oa-ink)}
+.ss-layoutmenu button:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:-2px}
+.ss-layoutmenu .ss-modes button[aria-pressed=true],.ss-layoutmenu .ss-modes button[aria-pressed=true]:hover{background:var(--oa-plate);color:var(--oa-plate-ink);font-weight:700}
+.ss-layoutmenu .ss-modes button[aria-pressed=true]:focus-visible{outline-offset:2px}
+.ss-layoutmenu svg{flex:none;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.ss-layoutmenu .ss-choose{anchor-name:--ss-choose;margin-top:2px;box-shadow:inset 0 1px 0 var(--oa-rule);border-radius:0 0 var(--oa-r-ctl) var(--oa-r-ctl)}
+.ss-layoutmenu .ss-choose[aria-expanded=true]{background:var(--oa-s3);color:var(--oa-ink)}
+.ss-sizerow{display:grid;gap:6px;margin:0;padding:6px 10px 8px;font-size:var(--oa-t-13);font-weight:500;color:var(--oa-ink2)}
+/* Filmstrip size: track s4, thumb ink (D2: a visible thumb in Ash). */
+input.ss-size{appearance:none;display:block;width:100%;height:16px;margin:0;padding:0;background:none;box-shadow:none;cursor:pointer}
+input.ss-size::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:var(--oa-s4)}
+input.ss-size::-webkit-slider-thumb{appearance:none;width:14px;height:14px;margin-top:-5px;border-radius:50%;background:var(--oa-ink)}
+input.ss-size:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+
+/* ---- Overflow (⋯): Info, Editor, Files, AI and Search in the call view ---- */
+main.inCall .viewTools>:is(#channelInfo,#chatSearchOpen,#editorTool,#files,#aiBtn){display:none}
+main:not(.inCall) #viewMore{display:none}
+#viewMore{anchor-name:--view-more}
+.viewMenu{position-anchor:--view-more;position-area:block-end span-inline-start;position-try-fallbacks:flip-block,flip-inline;inset:auto;margin:6px 0;padding:4px;min-width:220px;border:0;border-radius:var(--oa-r-pop);background:var(--oa-s1);color:var(--oa-ink);box-shadow:0 0 0 1px var(--oa-edge);font:500 var(--oa-t-14)/1.3 var(--oa-font)}
+.viewMenu:popover-open{display:grid;gap:1px}
+.viewMenu button{display:flex;align-items:center;gap:10px;width:100%;height:var(--oa-row);padding:0 10px;border:0;border-radius:var(--oa-r-ctl);background:none;color:var(--oa-ink2);font:inherit;font-size:var(--oa-t-14);text-align:start;white-space:nowrap;cursor:pointer}
+.viewMenu button:hover,.viewMenu button:focus-visible{background:var(--oa-s3);color:var(--oa-ink)}
+.viewMenu button:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:-2px}
+.viewMenu button[aria-pressed=true]{color:var(--oa-ink);font-weight:700}
+.viewMenu svg{flex:none;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+
+/* ---- Side column head: the same Chat | People N | Files tabs and × in all
+   three states of the call view (contract M1, §7.1). ---- */
+.sideTabs{display:flex;align-items:center;gap:4px;min-width:0;width:100%}
+.sideTabs .ml-tabs{display:flex;gap:2px;min-width:0;flex:1}
+:is(#sideHeading,#online,#sideFiles) .ml-tab{display:flex;align-items:center;height:32px;padding:0 8px;font-size:var(--oa-t-14);font-weight:500;font-stretch:100%;letter-spacing:0;color:var(--oa-ink2);background:none;border-radius:var(--oa-r-ctl);white-space:nowrap;gap:0}
+:is(#sideHeading,#online,#sideFiles) .ml-tab:hover{background:var(--oa-s3);color:var(--oa-ink)}
+:is(#sideHeading,#online,#sideFiles) .ml-tab[aria-selected=true]{color:var(--oa-ink);font-weight:700}
+:is(#sideHeading,#online,#sideFiles) .ml-tab:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:-2px}
+.sideClose{flex:none;width:32px;height:32px;padding:7px;border-radius:var(--oa-r-ctl);color:var(--oa-ink2)}
+.sideClose .icon{width:18px;height:18px}
+.inCall #sideHeading{padding:0 8px 0 10px;font-size:var(--oa-t-14);font-weight:500;font-stretch:100%}
+.inCall #online{align-items:center;padding:0 8px 0 10px;margin:0;box-shadow:inset 0 -1px 0 var(--oa-rule)}
+#online .sideTabs,main:not(.inCall) #sideHeading .sideTabs{display:none}
+.inCall #online .sideTabs{display:flex}
+.inCall #online #onlineText{display:none}
 #theater .ss-stage{padding:8px 12px 0;min-height:0}
 #theater .ss-wall{gap:8px}
 #callBar{grid-area:4/1/5/-1}
 @container theater (width < 680px){
-  .ss-modes .ss-caption{display:none}
-#theater .ss-modes button{padding-inline:6px}
 #theater .ss-stage{padding-inline:6px}
-#theater .ss-header{gap:3px;padding-right:3px}
 #toggleChannels{padding-inline:6px;gap:2px}
 }
 .ss-hud .ss-level{padding:0;background:transparent;border:0}

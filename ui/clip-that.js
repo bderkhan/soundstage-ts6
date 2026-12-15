@@ -169,11 +169,12 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
   addEventListener('resize', place)
   const placeOn = new ResizeObserver(place)
   for (const n of [document.querySelector('article'), $('conversation')]) if (n) placeOn.observe(n)
+  const toastOf = new WeakMap()
   function toast({title, iconName = 'history', body, actions = [], attn = false, ask = false, progress = null, sticky = false, role}) {
     const close = el('button', {type: 'button', class: 'oa-icbtn x', 'aria-label': 'Dismiss', title: 'Dismiss'}, ic('x'))
     const head = el('div', {class: 'oa-toast__hd'}, ic(iconName), el('span', {class: 'ct-title', text: title}), close)
     const bar = progress === null ? null : el('div', {class: 'oa-load'}, el('i'))
-    const node = el('div', {class: `oa-toast oa-enter${attn ? ' is-attn' : ''}${ask ? ' is-ask' : ''}`, role: role ?? (ask ? 'dialog' : attn ? 'alert' : 'status'), 'aria-label': ask ? title : null},
+    const node = el('div', {class: `oa-toast oa-enter${attn ? ' is-attn' : ''}${ask ? ' is-ask' : ''}${sticky ? ' is-sticky' : ''}`, role: role ?? (ask ? 'dialog' : attn ? 'alert' : 'status'), 'aria-label': ask ? title : null},
       head, body ? el('p', {text: body}) : null, bar, actions.length ? el('div', {class: 'act'}, ...actions) : null)
     const t = {node, bar, head, timer: 0, closed: false,
       set title(v) { setText(head.querySelector('.ct-title'), v) },
@@ -191,9 +192,18 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
     node.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); t.close() } })
     node.addEventListener('mouseleave', () => t.arm())
     node.addEventListener('focusout', () => t.arm())
+    toastOf.set(node, t)
     stack.append(node)
-    // At most three: the oldest that isn't a question goes first.
-    while (stack.childElementCount > 3) ([...stack.children].find(n => !n.classList.contains('is-ask')) ?? stack.firstElementChild).remove()
+    // At most three. The one just shown always stays; the oldest finished
+    // notice goes first, then the oldest other non-question. There is only
+    // ever one question (askOnce), so it can't crowd out save toasts.
+    while (stack.childElementCount > 3) {
+      const old = [...stack.children].filter(n => n !== node && !n.classList.contains('is-ask'))
+      const out = old.find(n => !n.classList.contains('is-sticky')) ?? old[0] ?? [...stack.children].find(n => n !== node)
+      if (!out) break
+      const gone = toastOf.get(out)
+      if (gone) gone.close(); else out.remove()
+    }
     place()
     t.arm()
     return t
@@ -534,21 +544,35 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
     if (prefs.share === null) askOnce(c, t, actions)
     else if (prefs.share === 'auto') void postClip(c, true, t)
   }
+  // One question at a time: clips saved while it is open join it, and the
+  // answer applies to every clip waiting on it.
+  let ask = null            // {toast, waiting: [{c, saveToast, actions}]}
   function askOnce(c, saveToast, actions) {
-    let answered = false
-    const answer = choice => {
-      answered = true
-      savePrefs({share: choice})
-      q.close()
-      // The saved toast keeps Play / Show in folder / Edit (+ Post when "Ask each time").
-      saveToast.actions(actions())
-      if (choice === 'auto') void postClip(c, true, saveToast)
+    if (ask && !ask.toast.closed && ask.toast.node.isConnected) {
+      ask.waiting.push({c, saveToast, actions})
+      const title = `Post your clips to #${c.channelName} chat?`
+      ask.toast.title = title
+      ask.toast.node.setAttribute('aria-label', title)
+      return
     }
-    const q = toast({title: `Post your clips to #${c.channelName} chat?`, iconName: 'message-square-plus', ask: true,
+    const mine = ask = {toast: null, waiting: [{c, saveToast, actions}]}
+    const answer = choice => {
+      if (ask !== mine) return
+      ask = null
+      savePrefs({share: choice})
+      mine.toast.close()
+      for (const w of mine.waiting) {
+        // The saved toast keeps Play / Show in folder / Edit (+ Post when "Ask each time").
+        if (!w.saveToast.closed) w.saveToast.actions(w.actions())
+        if (choice === 'auto') void postClip(w.c, true, w.saveToast)
+      }
+    }
+    mine.toast = toast({title: `Post your clips to #${c.channelName} chat?`, iconName: 'message-square-plus', ask: true,
       body: `Clips under ${prefs.shareMaxMB} MB go to the channel's Files and a link appears in chat. Soundstage remembers your answer. Change it any time in Settings, Clip That.`,
       actions: [btn('Post automatically', () => answer('auto'), {primary: true}), btn('Keep on my PC', () => answer('off')), btn('Ask each time', () => answer('ask'), {quiet: true})]})
-    q.onclose = () => { if (!answered) { /* dismissed: nothing stored, asked again next time */ } }
-    q.node.querySelector('.oa-btn--primary')?.focus({preventScroll: true})
+    // Dismissed: nothing stored; the next clip asks again.
+    mine.toast.onclose = () => { if (ask === mine) ask = null }
+    mine.toast.node.querySelector('.oa-btn--primary')?.focus({preventScroll: true})
   }
   const REASONS = {
     left: c => `You left #${c.channelName} before it was posted.`,
@@ -594,16 +618,20 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
     callBtn.replaceChildren(icon('history'))
     callBtn.onclick = () => ring ? void save('callbar') : openSettings()
   }
+  // Red (on air) while the server shows you recording or you asked it to
+  // (party chat or someone's stream); armed for your game alone, nobody is
+  // told or included, so the bugs use the plate (On Air Q1).
+  const onAir = () => !!ring && (ring.flag || wantsFlag())
   function renderTally() {
     if (!ring) {
       tally.set('clip', null)
       tally.navBug('settingsTabClip', null)
     } else {
       const reach = ring.effCap ? Math.min(prefs.seconds, (ring.stats?.rate ? ring.effCap / ring.stats.rate : prefs.seconds)) : prefs.seconds
-      const text = clock(reach)
-      tally.set('clip', {tone: 'rec', icon: 'history', text: `Clip ${text}`, short: text,
-        label: `Clip That on: the last ${text} is kept in memory. Save a clip`, title: `Save the last ${text}. Right-click for Clip That settings.`, action: () => void save('tally')})
-      tally.navBug('settingsTabClip', 'Rec')
+      const text = clock(reach), tone = onAir() ? 'rec' : 'plate'
+      tally.set('clip', {tone, icon: 'history', text: `Clip ${text}`, short: text,
+        label: `Clip That on: the last ${text} is kept in memory${tone === 'plate' ? ', your game only. Nobody sees you as recording' : ''}. Save a clip`, title: `Save the last ${text}. Right-click for Clip That settings.`, action: () => void save('tally')})
+      tally.navBug('settingsTabClip', 'Rec', tone)
       const bug = tally.slot('clip')
       if (bug && !bug.dataset.ctMenu) { bug.dataset.ctMenu = '1'; bug.addEventListener('contextmenu', e => { e.preventDefault(); openSettings() }) }
     }
@@ -787,6 +815,9 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
     ui.sw.title = !s ? 'Connect to a server to turn on Clip That.' : on ? 'Turn off Clip That (clears the buffer)' : 'Turn on Clip That'
     ui.banner.classList.toggle('is-on', on)
     ui.bug.hidden = !on
+    const air = onAir()
+    ui.bug.classList.toggle('is-rec', !on || air)
+    ui.bug.classList.toggle('is-plate', on && !air)
     ui.bannerText.replaceChildren(...(on && ring.flag ? [el('b', {text: 'Clip That is on.'}), ' People in your channel see you as recording, in Soundstage and in official TeamSpeak clients.']
       : on ? [el('b', {text: 'Clip That is on.'}), ' Keeping your game only, without party chat, so nobody sees you as recording.']
       : phase === 'arming' ? [el('b', {text: 'Turning on…'}), wantsFlag() ? ' Asking the server to show you as recording first.' : ' Starting your game capture.']
@@ -1022,6 +1053,7 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
     reset() {
       if (ring) void disarm('disconnect')
       note = null; sysInfo = sysInfo ? {...sysInfo, server: null} : null
+      ask = null
       stack.replaceChildren()
       render()
     },

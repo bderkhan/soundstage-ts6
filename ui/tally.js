@@ -157,12 +157,15 @@ export const tally=Object.freeze({
   // Streamer Mode lane: the Safe bug's click (toggle), or null.
   safe(action){ safeAction=typeof action==='function'?action:null; renderSafe() },
   // A live bug on a Settings nav item (Rec on Clip That, Hears on AI agents).
-  navBug(tabId,text){
+  // tone: 'rec' (default, others are told) or 'plate' (armed, only you).
+  navBug(tabId,text,tone='rec'){
     const tab=document.getElementById(tabId)
     if(!tab) return
     let bug=tab.querySelector(':scope>.oa-bug')
     if(!text){ bug?.remove(); return }
-    if(!bug){ bug=document.createElement('span'); bug.className='oa-bug is-rec'; tab.append(bug) }
+    if(!bug){ bug=document.createElement('span'); tab.append(bug) }
+    const cls='oa-bug is-'+(TONES.includes(tone)?tone:'rec')
+    if(bug.className!==cls) bug.className=cls
     if(bug.textContent!==text) bug.textContent=text
   },
   get node(){ return root },

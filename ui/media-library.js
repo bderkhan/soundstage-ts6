@@ -37,6 +37,7 @@ const PATHS={
   'circle-alert':'M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M12 8L12 12M12 16L12.01 16',
   info:'M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M12 16v-4M12 8h.01',
   lock:'M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-7a2 2 0 0 1 2 -2zM7 11V7a5 5 0 0 1 10 0v4',
+  x:'M18 6 6 18M6 6l12 12',
 }
 const SOLID=new Set(['play','pause'])
 function ic(name,cls=''){
@@ -325,7 +326,10 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
   column.setAttribute('aria-labelledby','tabFiles')
   column.setAttribute('role','tabpanel')
   column.classList.add('chat','ml')
-  const head=el('div',{class:'hd'},tabs,uploadBtn)
+  // × closes the side column, as in the Chat and People heads (contract M1).
+  const closeBtn=el('button',{type:'button',class:'sideClose',id:'mlClose','aria-label':'Close channel files',title:'Close channel files'},ic('x','icon'))
+  closeBtn.onclick=()=>layout.close?.()
+  const head=el('div',{class:'hd'},tabs,uploadBtn,closeBtn)
   const dropCard=el('form',{class:'ml-drop',hidden:true,'aria-labelledby':'mlDropTitle'})
   const askCard=el('form',{class:'ml-drop ml-pw-ask',hidden:true,autocomplete:'off'})
   // Space block

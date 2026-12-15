@@ -147,14 +147,14 @@ export function createSoundboard({api=window.stage,$=id=>document.getElementById
   const emptyAdd=btn('Add sounds','oa-btn--primary',()=>importSounds(emptyAdd),{ic:'plus',id:'sbEmptyAdd'})
   const empty=h('div',{class:'oa-empty sbEmpty',id:'sbEmpty',hidden:true},
     h('h3',{text:'No sounds yet'}),
-    h('p',{class:'sbEmptyText',text:"Add audio files from your PC, or drop them here. They stay on this PC. There's no limit."}),
+    h('p',{class:'sbEmptyText',text:'Add audio files from your PC, or drop them here. They stay on this PC, up to 256 sounds.'}),
     h('p',{class:'sbFormats',text:FORMATS}),
     emptyAdd)
   const noMatch=h('p',{class:'sbNoMatch',hidden:true})
   const note=h('div',{class:'oa-note sbNote',id:'sbNote',role:'status',hidden:true})
   const status=h('p',{class:'sbStatus',id:'sbStatus',role:'status','aria-live':'polite'})
   const faders={broadcast:fader('broadcast','Channel','How loud sounds are for everyone in the channel'),monitor:fader('monitor','Just me','How loud you hear sounds yourself')}
-  const usageLine=h('span',{class:'sbUsage',text:'On this PC. No limit.'})
+  const usageLine=h('span',{class:'sbUsage',text:'Up to 256 sounds, on this PC.'})
   // The status line sits at the end of the mix row in place of the storage
   // line while it has something to say (no layout shift under the grid).
   const mix=h('div',{class:'sbMix'},faders.broadcast.root,faders.monitor.root,status,usageLine)

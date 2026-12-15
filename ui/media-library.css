@@ -206,9 +206,11 @@ main.withFiles{--side:var(--ml-w)}
 .ml-menu button[aria-checked=false]>.ic:first-child{visibility:hidden}
 .ml-menu hr{border:0;height:1px;background:var(--oa-rule);margin:3px 0}
 
-/* Confirm dialog: folder contents under their folder. */
+/* Confirm dialog: folder contents under their folder. A closed dialog never
+   renders (showcase-026 D3: it scrolled the document by 38 px). */
 dialog.ml-dlg{border:0;margin:auto}
 dialog.ml-dlg[open]{display:grid}
+.ml-dlg:not([open]){display:none}
 .ml-dlg__files li.is-sub{height:28px;padding-inline-start:16px;font-size:12.5px;color:var(--oa-ink2)}
 .ml-dlg__files li.is-sub b{font-size:13px;color:var(--oa-ink2)}
 .ml-dlg__files li .ic{width:14px;height:14px;color:var(--oa-ink3);flex:none}
@@ -225,7 +227,32 @@ main.mlPlaying #theater .ss-stage{padding-top:0}
 main.mlPlaying #stage{padding-top:0}
 main.mlPlaying #callBar{grid-area:5/1/6/-1}
 @media (max-height:640px){main.inCall.mlPlaying article{grid-template-rows:var(--head) auto minmax(0,5fr) minmax(84px,2fr) auto}}
-.ml-prog{position:relative;flex:1;min-height:0;margin:8px 12px 8px;border-radius:var(--oa-r-bug);overflow:hidden;background:#000;container:stage/inline-size}
+/* With the Soundboard docked too (qa-wave026 H1), each surface keeps its own
+   row in either opening order: file, live wall, board (one cart row, the
+   rest scrolls), call strip. The file keeps the largest share. */
+main.inCall.mlPlaying article:has(>#soundboard:not([hidden])){grid-template-rows:var(--head) auto minmax(200px,3fr) minmax(108px,1fr) auto auto}
+@media (max-height:640px){main.inCall.mlPlaying article:has(>#soundboard:not([hidden])){grid-template-rows:var(--head) auto minmax(150px,3fr) minmax(108px,1fr) auto auto}}
+/* A file on the stage makes the live wall a strip: tiles may shrink to a
+   56 px picture (+ their controls) so nothing spills under the board or the
+   call strip (theater.js fitGrid reads the floor). */
+main.mlPlaying #theater .ss-wall{--ss-min-picture:56px}
+main.inCall.mlPlaying article:has(>#soundboard:not([hidden]))>#soundboard{grid-area:5/1/6/-1}
+main.inCall.mlPlaying article:has(>#soundboard:not([hidden]))>#callBar{grid-area:6/1/7/-1}
+main.inCall.mlPlaying #soundboard .sbGrid{max-height:calc(var(--sb-cart,68px) + 8px)}
+@media (max-height:640px){main.inCall.mlPlaying #soundboard{--sb-cart:58px}}
+/* A message taller than the stage scrolls; its actions are never cut off
+   or drawn under the viewer bar. */
+.ml-stagemsg{overflow:auto;place-items:safe center}
+/* A short picture (Soundboard docked, a short window): the card becomes one
+   row, heading then its actions, at the foot of the picture, clear of Back;
+   the lower third steps aside. Its icon and detail line drop. */
+@container stage (height < 200px){
+  .ml-stagemsg{place-items:end center;padding:0 10px 10px}
+  .ml-stagemsg .oa-tilemsg{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px 12px;padding:6px 10px;max-width:100%}
+  .ml-stagemsg .oa-tilemsg>:is(svg,.ic,p){display:none}
+  .ml-prog>.ml-stagemsg:not([hidden])~.oa-lt{display:none}
+}
+.ml-prog{position:relative;flex:1;min-height:0;margin:8px 12px 8px;border-radius:var(--oa-r-bug);overflow:hidden;background:#000;container:stage/size}
 .ml-prog:fullscreen{margin:0;border-radius:0}
 .ml-media{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;display:block}
 .ml-prog>.tl{position:absolute;left:10px;top:10px;display:flex;gap:4px;max-width:calc(50% - 20px)}

@@ -524,7 +524,10 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
     const view = s.client.view, cid = s.client.channelID
     const secrets = s.secrets()
     const path = view.path(cid).map(ch => ch.name).join('/')
-    const providerName = providers.NAMES[a.mode === 'text' ? store.credential(a.text.credentialId)?.provider : a.voice.provider === 'pipeline' ? store.credential(a.text.credentialId)?.provider : a.voice.provider] ?? 'the AI provider'
+    // Provider display name for the notices (contract §7.3): a custom
+    // endpoint is "a custom address", never its URL.
+    const providerKind = a.mode === 'text' || a.voice.provider === 'pipeline' ? store.credential(a.text.credentialId)?.provider : a.voice.provider
+    const providerName = providerKind === 'compat' ? 'a custom address' : providers.NAMES[providerKind] ?? 'the AI provider'
     inst.providerName = providerName.replace(/^The /, 'the ')
     // Voice: the codec engine must work before anyone is told audio is processed.
     if (inst.voice) await audioBridge().ensure()
@@ -600,8 +603,10 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
     inst.audio?.detach()
     inst.audio = null
     const said = {owner: 'AI agent dismissed by its owner', left: 'AI agent left with its owner', idle: 'AI agent left (idle)', kicked: '', gone: '', failed: 'AI agent could not start', 'owner-moved': 'AI agent left (owner changed channel)'}[reason] ?? 'AI agent left'
+    // A clean leave tells the channel (plain text, bounded); a kicked or lost
+    // connection has nobody left to say it.
     await Promise.all([
-      inst.companion ? inst.companion.leave(said || 'AI agent left') : null,
+      inst.companion ? inst.companion.leave(said || 'AI agent left', {notice: reason !== 'kicked' && reason !== 'gone'}) : null,
       inst.mode === 'local' ? localRecording(inst, false).catch(() => {}) : null,
     ])
     inst.lines.length = 0

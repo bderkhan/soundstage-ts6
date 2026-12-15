@@ -1,4 +1,7 @@
 const {contextBridge, ipcRenderer, webUtils} = require('electron')
+// Many page modules subscribe to the shared 'update' channel (11+ at connect);
+// that is by design, not a leak (qa-wave026: MaxListenersExceededWarning).
+ipcRenderer.setMaxListeners(32)
 const main=process.isMainFrame && location.pathname.endsWith('/ui/index.html')
 // Native drop handoff: the page can stage only the file of the trusted OS
 // drop being dispatched right now. It never sees or supplies a path.

@@ -12,7 +12,7 @@ nav,#sidebar,.members{grid-row:1/-1}
 nav{grid-column:1}
 #sidebar{grid-column:2}
 .members{grid-column:4}
-article{grid-area:1/3;display:grid;grid-template-columns:minmax(0,1fr) auto auto;grid-template-rows:var(--head);container:theater / size;z-index:1;box-shadow:inset 0 -1px 0 var(--oa-rule)}
+article{grid-area:1/3;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:var(--head);container:theater / size;z-index:1;box-shadow:inset 0 -1px 0 var(--oa-rule)}
 main :is(.stack,#people,#messages){scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent;overscroll-behavior:contain}
 main button:focus-visible{outline-offset:-2px}
 #callBar button:focus-visible{outline-offset:2px}
@@ -37,15 +37,20 @@ aside{background:var(--oa-s1)}
 article{background:var(--oa-s2)}
 header{display:flex;align-items:center;min-height:var(--head);padding:0 16px;flex:none;font-size:15px;box-shadow:inset 0 -1px 0 var(--oa-rule);z-index:1}
 #server{display:block;line-height:var(--head);font-size:18px;font-stretch:var(--oa-w-cnd);font-weight:700}
-article header{grid-area:1/1;gap:8px;padding:0 8px 0 16px;box-shadow:none;container:hd / inline-size}
-#title{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:var(--oa-t-20);font-stretch:var(--oa-w-cnd);font-weight:700}
+/* One flex row owns the whole head (contract on-air §6.2): Channels, title,
+   topic, rack, hairline + Layout + Pop out, view tools. Nothing is drawn over
+   it; ui/call-header.js steps down the .fit1-.fit4 ladder until it fits. */
+article header{grid-area:1/1/2/-1;min-width:0;gap:8px;padding:0 8px 0 16px;box-shadow:none;container:hd / inline-size}
+#title{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--oa-t-20);font-stretch:var(--oa-w-cnd);font-weight:700}
+.inCall #title{min-width:96px}
 #kind{color:var(--oa-ink3)}
 #kind .icon{width:18px;height:18px}
 .inCall #kind{color:var(--oa-live)}
 #topic{margin:0 auto 0 4px;font-size:13px;overflow:hidden;text-overflow:ellipsis;color:var(--oa-ink3);border-left:1px solid var(--oa-rule);padding-left:12px}
 #topic:empty{border:0;padding:0}
 article header button{flex:none}
-.viewTools{grid-area:1/3;display:flex;align-items:center;gap:6px;padding-right:10px;z-index:1}
+.viewTools{flex:none;display:flex;align-items:center;gap:6px}
+#viewMore[aria-expanded=true]{background:var(--oa-s3);color:var(--oa-ink)}
 #call,#toggleChannels{font-size:13px;gap:6px;padding:0 10px;height:32px;background:var(--oa-s3);color:var(--oa-ink)}
 #call .icon,#toggleChannels .icon{width:16px;height:16px}
 #call:hover,#toggleChannels:hover{background:var(--oa-s4);color:var(--oa-ink)}
@@ -63,7 +68,7 @@ article header button{flex:none}
 
 /* ---- Tally rack (#tally, ui/tally.js): only on the live voice channel view;
    the title ellipsizes before any bug hides (contract §5, §6.2). ---- */
-#tally{flex:none;gap:4px}
+#tally{flex:none;gap:4px;margin-inline-start:auto}
 main:not(.inCall) #tally,#tally:empty{display:none}
 #tally .oa-bug{border:0;margin:0;min-width:0}
 #tally .oa-bug .icon{width:14px;height:14px;stroke-width:2.25}
@@ -95,6 +100,25 @@ main:not(.inCall) #tally,#tally:empty{display:none}
   #tally .oa-bug:not([data-slot=rec],[data-slot=clip]){padding:0 5px}
   #tally .oa-bug:not([data-slot=rec],[data-slot=clip]) .lbl{display:none}
 }
+/* Fit ladder (ui/call-header.js), one step at a time, title last:
+   1 the topic hides; 2 Channels, Layout and Full chat go icon-only;
+   3 the rack goes compact (as under 560 px); 4 gaps close up and the
+   channel-kind icon goes; 5 the rack goes tight (as under 420 px). */
+article header.fit1 #topic:not(.private){display:none}
+article header.fit2 :is(#toggleChannels .lbl,.ss-layout .ss-caption,#call span){display:none}
+article header.fit2 :is(#toggleChannels,#call){width:var(--oa-ctl);padding:0;gap:0}
+article header.fit2 .ss-layout{padding:7px}
+article header.fit3 #tally .oa-bug.is-off:not([data-slot=mic]){display:none}
+article header.fit3 #tally .long{display:none}
+article header.fit3 #tally .short{display:inline}
+article header.fit3 #tally .oa-bug:is([data-slot=mic],[data-slot=safe]){padding:0 5px}
+article header.fit3 #tally .oa-bug:is([data-slot=mic],[data-slot=safe]) .lbl{display:none}
+article header.fit4{gap:4px;padding-inline:8px 4px}
+article header.fit4 :is(.viewTools,#layoutTools){gap:2px}
+article header.fit4 #tally{gap:3px}
+article header.fit4 #kind{display:none}
+article header.fit5 #tally .oa-bug:not([data-slot=rec],[data-slot=clip]){padding:0 5px}
+article header.fit5 #tally .oa-bug:not([data-slot=rec],[data-slot=clip]) .lbl{display:none}
 
 /* ---- Channel list ---- */
 .stack{padding:8px}

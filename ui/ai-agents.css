@@ -53,8 +53,7 @@
 .aiRowText small{display:block;text-align:start;font-size:var(--oa-t-12);color:var(--oa-ink3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .aiMono{display:grid;place-items:center;align-self:stretch;width:44px;background:var(--oa-id6);color:var(--oa-id-ink);font-size:var(--oa-t-17);font-stretch:var(--oa-w-cnd);font-weight:700;flex:none}
 .aiMono.t1{background:var(--oa-id1)}.aiMono.t2{background:var(--oa-id2)}.aiMono.t3{background:var(--oa-id3)}.aiMono.t4{background:var(--oa-id4)}.aiMono.t5{background:var(--oa-id5)}.aiMono.t6{background:var(--oa-id6)}
-.aiAdd,.aiKeysBtn{width:100%}
-.aiAdd{height:44px}
+.aiKeysBtn{width:100%}
 .aiKeysBtn{justify-content:flex-start}
 .aiKeysBtn[aria-pressed=true]{background:var(--oa-s3);color:var(--oa-ink)}
 .aiStore{margin-top:4px}
@@ -99,6 +98,8 @@
 .aiSub{padding-inline-start:46px}
 .aiSub>input{max-width:240px}
 .aiSub .aiField{max-width:240px}
+.aiWakeRow{display:grid;gap:8px}
+.aiSub.aiWakeRow>.aiField{max-width:420px}
 .aiAskRow{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .aiAskKey[aria-pressed=true]{background:var(--oa-plate);color:var(--oa-plate-ink)}
 .aiAllow{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 12px;max-height:180px;overflow:auto;padding:4px 0;scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent}
@@ -136,6 +137,10 @@
 .aiPvTile{aspect-ratio:16/10;width:100%}
 .aiPvTile .oa-av{width:48px;height:48px;font-size:var(--oa-t-20);font-weight:700}
 .aiPvTile .oa-bug{height:var(--oa-bug)}
+/* The sub-line is a flex box (onair.css), where text-overflow does nothing:
+   its text sits in a shrinkable span that ellipsizes (D9b). */
+.aiPvTile .oa-lt__sub.aiPvSub{min-width:0;overflow:hidden}
+.aiPvSub>span{display:block;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .aiPvChyron p{font-size:12.5px}
 .aiPvStatus{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--oa-ink2)}
 .aiCost{display:grid;gap:8px;padding:12px;border-radius:var(--oa-r-bug);background:var(--oa-s2);font-size:13px;color:var(--oa-ink2)}
@@ -161,7 +166,6 @@
   .aiRow{height:44px;grid-template-columns:36px minmax(0,1fr) auto}
   .aiRow .aiMono{width:36px}
   .aiRowText small{display:none}
-  .aiList>.aiAdd{display:none}   /* the page head keeps the one New agent */
   .aiKeysBtn{grid-column:1/-1;width:auto;justify-self:start}
   .aiList>.aiStore{grid-column:1/-1}
   .aiProviders{display:none}
@@ -263,6 +267,16 @@
 /* ---------- Chat: AI join / leave notice as a chyron (§6.8) ---------- */
 .message .richMessage.aiChyron{display:block;margin:4px 0 0;padding:8px 10px 8px 14px;background:var(--oa-s0);box-shadow:inset 4px 0 0 var(--oa-rec);font-size:12.5px;line-height:1.45;color:var(--oa-ink2)}
 .message .richMessage.aiChyron b{color:var(--oa-ink);font-weight:600}
+/* desktop.css hides every b in a follow-up row (.follow b: the author);
+   the notice's own bold lead must stay (a leave line follows its join). */
+.message.follow .richMessage.aiChyron>b{display:inline}
 .message .richMessage.aiChyron.is-neutral{box-shadow:inset 4px 0 0 var(--oa-ink3)}
+/* The body also carries .oa-chyron (contract §6.8 name); its strip here is
+   the inset ring above, not onair.css's grid column. */
+.message .richMessage.aiChyron::before{content:none}
+/* Never the amber mention treatment on a verified notice (D5), even if a
+   renderer marks the row before the notice is recognised. */
+.message.mentioned:has(>div>.richMessage.aiChyron){background:none;box-shadow:none}
+.richMessage.aiChyron .richMention{background:none;color:inherit;font-weight:inherit;padding:0}
 :root[data-theme=onyx] .message .richMessage.aiChyron{box-shadow:inset 4px 0 0 var(--oa-rec),inset 0 0 0 1px var(--oa-rule)}
 :root[data-theme=onyx] .message .richMessage.aiChyron.is-neutral{box-shadow:inset 4px 0 0 var(--oa-ink3),inset 0 0 0 1px var(--oa-rule)}

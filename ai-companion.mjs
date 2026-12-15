@@ -32,6 +32,27 @@ export function joinError(error, what = 'join') {
   return {message: 'The AI agent could not join this server.', suggestLocal: true}
 }
 
+// Join / leave notices, exact wire text (contract-026 §7.3). The sentence
+// on how to ask names only the triggers that really work: a voice agent with
+// neither wake word nor open mic ignores speech outside Push-to-Ask.
+// ui/ai-agents.js joinNotice() mirrors this for the preview; keep in step.
+export function askClause({name: n, owner, triggers: t = {}}) {
+  const wake = typeof t.wakeWord === 'string' ? t.wakeWord.trim() : '', at = t.mention !== false
+  if (t.open) return at ? `Speak to it or type @${n} to ask it something.` : 'Speak to it to ask it something.'
+  if (wake) return at ? `Say "${wake}" or type @${n} to ask it something.` : `Say "${wake}" to ask it something.`
+  if (at && t.pushToAsk) return `Type @${n} or use Push-to-Ask to ask it something.`
+  if (at) return `Type @${n} to ask it something.`
+  if (t.pushToAsk) return `${owner} can ask it with Push-to-Ask.`
+  return 'It answers direct messages only.'
+}
+export function joinText({name, nick, owner, provider, voice, triggers}) {
+  if (voice) return `${nick} joined for ${owner}. What it hears in this channel is sent to ${provider} while it is here. ${askClause({name, owner, triggers})} ${owner} can dismiss it at any time.`
+  return triggers?.mention === false
+    ? `${nick} joined for ${owner}. Direct messages to it are sent to ${provider}. It does not hear voice.`
+    : `${nick} joined for ${owner}. Messages in this channel that mention @${name} are sent to ${provider}. It does not hear voice.`
+}
+export const leaveText = nick => `${nick} left. It no longer hears this channel.`
+
 // BBCode tags TeamSpeak clients render (links, images, colours, layout).
 const BBCODE = /\[\/?(?:b|i|u|s|url|img|color|size|quote|code|list|\*|left|right|center|justify|hr|table|tr|td|th|time|spoiler|h\d)(?:=[^\]]*)?\]/gi
 // Plain text, at most CHAT_PARTS messages of ≤ 1024 bytes. Model output can
@@ -164,11 +185,9 @@ export class Companion {
     return sent
   }
   async announce(owner, provider) {
-    const n = this.agent.name, nick = this.nickname
-    const text = this.voice
-      ? `${nick} joined (owner: ${owner}). While present, what it hears in this channel is sent to ${provider}. Say "${n}" or type @${n}. Only ${owner} can dismiss it.`
-      : `${nick} joined (owner: ${owner}). While present, messages that mention @${n} are sent to ${provider}. Type @${n} to ask. Only ${owner} can dismiss it.`
-    return this.say(text)
+    const sent = await this.say(joinText({name: this.agent.name, nick: this.nickname, owner, provider, voice: this.voice, triggers: this.agent.triggers}))
+    if (sent) this.announced = true
+    return sent
   }
   async moveTo(channelID, password) {
     await this.paced(() => moveClient(this.c, this.c.clientID, channelID, {password: password || undefined}))
@@ -239,8 +258,10 @@ export class Companion {
     if (this.sending || had) { this.sending = false; try { const codec = this.codec(); if (codec && this.live) this.c.sendVoice(new Uint8Array(), codec) } catch {} }
     return had
   }
-  // Bounded: recording flag off (≤ 1.2 s), then the goodbye (≤ 1.2 s).
-  async leave(reason = 'AI agent left with its owner') {
+  // Bounded: recording flag off (≤ 1.2 s), the leave notice (≤ 0.8 s, only
+  // after a posted join notice and only while still connected), then the
+  // goodbye (≤ 1.2 s).
+  async leave(reason = 'AI agent left with its owner', {notice = false} = {}) {
     if (this.left && !this.c) return
     const wasLeft = this.left
     this.left = true
@@ -249,6 +270,7 @@ export class Companion {
     const c = this.c
     if (!c || wasLeft) return
     if (this.recording) { this.recording = false; await updateClient(c, {isRecording: false}, {signal: AbortSignal.timeout(1200)}).catch(() => {}) }
+    if (notice && this.announced && this.chatAllowed && c.status === 'connected') await sendChannelMessage(c, leaveText(this.nickname), {signal: AbortSignal.timeout(800)}).catch(() => {})
     await c.disconnect({reasonMessage: reason.slice(0, 80), signal: AbortSignal.timeout(1200)}).catch(() => {})
   }
 }

@@ -14,7 +14,7 @@
 .ed-title small{font-size:12.5px;color:var(--oa-ink3);white-space:nowrap}
 .ed-strip .oa-rack{margin-left:auto}
 .ed-strip .oa-rack .ed-where{font-size:12.5px;color:var(--oa-ink2);white-space:nowrap;margin-right:4px}
-@container edstrip (width < 760px){.ed-title small,.ed-strip .ed-where,.ed-strip .ed-help{display:none}.ed-strip .oa-rack .long{display:none}.ed-strip .oa-rack .short{display:inline}}
+@container edstrip (width < 760px){.ed-title small,.ed-strip .ed-where,.ed-strip .ed-help{display:none}}
 .ed-strip .oa-rack .short{display:none}
 
 /* ---------- Source panel ---------- */
@@ -192,10 +192,47 @@ body.ed-open>:is(main,#welcome){content-visibility:hidden}
 .ed-app .ed-tcn{min-width:0}
 .ed-app .ed-ptc small{display:block}
 .ed-app .ed-ptc b small{display:inline}
-.ed-app .ed-tab{border:0;font-family:inherit}
-/* More recordings than fit: other tabs shrink to an ellipsis, the current one stays whole */
-.ed-app .ed-tab:not([aria-selected=true]){flex:0 1 auto;min-width:52px}
-.ed-app .ed-tabn{min-width:0;overflow:hidden;text-overflow:ellipsis}
+/* Strip rack (mirror of #tally, editor.js fitRack): never shrinks, so it
+   can't run under Undo/Redo; the edit's name ellipsizes instead. When the
+   full rack would squeeze the name, it compacts like #tally under 560 px. */
+.ed-app .ed-strip .oa-rack{flex:none}
+.ed-app .ed-strip #edBack{flex:0 1 auto;min-width:0;max-width:200px}
+.ed-app .ed-strip #edBack>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.ed-app .ed-strip .oa-rack .oa-bug{border:0;margin:0;min-width:0}
+.ed-app .ed-strip .oa-rack .oa-bug .icon{width:14px;height:14px;stroke-width:2.25}
+.ed-app .ed-strip .oa-rack .oa-bug *{pointer-events:none}
+.ed-app .ed-strip .oa-rack .oa-bug.is-off,.ed-app .ed-strip .oa-rack .oa-bug.is-off:hover{background:none}
+.ed-app .ed-strip .oa-rack .oa-bug.is-plate:hover{background:var(--oa-plate)}
+.ed-app .ed-strip .oa-rack .oa-bug:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+.ed-app .ed-strip .oa-rack .oa-bug:disabled{opacity:.45;cursor:default}
+.ed-app .ed-strip .oa-rack .lbl :is(.long,.short){font-variant-numeric:tabular-nums}
+.ed-app .ed-strip .oa-rack:is([data-fit=compact],[data-fit=tight]) .ed-where{display:none}
+.ed-app .ed-strip .oa-rack:is([data-fit=compact],[data-fit=tight]) .oa-bug.is-off:not([data-slot=mic],[data-slot=safe]){display:none}
+.ed-app .ed-strip .oa-rack:is([data-fit=compact],[data-fit=tight]) .long{display:none}
+.ed-app .ed-strip .oa-rack:is([data-fit=compact],[data-fit=tight]) .short{display:inline}
+.ed-app .ed-strip .oa-rack:is([data-fit=compact],[data-fit=tight]) .oa-bug:is([data-slot=mic],[data-slot=safe]){padding:0 5px}
+.ed-app .ed-strip .oa-rack:is([data-fit=compact],[data-fit=tight]) .oa-bug:is([data-slot=mic],[data-slot=safe]) .lbl{display:none}
+.ed-app .ed-strip .oa-rack[data-fit=tight]{gap:3px}
+.ed-app .ed-strip .oa-rack[data-fit=tight] .oa-bug:not([data-slot=rec],[data-slot=clip]){padding:0 5px}
+.ed-app .ed-strip .oa-rack[data-fit=tight] .oa-bug:not([data-slot=rec],[data-slot=clip]) .lbl{display:none}
+/* Source tabs (Q3): share the row equally, 120 to 220 px each; the selected
+   one doesn't grow. Recordings that don't fit go under '+N' (editor.js). */
+.ed-app .ed-tabs{flex:1 1 auto;max-width:calc(var(--ed-ntabs,1) * 224px - 4px)}
+.ed-app .ed-tab{border:0;font-family:inherit;flex:1 1 0;min-width:120px;max-width:220px;overflow:hidden;justify-content:space-between}
+.ed-app .ed-tab[hidden]{display:none}
+.ed-app .ed-tabn{min-width:0;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto}
+.ed-app .ed-tab em,.ed-app .ed-tab[aria-selected=true] em{display:inline;flex:none}
+/* A name cut in the middle: the head ellipsizes, the last 8 characters stay */
+.ed-app .ed-mid{display:flex;min-width:0;overflow:hidden}
+.ed-app .ed-mid__h{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:pre}
+/* The tail never shrinks; only when even it can't fit (a very narrow rundown
+   row, head already gone) does it ellipsize instead of being clipped */
+.ed-app .ed-mid__t{flex:none;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:pre}
+/* Narrow source panel: Add recording goes icon-only (its name stays in
+   aria-label/title) so more tabs keep their 120 px. */
+@container edsrc (width < 640px){.ed-app #edAddSource .ed-addt{display:none}.ed-app #edAddSource{padding:0 8px}}
+.ed-app .ed-more[hidden]{display:none}
+.ed-app .ed-more{flex:none;font-variant-numeric:tabular-nums}
 .ed-app .ed-tab:hover{background:var(--oa-s3)}
 .ed-app .ed-tab[aria-selected=true]:hover{background:var(--oa-plate)}
 .ed-app .ed-pplay:hover{background:var(--oa-plate);filter:none}
@@ -207,6 +244,9 @@ body.ed-open>:is(main,#welcome){content-visibility:hidden}
 .ed-app .ed-list{outline:none;overflow-x:clip}
 .ed-app .ed-list:focus-visible .ed-row[aria-selected=true]{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:-2px}
 .ed-app .ed-row{touch-action:none;user-select:none}
+/* Row meta: '0:05–0:16 · name', the times never cut (D9c) */
+.ed-app .ed-rname small .ed-rtime{flex:none;white-space:nowrap}
+.ed-app .ed-rname small .ed-rsrc{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ed-app .ed-row.is-lifted{transition:none}
 .ed-app .ed-ov{touch-action:none;cursor:pointer;user-select:none}
 .ed-app .ed-ov__marks{position:absolute;inset:0;pointer-events:none}

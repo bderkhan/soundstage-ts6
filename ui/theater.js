@@ -97,7 +97,10 @@ function fitGrid(wall, count) {
   const rows = Math.ceil(count / columns);
   wall.style.setProperty('--ss-width', `calc((100% - ${(columns - 1) * gap}px) / ${columns})`);
   const hud = wall.querySelector('.ss-hud')?.getBoundingClientRect().height ?? 0;
-  const picture = Math.max(100, (height + gap) / rows - gap - hud);
+  // The host may lower the picture floor for a compact wall (a file on the
+  // stage), so tiles and their controls never spill out of the wall's row.
+  const floor = parseFloat(getComputedStyle(wall).getPropertyValue('--ss-min-picture')) || 100;
+  const picture = Math.max(floor, (height + gap) / rows - gap - hud);
   wall.style.setProperty('--ss-picture', `${Math.floor(picture)}px`);
 }
 
@@ -125,7 +128,7 @@ function fitGrid(wall, count) {
  *   output?: {subscribe: (fn: (sinkId: string|null) => void) => () => void},
  *   onSnapshot?: (op: 'arm'|'save'|'copy', png?: Uint8Array, streamer?: string) => any}} [options]
  */
-export function createTheater(host, { streams = [], onPopout, onTeardown, output,
+export function createTheater(host, { streams = [], onPopout, onTeardown, output, controls = null,
   onSnapshot = typeof window.stage?.snapshot === 'function' ? window.stage.snapshot : undefined } = {}) {
   const feeds = new Map();
   /** @type {StreamId | null} */
@@ -193,6 +196,67 @@ export function createTheater(host, { streams = [], onPopout, onTeardown, output
   stage.append(wall, empty);
   root.append(header, stage, chooser.panel);
   host.append(root);
+  // Main window (contract on-air §6.2): one Layout menu button and Pop out sit
+  // in the host's own header row; the theater never draws over that header.
+  const layoutMenu = controls ? createLayoutMenu(controls) : null;
+
+  /** @param {HTMLElement} place */
+  function createLayoutMenu(place) {
+    const trigger = element('button', 'layout');
+    trigger.type = 'button';
+    const glyph = icon('grid');
+    const caption = element('span', 'caption', 'Grid');
+    trigger.append(glyph, caption);
+    const panel = element('div', 'layoutmenu');
+    panel.id = `ss-layout-${Math.random().toString(36).slice(2)}`;
+    panel.popover = 'auto';
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-label', 'Stream layout');
+    panel.tabIndex = -1;
+    trigger.popoverTargetElement = panel;
+    trigger.setAttribute('aria-haspopup', 'dialog');
+    trigger.setAttribute('aria-expanded', 'false');
+    trigger.setAttribute('aria-controls', panel.id);
+    const sizeRow = element('label', 'sizerow');
+    sizeRow.append(element('span', 'sizelabel', 'Filmstrip size'), size);
+    chooser.trigger.append(element('span', 'caption', 'Choose streams to pop out'));
+    panel.append(modes, arrange, sizeRow, chooser.trigger);
+    place.append(trigger, popAll, panel);
+    let current = '';
+    panel.addEventListener('toggle', event => {
+      const open = event.newState === 'open';
+      trigger.setAttribute('aria-expanded', String(open));
+      if (open) (modes.querySelector('[aria-pressed="true"]:not([hidden])') ?? modes.querySelector('button:not([hidden])'))?.focus();
+      else if (!destroyed && panel.contains(document.activeElement)) trigger.focus();
+    });
+    panel.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      event.stopPropagation();
+      panel.hidePopover();
+      trigger.focus();
+    });
+    return {
+      sync() {
+        const mode = spotlightId !== null ? 'spotlight' : freeform() ? 'canvas' : 'grid';
+        trigger.hidden = modes.hidden;
+        sizeRow.hidden = size.hidden;
+        if (mode === current) return;
+        current = mode;
+        const name = { grid: 'Grid', spotlight: 'Spotlight', canvas: 'Canvas' }[mode];
+        glyph.firstElementChild?.setAttribute('d', paths[mode]);
+        caption.textContent = name;
+        label(trigger, `Stream layout: ${name}`);
+      },
+      close() { if (panel.matches(':popover-open')) panel.hidePopover(); },
+      remove() {
+        this.close();
+        trigger.remove();
+        popAll.remove();
+        panel.remove();
+      },
+    };
+  }
   // A canvas tile is never narrower than one row of its own HUD controls
   // (so the title gets a row above them at most) and keeps a usable picture.
   const canvas = createCanvasLayout(wall, {
@@ -450,6 +514,7 @@ export function createTheater(host, { streams = [], onPopout, onTeardown, output
       feed.focus.setAttribute('aria-pressed', String(selected));
       feed.focus.title = selected ? 'Return to grid (Esc)' : `Spotlight ${feed.name}`;
     }
+    layoutMenu?.sync();
     fit();
     spotlightChanged();
   }
@@ -924,6 +989,7 @@ export function createTheater(host, { streams = [], onPopout, onTeardown, output
     clearInterval(duckTimer);
     duckTimer = 0;
     chooser.close();
+    layoutMenu?.remove();
     unroute?.();
     observer.disconnect();
     root.remove();

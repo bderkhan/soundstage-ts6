@@ -26,9 +26,9 @@
 /* Secondary start actions: identity status and Voice settings share one row of matching chips. */
 .startTools{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:14px}
 .startTools>button{min-height:30px;margin:0}
-#voiceSettingsOpen{display:flex;align-items:center;gap:7px;padding:7px 12px;border-radius:var(--oa-r-ctl);background:var(--oa-s3);color:var(--oa-ink);font-size:12px;font-weight:600}
-#voiceSettingsOpen:hover{background:var(--oa-s4)}
-#voiceSettingsOpen .icon{flex:none;width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#voiceSettingsOpen,#editorOpen{display:flex;align-items:center;gap:7px;padding:7px 12px;border-radius:var(--oa-r-ctl);background:var(--oa-s3);color:var(--oa-ink);font-size:12px;font-weight:600}
+#voiceSettingsOpen:hover,#editorOpen:hover{background:var(--oa-s4)}
+#voiceSettingsOpen .icon,#editorOpen .icon{flex:none;width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 #welcome :focus-visible,#serverConfirm :focus-visible,main nav button:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
 #welcome ::selection{background:var(--oa-select);color:var(--oa-ink)}
 #bookmarks{margin-top:36px;display:flex;flex-direction:column;min-height:0;flex:1}

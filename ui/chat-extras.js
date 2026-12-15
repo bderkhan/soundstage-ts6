@@ -134,8 +134,11 @@ export function createChatExtras({api,$,warn,current,rerender}){
     if(m.own){ composed.delete(m.room); return }
     if(m.room.startsWith('dm:')) clearTyping(m.room)
     const watching=viewing && room===m.room && document.hasFocus()
+    // A verified AI join/leave notice names its owner but needs nobody: no
+    // mention chime (showcase-026 D5; the chyron has no mention marks either).
+    const aiNotice=!!state?.people.some(p=>p.id===m.from && p.ai) && /^.{1,40}? (?:joined (?:for |\(owner: )|left\. It no longer hears )/u.test(m.text)
     if(m.room.startsWith('dm:')){ if(!watching) chimes.play('dm') }
-    else if(mentions(m.text,self(state)?.name).length) chimes.play('mention')
+    else if(!aiNotice && mentions(m.text,self(state)?.name).length) chimes.play('mention')
     else if(m.room==='server' && !watching) chimes.play('server')
   }
 

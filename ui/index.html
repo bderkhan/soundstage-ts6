@@ -65,8 +65,7 @@
     <div class="controls"><button type="button" id="me" aria-haspopup="dialog" aria-expanded="false" aria-controls="userPop"></button><button id="mic">Unmute</button><button id="ears">Deafen</button><button id="whisper" aria-haspopup="dialog"></button><button id="record" aria-pressed="false">Record</button><button type="button" id="soundboardBtn" aria-pressed="false">Soundboard</button><button id="prefs">Voice settings</button></div></footer>
   </aside>
   <article aria-labelledby="title">
-    <header><button id="toggleChannels" aria-controls="sidebar" hidden>Channels</button><span id="kind"></span><strong id="title"></strong><span id="topic"></span><div id="tally" class="oa-rack" role="toolbar" aria-label="On air in this channel"></div><button id="liveCount" hidden></button></header>
-    <div class="viewTools"><button type="button" id="chatSearchOpen" hidden></button><button type="button" id="editorTool"></button><button id="files" aria-haspopup="dialog" hidden></button><button id="call">Show call</button><button id="togglePeople" aria-controls="members">Members</button></div>
+    <header><button id="toggleChannels" aria-controls="sidebar" aria-label="Channels" hidden><span class="lbl">Channels</span></button><span id="kind"></span><strong id="title"></strong><span id="topic"></span><div id="tally" class="oa-rack" role="toolbar" aria-label="On air in this channel"></div><div id="layoutTools" role="group" aria-label="Stream layout"></div><button id="liveCount" hidden></button><div class="viewTools"><button type="button" id="chatSearchOpen" hidden></button><button type="button" id="editorTool"></button><button id="files" aria-haspopup="dialog" hidden></button><button type="button" id="viewMore" aria-haspopup="menu" aria-expanded="false" hidden></button><button id="call">Show call</button><button id="togglePeople" aria-controls="members">Members</button></div></header>
     <div id="callBody" hidden>
       <div id="catalog" aria-label="Live in this channel" hidden></div>
       <div id="theater" hidden></div><div id="stage"></div>
@@ -75,14 +74,14 @@
     <section id="soundboard" aria-label="Soundboard" hidden></section>
     <div id="callBar" hidden><button id="callMic">Microphone</button><button id="callAudio">Deafen</button><button id="callWhisper" aria-haspopup="dialog"></button><button id="callRecord" aria-pressed="false">Record</button><button id="callAiBtn" aria-haspopup="dialog">AI agents</button><button id="share" disabled>Share</button><button type="button" id="callBoard" aria-pressed="false">Soundboard</button><button id="chatView">Open chat</button><button id="hangup">Disconnect</button></div>
   </article>
-  <div id="conversation"><header id="sideHeading" hidden>Channel chat<button id="closeChat" aria-label="Close channel chat">×</button></header>
+  <div id="conversation"><header id="sideHeading" hidden></header>
       <div id="chatSearch" hidden><input type="search" id="chatSearchInput" placeholder="Search this conversation" autocomplete="off" spellcheck="false"><span id="chatSearchCount"></span></div>
       <div id="messages" role="log"></div>
       <div id="broadcastDenied" role="alert" hidden><div class="deniedText"><b>Only server admins can broadcast to the whole server.</b><span>Your message was not sent. It is still in the box below.</span></div><button type="button" id="deniedSwitch" class="primary"></button><button type="button" id="deniedDismiss" aria-label="Dismiss" title="Dismiss"></button></div>
       <div id="composeScope" hidden><span id="composeScopeText">Server broadcast · Admin permission required on most servers</span><button type="button" id="scopeSwitch"></button></div>
       <form id="composer"><button type="button" id="attach" hidden></button><textarea rows="1" maxlength="1024" id="text" required aria-label="Message" title="Enter to send · Shift+Enter for a new line"></textarea><button id="send">Send</button></form><div id="typing" role="status" aria-live="polite"></div>
   </div>
-  <aside class="members" id="members" aria-labelledby="online"><header id="online"></header><div id="people"></div></aside>
+  <aside class="members" id="members" aria-labelledby="onlineText"><header id="online"><span id="onlineText"></span></header><div id="people"></div></aside>
   <aside id="sideFiles" hidden></aside>
   <dialog id="whisperPanel" aria-labelledby="whisperTitle" aria-describedby="whisperHelp">
     <div class="whisperHead"><h2 id="whisperTitle">Whisper list</h2><button id="whisperClose" aria-label="Close whisper list">×</button></div>

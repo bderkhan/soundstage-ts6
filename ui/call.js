@@ -61,6 +61,8 @@ export function createCall(warn,refreshRoster){
   // Stream audio follows the same confirmed speakers as voice.
   const theater=createTheater($('theater'),{
     output,
+    // Layout menu and Pop out live in the call header row (contract §6.2).
+    controls:$('layoutTools'),
     onPopout:browser.open,
     onTeardown(id,reason){
       if(reason==='closed' || reason==='ended') stop(id)

@@ -45,6 +45,7 @@ import {mountBranding,mountBrandingSetting} from './server-branding.js'
 import {phonetic,mountProfile} from './profile-depth.js'
 import {mountStreamer} from './streamer-settings.js'
 import {createEditor} from './editor/editor.js'
+import {mountCallHeader,sideTabs} from './call-header.js'
 const $=id=>document.getElementById(id), api=window.stage
 // Theme, density, font scale, clock and channel list width (classic script in <head>).
 const appearance=window.soundstageAppearance
@@ -126,9 +127,10 @@ let expanded=false, pendingJoin=null, selection=0
 // The Voice of a connection that should go live once (see joinLive).
 let joining=null
 let sideChat=false, sideFiles=false, call
+// Set once the soundboard exists (see panels(), D7).
+let boardShown=()=>!$('soundboard').hidden, closeBoard=()=>{}
 media=createMediaLibrary({api,warn,
-  layout:{show:on=>showFiles(on),chat:()=>{ callView(true,true); if(!$('text').disabled) $('text').focus() },
-    people:()=>{ callMembers=true; sideFiles=false; if(singlePanel.matches) callChannels=false; panels() },
+  layout:{show:on=>showFiles(on),chat:()=>openSide('chat'),people:()=>openSide('people'),close:()=>closeSide(),
     // The theater's own gate puts each stream's sound back after a file played.
     regate:()=>call?.setDeaf(voice?.deaf ?? false)},
   server:()=>servers.current?.address || state?.server || '',
@@ -167,9 +169,41 @@ $('toggleChannels').prepend(icon('down'))
 // Updates: start screen and Settings open the dialog; while connected a newer
 // release shows only as a dot on the rail, settings gear, and Account tab.
 createUpdater({api,openers:[$('updatesOpen'),$('updatesSettings')],indicators:[$('home'),$('prefs'),$('settingsTabAccount')],connected:()=>!!state})
+// The call view's side column (Chat, People or Files) as one tabbed surface
+// (contract M1, §7.1); the Files head lives in ui/media-library.js.
+function openSide(kind){
+  const fromTab=document.activeElement?.classList.contains('ml-tab')
+  if(kind==='chat'){ callView(true,true); if(!$('text').disabled) $('text').focus(); return }
+  if(kind==='files') return showFiles(true)
+  callMembers=true; sideFiles=false
+  if(singlePanel.matches) callChannels=false
+  if(sideChat) callView(true,false)
+  else panels()
+  if(fromTab) peopleHead.tab('people').focus()
+}
+function closeSide(){
+  callMembers=false; sideFiles=false
+  callView(true,false)
+  $('chatView').focus()
+}
+const sideCount=()=>state?state.people.filter(p=>p.channel===state.channel).length:0
+const chatHead=sideTabs({active:'chat',open:openSide,close:closeSide,count:sideCount,files:()=>!$('callFiles')?.hidden,closeLabel:'Close channel chat'})
+const peopleHead=sideTabs({active:'people',open:openSide,close:closeSide,count:sideCount,files:()=>!$('callFiles')?.hidden,closeLabel:'Close member list'})
+chatHead.close.id='closeChat'
+$('sideHeading').append(chatHead.node)
+$('online').append(peopleHead.node)
+const sideHeads=[chatHead,peopleHead]
+// Compact call (under 1160 px): the Soundboard and a side column never share
+// the stage; opening one closes the other (D7). The board reports via #soundboard.
+new MutationObserver(()=>{
+  if(!boardShown() || !expanded || !singlePanel.matches || !(sideChat || sideFiles || callMembers)) return
+  callMembers=false; sideFiles=false
+  callView(true,false)
+}).observe($('soundboard'),{attributes:true,attributeFilter:['hidden']})
 function panels(){
   const people=expanded?callMembers && !sideChat && !sideFiles:chatMembers
   const sidebar=!expanded || callChannels
+  if(expanded && singlePanel.matches && (sideChat || sideFiles || people) && boardShown()) closeBoard()
   main.classList.toggle('inCall',expanded)
   main.classList.toggle('withChat',sideChat)
   main.classList.toggle('withMembers',people)
@@ -252,6 +286,8 @@ $('chatView').onclick=()=>{
   else $('chatView').focus()
 }
 $('closeChat').onclick=()=>$('chatView').click()
+// One header row with a ⋯ overflow and a fit ladder (ui/call-header.js, D1).
+mountCallHeader({$,main})
 $('connection').onclick=()=>{if(room!==state.channel) select(state.channel);callView(true)}
 $('liveCount').onclick=()=>$('connection').click()
 $('badge').onclick=()=>select(state.channel)
@@ -335,6 +371,7 @@ const tree=createChannelTree({choose,renderPeer,openChat:()=>openChannelChat(),d
 // channel header or window.soundstageEditor.open({handleId, name}) (Clip That,
 // Media). Created before the shortcuts sheet so its keys come first.
 glyph($('editorTool'),'scissors','Clip editor')
+$('editorOpen').prepend(icon('scissors'))
 const editor=createEditor({api,openers:[$('editorOpen'),$('editorTool')],
   where:()=>state ? {channel:state.channels.find(c=>c.id===state.channel)?.name || 'your channel'} : null,
   // Share: the channel's Files panel, then its upload picker once the list has loaded.
@@ -372,6 +409,7 @@ const aiAgents=createAiAgents({api,warn,state:()=>state,voice:()=>voice,whisperK
 // dock / call strip buttons, the rack's Board bug and Settings > Soundboard.
 const board=createSoundboard({api,$,warn,state:()=>state,voice:()=>voice,whisper:()=>whisper,
   openCall:()=>{ if(state && !(expanded && room===state.channel)) $('connection').click() }})
+closeBoard=()=>board.close()
 // Streamer-Safe Mode: Settings tab, the rack's Safe bug, Ctrl Alt S, redaction tags.
 const safeMode=mountStreamer({warn,context:()=>state?{server:state.server,channel:state.channels.find(c=>c.id===state.channel)?.name,address:servers.current?.address}:{}})
 const idle=createIdle({api,$,warn,state:()=>state,voice:()=>voice,mute:()=>{ if(voice && !voice.muted) void audio(true,voice.deaf) }})
@@ -722,7 +760,8 @@ function render(){
   $('text').placeholder=room?'Message '+(room===state.channel?'#':'')+$('title').textContent:'Select a conversation to send'
   extras.scope()
   $('people').replaceChildren(); $('stage').replaceChildren()
-  $('online').textContent=`Online — ${state.people.length}`
+  $('onlineText').textContent=`Online — ${state.people.length}`
+  for(const t of sideHeads) t.update()
   for(const p of state.people){
     const me=p.id===state.self
     if(me){
@@ -1117,7 +1156,9 @@ void (async()=>{
 })()
 window.onkeydown=e=>{
   if(!state) return
-  if(e.code==='Escape' && !document.querySelector('dialog[open]')){
+  // An Escape that closes a menu or popover (light dismiss) does only that.
+  const popover=document.querySelector(':popover-open:not([popover=manual],[popover=hint])')
+  if(e.code==='Escape' && !e.defaultPrevented && !popover && !document.querySelector('dialog[open]')){
     if(callMembers || (!expanded && narrow.matches && chatMembers)) $('togglePeople').click()
     else if(sideFiles){ if(!media.escape()) showFiles(false) }
     else if(sideChat) $('closeChat').click()

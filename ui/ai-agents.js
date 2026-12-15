@@ -19,7 +19,7 @@ const PROVIDERS=['openai','xai','elevenlabs','anthropic','compat']
 const PROVIDER_NAME={openai:'OpenAI',xai:'xAI Grok',elevenlabs:'ElevenLabs',anthropic:'Anthropic Claude',compat:'Custom (OpenAI-compatible)'}
 // The provider name as the engine writes it into the join notice (NAMES in
 // ai-providers/endpoints.mjs, "The" lowered mid-sentence).
-const WIRE_NAME={openai:'OpenAI',xai:'xAI',elevenlabs:'ElevenLabs',anthropic:'Anthropic',compat:'the custom endpoint'}
+const WIRE_NAME={openai:'OpenAI',xai:'xAI',elevenlabs:'ElevenLabs',anthropic:'Anthropic',compat:'a custom address'}
 const VOICE_NAME={openai:'OpenAI Realtime',xai:'xAI Grok Voice',elevenlabs:'ElevenLabs Agent'}
 const TEXT_KINDS=['openai','xai','anthropic','compat'], STT_KINDS=['elevenlabs','openai','compat'], TTS_KINDS=['elevenlabs','openai','compat']
 const DEFAULT_MODEL={text:{openai:'gpt-6-luna',xai:'grok-4.7',anthropic:'claude-haiku-5-5'},realtime:{openai:'gpt-realtime-2.1-mini',xai:'grok-voice-3.0'},voice:{openai:'marin',xai:'eve'}}
@@ -37,6 +37,8 @@ function h(tag,props,...kids){
     else if(k==='text') n.textContent=v
     else if(k==='on') for(const [ev,fn] of Object.entries(v)) n.addEventListener(ev,fn)
     else if(k==='value' || k==='checked' || k==='disabled' || k==='hidden' || k==='tabIndex') n[k]=v
+    // CSSOM only: a style attribute is blocked by CSP (style-src 'self').
+    else if(k==='style') for(const [prop,val] of Object.entries(v)) n.style.setProperty(prop,String(val))
     else n.setAttribute(k,v===true?'':String(v))
   }
   for(const kid of kids.flat()) if(kid!==null && kid!==undefined && kid!==false) n.append(kid)
@@ -152,12 +154,34 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     const p=a.mode==='text' || a.voice?.provider==='pipeline' ? credById(a.text?.credentialId)?.provider : a.voice?.provider
     return p==='compat'?'a custom address':WIRE_NAME[p] || 'an AI provider'
   }
-  // The join notice exactly as ai-companion.mjs announce() posts it.
+  // The join notice exactly as ai-companion.mjs joinText() posts it
+  // (contract §7.3): [bold lead sentence, rest]. The ask sentence names only
+  // the triggers that really work (askClause() there; keep in step).
+  function askClause(n,owner,t={}){
+    const wake=typeof t.wakeWord==='string'?t.wakeWord.trim():'', at=t.mention!==false
+    if(t.open) return at?`Speak to it or type @${n} to ask it something.`:'Speak to it to ask it something.'
+    if(wake) return at?`Say "${wake}" or type @${n} to ask it something.`:`Say "${wake}" to ask it something.`
+    if(at && t.pushToAsk) return `Type @${n} or use Push-to-Ask to ask it something.`
+    if(at) return `Type @${n} to ask it something.`
+    if(t.pushToAsk) return `${owner} can ask it with Push-to-Ask.`
+    return 'It answers direct messages only.'
+  }
   function joinNotice(a,owner){
-    const n=a.name||'Nova', nick=nickOf({...a,name:n}), provider=wireProvider(a)
-    return a.mode!=='text'
-      ? [`${nick} joined (owner: ${owner}).`,` While present, what it hears in this channel is sent to ${provider}. Say "${n}" or type @${n}. Only ${owner} can dismiss it.`]
-      : [`${nick} joined (owner: ${owner}).`,` While present, messages that mention @${n} are sent to ${provider}. Type @${n} to ask. Only ${owner} can dismiss it.`]
+    const n=a.name||'Nova', nick=nickOf({...a,name:n}), provider=wireProvider(a), t=a.triggers||{}
+    const lead=`${nick} joined for ${owner}.`
+    if(a.mode!=='text') return [lead,` What it hears in this channel is sent to ${provider} while it is here. ${askClause(n,owner,t)} ${owner} can dismiss it at any time.`]
+    return [lead,t.mention===false?` Direct messages to it are sent to ${provider}. It does not hear voice.`:` Messages in this channel that mention @${n} are sent to ${provider}. It does not hear voice.`]
+  }
+  // What really asks the agent, for the editor hint (the runtime's rules:
+  // speech is dropped unless Open mic, a wake word or Push-to-Ask is active).
+  function answersText(n,voiceOn,t){
+    const at=t.mention!==false
+    if(!voiceOn) return at?`Answers to @${n}`:'Answers direct messages only'
+    if(t.open) return `Answers speech without a wake word${at?` and @${n}`:''}`
+    const wake=(t.wakeWord||'').trim()
+    if(wake) return `Answers to "${wake}"${at?` or @${n}`:''}`
+    const ways=[at?`@${n}`:null,t.pushToAsk?'Push-to-Ask':null].filter(Boolean)
+    return ways.length?`Answers only to ${ways.join(' or ')}. Other speech is not answered.`:'Answers direct messages only. Turn on a way to ask it below.'
   }
   function missingKey(a){
     if(!a) return false
@@ -296,16 +320,15 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       rows.push(row)
     }
     const listbox=h('div',{class:'aiRows',role:'listbox','aria-label':'Your AI agents',on:{keydown:rovingKeys}},rows)
-    const add=btn('New agent','oa-btn--outline aiAdd',()=>startNew(),{ic:'plus'})
+    // One "New agent" on the page: the page head's (#aiNewAgent); with no
+    // agents the empty card carries it instead.
     const keys=btn(`API keys${snap.credentials.length?` (${snap.credentials.length})`:''}`,'oa-btn--quiet aiKeysBtn',()=>showKeys(),{ic:'key-round','aria-pressed':String(studio.view==='keys'),id:'aiKeysOpen'})
     const store=snap.storage==='memory-only'?h('div',{class:'oa-note aiStore',role:'note'},icon('circle-alert'),h('div',null,h('b',{text:'Memory only. '}),snap.reason||'')):null
     const sentence=h('p',{class:'aiProviders',text:'OpenAI, xAI Grok, ElevenLabs, Anthropic Claude, or any OpenAI-compatible address (Ollama, LM Studio, OpenRouter).'})
     const focused=list.contains(document.activeElement) && document.activeElement?.dataset.agent
-    // With no agents the empty card carries the one "New agent" call to action.
     const none=!snap.agents.length && !studio.selected && studio.view==='agent'
-    add.hidden=none
     const top=$('aiNewAgent'); if(top) top.hidden=none
-    list.replaceChildren(...[listbox,add,keys,store,sentence].filter(Boolean))
+    list.replaceChildren(...[listbox,keys,store,sentence].filter(Boolean))
     if(focused) list.querySelector(`[data-agent="${focused}"]`)?.focus()
   }
   function rovingKeys(e){
@@ -344,17 +367,33 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
   function fresh(){
     const firstOf=kinds=>snap.credentials.find(c=>kinds.includes(c.provider))?.id ?? null
     const voiceKey=firstOf(['openai'])
+    // A new voice agent answers its name out of the box: Wake word is on and
+    // follows the name until the wake word field is edited (wakeAuto). The
+    // speech recognition key a Realtime wake word needs defaults to the
+    // OpenAI voice key (same provider); without a usable one the untouched
+    // default stays off instead of blocking Save (wakeDefault).
     return {id:undefined,name:'',nickFormat:'suffix',mode:voiceKey?'voice':'text',
       text:{credentialId:firstOf(TEXT_KINDS),model:'',api:'responses'},
-      voice:{provider:'openai',credentialId:voiceKey,model:'',voice:'',stt:{credentialId:null,model:''},tts:{credentialId:null,voice:'',model:''}},
+      voice:{provider:'openai',credentialId:voiceKey,model:'',voice:'',stt:{credentialId:voiceKey,model:''},tts:{credentialId:null,voice:'',model:''}},
       instructions:'',verbosity:'short',triggers:{mention:true,wakeWord:'',pushToAsk:true,open:false},audience:'owner',allowUIDs:[],
-      aiToAi:{enabled:false,turnCap:4},channelSwitch:'follow',allowLinks:false,limits:{sessionUSD:1,dailyUSD:2,sessionMinutes:15,repliesPerMin:6,idleMinutes:10},dirty:false}
+      aiToAi:{enabled:false,turnCap:4},channelSwitch:'follow',allowLinks:false,limits:{sessionUSD:1,dailyUSD:2,sessionMinutes:15,repliesPerMin:6,idleMinutes:10},
+      wakeOn:true,wakeAuto:true,wakeDefault:true,dirty:false}
   }
+  // A saved agent loads exactly as stored: an empty wake word stays off.
   function fromAgent(a){
     const d=structuredClone(a)
     return {...fresh(),...d,nickFormat:a.companion?.nickFormat||'suffix',text:{...fresh().text,...d.text},voice:{...fresh().voice,...d.voice,stt:{...fresh().voice.stt,...d.voice?.stt},tts:{...fresh().voice.tts,...d.voice?.tts}},
-      triggers:{...fresh().triggers,...d.triggers},aiToAi:{...fresh().aiToAi,...d.aiToAi},limits:{...fresh().limits,...d.limits},dirty:false}
+      triggers:{...fresh().triggers,...d.triggers},aiToAi:{...fresh().aiToAi,...d.aiToAi},limits:{...fresh().limits,...d.limits},
+      wakeOn:!!a.triggers?.wakeWord,wakeAuto:false,wakeDefault:false,dirty:false}
   }
+  // The wake word as it will be saved ('' = off). Realtime voice decides it
+  // with a speech recognition key; Pipeline uses its own transcript.
+  const wakeUsable=d=>d.voice.provider==='pipeline' || !!d.triggers.open || STT_KINDS.includes(credById(d.voice.stt.credentialId)?.provider)
+  const wakeOnOf=d=>!!d.wakeOn && (!d.wakeDefault || wakeUsable(d))
+  const wakeWordOf=d=>wakeOnOf(d)?(d.triggers.wakeWord.trim()||d.name.trim()):''
+  const triggersOf=d=>({...d.triggers,wakeWord:wakeWordOf(d)})
+  // The same for hints and the preview while the name is still empty ("Nova").
+  const shownTriggers=(d,n)=>({...d.triggers,wakeWord:wakeOnOf(d)?(d.triggers.wakeWord.trim()||n):''})
   const draft=()=>{
     const key=studio.selected||'new'
     if(!studio.drafts.has(key)) studio.drafts.set(key,key==='new'?fresh():fromAgent(agentById(key)))
@@ -368,7 +407,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       text:{credentialId:okCred(d.text.credentialId,TEXT_KINDS),model:text?d.text.model.trim():'',api:credById(d.text.credentialId)?.provider==='compat'?'chat':d.text.api||'responses',maxTokens:d.text.maxTokens,temperature:d.text.temperature},
       voice:{provider:vp,credentialId:vp==='pipeline'?null:okCred(d.voice.credentialId,[vp]),model:d.voice.model.trim(),voice:d.voice.voice.trim(),
         stt:{credentialId:okCred(d.voice.stt.credentialId,STT_KINDS),model:d.voice.stt.model.trim()},tts:{credentialId:okCred(d.voice.tts.credentialId,TTS_KINDS),voice:d.voice.tts.voice.trim(),model:d.voice.tts.model.trim()}},
-      instructions:d.instructions,verbosity:d.verbosity,triggers:{...d.triggers,wakeWord:d.triggers.wakeWord.trim()},audience:d.audience,allowUIDs:d.allowUIDs,
+      instructions:d.instructions,verbosity:d.verbosity,triggers:triggersOf(d),audience:d.audience,allowUIDs:d.allowUIDs,
       aiToAi:d.aiToAi,channelSwitch:d.channelSwitch,allowLinks:d.allowLinks,limits:d.limits}
   }
 
@@ -468,7 +507,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
   }
   function result(node,tone,text){
     node.replaceChildren()
-    if(tone==='testing') node.append(h('div',{class:'oa-load'},h('i',{style:'width:40%'})),h('div',{class:'oa-hint',text}))
+    if(tone==='testing') node.append(h('div',{class:'oa-load'},h('i',{style:{width:'40%'}})),h('div',{class:'oa-hint',text}))
     else if(tone==='ok') node.append(h('div',{class:'oa-ok'},icon('circle-check'),h('span',{text})))
     else node.append(h('div',{class:'oa-err'},icon('circle-alert'),h('span',{text})))
   }
@@ -500,7 +539,8 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     const on=(fn)=>(...a)=>{ fn(...a); changed() }
 
     // Identity: name + nickname format
-    const name=input({id:'aiName',maxlength:'24',placeholder:'Nova'},()=>d.name,on(v=>{ d.name=v }))
+    // The wake word follows the name until the wake word field is edited.
+    const name=input({id:'aiName',maxlength:'24',placeholder:'Nova'},()=>d.name,on(v=>{ d.name=v; if(d.wakeAuto) d.triggers.wakeWord=v.trim() }))
     const nameErr=h('div',{class:'oa-err',role:'alert',hidden:true})
     const nick=seg('Nickname format',[['suffix','Name [AI]'],['prefix','[AI] Name']],()=>d.nickFormat,on(v=>{ d.nickFormat=v }))
     // Mode + engine
@@ -572,8 +612,15 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     const allow=h('div',{class:'aiAllow',role:'group','aria-label':'Chosen people'})
     // Triggers
     const tMention=toggle('@mention in chat',()=>d.triggers.mention,on(v=>{ d.triggers.mention=v }),{hint:'Answers messages that mention it, and direct messages.'})
-    const tWake=toggle('Wake word',()=>!!d.triggers.wakeWord || d.wakeOn,on(v=>{ d.wakeOn=v; if(!v) d.triggers.wakeWord=''; else if(!d.triggers.wakeWord) d.triggers.wakeWord=d.name.trim() }),{hint:'Answers speech that starts with the word. Realtime voice needs a speech recognition key for this.'})
-    const wake=input({id:'aiWake',maxlength:'24',placeholder:'Nova'},()=>d.triggers.wakeWord,on(v=>{ d.triggers.wakeWord=v }))
+    const tWake=toggle('Wake word',()=>wakeOnOf(d),on(v=>{
+      d.wakeOn=v; d.wakeDefault=false
+      if(!v){ d.triggers.wakeWord=''; d.wakeAuto=false }
+      else if(!d.triggers.wakeWord.trim()){ d.triggers.wakeWord=d.name.trim(); d.wakeAuto=true }
+    }),{hint:'Answers speech that starts with the word. Realtime voice needs a speech recognition key for this.'})
+    // Typing here makes the wake word your own: it stops following the name.
+    const wake=input({id:'aiWake',maxlength:'24',placeholder:'Nova'},()=>d.triggers.wakeWord,on(v=>{ d.triggers.wakeWord=v; d.wakeAuto=false; d.wakeOn=true; d.wakeDefault=false }))
+    // Realtime voice: the key of the speech recognition that decides the wake word.
+    const wakeKey=keyPicker(STT_KINDS,()=>d.voice.stt.credentialId,on(v=>{ d.voice.stt.credentialId=v }),'Speech recognition key for the wake word')
     const tAsk=toggle('Push-to-Ask',()=>d.triggers.pushToAsk,on(v=>{ d.triggers.pushToAsk=v }),{hint:'Hold a key while you speak. Your microphone must be on; your channel still hears you.'})
     const askKey=h('button',{type:'button',class:'oa-btn oa-btn--sm aiAskKey',id:'aiAskKey','aria-pressed':'false'})
     const askState=h('div',{class:'oa-hint',role:'status'})
@@ -684,7 +731,8 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     const textBlock=h('div',{class:'aiGrid'},field('Text API key',tkey),field('Text model',h('div',{class:'aiInline'},tmodel,tmodelBtn,tmodelList)),h('div',{class:'is-wide'},tnote))
     const voiceSec=sec('Voice',voiceRealtime,h('div',{class:'is-wide'},vnote),eleven,voicePipeline)
     const textSec=sec('Text replies',textBlock)
-    const wakeRow=h('div',{class:'aiSub'},wake)
+    const wakeKeyField=field('Speech recognition key',wakeKey)
+    const wakeRow=h('div',{class:'aiSub aiWakeRow'},wake,wakeKeyField)
     const askRow=h('div',{class:'aiSub aiAskRow'},askKey,askState)
     const listenSec=sec('Who it listens to',audience,answers,allow,
       h('div',{class:'aiToggles'},tMention,tWake,wakeRow,tAsk,askRow,tOpen),
@@ -705,7 +753,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       for(const n of [name,vmodel,vvoice,sttModel,ttsVoice,tmodel,wake]) n.sync?.()
       for(const s of [nick,mode,engine,verbosity,audience,sw]) s.paint()
       for(const t of [tMention,tWake,tAsk,tOpen,ai2ai,links]) t.sw.paint()
-      for(const k of [vkey,sttKey,ttsKey,tkey]) k.paint()
+      for(const k of [vkey,sttKey,ttsKey,tkey,wakeKey]) k.paint()
       const vp=d.voice.provider
       setText(vkeyField.label,`${PROVIDER_NAME[vp]||'Voice'} API key`)
       if(vp!=='pipeline' && vprov.value!==vp) vprov.value=vp
@@ -715,12 +763,14 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       voicePipeline.hidden=vp!=='pipeline'
       eleven.hidden=vp!=='elevenlabs'
       textSec.hidden=d.mode==='voice' && vp!=='pipeline'
-      wakeRow.hidden=!(d.triggers.wakeWord || d.wakeOn) || !voiceOn
+      wakeRow.hidden=!wakeOnOf(d) || !voiceOn
+      wakeKeyField.hidden=vp==='pipeline' || !!d.triggers.open
       for(const t of [tWake,tAsk,tOpen]) t.hidden=!voiceOn
       askRow.hidden=!voiceOn || !d.triggers.pushToAsk
       allow.hidden=d.audience!=='allowlist'
       const n=d.name.trim()||'Nova'
-      setText(answers,voiceOn?`Answers to "${d.triggers.wakeWord.trim()||n}" or @${n}`:`Answers to @${n}`)
+      wake.placeholder=n
+      setText(answers,answersText(n,voiceOn,shownTriggers(d,n)))
       setText(count,`${d.instructions.length.toLocaleString()} / ${max.toLocaleString()}`)
       const bad=d.name && ([...d.name.trim()].length>24 || BAD_NAME.test(d.name))
       name.setAttribute('aria-invalid',String(!!bad)); nameErr.hidden=!bad
@@ -826,7 +876,8 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     const add=h('section',{class:'aiSec aiAddKey'},h('h4',{class:'aiSecHead',text:'Add a key'}),
       h('div',{class:'aiGrid'},field('Provider',prov),field('Name',label),extraBase,extraRegion,extraVersion),
       h('div',{class:'aiActions'},paste),
-      h('div',{class:'aiTyped'},field('Typing instead',typed,{hint:'Saved encrypted on this PC; the box empties as soon as you save.'}),saveTyped),
+      // Same storage truth as the line above the list (snap.storage).
+      h('div',{class:'aiTyped'},field('Typing instead',typed,{hint:snap.storage==='memory-only'?'Kept in memory only until Soundstage quits; the box empties as soon as you save.':'Saved encrypted on this PC; the box empties as soon as you save.'}),saveTyped),
       note)
     const back=btn('Back to agents','oa-btn--quiet',()=>showKeys(),{id:'aiKeysBack'})
     main.replaceChildren(h('div',{class:'aiEditor aiKeysView',id:'aiKeys'},
@@ -841,22 +892,25 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     const box=studio.preview
     if(snap.locked || studio.view==='keys' || !studio.selected){ box.replaceChildren(); box.hidden=true; return }
     box.hidden=false
-    const d=draft(), a={...d,companion:{nickFormat:d.nickFormat}}
+    const d=draft()
     const n=d.name.trim()||'Nova', chan=channelName()||'your channel', owner=ownerName()||'you'
+    const a={...d,companion:{nickFormat:d.nickFormat},triggers:shownTriggers(d,n)}
     const l=live.get(d.id), saved=agentById(d.id)
     const voiceOn=d.mode!=='text'
     const tile=h('div',{class:'oa-wallzone aiPvWall'},h('div',{class:'oa-tile aiPvTile'},
       h('div',{class:'tl'},voiceOn?h('span',{class:'oa-bug is-rec',text:'Hears'}):null,h('span',{class:'oa-bug is-plate',text:'AI'})),
       h('span',{class:'oa-av is-ai','aria-hidden':'true',text:initial(n)}),
-      h('div',{class:'oa-lt is-sm'},h('span',{class:'oa-lt__name',text:nickOf({...a,name:n})}),h('span',{class:'oa-lt__sub',text:`Agent of ${owner}, via ${viaName(a)}`}))))
+      h('div',{class:'oa-lt is-sm'},h('span',{class:'oa-lt__name',text:nickOf({...a,name:n})}),
+        h('span',{class:'oa-lt__sub aiPvSub',title:`Agent of ${owner}, via ${viaName(a)}`},h('span',{text:`Agent of ${owner}, via ${viaName(a)}`})))))
     const [lead,rest]=joinNotice({...a,name:n},owner)
     const chyron=h('div',{class:'oa-chyron aiPvChyron'},h('p',null,h('b',{text:lead}),rest))
     // Spend (estimates from the engine's price table)
     const u=saved?.usage||{todayUSD:0,monthUSD:0}
-    const day=d.limits.dailyUSD, pct=Math.min(100,Math.round((u.todayUSD||0)/(day||1)*100))
+    // Any spend shows at least a sliver of fill (CSSOM width, CSP-safe).
+    const day=d.limits.dailyUSD, spent=+u.todayUSD||0, pct=spent>0?Math.min(100,Math.max(2,spent/(day||1)*100)):0
     const cost=h('div',{class:'aiCost'},
       h('div',{class:'aiCostRow'},h('span',{text:'Spent today (estimate)'}),h('b',{class:'oa-num',text:`${money(u.todayUSD)} of ${money(day)}`})),
-      h('div',{class:'oa-meter',role:'meter','aria-label':'Spent today','aria-valuemin':'0','aria-valuemax':String(day),'aria-valuenow':String(+(u.todayUSD||0).toFixed(2))},h('i',{style:`width:${pct}%`})),
+      h('div',{class:'oa-meter',role:'meter','aria-label':'Spent today','aria-valuemin':'0','aria-valuemax':String(day),'aria-valuenow':String(+(u.todayUSD||0).toFixed(2))},h('i',{style:{width:`${+pct.toFixed(2)}%`}})),
       l?h('div',{class:'aiCostRow'},h('span',{text:'This session'}),h('b',{class:'oa-num',text:`${money(l.sessionUSD)} of ${money(d.limits.sessionUSD)}`})):null,
       h('div',{class:'aiCostRow'},h('span',{text:'This month, all agents'}),h('b',{class:'oa-num',text:`${money(snap.monthUSD)} of ${money(snap.globalLimits?.monthlyUSD??20)}`})),
       h('div',{class:'aiCostRow'},h('span',{text:'Leaves when idle for'}),h('b',{class:'oa-num',text:`${d.limits.idleMinutes} min`})),
@@ -1082,7 +1136,9 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
   // Only a message from a participant that announces soundstage-ai/1 and
   // matches the notice pattern; the same text from anyone else stays a
   // normal message. Text is unchanged and copyable.
-  const JOIN=/^(.{1,40}?) joined (?:\(owner: [^)]{1,40}\)|for [^.]{1,40})\.(?=\s)/u, LEAVE=/^.{1,40}? left\. It no longer hears this channel\.$/u
+  // Both the §7.3 wording ("joined for <owner>.") and the older one
+  // ("joined (owner: <owner>).") from earlier builds still in use.
+  const JOIN=/^(.{1,40}?) joined (?:\(owner: [^)]{1,40}\)|for .{1,40}?)\.(?=\s)/u, LEAVE=/^.{1,40}? left\. It no longer hears this channel\.$/u
   const chyrons=new WeakMap()
   // A companion sends its notice right after it joins, sometimes before its
   // soundstage-ai/1 marker reaches the roster: such bodies wait (briefly) for
@@ -1116,12 +1172,20 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     if(kind) chyron(body,text,kind)
   })
   function chyron(body,text,kind){
+    // A verified notice is never an @mention (amber = needs you; nothing
+    // does): unwrap the owner's-name marks and clear the flag app.js reads
+    // right after the decorators (body.mentioned), and the row class when the
+    // notice was upgraded later (recheckChyrons). Re-renders run this again.
+    for(const m of body.querySelectorAll('.richMention')) m.replaceWith(...m.childNodes)
+    body.mentioned=false
+    body.closest('.message')?.classList.remove('mentioned')
     if(body.classList.contains('aiChyron')) return
-    body.classList.add('aiChyron')
+    body.normalize()
+    body.classList.add('aiChyron','oa-chyron')
     if(kind==='leave') body.classList.add('is-neutral')
-    // Bold lead sentence. The renderer may have split it (your own name in
-    // "owner: <you>" is a mention mark), so move whole leading nodes into <b>
-    // and split the text node that crosses the end of the sentence.
+    // Bold lead sentence. The renderer may have split it, so move whole
+    // leading nodes into <b> and split the text node that crosses the end of
+    // the sentence.
     const m=JOIN.exec(text) || /^[^.]+\./.exec(text)
     if(!m || !body.textContent.startsWith(m[0])) return
     const b=document.createElement('b')
