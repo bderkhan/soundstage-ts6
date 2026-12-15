@@ -23,19 +23,19 @@ Connect directly to any TeamSpeak 6 server you choose. No account, no hosted gat
 
 ## Download
 
-**[Get the latest release (`v0.1.2-alpha.5`)](https://github.com/bderkhan/soundstage-ts6/releases/latest)**
+**[Get the latest release (`v0.1.2-alpha.6`)](https://github.com/bderkhan/soundstage-ts6/releases/latest)**
 
 | Platform | File | What it is |
 | --- | --- | --- |
-| Windows x64 | `Soundstage-0.1.2-alpha.5-Setup-x64.exe` | Per-user installer with safe atomic upgrades, Start menu & desktop shortcuts, and 1-click in-app updates |
-| Windows x64 | `Soundstage-0.1.2-alpha.5-Portable-x64.exe` | Standalone executable; no installer required |
-| Debian / Ubuntu x64 | `soundstage-ts6_0.1.2~alpha.5_amd64.deb` | System package with the root-owned setuid Chromium sandbox helper and desktop entry |
-| Linux x64 | `Soundstage-0.1.2-alpha.5.AppImage` | Single-file package with atomic self-replacing in-app updates (needs FUSE 2 & sandbox) |
+| Windows x64 | `Soundstage-0.1.2-alpha.6-Setup-x64.exe` | Per-user installer with safe atomic upgrades, Start menu & desktop shortcuts, and 1-click in-app updates |
+| Windows x64 | `Soundstage-0.1.2-alpha.6-Portable-x64.exe` | Standalone executable; no installer required |
+| Debian / Ubuntu x64 | `soundstage-ts6_0.1.2~alpha.6_amd64.deb` | System package with the root-owned setuid Chromium sandbox helper and desktop entry |
+| Linux x64 | `Soundstage-0.1.2-alpha.6.AppImage` | Single-file package with atomic self-replacing in-app updates (needs FUSE 2 & sandbox) |
 | All | `SHA256SUMS.txt` | SHA-256 checksums verified both manually and automatically by the in-app updater |
 
 Verify your download before running it:
 - **Linux:** `sha256sum -c SHA256SUMS.txt --ignore-missing`
-- **Windows (PowerShell):** `Get-FileHash .\Soundstage-0.1.2-alpha.5-Setup-x64.exe -Algorithm SHA256`
+- **Windows (PowerShell):** `Get-FileHash .\Soundstage-0.1.2-alpha.6-Setup-x64.exe -Algorithm SHA256`
 
 ### Upgrading & In-App Updates
 
@@ -49,14 +49,14 @@ Verify your download before running it:
 
 ### Quick Start
 
-1. Enter your TeamSpeak 6 server's hostname or IP (with `:port` if non-default, e.g. `voice.example.org:12000`), choose a nickname, and Soundstage keeps the server on the left and its password encrypted on this PC once the server accepts it (untick **Remember** to connect just once). Next time, click the server to join; Soundstage never joins a server by itself.
+1. On first run Home asks for your first server (later, the **+** at the bottom of the server rail). Enter your TeamSpeak 6 server's hostname or IP (with `:port` if non-default, e.g. `voice.example.org:12000`), a nickname and the server password if it has one. Soundstage keeps the server on the left and its password encrypted on this PC once the server accepts it (untick **Save password on this PC** to type it each time). Next time, click the server on the left to join; Soundstage never joins a server by itself. Right-click a server to edit, copy, or forget it; drag to reorder.
 2. Click **Connect**. Soundstage connects in **Browse** mode (voice off, zero audio sent or received) so you can see who is online and read chat first; click any voice channel to join voice, click **Leave voice** to drop back to Browse without disconnecting, or use **Become admin…** to import your existing official TeamSpeak identity or redeem a privilege key.
 3. Press **Ctrl+K** to jump channels, **Ctrl+,** to search any setting, or open **Clip editor** right in the top bar without leaving your call.
 
 <details>
-<summary>Blank first-run screen (empty fields, nothing remembered, zero background connections)</summary>
+<summary>First run: Home with the server rail, nothing joined, zero background connections</summary>
 <br>
-<img src="docs/screenshots/first-run.png" alt="Blank first-run connection screen with empty fields, an unchecked Remember option, and Identity, Voice settings, Updates and Clip editor buttons">
+<img src="docs/screenshots/first-run.png" alt="First-run Home: the server rail on the left with Add a server, a Soundstage sidebar with Home and Clip editor, and an Add your first server form with empty address, nickname and password fields and Save password on this PC ticked">
 </details>
 
 ---
@@ -178,9 +178,9 @@ Press **Ctrl+/** or **?** inside Soundstage for the complete interactive shortcu
 
 This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it, except the automatic update check described below, which you can turn off.
 
-- **Blank first run, one network request at startup:** Empty connection form and no server contacted until you click one. The only automatic connection is the update check to GitHub Releases (turn it off in Settings → Behavior). The automated smoke test proves the update check goes only to its (test) release address and otherwise enforces **0 network sockets and an empty Chromium NetLog** on fresh profiles; `SOUNDSTAGE_UPDATES=off` disables automatic updates for one run (used by offline tests) without changing your setting.
+- **Blank first run, one network request at startup:** Home with an empty Add form and no server contacted until you click one. The only automatic connection is the update check to GitHub Releases (turn it off in Settings → Behavior). The automated smoke test proves the update check goes only to its (test) release address and otherwise enforces **0 network sockets and an empty Chromium NetLog** on fresh profiles; `SOUNDSTAGE_UPDATES=off` disables automatic updates for one run (used by offline tests) without changing your setting.
 - **No accounts, no telemetry:** Soundstage connects only to the TeamSpeak 6 servers you add, to GitHub Releases for updates (no personal data, a normal HTTPS request with a `Soundstage/<version>` user agent), and to AI providers you explicitly configure with your own key.
-- **Encrypted local stores (`0600`):** Identities (`identities.bin`), AI keys (`ai-agents.bin`), and saved server/channel passwords (`server-passwords.bin`, saved by default once a server accepts them; untick **Remember** to connect once) are encrypted via Windows DPAPI or your Linux keyring (`safeStorage`) in the main process only, falling back honestly to memory-only when no keyring is unlocked.
+- **Encrypted local stores (`0600`):** Identities (`identities.bin`), AI keys (`ai-agents.bin`), and saved server/channel passwords (`server-passwords.bin`, saved by default once a server accepts them; untick **Save password on this PC** to keep one out) are encrypted via Windows DPAPI or your Linux keyring (`safeStorage`) in the main process only, falling back honestly to memory-only when no keyring is unlocked.
 - **Strict Chromium sandbox:** Always on with context isolation and strict Content Security Policy; Soundstage refuses to run without a working sandbox.
 - **Ephemeral media caches:** Clip That buffers strictly in RAM (0 SSD writes); large >64 MB server previews use AES-256-CTR ciphertext with a RAM-only key swept on close, disconnect, crash, or startup.
 - **Local data location:** `%APPDATA%\Soundstage` on Windows and `~/.config/Soundstage` on Linux. Upgrading, reinstalling, and uninstalling preserve your profile; delete the folder yourself to wipe all local data.
