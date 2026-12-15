@@ -5,6 +5,7 @@
 // asked for when its tab is first shown in an open dialog or on Refresh, never
 // on roster updates. Every tab is always offered: the server decides what you
 // may see or change, and its refusal is shown as it comes.
+import {mountClipAccess} from './clip-access.js'
 const $=id=>document.getElementById(id)
 function el(tag,props={},...kids){
   const node=document.createElement(tag)
@@ -66,7 +67,7 @@ export function createServerAdmin({api}){
   close.onclick=()=>dialog.close()
   const tabs={}, panels={}
   const tablist=el('div',{role:'tablist','aria-label':'Server tools'})
-  for(const [id,label] of [['bans','Bans'],['groups','Groups'],['keys','Privilege keys'],['invites','Invite passwords'],['info','Server info'],['key','Redeem key']]){
+  for(const [id,label] of [['bans','Bans'],['groups','Groups'],['keys','Privilege keys'],['invites','Invite passwords'],['info','Server info'],['key','Redeem key'],['clips','Clips and files']]){
     tabs[id]=el('button',{type:'button',role:'tab',id:'adminTab-'+id,'aria-controls':'adminPanel-'+id,text:label})
     panels[id]=el('section',{role:'tabpanel',id:'adminPanel-'+id,'aria-labelledby':'adminTab-'+id,tabindex:'0',class:'adminPanel'})
     tabs[id].onclick=()=>select(id,true)
@@ -79,6 +80,8 @@ export function createServerAdmin({api}){
     e.preventDefault();select(next,true)
   }
   dialog.append(el('div',{class:'adminHead'},el('div',{},title,where),close),tablist,...Object.values(panels))
+  // "Clips and files" (ui/clip-access.js): read when the tab is shown.
+  const clips=mountClipAccess(panels.clips,api)
 
   function select(id,focus){
     tab=id
@@ -95,6 +98,7 @@ export function createServerAdmin({api}){
     if(id==='keys' && !data.keys && !keys.refresh.disabled) loadKeys()
     if(id==='invites' && !data.invites && !invites.refresh.disabled) loadInvites()
     if(id==='info' && !data.info && !info.refresh.disabled) loadInfo()
+    if(id==='clips') clips.show()
   }
   function show(){
     if(main.hidden || dialog.open) return
@@ -116,7 +120,7 @@ export function createServerAdmin({api}){
     gen++;clearInterval(timer)
     if(confirm.open) confirm.close()
     // Keys and passwords shown in this dialog are dropped with it.
-    resetKey();resetPro()
+    resetKey();resetPro();clips.reset()
     if(!main.hidden && opener.isConnected) opener.focus()
   }
 
@@ -545,5 +549,5 @@ export function createServerAdmin({api}){
     else if(kind==='ended'){if(confirm.open) confirm.close();if(dialog.open) dialog.close()}
   })
   select('bans',false)
-  return {open:show}
+  return {open:show,openTab:id=>{if(tabs[id]) tab=id;show()}}
 }

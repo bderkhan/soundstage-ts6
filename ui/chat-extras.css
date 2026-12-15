@@ -1,50 +1,58 @@
-#composeScope{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;flex:none;margin:6px 16px 0;padding:6px 6px 10px 12px;border-radius:8px 8px 0 0;background:#4a3a1f;color:#ffd99a;font-size:13px;font-weight:600}
-#composeScope::before{content:'';flex:none;inline-size:8px;block-size:8px;border-radius:50%;background:#f0b232}
+/* Server-broadcast scope banner: a note joined to the composer (amber bar = needs you). */
+#composeScope{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;flex:none;margin:6px 16px 0;padding:6px 6px 10px 12px;border-radius:var(--oa-r-ctl) var(--oa-r-ctl) 0 0;background:var(--oa-s3);box-shadow:inset 3px 0 0 var(--oa-attn);color:var(--oa-ink);font-size:13px;font-weight:600}
+#composeScope::before{content:'';flex:none;inline-size:8px;block-size:8px;border-radius:50%;background:var(--oa-attn)}
 #composeScopeText{flex:1 1 220px;min-width:0}
-main #scopeSwitch{flex:none;margin-inline-start:auto;padding:4px 10px;border-radius:5px;background:#ffffff1f;color:white;font-size:12px;font-weight:600}
-main #scopeSwitch:hover{background:#ffffff33}
-/* Broadcast refused (2568): what happened, and the one-click way out. */
-#broadcastDenied{display:flex;align-items:center;gap:10px;flex:none;margin:8px 16px 0;padding:10px 8px 10px 14px;border:1px solid #f23f4366;border-radius:8px;background:#3a2427;box-shadow:inset 3px 0 #f23f43}
+main #scopeSwitch{flex:none;margin-inline-start:auto;padding:4px 10px;border-radius:var(--oa-r-ctl);background:transparent;box-shadow:inset 0 0 0 1px var(--oa-edge);color:var(--oa-ink);font-size:12px;font-weight:600}
+main #scopeSwitch:hover{background:var(--oa-s4)}
+/* Broadcast refused (2568): what happened, and the one-click way out. Amber,
+   not red: nothing is on air, the user has to act. */
+#broadcastDenied{display:flex;align-items:center;gap:10px;flex:none;margin:8px 16px 0;padding:10px 8px 10px 14px;border:0;border-radius:var(--oa-r-ctl);background:var(--oa-s3);box-shadow:inset 3px 0 0 var(--oa-attn);color:var(--oa-attn-text)}
+#broadcastDenied:not(:empty)::before{content:'';display:inline-block;flex:none;width:14px;height:14px;margin-inline-end:6px;vertical-align:-2px;background:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M12 8L12 12M12 16L12.01 16'/%3E%3C/svg%3E") center/contain no-repeat}
 .deniedText{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;font-size:13px;line-height:1.35}
-.deniedText b{color:white;font-weight:650}
-.deniedText span{color:#e3d3d5}
-main #deniedSwitch{flex:none;padding:7px 12px;border-radius:5px;background:#5865f2;color:white;font-size:13px;font-weight:600}
-main #deniedSwitch:hover{background:#4752c4}
-main #deniedDismiss{flex:none;width:28px;height:28px;padding:5px;color:#dbdee1}
+.deniedText b{color:var(--oa-ink);font-weight:650}
+.deniedText span{color:var(--oa-ink2)}
+main #deniedSwitch{flex:none;padding:7px 12px;border-radius:var(--oa-r-ctl);background:var(--oa-plate);color:var(--oa-plate-ink);font-size:13px;font-weight:600}
+main #deniedSwitch:hover{background:color-mix(in srgb,var(--oa-plate) 86%,var(--oa-s4))}
+main #deniedDismiss{flex:none;width:28px;height:28px;padding:5px;background:transparent;color:var(--oa-ink2)}
+main #deniedDismiss:hover{background:var(--oa-s4);color:var(--oa-ink)}
 main #deniedDismiss .icon{width:16px;height:16px}
+:root[data-theme=onyx] #composeScope,:root[data-theme=onyx] #broadcastDenied{box-shadow:inset 3px 0 0 var(--oa-attn),inset 0 0 0 1px var(--oa-rule)}
 #broadcastDenied:not([hidden])+#composeScope{margin-top:6px}
 /* One way out at a time: the notice's Switch replaces the banner's Open. */
 #broadcastDenied:not([hidden])+#composeScope #scopeSwitch{display:none}
 /* Message hover chip: icon buttons only, never part of a text selection. */
-.msgActions{position:absolute;inset-block-start:-14px;inset-inline-end:16px;z-index:1;display:flex;gap:2px;padding:2px;border:1px solid #26272b;border-radius:8px;background:#313338;box-shadow:0 4px 10px #00000040;opacity:0;pointer-events:none;user-select:none}
+.msgActions{position:absolute;inset-block-start:-14px;inset-inline-end:16px;z-index:1;display:flex;gap:2px;padding:3px;border:0;border-radius:var(--oa-r-pop);background:var(--oa-s1);box-shadow:0 0 0 1px var(--oa-edge);opacity:0;pointer-events:none;user-select:none}
 .message:is(:hover,:focus-within) .msgActions{opacity:1;pointer-events:auto}
 #messages .date+.message .msgActions{inset-block-start:2px}
-main .msgAction{width:30px;height:28px;padding:5px;border-radius:5px;color:#b5bac1}
+main .msgAction{width:30px;height:28px;padding:5px;border-radius:var(--oa-r-ctl);background:transparent;color:var(--oa-ink2)}
 main .msgAction .icon{width:18px;height:18px}
-main .msgAction:hover{background:#ffffff14;color:white}
-main .msgAction[data-state=copied]{color:var(--green)}
-main .msgAction[data-state=failed]{color:#ff757c}
+main .msgAction:hover{background:var(--oa-s3);color:var(--oa-ink)}
+main .msgAction[data-state=copied]{color:var(--oa-live-text)}
+main .msgAction[data-state=failed]{color:var(--oa-attn-text)}
 #conversation:has(#text:disabled) .msgAction.quote{display:none}
 .withChat .msgActions{inset-inline-end:8px}
 .srOnly{position:fixed;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-#composeScope:not([hidden])+#composer{margin-top:-4px;box-shadow:0 0 0 1px #f0b23299}
-#composeScope:not([hidden])+#composer:focus-within{box-shadow:0 0 0 1px #f0b232}
-#typing{flex:none;block-size:18px;margin:-20px 16px 2px;padding-inline:10px;font-size:12px;line-height:18px;color:#b5bac1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#composeScope:not([hidden])+#composer{margin-top:-4px;box-shadow:inset 0 0 0 1px var(--oa-attn)}
+#composeScope:not([hidden])+#composer:focus-within{box-shadow:inset 0 0 0 2px var(--oa-focus)}
+#typing{flex:none;block-size:18px;margin:-20px 16px 2px;padding-inline:10px;font-size:12px;line-height:18px;color:var(--oa-ink2);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 #typing:empty{visibility:hidden}
-.message.mentioned{background:#5865f214;box-shadow:inset 2px 0 #8b91ff}
-.message.mentioned:hover{background:#5865f224}
+/* Mentions are amber (needs you). */
+.message.mentioned{background:color-mix(in srgb,var(--oa-attn) 10%,transparent);box-shadow:inset 2px 0 0 var(--oa-attn)}
+.message.mentioned:hover{background:color-mix(in srgb,var(--oa-attn) 16%,transparent)}
 #linkConfirm{width:min(460px,80vw)}
-#linkConfirm h2{font-size:20px;letter-spacing:-.3px}
+#linkConfirm h2{font-size:20px;font-stretch:var(--oa-w-cnd);font-weight:700}
 #linkConfirm dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 12px;margin:18px 0 10px}
-#linkConfirm dt{color:#b5bac1;font-size:12px;font-weight:650;text-transform:uppercase;letter-spacing:.02em;padding-top:2px}
+#linkConfirm dt{color:var(--oa-ink2);font-size:12px;font-weight:600;padding-top:2px}
 #linkConfirm dd{margin:0;min-width:0;overflow-wrap:anywhere;user-select:text}
-#linkHref{font:13px/1.4 Consolas,'Liberation Mono',monospace;color:#e3e5e8}
-#linkNote{font-size:13px;color:#ffd99a;margin:0 0 8px}
-#linkConfirm>p{font-size:13px;color:#b5bac1}
+#linkHref{font:13px/1.4 var(--oa-font);color:var(--oa-ink)}
+/* Link warnings (punycode, plain http): the .oa-note look. */
+#linkNote{font-size:13px;color:var(--oa-ink2);margin:0 0 8px;padding:8px 10px;border-radius:var(--oa-r-bug);background:var(--oa-s2);box-shadow:inset 3px 0 0 var(--oa-attn)}
+:root[data-theme=onyx] #linkNote{box-shadow:inset 3px 0 0 var(--oa-attn),inset 0 0 0 1px var(--oa-rule)}
+#linkConfirm>p{font-size:13px;color:var(--oa-ink2)}
 #linkConfirm .linkActions{display:flex;justify-content:flex-end;gap:8px;margin-top:20px}
 #notifyPrefs{border:0;padding:0;margin:18px 0 0}
-#notifyPrefs legend{font-size:12px;font-weight:650;color:#c9cedd;padding:0;margin-bottom:4px}
+#notifyPrefs legend{font-size:12px;font-weight:600;color:var(--oa-ink2);padding:0;margin-bottom:4px}
 #notifyPrefs label,#settings label.joinMuted{display:grid;grid-template-columns:auto 1fr;gap:2px 9px;align-items:center;margin:10px 0 0;font-weight:500;cursor:pointer}
-#notifyPrefs input,#settings .joinMuted input{inline-size:17px;block-size:17px;margin:0;padding:0;accent-color:#5865f2;cursor:pointer}
-#notifyPrefs small,#settings .joinMuted small{grid-column:2;text-align:start;color:#a7adbf;font-weight:400}
+#notifyPrefs input,#settings .joinMuted input{inline-size:17px;block-size:17px;margin:0;padding:0;accent-color:var(--oa-plate);cursor:pointer}
+#notifyPrefs small,#settings .joinMuted small{grid-column:2;text-align:start;color:var(--oa-ink2);font-weight:400}
 #settings label.joinMuted{margin-top:16px}

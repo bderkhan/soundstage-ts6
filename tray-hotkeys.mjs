@@ -76,6 +76,12 @@ export function installTrayHotkeys({win, trusted, isLive, overlayHotkey = () => 
   // reach it instead of toggling mute or deafen.
   let config = cleanConfig({}), status = cleanStatus(null), tray = null, quitting = false, suspended = false
   const registered = new Map(), failed = new Map(), last = new Map()
+  // Wayland: hotkeys.mjs carries these shortcuts on its GlobalShortcuts
+  // portal session (Electron's globalShortcut does not reach a Wayland
+  // compositor). It gets the same validated accelerators and reports each
+  // one's state; presses come back through press().
+  let delegate = null
+  const delegated = () => !!delegate?.active()
   // Installed Windows builds only: not source runs, not the portable build
   // (it runs from a temporary folder), not Linux.
   const loginSupported = process.platform === 'win32' && app.isPackaged && !process.env.PORTABLE_EXECUTABLE_FILE
@@ -91,15 +97,16 @@ export function installTrayHotkeys({win, trusted, isLive, overlayHotkey = () => 
     const hotkeys = {}
     for (const action of ACTIONS) {
       const value = config.hotkeys[action]
+      const portal = value && delegated() && !failed.has(action) && config.globalHotkeys && !(suspended && isLive()) ? delegate.state(action) : null
       hotkeys[action] = {
         value, label: value ? hotkeyLabel(value) : '',
-        state: !value ? 'unset' : registered.has(action) ? 'active' : failed.has(action) ? 'error' : !config.globalHotkeys ? 'off' : suspended && isLive() ? 'paused' : 'waiting',
-        error: failed.get(action) ?? '',
+        state: !value ? 'unset' : portal ? portal.state : registered.has(action) ? 'active' : failed.has(action) ? 'error' : !config.globalHotkeys ? 'off' : suspended && isLive() ? 'paused' : 'waiting',
+        error: portal ? portal.error : failed.get(action) ?? '',
       }
     }
     return {platform: process.platform, tray: !!tray, minimizeToTray: config.minimizeToTray && !!tray, globalHotkeys: config.globalHotkeys, live: isLive(), hotkeys,
       login: {supported: loginSupported, enabled: loginEnabled(), note: loginSupported ? '' : LOGIN_UNAVAILABLE},
-      shortcuts: registered.size}
+      shortcuts: delegated() ? ACTIONS.filter(a => hotkeys[a].state === 'active').length : registered.size}
   }
   // Pushes only a changed view: the page asks for it on every load.
   let pushed = ''
@@ -130,7 +137,8 @@ export function installTrayHotkeys({win, trusted, isLive, overlayHotkey = () => 
   }
   function tooltip() {
     if (!connected()) return 'Soundstage'
-    return status.deaf ? 'Soundstage · Deafened' : status.muted ? 'Soundstage · Muted' : 'Soundstage · Connected'
+    const voice = status.deaf ? 'Soundstage · Deafened' : status.muted ? 'Soundstage · Muted' : 'Soundstage · Connected'
+    return status.away ? `${voice} · Away` : voice
   }
   function menu() {
     const shown = !win.isDestroyed() && win.isVisible() && !win.isMinimized()
@@ -207,17 +215,19 @@ export function installTrayHotkeys({win, trusted, isLive, overlayHotkey = () => 
         else { seen.set(key, action); wanted.set(action, value) }
       }
     }
+    // The hold-key engine always hears what is wanted (its own conflict
+    // checks); on Wayland it also carries these shortcuts instead of us.
+    delegate?.want(Object.fromEntries(wanted), {suspended})
+    if (delegated()) {
+      for (const action of ACTIONS) unregister(action)
+      return
+    }
     for (const action of ACTIONS) if (registered.has(action) && registered.get(action) !== wanted.get(action)) unregister(action)
     for (const [action, accelerator] of wanted) {
       if (registered.has(action)) continue
       totals.registerCalls++
       try {
-        if (globalShortcut.register(accelerator, () => {
-          const now = Date.now()
-          if (now - (last.get(action) ?? 0) < REPEAT_MS) return
-          last.set(action, now)
-          act(action)
-        })) registered.set(action, accelerator)
+        if (globalShortcut.register(accelerator, () => press(action))) registered.set(action, accelerator)
         else failed.set(action, IN_USE)
       } catch { failed.set(action, 'This shortcut cannot be used. Choose a different one.') }
     }
@@ -225,6 +235,15 @@ export function installTrayHotkeys({win, trusted, isLive, overlayHotkey = () => 
   }
   function releaseAll() {
     for (const action of ACTIONS) unregister(action)
+  }
+  // One shortcut press (globalShortcut, or the portal / input hook via
+  // hotkeys.mjs): repeats within REPEAT_MS are one press.
+  function press(action) {
+    if (!ACTIONS.includes(action)) return
+    const now = Date.now()
+    if (now - (last.get(action) ?? 0) < REPEAT_MS) return
+    last.set(action, now)
+    act(action)
   }
 
   function sync(push = true) {
@@ -291,5 +310,12 @@ export function installTrayHotkeys({win, trusted, isLive, overlayHotkey = () => 
   app.once('will-quit', () => { quitting = true; releaseAll(); closeTray() })
   win.once('closed', () => { releaseAll(); closeTray() })
 
-  return {sync, intercept}
+  // d: {active(), want(accelerators, {suspended}), state(action)}. Returns a
+  // function the engine calls when a delegated shortcut's state changed.
+  function setDelegate(d) {
+    delegate = d && typeof d.active === 'function' && typeof d.want === 'function' && typeof d.state === 'function' ? d : null
+    sync(false)
+    return () => notify()
+  }
+  return {sync, intercept, delegate: setDelegate, press}
 }

@@ -1,0 +1,6 @@
+#!/bin/sh
+# Refuse commits that stage agent docs, private notes, keys or private markers.
+# Opt in once per clone:  git config core.hooksPath .githooks
+# Private markers stay outside the repo: $SOUNDSTAGE_PRIVACY_MARKERS or
+# ~/.config/soundstage-dev/privacy-markers.txt (see scripts/privacy-guard.cjs).
+exec node "$(dirname "$0")/../scripts/privacy-guard.cjs" --staged

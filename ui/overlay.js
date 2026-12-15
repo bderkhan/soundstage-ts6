@@ -32,7 +32,7 @@ function update(node,m){
   node.classList.toggle('speaking',m.speaking)
   node.classList.toggle('self',m.self)
   const state=node.lastElementChild
-  state.replaceChildren(...[m.deaf && icon('headphones'),!m.deaf && m.muted && icon('mute'),m.live && el('span','live','LIVE')].filter(Boolean))
+  state.replaceChildren(...[m.deaf && icon('headphoneOff'),!m.deaf && m.muted && icon('mute'),m.live && el('span','live','LIVE')].filter(Boolean))
   set(node,'title',m.name+(m.deaf?' · deafened':m.muted?' · muted':'')+(m.speaking?' · speaking':''))
 }
 function members(){

@@ -13,13 +13,32 @@ export async function captureStream(source, { audio = false, deviceId, frameRate
   }
   const displaySurface = { window: 'window', screen: 'monitor' }[source]
   if (!['screen', 'window'].includes(source)) throw new Error('Unknown capture source')
-  const media = await navigator.mediaDevices.getDisplayMedia({ video: { ...video, displaySurface }, audio })
+  // System audio (Windows loopback) must not carry this call back to the
+  // viewers: ask Chromium to leave Soundstage's own playback out.
+  const media = await navigator.mediaDevices.getDisplayMedia({ video: { ...video, displaySurface }, audio: audio ? { restrictOwnAudio: true } : false })
   const actual = media.getVideoTracks()[0]?.getSettings().displaySurface
   if (actual && actual !== displaySurface) {
     stopTracks(media)
     throw new Error('Please select the requested type of display source')
   }
+  if (audio) keepOwnAudioOut(media)
   return media
+}
+
+// Chromium reports restrictOwnAudio: true only where Windows excluded our
+// process tree from the loopback (Windows 11). Anything else would echo the
+// call to viewers: that audio track is stopped and removed, so the caller
+// sees fewer audio tracks than it asked for and says so. Returns true when
+// the system audio track was kept.
+export function keepOwnAudioOut(media) {
+  let kept = true
+  for (const track of media.getAudioTracks()) {
+    if (track.getSettings().restrictOwnAudio === true) continue
+    track.stop()
+    media.removeTrack(track)
+    kept = false
+  }
+  return kept
 }
 
 // Video sender ceiling (4K High is 20 Mbps). Stream audio is Opus stereo.

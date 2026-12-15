@@ -1,63 +1,76 @@
 /* Bottom-left user card. #me is a real button in the voice dock with a subtle
-   hover pill; the card opens right above the dock. */
-.controls button#me{flex:1 1 auto;width:auto;height:auto;min-width:0;justify-content:flex-start;gap:8px;margin-inline-end:2px;padding:2px 4px 2px 2px;border-radius:999px 8px 8px 999px;color:#f2f3f5;font:inherit;font-size:14px;font-weight:650;text-align:start;background:transparent;cursor:pointer}
-.controls button#me:hover,.controls button#me[aria-expanded=true]{background:#ffffff12;color:white}
-.controls button#me:focus-visible{outline:2px solid var(--blurple,#5865f2);outline-offset:1px}
+   hover row; the card opens right above the dock.
+   Two-row voice dock: #me (avatar, nickname, status) owns the whole first
+   row, so the nickname always has the dock's full width at any theme,
+   density, font size and list width (196 px and up); microphone, deafen,
+   whisper, record and settings share the second row, spread edge to edge.
+   The REC bug grows inside that row without touching your name. */
+footer .controls{flex-wrap:wrap;row-gap:4px;justify-content:space-between}
+.controls button#me{flex:1 0 100%;width:100%;height:auto;min-width:0;min-height:40px;justify-content:flex-start;gap:8px;margin:0;padding:3px 8px 3px 3px;border-radius:var(--oa-r-ctl);color:var(--oa-ink);font:inherit;font-size:14px;font-weight:600;text-align:start;background:transparent;cursor:pointer}
+.controls button#me:hover,.controls button#me[aria-expanded=true]{background:var(--oa-s3);color:var(--oa-ink)}
+.controls button#me:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:1px}
 /* Block, not flex: a bare name text node only gets an ellipsis in a block box. */
 #me>.meName{display:block;flex:1 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;line-height:1.25}
 #me>.meName small{display:block;overflow:hidden;text-overflow:ellipsis}
 #me .avatar{pointer-events:none}
 
-.upPop{position:fixed;inset:auto;margin:0;width:min(300px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:auto;padding:0;background:#111214;color:#dbdee1;border:1px solid #2b2d31;border-radius:12px;box-shadow:0 12px 36px #000b;scrollbar-width:thin;scrollbar-color:#2b2d31 transparent;overscroll-behavior:contain}
-.upBanner{position:relative;height:46px;background:linear-gradient(120deg,#5865f2,#3b8f8a)}
-.upClose{position:absolute;top:7px;right:7px;width:26px;height:26px;padding:0;border-radius:50%;background:#0006;color:white;font-size:17px;line-height:1}
-.upClose:hover{background:#000a}
+/* Pop card: s1 + 1 px edge ring, 8 px radius, no elevation. */
+.upPop{position:fixed;inset:auto;margin:0;width:min(300px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:auto;padding:0;background:var(--oa-s1);color:var(--oa-ink);border:0;border-radius:var(--oa-r-pop);box-shadow:0 0 0 1px var(--oa-edge);scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent;overscroll-behavior:contain}
+.upBanner{position:relative;height:46px;background:var(--oa-s3)}
+.upClose{position:absolute;top:7px;right:7px;width:26px;height:26px;padding:0;border-radius:var(--oa-r-ctl);background:var(--oa-s1);color:var(--oa-ink2);font-size:17px;line-height:1}
+.upClose:hover{background:var(--oa-s4);color:var(--oa-ink)}
 .upFace{position:relative;width:max-content;margin:-28px 0 0 14px}
-.upFace .avatar{width:60px;height:60px;font-size:20px;outline:5px solid #111214;outline-offset:0}
+.upFace .avatar{width:60px;height:60px;font-size:20px;outline:5px solid var(--oa-s1);outline-offset:0}
 .upFace .avatar:after{display:none}
-.upDot{position:absolute;right:-2px;bottom:-2px;width:14px;height:14px;border-radius:50%;background:var(--green,#23a55a);border:4px solid #111214}
-.upDot.away{background:#f0b232}
-.upCard{margin:6px 10px 10px;padding:10px 12px;background:#1e1f22;border-radius:8px}
-.upName{margin:0;font-size:18px;font-weight:700;color:#f2f3f5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.upPresence{margin:1px 0 8px;font-size:13px;color:#b5bac1;overflow-wrap:anywhere}
-.upPresence.away{color:#f0c674}
-.upFacts{display:grid;grid-template-columns:auto minmax(0,1fr);gap:3px 10px;margin:0;padding:8px 0;border-block:1px solid #2e3035;font-size:12.5px}
-.upFacts dt{color:#949ba4;font-weight:600;text-transform:uppercase;font-size:10.5px;letter-spacing:.3px;align-self:center}
-.upFacts dd{margin:0;color:#dbdee1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
+/* Presence dot (§9.2): online = live green, away = amber. */
+.upDot{position:absolute;right:-2px;bottom:-2px;width:14px;height:14px;border-radius:50%;background:var(--oa-live);border:4px solid var(--oa-s1)}
+.upDot.away{background:var(--oa-attn)}
+.upCard{margin:6px 10px 10px;padding:10px 12px;background:var(--oa-s2);border-radius:var(--oa-r-ctl)}
+:root[data-theme=onyx] .upCard{box-shadow:inset 0 0 0 1px var(--oa-rule)}
+.upName{margin:0;font-size:18px;font-weight:700;font-stretch:var(--oa-w-cnd);color:var(--oa-ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.upPresence{margin:1px 0 8px;font-size:13px;color:var(--oa-ink2);overflow-wrap:anywhere}
+.upPresence.away{color:var(--oa-attn-text)}
+.upFacts{display:grid;grid-template-columns:auto minmax(0,1fr);gap:3px 10px;margin:0;padding:8px 0;border-block:1px solid var(--oa-rule);font-size:12.5px}
+.upFacts dt{color:var(--oa-ink3);font-weight:600;font-size:12px;align-self:center}
+.upFacts dd{margin:0;color:var(--oa-ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
 .upSection{padding-top:8px}
-.upSection+.upSection{margin-top:8px;border-top:1px solid #2e3035}
-.upSection h4{margin:0 0 6px;padding:0;font-size:11px;color:#949ba4}
-.upSeg{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:3px;border-radius:8px;background:#111214}
-.upPop .upSeg button{display:flex;align-items:center;justify-content:center;gap:6px;padding:6px 8px;border-radius:6px;background:none;color:#b5bac1;font-size:13px;font-weight:600}
-.upPop .upSeg button:hover{background:#ffffff0d;color:#f2f3f5}
-.upPop .upSeg button[aria-pressed=true]{background:#2e3035;color:white;box-shadow:inset 0 0 0 1px #3f4147}
-.upSegDot{width:9px;height:9px;border-radius:50%;background:var(--green,#23a55a);flex:none}
-#upAway .upIcon{color:#f0b232}
+.upSection+.upSection{margin-top:8px;border-top:1px solid var(--oa-rule)}
+.upSection h4{margin:0 0 6px;padding:0;font-size:12px;font-weight:600;color:var(--oa-ink3)}
+/* Online / Away switcher: the .oa-seg look, selected = plate. */
+.upSeg{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:3px;border-radius:var(--oa-r-ctl);background:var(--oa-s1);box-shadow:inset 0 0 0 1px var(--oa-edge)}
+.upPop .upSeg button{display:flex;align-items:center;justify-content:center;gap:6px;padding:6px 8px;border-radius:var(--oa-r-bug);background:none;color:var(--oa-ink2);font-size:13px;font-weight:600}
+.upPop .upSeg button:hover{background:var(--oa-s3);color:var(--oa-ink)}
+.upPop .upSeg button[aria-pressed=true]{background:var(--oa-plate);color:var(--oa-plate-ink);box-shadow:none}
+.upSegDot{width:9px;height:9px;border-radius:50%;background:var(--oa-live);flex:none}
+#upAway .upIcon{color:var(--oa-attn-text)}
+.upPop .upSeg #upAway[aria-pressed=true] .upIcon{color:currentColor}
 .upAwayForm{display:flex;gap:6px;margin-top:8px}
-.upPop input{flex:1;min-width:0;width:auto;margin:0;padding:7px 9px;border:1px solid #2e3035;border-radius:6px;background:#111214;color:#f2f3f5;font:inherit;font-size:13px}
-.upPop input:focus{outline:none;border-color:#8b91ff}
-.upPop input[aria-invalid=true]{border-color:#f23f43}
+.upPop input{flex:1;min-width:0;width:auto;margin:0;padding:7px 9px;border:0;border-radius:var(--oa-r-ctl);background:var(--oa-s2);box-shadow:inset 0 0 0 1px var(--oa-edge);color:var(--oa-ink);font:inherit;font-size:13px}
+.upPop input:focus{outline:none;box-shadow:inset 0 0 0 2px var(--oa-focus)}
+.upPop input[aria-invalid=true]{box-shadow:inset 0 0 0 2px var(--oa-attn)}
 .upPop button{font:inherit;font-size:13px;border:0;cursor:pointer}
-.upPop button:disabled{opacity:.55;cursor:default}
-.upPop button.primary{padding:7px 12px;border-radius:6px;background:#5865f2;color:white;font-weight:600;flex:none}
-.upPop button.primary:hover:not(:disabled){background:#4752c4}
-.upPop .upAction{display:flex;align-items:center;gap:9px;width:100%;padding:7px 8px;border-radius:6px;background:none;color:#dbdee1;text-align:start}
-.upPop .upAction:hover{background:#5865f2;color:white}
-.upPop .upAction.copied{color:#57f287}
-.upIcon{flex:none;width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.upNickForm label{display:block;margin:0;font-size:12px;font-weight:600;color:#b5bac1}
+.upPop button:disabled{opacity:.45;cursor:default}
+.upPop button.primary{padding:7px 12px;border-radius:var(--oa-r-ctl);background:var(--oa-plate);color:var(--oa-plate-ink);font-weight:600;flex:none}
+.upPop button.primary:hover:not(:disabled){background:color-mix(in srgb,var(--oa-plate) 86%,var(--oa-s4))}
+.upPop .upAction{display:flex;align-items:center;gap:9px;width:100%;padding:7px 8px;border-radius:var(--oa-r-ctl);background:none;color:var(--oa-ink);text-align:start}
+.upPop .upAction:hover{background:var(--oa-s3);color:var(--oa-ink)}
+.upPop .upAction.copied{color:var(--oa-live-text)}
+.upIcon{flex:none;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.upNickForm label{display:block;margin:0;font-size:12px;font-weight:600;color:var(--oa-ink2)}
 .upNickForm input{display:block;width:100%;margin-top:5px;box-sizing:border-box}
 .upRow{display:flex;justify-content:flex-end;gap:6px;margin-top:8px}
-.upRow button:not(.primary){padding:7px 12px;border-radius:6px;background:#2e3035;color:#dbdee1}
-.upRow button:not(.primary):hover{background:#3f4147}
-.upError{margin:6px 0 0;font-size:12.5px;color:#ff9da1;overflow-wrap:anywhere}
+.upRow button:not(.primary){padding:7px 12px;border-radius:var(--oa-r-ctl);background:var(--oa-s3);color:var(--oa-ink)}
+.upRow button:not(.primary):hover{background:var(--oa-s4)}
+.upError{margin:6px 0 0;font-size:12.5px;color:var(--oa-attn-text);overflow-wrap:anywhere}
+.upError:not(:empty)::before{content:'';display:inline-block;flex:none;width:14px;height:14px;margin-inline-end:6px;vertical-align:-2px;background:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M12 8L12 12M12 16L12.01 16'/%3E%3C/svg%3E") center/contain no-repeat}
 .upError:empty{display:none}
 /* Copy UID and Identity full width; shortcuts and Voice settings share a row. */
 .upTools{display:grid;grid-template-columns:1fr 1fr;gap:2px}
 .upTools #upCopyUid,.upTools #upIdentity{grid-column:1/-1}
 .upTools #upShortcuts,.upTools #upVoice{font-size:12px;gap:6px;padding:6px}
-.upStatus{margin:8px 0 0;font-size:12px;color:#b5bac1;min-height:0}
+.upStatus{margin:8px 0 0;font-size:12px;color:var(--oa-ink2);min-height:0}
 .upStatus:empty{display:none}
-.upPop :focus-visible{outline:2px solid #8b91ff;outline-offset:1px}
-@media(prefers-reduced-motion:no-preference){.upPop:popover-open{animation:upIn .12s ease-out}}
-@keyframes upIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.upPop :focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:1px}
+.upPop input:focus-visible{outline:none}
+@media(prefers-reduced-motion:no-preference){.upPop:popover-open{animation:upIn var(--oa-dur-ui) var(--oa-ease)}}
+@keyframes upIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}

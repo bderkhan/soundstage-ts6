@@ -1,0 +1,1405 @@
+// Media A, "In the channel" (media-studio-contract-026 §3, §4): the Files
+// column beside the call, the on-stage viewer, and the channel's uploads and
+// drops (the retired Files dialog's behaviour, unchanged).
+//
+// Network: a listing is mediaLibrary('scan') (file lists only, never a
+// transfer). A file is downloaded only when the user opens it on the stage
+// or saves it. Uploads go through stage.files('upload') into the channel you
+// are in. Names and every server string are rendered as text nodes.
+import {output} from './output.js'
+
+const GESTURE='Select the button again to continue.'
+const MEMORY_MAX=64*1024*1024, CHUNK=4*1024*1024
+const SVG='http://www.w3.org/2000/svg'
+// Lucide 1.x (ISC), stroke 2, one path each.
+const PATHS={
+  upload:'M12 3v12M17 8l-5 -5 -5 5M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4',
+  download:'M12 15V3M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5 -5',
+  refresh:'M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8M21 3v5h-5M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16M8 16H3v5',
+  trash:'M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2M10 11v6M14 11v6',
+  'arrow-left':'M12 19l-7 -7 7 -7M19 12H5',
+  play:'M6 3.8v16.4a.8.8 0 0 0 1.2.7l13.3-8.2a.8.8 0 0 0 0-1.4L7.2 3.1A.8.8 0 0 0 6 3.8z',
+  pause:'M6 4h4v16H6zM14 4h4v16h-4z',
+  volume:'M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298zM16 9a5 5 0 0 1 0 6M19.364 18.364a9 9 0 0 0 0-12.728',
+  'volume-x':'M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298zM22 9l-6 6M16 9l6 6',
+  maximize:'M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3',
+  'monitor-play':'M10 7.75a.75.75 0 0 1 1.142-.638l3.664 2.249a.75.75 0 0 1 0 1.278l-3.664 2.25a.75.75 0 0 1-1.142-.64zM12 17v4M8 21h8M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2H4a2 2 0 0 1 -2 -2V5a2 2 0 0 1 2 -2z',
+  'hard-drive-download':'M12 2v8M16 6l-4 4-4-4M6 14h12a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2zM6 18h.01M10 18h.01',
+  check:'M20 6L9 17l-5 -5',
+  minus:'M5 12h14',
+  down:'M6 9l6 6 6 -6',
+  sort:'M3 16l4 4 4 -4M7 20V4M11 4h10M11 8h7M11 12h4',
+  folder:'M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z',
+  file:'M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2zM14 2v5a1 1 0 0 0 1 1h5',
+  film:'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2zM7 3v18M3 7.5h4M3 12h18M3 16.5h4M17 3v18M17 7.5h4M17 16.5h4',
+  music:'M9 18V5l12-2v13M3 18a3 3 0 1 0 6 0a3 3 0 1 0 -6 0M15 16a3 3 0 1 0 6 0a3 3 0 1 0 -6 0',
+  scissors:'M3 6a3 3 0 1 0 6 0a3 3 0 1 0 -6 0M8.12 8.12 12 12M20 4 8.12 15.88M3 18a3 3 0 1 0 6 0a3 3 0 1 0 -6 0M14.8 14.8 20 20',
+  'circle-alert':'M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M12 8L12 12M12 16L12.01 16',
+  info:'M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M12 16v-4M12 8h.01',
+  lock:'M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-7a2 2 0 0 1 2 -2zM7 11V7a5 5 0 0 1 10 0v4',
+}
+const SOLID=new Set(['play','pause'])
+function ic(name,cls=''){
+  const s=document.createElementNS(SVG,'svg'), p=document.createElementNS(SVG,'path')
+  s.setAttribute('viewBox','0 0 24 24'); s.setAttribute('aria-hidden','true')
+  s.setAttribute('class',`ic ml-ic${SOLID.has(name)?' is-solid':''}${cls?' '+cls:''}`)
+  p.setAttribute('d',PATHS[name]); s.append(p)
+  return s
+}
+function el(tag,props={},...kids){
+  const n=document.createElement(tag)
+  for(const [k,v] of Object.entries(props)){
+    if(v==null || v===false) continue
+    if(k==='text') n.textContent=v
+    else if(k==='class') n.className=v
+    else if(k.startsWith('on') && typeof v==='function') n[k]=v
+    else if(k in n && typeof v!=='string') n[k]=v
+    else n.setAttribute(k,v===true?'':String(v))
+  }
+  n.append(...kids.flat(Infinity).filter(k=>k!=null && k!==false && k!==''))
+  return n
+}
+// 1000-based units, one decimal under 10 (contract §3.1).
+export function bytes(n){
+  if(!Number.isFinite(n) || n<1000) return `${Math.max(0,Math.round(n||0))} B`
+  const units=['KB','MB','GB','TB','PB']
+  let v=n/1000, i=0
+  while((v>=999.5) && i<units.length-1){ v/=1000; i++ }
+  return `${v<9.95?v.toFixed(1):Math.round(v)} ${units[i]}`
+}
+const clock=t=>new Date(t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})
+const day=t=>t?new Date(t).toLocaleDateString([],{month:'short',day:'numeric'}):''
+function tc(s){
+  s=Number.isFinite(s)?Math.max(0,Math.floor(s)):0
+  const h=Math.floor(s/3600), m=Math.floor(s%3600/60), x=String(s%60).padStart(2,'0')
+  return h?`${h}:${String(m).padStart(2,'0')}:${x}`:`${m}:${x}`
+}
+// Control and format characters are shown escaped, never interpreted.
+const safe=name=>String(name).replace(/[\p{Cc}\p{Cf}]/gu,c=>`\\u{${c.codePointAt(0).toString(16)}}`)
+// Middle cut (M7): the tail (_v2.mp4) always shows.
+export function cut(name){
+  const m=/[_.\-][^_.\-]*\.[^._\-]{1,8}$/u.exec(name)
+  const tail=m && m[0].length<=12 && m.index>0 ? m[0] : name.slice(-9)
+  if(name.length<=tail.length+2) return [name,'']
+  return [name.slice(0,name.length-tail.length),tail]
+}
+const extOf=name=>{ const i=name.lastIndexOf('.'); return i>0?name.slice(i+1).toLowerCase():'' }
+const slateText=name=>{ const e=extOf(name).toUpperCase(); return e && e.length<=4 ? e : 'FILE' }
+const pathOf=e=>(e.folder==='/'?'':e.folder)+'/'+e.name
+const isClip=e=>/^Soundstage_Clip_/i.test(e.name) || /(^|\/)clips(\/|$)/i.test(e.folder)
+function cat(e){
+  if(e.kind==='folder') return 'folder'
+  if((e.kind==='video' || e.kind==='audio') && isClip(e)) return 'clips'
+  if(e.kind==='video') return 'video'
+  if(e.kind==='image') return 'images'
+  return 'other'
+}
+const KINDS=[['all','All'],['video','Video'],['clips','Clips'],['images','Images'],['other','Other']]
+const SORTS=[['size','Largest first'],['new','Newest first'],['name','Name']]
+const KIND_WORD={video:'Video',clips:'Clip',images:'Image',other:'File',folder:'Folder'}
+// What the stage may open, by name; the bytes decide in the end.
+const VIEW={video:['mp4','m4v','mov','webm','mkv'],image:['png','jpg','jpeg','gif','webp','avif','bmp'],audio:['mp3','m4a','aac','ogg','oga','opus','wav','flac','weba']}
+const viewKind=name=>{ const x=extOf(name); return Object.keys(VIEW).find(k=>VIEW[k].includes(x)) ?? null }
+// Raster images, audio and video containers by magic bytes. SVG, HTML, PDF,
+// programs and anything unknown never render (no markup, no script).
+function sniff(b){
+  const at=(o,s)=>b.length>=o+s.length && s.every((x,i)=>b[o+i]===x)
+  const text=(o,n)=>b.length>=o+n?String.fromCharCode(...b.subarray(o,o+n)):''
+  if(at(0,[0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a])) return {kind:'image',type:'image/png'}
+  if(at(0,[0xff,0xd8,0xff])) return {kind:'image',type:'image/jpeg'}
+  if(text(0,6)==='GIF87a' || text(0,6)==='GIF89a') return {kind:'image',type:'image/gif'}
+  if(text(0,4)==='RIFF' && text(8,4)==='WEBP') return {kind:'image',type:'image/webp'}
+  if(text(0,2)==='BM' && b.length>=26) return {kind:'image',type:'image/bmp'}
+  if(at(0,[0x1a,0x45,0xdf,0xa3])) return {kind:'video',type:'video/webm',container:'webm'}
+  if(text(4,4)==='ftyp'){
+    const brand=text(8,4)
+    if(/^(avif|avis)$/.test(brand)) return {kind:'image',type:'image/avif'}
+    if(/^(heic|heix|hevc|mif1|msf1|heim|heis)$/.test(brand)) return null
+    return brand==='M4A ' || brand==='M4B ' ? {kind:'audio',type:'audio/mp4'} : {kind:'video',type:'video/mp4',container:'mp4'}
+  }
+  if(text(0,4)==='OggS') return {kind:'audio',type:'audio/ogg'}
+  if(text(0,4)==='RIFF' && text(8,4)==='WAVE') return {kind:'audio',type:'audio/wav'}
+  if(text(0,4)==='fLaC') return {kind:'audio',type:'audio/flac'}
+  if(text(0,3)==='ID3' || (b[0]===0xff && (b[1]&0xe6)===0xe2)) return {kind:'audio',type:'audio/mpeg'}
+  return null
+}
+
+// ---- Local facts (contract §3.1): remembered by this PC only, keyed by a
+// salted hash. Nothing is written until there is a fact to keep.
+const LOCAL='soundstage.media.local.v1'
+const hex=u=>[...u].map(b=>b.toString(16).padStart(2,'0')).join('')
+function readLocal(){
+  try { const v=JSON.parse(localStorage.getItem(LOCAL)); if(v?.v===1 && /^[0-9a-f]{32}$/.test(v.salt) && v.items && typeof v.items==='object') return v } catch { /* start empty */ }
+  return {v:1,salt:hex(crypto.getRandomValues(new Uint8Array(16))),items:{}}
+}
+let local=null
+async function factKey(server,e){
+  local??=readLocal()
+  const data=new TextEncoder().encode([local.salt,server,e.channel,pathOf(e),e.size,e.modified ?? ''].join('\n'))
+  return hex(new Uint8Array(await crypto.subtle.digest('SHA-256',data))).slice(0,32)
+}
+function remember(key,patch){
+  if(!key) return
+  local??=readLocal()
+  local.items[key]={...local.items[key],...patch,t:Date.now()}
+  const keys=Object.keys(local.items).sort((a,b)=>local.items[b].t-local.items[a].t)
+  for(const k of keys.slice(2000)) delete local.items[k]
+  for(const k of keys.slice(200)) if(local.items[k]) delete local.items[k].thumb
+  for(let tries=0;tries<3;tries++){
+    try { localStorage.setItem(LOCAL,JSON.stringify(local)); return } catch { for(const k of keys.slice(50*(2-tries))) if(local.items[k]) delete local.items[k].thumb }
+  }
+}
+
+// ---- Lazy media engine (vendored mediabunny + @hevcjs), loaded on first use.
+let engine=null
+function media(){
+  return engine??=(async()=>{
+    // Workers come from the app's own files so worker-src 'self' holds.
+    globalThis[Symbol.for('mediabunny:workerUrl')]=new URL('./vendor/mediabunny/mediabunny.worker.js',import.meta.url).href
+    return await import('./vendor/mediabunny/mediabunny.min.mjs')
+  })()
+}
+let hevc=null
+// Registered only when this PC cannot decode the HEVC track natively.
+async function hevcDecoder(){
+  return hevc??=(async()=>{
+    const {registerHevcDecoder}=await import('./vendor/hevcjs/index.js')
+    await registerHevcDecoder({workerUrl:new URL('./vendor/hevcjs/decode-worker.js',import.meta.url).href})
+    return true
+  })().catch(err=>{ hevc=null; throw err })
+}
+
+// A canvas + Web Audio player over a mediabunny input (used where the
+// <video> element cannot decode, e.g. H.265 on Linux through @hevcjs).
+// Track facts through the async getters (sync ones throw while unknown).
+const fact=async(o,prop,fn)=>typeof o?.[fn]==='function'?await o[fn]():o?.[prop]
+async function canvasPlayer(MB,input,vt,at,canvas){
+  const duration=await input.computeDuration()
+  const width=await fact(vt,'displayWidth','getDisplayWidth'), height=await fact(vt,'displayHeight','getDisplayHeight')
+  canvas.width=width; canvas.height=height
+  const g=canvas.getContext('2d')
+  const sink=new MB.CanvasSink(vt,{poolSize:2})
+  const audio=at && await at.canDecode().catch(()=>false) ? new MB.AudioBufferSink(at) : null
+  const ctx=new AudioContext(), gain=ctx.createGain()
+  gain.connect(ctx.destination)
+  if(output.chosen?.id && ctx.setSinkId) ctx.setSinkId(output.chosen.id).catch(()=>{})
+  let playing=false, ctxStart=0, mediaStart=0, pausedAt=0, gen=0, next=null, frames=null, raf=0, drawn=0, destroyed=false
+  const nodes=new Set(), listeners={}
+  const emit=(type)=>listeners[type]?.forEach(fn=>fn())
+  const now=()=>playing?Math.min(duration,ctx.currentTime-ctxStart+mediaStart):pausedAt
+  const draw=f=>{ g.drawImage(f.canvas,0,0); drawn++; if(drawn===1) emit('loadeddata') }
+  // After destroy() the input is disposed: pending reads end quietly.
+  const quiet=p=>Promise.resolve(p).catch(()=>{})
+  async function startVideo(t,my){
+    await quiet(frames?.return?.())
+    if(destroyed) return
+    frames=sink.canvases(t)
+    const first=(await frames.next()).value
+    if(my!==gen) return
+    if(first) draw(first)
+    const second=(await frames.next()).value
+    if(my!==gen) return
+    next=second ?? null
+  }
+  async function advance(my){
+    for(;;){
+      const f=(await frames.next()).value
+      if(my!==gen) return
+      if(!f){ next=null; return }
+      if(f.timestamp<=now()){ draw(f); continue }
+      next=f; return
+    }
+  }
+  async function runAudio(t,my){
+    if(!audio) return
+    for await (const {buffer,timestamp} of audio.buffers(t)){
+      if(my!==gen || !playing) break
+      const node=ctx.createBufferSource()
+      node.buffer=buffer; node.connect(gain)
+      const when=ctxStart+timestamp-mediaStart
+      if(when>=ctx.currentTime) node.start(when); else node.start(ctx.currentTime,ctx.currentTime-when)
+      nodes.add(node); node.onended=()=>nodes.delete(node)
+      while(timestamp-now()>=1 && my===gen && playing) await new Promise(r=>setTimeout(r,100))
+    }
+  }
+  function tick(){
+    raf=0
+    if(!playing) return
+    if(next && next.timestamp<=now()){ draw(next); next=null; void quiet(advance(gen)) }
+    emit('timeupdate')
+    if(now()>=duration){ stop(); pausedAt=duration; emit('pause'); emit('ended'); return }
+    raf=requestAnimationFrame(tick)
+  }
+  function stop(){
+    if(!playing) return
+    pausedAt=now(); playing=false; gen++
+    for(const n of nodes) { try { n.stop() } catch { /* ended */ } }
+    nodes.clear(); cancelAnimationFrame(raf); raf=0
+  }
+  const player={
+    element:canvas, width, height, duration, hasAudio:!!audio,
+    get currentTime(){ return now() },
+    get paused(){ return !playing },
+    buffered:()=>duration,
+    on(type,fn){ (listeners[type]??=new Set()).add(fn) },
+    async play(){
+      if(playing || destroyed) return
+      if(pausedAt>=duration-0.01) pausedAt=0
+      await ctx.resume()
+      const my=++gen
+      mediaStart=pausedAt; ctxStart=ctx.currentTime; playing=true
+      emit('play')
+      await quiet(startVideo(mediaStart,my))
+      void quiet(runAudio(mediaStart,my))
+      if(my===gen && !raf) raf=requestAnimationFrame(tick)
+    },
+    pause(){ if(!playing) return; stop(); emit('pause'); emit('timeupdate') },
+    async seek(t){
+      const was=playing
+      stop()
+      pausedAt=Math.max(0,Math.min(duration,t))
+      const my=++gen
+      await quiet(startVideo(pausedAt,my))
+      emit('timeupdate')
+      if(was && my===gen) await player.play()
+    },
+    set volume(v){ gain.gain.value=v },
+    destroy(){ destroyed=true; stop(); gen++; void quiet(frames?.return?.()); void ctx.close().catch(()=>{}); input.dispose?.() },
+  }
+  await startVideo(0,++gen)
+  return player
+}
+// The same surface over a native <video>/<audio>.
+function nativePlayer(node){
+  const listeners={}
+  const player={
+    element:node,
+    get width(){ return node.videoWidth }, get height(){ return node.videoHeight },
+    get duration(){ return Number.isFinite(node.duration)?node.duration:0 },
+    get currentTime(){ return node.currentTime },
+    get paused(){ return node.paused },
+    buffered(){ const b=node.buffered; return b.length?b.end(b.length-1):0 },
+    on(type,fn){ node.addEventListener(type,fn); (listeners[type]??=new Set()).add(fn) },
+    play(){ return node.play().catch(()=>{}) },
+    pause(){ node.pause() },
+    seek(t){ node.currentTime=Math.max(0,Math.min(player.duration||0,t)) },
+    set volume(v){ node.volume=v },
+    destroy(){ node.pause(); for(const [t,set] of Object.entries(listeners)) for(const fn of set) node.removeEventListener(t,fn); node.removeAttribute('src'); node.load() },
+  }
+  if(output.chosen?.id && node.setSinkId) node.setSinkId(output.chosen.id).catch(()=>{})
+  return player
+}
+
+export function createMediaLibrary({api,warn,layout,server,people,channels}){
+  const $=id=>document.getElementById(id)
+  const column=$('sideFiles'), stage=$('mlStage'), chat=$('conversation'), hint=$('fileDropHint'), trigger=$('files')
+  const ask=(op,arg)=>api.mediaLibrary(op,arg).then(r=>r && typeof r==='object'?r:{error:'File request failed. Try again.'},()=>({error:'File request failed. Try again.'}))
+  // ---- state
+  let scope=null, here=null, serverName='', visible=false, shown=false, gen=0
+  let viewing=null, list=null, status='idle', scanError='', wrong=false, stale=false, relisted=false, scanGen=0
+  let kind='all', sort='size'
+  let selected=new Set(), anchor=null, focusKey=null
+  let busy=null, result=null, refused=new Map(), noted=new Set(), deleting=new Set()
+  let drop=null, pending=null, transfer=null, uploading=false, footMsg=null
+  let facts=new Map()     // entry key -> {local fact}
+  let keys=new Map()      // ref -> fact key
+  const say=el('div',{class:'ml-sr',role:'status','aria-live':'polite'})
+
+  // ---- column skeleton
+  const tab=(id,label,on)=>el('button',{type:'button',role:'tab',id,class:'ml-tab','aria-selected':String(on),tabIndex:on?0:-1},label)
+  const tabChat=tab('tabChat','Chat',false), tabPeople=tab('tabPeople','People',false), tabFiles=tab('tabFiles','Files',true)
+  const peopleN=el('span',{class:'n'})
+  tabPeople.append(peopleN)
+  tabChat.onclick=()=>layout.chat()
+  tabPeople.onclick=()=>layout.people()
+  tabFiles.onclick=()=>listEl.focus()
+  const tabs=el('div',{class:'ml-tabs',role:'tablist','aria-label':'Side panel'},tabChat,tabPeople,tabFiles)
+  tabs.onkeydown=e=>{
+    const order=[tabChat,tabPeople,tabFiles], i=order.indexOf(document.activeElement)
+    const n={ArrowRight:i+1,ArrowLeft:i-1,Home:0,End:2}[e.key]
+    if(i<0 || n===undefined) return
+    e.preventDefault(); order[(n+3)%3].focus()
+  }
+  const uploadBtn=el('button',{type:'button',class:'oa-icbtn',id:'mlUpload','aria-label':'Upload a file',title:'Upload a file'},ic('upload'))
+  uploadBtn.onclick=()=>upload()
+  column.setAttribute('aria-labelledby','tabFiles')
+  column.setAttribute('role','tabpanel')
+  column.classList.add('chat','ml')
+  const head=el('div',{class:'hd'},tabs,uploadBtn)
+  const dropCard=el('form',{class:'ml-drop',hidden:true,'aria-labelledby':'mlDropTitle'})
+  const askCard=el('form',{class:'ml-drop ml-pw-ask',hidden:true,autocomplete:'off'})
+  // Space block
+  const total=el('span',{class:'ml-total',id:'mlTotal'})
+  const whereBtn=el('button',{type:'button',class:'ml-wherebtn','aria-haspopup':'menu'},el('span'),ic('down'))
+  const whereCount=el('span',{class:'ml-wcount'})
+  const where=el('span',{class:'ml-space__where'},el('span',{text:'in'}),whereBtn,whereCount)
+  const refresh=el('button',{type:'button',class:'oa-icbtn',id:'mlRefresh','aria-label':'List again',title:'List again'},ic('refresh'))
+  refresh.onclick=()=>scan()
+  const meter=el('div',{class:'ml-meter',id:'mlMeter',role:'img'})
+  const legend=el('div',{class:'ml-legend'})
+  const asof=el('div',{class:'ml-asof',id:'mlAsOf'})
+  const space=el('div',{class:'ml-space'},el('div',{class:'ml-space__top'},total,where,el('div',{class:'ml-tools'},refresh)),meter,legend,asof)
+  const note=el('div',{class:'oa-note',hidden:true,role:'note'})
+  // Filter + select row
+  const seg=el('span',{class:'oa-seg',id:'mlKind',role:'radiogroup','aria-label':'Kind of file'})
+  const segs=KINDS.map(([k,label])=>{
+    const b=el('span',{role:'radio',tabIndex:k===kind?0:-1,'aria-checked':String(k===kind),text:label,'data-kind':k})
+    b.onclick=()=>{ setKind(k); b.focus() }
+    seg.append(b)
+    return b
+  })
+  seg.onkeydown=e=>{
+    const i=KINDS.findIndex(([k])=>k===kind), n={ArrowRight:i+1,ArrowDown:i+1,ArrowLeft:i-1,ArrowUp:i-1,Home:0,End:KINDS.length-1}[e.key]
+    if(n===undefined) return
+    e.preventDefault(); const k=KINDS[(n+KINDS.length)%KINDS.length][0]; setKind(k); segs.find(s=>s.dataset.kind===k).focus()
+  }
+  const selAll=el('span',{class:'oa-check is-off',id:'mlSelectAll',role:'checkbox','aria-checked':'false',tabIndex:0,'aria-label':'Select all shown'})
+  selAll.onclick=()=>toggleAll()
+  selAll.onkeydown=e=>{ if(e.key===' ' || e.key==='Enter'){ e.preventDefault(); toggleAll() } }
+  const count=el('span',{id:'mlCount'})
+  const sortBtn=el('button',{type:'button',class:'oa-btn oa-btn--quiet oa-btn--sm',id:'mlSort','aria-haspopup':'menu'})
+  const filter=el('div',{class:'ml-filter'},seg,el('div',{class:'ml-selrow'},selAll,count,sortBtn))
+  const listEl=el('div',{class:'ml-list',id:'mlList',role:'listbox','aria-multiselectable':'true',tabIndex:0})
+  const stateEl=el('div',{class:'ml-state',hidden:true})
+  const foot=el('div',{class:'ml-foot',id:'mlFoot',hidden:true})
+  const resultEl=el('div',{class:'ml-result',id:'mlResult',hidden:true})
+  column.replaceChildren(head,dropCard,askCard,space,note,filter,listEl,stateEl,foot,resultEl,say)
+
+  // Call strip toggle (the folder button), beside Open chat.
+  const callFiles=el('button',{type:'button',id:'callFiles','aria-pressed':'false','aria-label':'Channel files',title:'Channel files'},ic('folder','icon'))
+  callFiles.onclick=()=>toggle()
+  $('chatView')?.before(callFiles)
+  trigger.replaceChildren(ic('folder','icon'))
+  trigger.title=trigger.ariaLabel='Channel files'
+  trigger.removeAttribute('aria-haspopup')
+  trigger.onclick=()=>toggle()
+
+  // ---- menus (popover, positioned under their button)
+  let menuEl=null
+  function menu(from,items,choose){
+    menuEl?.hidePopover?.(); menuEl?.remove()
+    const m=menuEl=el('div',{class:'ml-menu',popover:'auto',role:'menu'})
+    for(const it of items){
+      if(it==='-'){ m.append(el('hr')); continue }
+      const b=el('button',{type:'button',role:'menuitemradio','aria-checked':String(!!it.on)},ic('check'),el('span',{text:it.label}),it.icon?ic(it.icon):null)
+      b.onclick=()=>{ m.hidePopover(); choose(it.value); from.focus() }
+      m.append(b)
+    }
+    m.onkeydown=e=>{
+      const all=[...m.querySelectorAll('button')], i=all.indexOf(document.activeElement)
+      const n={ArrowDown:i+1,ArrowUp:i-1,Home:0,End:all.length-1}[e.key]
+      if(n===undefined) return
+      e.preventDefault(); all[(n+all.length)%all.length]?.focus()
+    }
+    m.ontoggle=e=>{ if(e.newState==='closed'){ m.remove(); if(menuEl===m) menuEl=null } }
+    document.body.append(m)
+    m.showPopover()
+    const r=from.getBoundingClientRect(), w=m.offsetWidth, h=m.offsetHeight
+    m.style.left=`${Math.max(8,Math.min(innerWidth-w-8,r.right-w))}px`
+    m.style.top=`${r.bottom+4+h>innerHeight-8?Math.max(8,r.top-4-h):r.bottom+4}px`
+    ;(m.querySelector('[aria-checked=true]') ?? m.querySelector('button'))?.focus()
+  }
+  sortBtn.onclick=()=>menu(sortBtn,SORTS.map(([v,label])=>({value:v,label,on:v===sort})),v=>{ sort=v; render() })
+  whereBtn.onclick=()=>{
+    const chs=channels()
+    menu(whereBtn,[...chs.map(c=>({value:c.id,label:'\u2003'.repeat(Math.min(c.depth||0,6))+c.name+(c.id===here?.id?' (you are here)':''),on:viewing===c.id,icon:c.locked?'lock':null})),'-',{value:'all',label:'Every channel',on:viewing==='all'}],v=>{ if(v!==viewing){ viewing=v; list=null; selected.clear(); result=null; status='idle'; void scan() } })
+  }
+
+  // ---- derived views
+  const entries=()=>list?.entries ?? []
+  const fileEntries=()=>entries().filter(e=>e.kind!=='folder')
+  const matches=e=>kind==='all' || (kind==='other' ? ['other','folder'].includes(cat(e)) : cat(e)===kind)
+  function visibleEntries(){
+    const out=entries().filter(matches)
+    const by={size:(a,b)=>b.size-a.size || a.name.localeCompare(b.name),new:(a,b)=>(b.modified||0)-(a.modified||0) || a.name.localeCompare(b.name),name:(a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}) || a.channel.localeCompare(b.channel)}[sort]
+    return out.sort(by)
+  }
+  const idOf=e=>`${e.channel}|${pathOf(e)}|${e.size}|${e.modified ?? ''}`
+  const byRef=ref=>entries().find(e=>e.ref===ref)
+  const placeName=()=>viewing==='all' ? 'every channel' : channels().find(c=>c.id===viewing)?.name || list?.channels?.[0]?.name || here?.name || 'this channel'
+  // A folder takes its contents with it: never send (or count) both.
+  function deletion(refs){
+    const chosen=refs.map(byRef).filter(Boolean)
+    const folders=chosen.filter(e=>e.kind==='folder')
+    return chosen.filter(e=>!folders.some(f=>f!==e && f.channel===e.channel && pathOf(e).startsWith(pathOf(f)+'/')))
+  }
+  const sizeOf=items=>items.reduce((n,e)=>n+e.size,0)
+  const childrenOf=f=>entries().filter(e=>e.channel===f.channel && e.kind!=='folder' && pathOf(e).startsWith(pathOf(f)+'/'))
+
+  // ---- render
+  function render(){
+    if(!column) return
+    renderSpace(); renderFilter(); renderList(); renderFoot()
+  }
+  function renderSpace(){
+    const files=fileEntries(), sum=sizeOf(files), name=placeName()
+    whereBtn.firstChild.textContent=viewing==='all'?'every channel':name
+    whereBtn.setAttribute('aria-label',`Channel: ${viewing==='all'?'every channel':name}. Choose another channel`)
+    // A channel that could not be listed has no total: never claim "0 B".
+    const listing=status==='listing', unknown=['locked','hidden','error'].includes(status) && viewing!=='all'
+    total.textContent=listing||!list?'0 B':unknown?'–':bytes(sum)
+    total.classList.toggle('is-pending',listing||!list||unknown)
+    whereCount.textContent=list && !listing && !unknown ? `, ${files.length} file${files.length===1?'':'s'}` : ''
+    const parts={video:0,clips:0,images:0,other:0}
+    for(const e of files) parts[cat(e)]+=e.size
+    const labels=[['video','Video','ml-k1'],['clips','Clips','ml-k2'],['images','Images','ml-k3'],['other','Other','ml-k4']]
+    meter.replaceChildren(...labels.filter(([k])=>parts[k]>0).map(([k,,c])=>{ const i=el('i',{class:c}); i.style.flex=String(parts[k]/Math.max(1,sum)); return i }))
+    meter.setAttribute('aria-label',labels.map(([k,l])=>`${l} ${bytes(parts[k])}`).join(', '))
+    meter.hidden=!list || listing || !sum
+    legend.replaceChildren(...labels.map(([k,l,c])=>el('span',{},el('i',{class:c}),l+' ',el('b',{text:bytes(parts[k])}))))
+    legend.hidden=!list || listing || unknown
+    const quota=list?.quota?.mb>0 ? ` The server’s storage limit is ${bytes(list.quota.mb*1e6)}.` : ''
+    if(listing) asof.replaceChildren(el('span',{class:'ml-listing'},`Listing files in ${name}. Nothing is downloaded.`))
+    else if(unknown) asof.textContent=''
+    else if(list) asof.textContent=`${relisted?`As of ${clock(list.at)}, listed again after your delete.`:`As of ${clock(list.at)}.`}${stale?' Press List again to check the server.':''} Counts files you can see; TeamSpeak doesn’t report disk use.${quota}`
+    else asof.textContent=''
+    refresh.title=refresh.ariaLabel=list?`Listed at ${clock(list.at)}. List again`:'List files'
+    refresh.disabled=busy==='scan' || busy==='delete'
+    whereBtn.disabled=busy==='delete'
+    uploadBtn.disabled=!scope || !!transfer || !!drop || uploading
+    uploadBtn.title=uploadBtn.ariaLabel=here?`Upload a file to ${here.name}`:'Upload a file'
+  }
+  function renderFilter(){
+    for(const s of segs){ const on=s.dataset.kind===kind; s.setAttribute('aria-checked',String(on)); s.tabIndex=on?0:-1 }
+    const shownList=visibleEntries(), n=shownList.filter(e=>selected.has(e.ref)).length
+    const all=shownList.length>0 && n===shownList.length
+    selAll.setAttribute('aria-checked',all?'true':n?'mixed':'false')
+    selAll.className='oa-check'+(n?'':' is-off')
+    selAll.replaceChildren(...(n?[ic(all?'check':'minus')]:[]))
+    count.textContent=selected.size?`${selected.size} of ${entries().length} selected`:`${shownList.length} ${shownList.length===1?'item':'items'}`
+    sortBtn.replaceChildren(ic('sort'),SORTS.find(([v])=>v===sort)[1],ic('down'))
+    sortBtn.setAttribute('aria-label',`Sort: ${SORTS.find(([v])=>v===sort)[1]}`)
+    filter.hidden=!list || ['locked','hidden','error','idle'].includes(status) || (status==='empty' && !entries().length)
+  }
+  function metaFor(e){
+    if(deleting.has(e.ref)) return [null,'Deleting',false]
+    const bad=refused.get(idOf(e))
+    if(bad) return ['circle-alert',bad,false]
+    const fact=facts.get(e.ref)
+    if(viewer.id===idOf(e) && viewer.open) return ['monitor-play',`Playing on the stage${viewer.duration?`, ${tc(viewer.duration)}`:''}`,true]
+    if(fact?.on==='uploaded') return ['upload',`Uploaded from this PC${fact.dur?`, ${tc(fact.dur)}`:''}`,true]
+    if(fact?.on==='saved' || fact?.on==='played') return ['hard-drive-download',`${fact.on==='saved'?'Saved on this PC':'Played on this PC'}${fact.w?`, ${fact.dur?tc(fact.dur):`${fact.w}×${fact.h}`}`:''}`,true]
+    const where_=viewing==='all'?`, in ${e.channelName}`:''
+    if(e.kind==='folder') return [null,`Folder, ${e.files} file${e.files===1?'':'s'}${e.partial?' or more':''}${where_}`,false]
+    const folder=e.folder!=='/'?`, in ${e.folder.slice(1)}`:''
+    return [null,`${KIND_WORD[cat(e)]}${e.modified?`, ${day(e.modified)}`:''}${folder}${where_}`,false]
+  }
+  function row(e){
+    const on=selected.has(e.ref), [h,t]=cut(safe(e.name)), fact=facts.get(e.ref)
+    const check=el('span',{class:'oa-check'+(on?'':' is-off'),'aria-hidden':'true'},on?ic('check'):null)
+    const slate=fact?.thumb ? el('span',{class:'ml-thumb'},el('img',{src:fact.thumb,alt:''})) : e.kind==='folder' ? el('span',{class:'ml-slate is-dir'},ic('folder')) : el('span',{class:'ml-slate',text:slateText(e.name)})
+    const [mi,mt,isLocal]=metaFor(e)
+    const meta=el('span',{class:'ml-meta'},mi?ic(mi):null,el('span',{class:isLocal?'ml-local':null,text:mt}))
+    if(isLocal) meta.title='Remembered by this PC only. The server doesn’t record who uploaded a file, so other PCs won’t show this.'
+    const n=el('div',{class:'ml-row',role:'option',id:'mlRow-'+e.ref,'data-ref':e.ref,'aria-selected':String(on),tabIndex:-1,
+      'aria-label':`${safe(e.name)}, ${bytes(e.size)}, ${mt}`},
+      check,slate,el('span',{class:'ml-name'},el('b',{title:safe(e.name)},el('span',{class:'ml-fn-h',text:h}),t?el('span',{class:'ml-fn-t',text:t}):null),meta),el('span',{class:'ml-size',text:bytes(e.size)}))
+    if(viewer.open && viewer.id===idOf(e)) n.setAttribute('aria-current','true')
+    if(deleting.has(e.ref)){ n.setAttribute('aria-busy','true'); n.append(el('div',{class:'oa-load'},el('i'))) }
+    if(refused.has(idOf(e))) n.setAttribute('aria-invalid','true')
+    return n
+  }
+  function emptyState(){
+    const name=placeName()
+    if(status==='idle') return el('div',{class:'oa-empty'},el('h3',{text:`List the files in ${name}`}),el('p',{text:'Listing shows names and sizes only. Nothing is downloaded until you open or save a file.'}),
+      el('button',{type:'button',class:'oa-btn oa-btn--primary',onclick:()=>scan()},ic('refresh'),'List files'))
+    if(status==='listing') return null
+    if(status==='locked'){
+      const input=el('input',{type:'password',maxLength:256,autocomplete:'off',spellcheck:false,'aria-label':`Password for ${name}`,placeholder:'Channel password'})
+      const form=el('form',{class:'ml-pw',autocomplete:'off'},el('span',{class:'oa-input'},input),el('button',{class:'oa-btn oa-btn--primary',type:'submit'},'List files'))
+      const err=el('p',{class:'oa-err',role:'alert'},wrong?[ic('circle-alert'),'That password didn’t work. Try again.']:[])
+      form.onsubmit=e=>{ e.preventDefault(); const pw=input.value; input.value=''; if(pw) void unlock(viewing,pw) }
+      queueMicrotask(()=>{ if(shown && input.isConnected) input.focus() })
+      return el('div',{class:'oa-empty'},el('h3',{text:`${name}’s files need the channel password`}),form,err,el('p',{class:'oa-hint',text:'Kept in memory until you leave the server and used only for files. Soundstage never saves it.'}))
+    }
+    if(status==='hidden') return el('div',{class:'oa-empty'},el('h3',{text:`You can’t see files in ${name}`}),el('p',{text:'The server doesn’t let your group browse files in this channel. A server admin can change that.'}))
+    if(status==='error') return el('div',{class:'oa-empty'},el('h3',{text:'The list didn’t load'}),el('p',{class:'oa-err'},ic('circle-alert'),scanError || 'File request failed. Try again.'),el('button',{type:'button',class:'oa-btn',onclick:()=>scan()},ic('refresh'),'List again'))
+    if(status==='empty'){
+      const up=viewing===here?.id || viewing==='all'
+      return el('div',{class:'oa-empty'},el('h3',{text:viewing==='all'?'No files on this server yet':`No files in ${name} yet`}),
+        el('p',{text:'Files shared in this channel show up here. Drop a file on the chat, or upload one.'}),
+        up && el('button',{type:'button',class:'oa-btn oa-btn--primary',onclick:()=>upload()},ic('upload'),'Upload a file'),
+        el('p',{class:'oa-hint',text:'Uploading needs permission on this server.'}))
+    }
+    return null
+  }
+  function renderList(){
+    const empty=emptyState()
+    const lockedOthers=viewing==='all' && list?.channels?.filter(c=>c.status==='locked') || []
+    stateEl.hidden=!empty
+    stateEl.replaceChildren(...(empty?[empty]:[]))
+    listEl.hidden=!!empty || status==='listing' && !list
+    const items=visibleEntries()
+    listEl.setAttribute('aria-label',`Files in ${placeName()}, ${SORTS.find(([v])=>v===sort)[1].toLowerCase()}`)
+    const keep=document.activeElement?.closest?.('.ml-row')?.dataset.ref
+    listEl.replaceChildren(...items.map(row))
+    if(lockedOthers.length) listEl.prepend(el('div',{class:'oa-hint ml-locked',role:'note',text:`${lockedOthers.map(c=>c.name).join(', ')} need${lockedOthers.length===1?'s':''} a password. Choose ${lockedOthers.length===1?'it':'one'} in the channel menu to list it.`}))
+    if(!items.find(e=>e.ref===focusKey)) focusKey=items[0]?.ref ?? null
+    const f=focusKey && $('mlRow-'+focusKey)
+    if(f){ f.tabIndex=0; listEl.tabIndex=-1 } else listEl.tabIndex=0
+    if(keep && keep===focusKey) f?.focus({preventScroll:true})
+    if(!items.length && list && status==='ok') listEl.replaceChildren(el('div',{class:'ml-state'},el('p',{class:'oa-hint',text:`Nothing under ${KINDS.find(([k])=>k===kind)[1]}.`})))
+  }
+  function renderFoot(){
+    resultEl.hidden=!result
+    if(result){ foot.hidden=true; return }
+    if(transfer){
+      const t=transfer, load=el('div',{class:'oa-load'},el('i'))
+      load.firstChild.style.width=t.total?`${Math.floor(t.bytes/t.total*100)}%`:'0%'
+      const cancel=el('button',{type:'button',class:'oa-btn oa-btn--sm',disabled:t.finishing,onclick:()=>{ cancel.disabled=true; void api.files('cancel',scope) }},'Cancel')
+      foot.replaceChildren(el('span',{class:'ml-foot__msg',text:t.finishing?`Finishing ${safe(t.name)}`:`Uploading ${safe(t.name)}`}),load,el('span',{class:'ml-foot__sz',text:`${bytes(t.bytes)}`}),cancel)
+      foot.hidden=false; return
+    }
+    if(busy==='delete'){
+      foot.replaceChildren(el('span',{class:'ml-foot__msg',text:`Deleting ${deleting.size} ${deleting.size===1?'item':'items'}`}),el('div',{class:'oa-load is-busy'},el('i')))
+      foot.hidden=false; return
+    }
+    if(footMsg){
+      foot.replaceChildren(el('span',{class:'ml-foot__msg',text:footMsg.text,title:footMsg.text}),el('div',{class:'ml-foot__acts'},
+        footMsg.relist && el('button',{type:'button',class:'oa-btn oa-btn--sm',onclick:()=>{ footMsg=null; void scan() }},ic('refresh'),'List again'),
+        el('button',{type:'button',class:'oa-btn oa-btn--quiet oa-btn--sm',onclick:()=>{ footMsg=null; renderFoot() }},'Dismiss')))
+      foot.hidden=false; return
+    }
+    const items=deletion([...selected])
+    if(!selected.size){ foot.hidden=true; return }
+    const del=el('button',{type:'button',class:'oa-btn',id:'mlDelete',onclick:()=>confirmDelete(items)},ic('trash'),`Delete ${items.length}…`)
+    foot.replaceChildren(el('span',{class:'ml-foot__n',text:`${selected.size} selected`}),el('span',{class:'ml-foot__sz',text:bytes(sizeOf(items))}),
+      el('div',{class:'ml-foot__acts'},el('button',{type:'button',class:'oa-btn oa-btn--quiet ml-clear',onclick:()=>clear()},'Clear'),del))
+    foot.hidden=false
+  }
+
+  // ---- selection and keyboard (listbox)
+  function setKind(k){ kind=k; render() }
+  function clear(){ selected.clear(); anchor=null; render() }
+  function toggle1(ref){ if(selected.has(ref)) selected.delete(ref); else selected.add(ref); anchor=ref; result=null; render() }
+  function toggleAll(){
+    const items=visibleEntries(), all=items.length && items.every(e=>selected.has(e.ref))
+    for(const e of items) all?selected.delete(e.ref):selected.add(e.ref)
+    result=null; render()
+  }
+  function focusRow(ref,extend){
+    const items=visibleEntries()
+    if(!ref) return
+    if(extend){
+      const a=items.findIndex(e=>e.ref===(anchor ?? focusKey)), b=items.findIndex(e=>e.ref===ref)
+      if(a>=0 && b>=0) for(let i=Math.min(a,b);i<=Math.max(a,b);i++) selected.add(items[i].ref)
+      result=null
+    }
+    focusKey=ref
+    render()
+    const n=$('mlRow-'+ref)
+    n?.focus(); n?.scrollIntoView({block:'nearest'})
+  }
+  listEl.addEventListener('click',e=>{
+    const r=e.target.closest('.ml-row')
+    if(!r) return
+    focusKey=r.dataset.ref
+    const entry=byRef(r.dataset.ref)
+    if(e.target.closest('.oa-check') || entry?.kind==='folder' || e.shiftKey || e.ctrlKey){
+      if(e.shiftKey) focusRow(r.dataset.ref,true); else toggle1(r.dataset.ref)
+      $('mlRow-'+r.dataset.ref)?.focus()
+      return
+    }
+    if(entry) void openFile(entry)
+  })
+  listEl.addEventListener('keydown',e=>{
+    const items=visibleEntries()
+    if(!items.length) return
+    const i=Math.max(0,items.findIndex(x=>x.ref===focusKey))
+    if(e.key==='ArrowDown' || e.key==='ArrowUp'){
+      e.preventDefault()
+      const j=Math.max(0,Math.min(items.length-1,i+(e.key==='ArrowDown'?1:-1)))
+      if(e.shiftKey && !anchor) anchor=items[i].ref
+      focusRow(items[j].ref,e.shiftKey)
+    }else if(e.key==='Home' || e.key==='End'){ e.preventDefault(); focusRow(items[e.key==='Home'?0:items.length-1].ref,e.shiftKey) }
+    else if(e.key===' '){ e.preventDefault(); toggle1(items[i].ref); $('mlRow-'+items[i].ref)?.focus() }
+    else if(e.key==='a' && (e.ctrlKey || e.metaKey)){ e.preventDefault(); for(const x of items) selected.add(x.ref); result=null; render(); $('mlRow-'+items[i].ref)?.focus() }
+    else if(e.key==='Escape' && selected.size){ e.preventDefault(); e.stopPropagation(); clear(); $('mlRow-'+items[i].ref)?.focus() }
+    else if(e.key==='Enter'){ e.preventDefault(); const x=items[i]; if(x.kind==='folder') toggle1(x.ref); else void openFile(x) }
+    else if(e.key==='Delete'){ e.preventDefault(); const sel=selected.size?deletion([...selected]):[items[i]]; confirmDelete(sel) }
+  })
+
+  // ---- scanning (listing only)
+  async function scan({keep=false}={}){
+    if(!scope || !viewing || busy==='delete') return false
+    const my=++scanGen, mine=gen
+    busy='scan'; status='listing'; stale=false
+    if(!keep){ result=null; refused.clear() }
+    renderSpace(); renderFilter(); renderList()
+    const r=await ask('scan',viewing==='all'?{channels:'all'}:{channels:[viewing]})
+    if(my!==scanGen || mine!==gen) return false
+    busy=null; relisted=false
+    if(r.error){
+      if(r.error===GESTURE){ stale=!!list; status=list?(list.entries.length?'ok':'empty'):'idle' }
+      else { status='error'; scanError=r.error }
+      render(); return false
+    }
+    if(r.cancelled){ status=list?'ok':'idle'; render(); return false }
+    const prevSel=new Set([...selected].map(byRef).filter(Boolean).map(idOf))
+    list=r; facts.clear(); keys.clear()
+    const ch=r.channels[0]
+    if(viewing!=='all' && ch){
+      status=ch.status==='locked'?'locked':ch.status==='hidden'?'hidden':ch.status==='error'?'error':r.entries.length?'ok':'empty'
+      wrong=!!ch.wrongPassword; scanError=ch.error || ''
+    }else status=r.entries.length?'ok':'empty'
+    selected=new Set(r.entries.filter(e=>prevSel.has(idOf(e))).map(e=>e.ref))
+    await decorate()
+    markUploaded()
+    if(my!==scanGen || mine!==gen) return false
+    if(viewer.open) viewer.relist()
+    render()
+    say.textContent=status==='ok'?`${fileEntries().length} files, ${bytes(sizeOf(fileEntries()))} in ${placeName()}.`:''
+    return true
+  }
+  async function decorate(){
+    local??=readLocal()
+    const srv=server()
+    await Promise.all(entries().map(async e=>{
+      if(e.kind==='folder') return
+      const k=await factKey(srv,e)
+      keys.set(e.ref,k)
+      if(local.items[k]) facts.set(e.ref,local.items[k])
+    }))
+  }
+  async function unlock(cid,password){
+    const r=await ask('password',{channel:cid,password})
+    if(r.error){ status='error'; scanError=r.error; render(); return }
+    await scan()
+  }
+
+  // ---- delete: confirm, send, reconcile, re-list
+  const confirmDlg=el('dialog',{class:'ml-dlg',id:'mlConfirm',role:'alertdialog','aria-labelledby':'mlConfirmTitle','aria-describedby':'mlConfirmBody'})
+  document.body.append(confirmDlg)
+  let confirmFrom=null
+  confirmDlg.onclose=()=>{ confirmDlg.replaceChildren(); const f=confirmFrom; confirmFrom=null; if(f?.isConnected && !f.closest('[hidden]')) f.focus() }
+  const noun=items=>{
+    const folders=items.filter(e=>e.kind==='folder').length, files=items.length-folders
+    if(!folders) return `${files} file${files===1?'':'s'}`
+    if(!files) return `${folders} folder${folders===1?'':'s'}`
+    return `${items.length} items`
+  }
+  function confirmDelete(items,{onDone}={}){
+    if(!items.length || busy) return
+    confirmFrom=document.activeElement
+    const chans=[...new Set(items.map(e=>e.channelName))]
+    const place=chans.length===1?chans[0]:`${chans.length} channels`
+    const size=sizeOf(items)
+    const sorted=[...items].sort((a,b)=>b.size-a.size)
+    const shownItems=sorted.length<=6?sorted:sorted.slice(0,5)
+    const rest=sorted.slice(shownItems.length)
+    const lines=[]
+    for(const e of shownItems){
+      lines.push(el('li',{},e.kind==='folder'?ic('folder'):null,el('span',{text:safe(e.name),title:safe(e.name)}),el('b',{text:bytes(e.size)})))
+      if(e.kind==='folder'){
+        const kids=childrenOf(e).sort((a,b)=>b.size-a.size)
+        if(!kids.length) lines.push(el('li',{class:'is-sub'},el('span',{text:'Empty folder'})))
+        for(const k of kids.slice(0,5)) lines.push(el('li',{class:'is-sub'},el('span',{text:safe(pathOf(k).slice(pathOf(e).length+1))}),el('b',{text:bytes(k.size)})))
+        if(kids.length>5) lines.push(el('li',{class:'is-sub'},el('span',{text:`and ${kids.length-5} more in this folder, ${bytes(sizeOf(kids.slice(5)))}`})))
+        if(e.partial) lines.push(el('li',{class:'is-sub'},el('span',{text:'It has deeper folders too; they go with it.'})))
+      }
+    }
+    if(rest.length) lines.push(el('li',{},el('span',{text:`and ${rest.length} more`}),el('b',{text:bytes(sizeOf(rest))})))
+    const cancel=el('button',{type:'button',class:'oa-btn',autofocus:true,onclick:()=>confirmDlg.close('cancel')},'Cancel')
+    const go=el('button',{type:'button',class:'oa-btn oa-btn--primary',id:'mlConfirmDelete'},ic('trash'),`Delete ${noun(items)}`)
+    go.onclick=()=>{ confirmDlg.close('delete'); void remove(items,onDone) }
+    const folders=items.filter(e=>e.kind==='folder')
+    confirmDlg.replaceChildren(...[
+      el('h2',{id:'mlConfirmTitle',text:`Delete ${noun(items)} from ${place}?`}),
+      el('p',{id:'mlConfirmBody'},'This frees up to ',el('b',{text:bytes(size)}),' on the server. TeamSpeak has no bin, so ',el('b',{text:'this can’t be undone'}),'.'),
+      folders.length?el('p',{text:`A folder is deleted with everything in it (${childrenOf(folders[0]).length+folders.slice(1).reduce((n,f)=>n+childrenOf(f).length,0)} files listed below).`}):null,
+      el('ul',{class:'ml-dlg__files'},lines),
+      el('p',{class:'oa-hint',text:'The server checks your permission when you delete. Anything it refuses stays, and you’ll see why.'}),
+      el('div',{class:'ml-dlg__acts'},cancel,go)].filter(Boolean))
+    confirmDlg.showModal()
+    cancel.focus()
+  }
+  async function remove(items,onDone){
+    if(busy) return
+    const mine=gen, refs=items.map(e=>e.ref), before=new Map(items.map(e=>[e.ref,e]))
+    busy='delete'; result=null; refused.clear()
+    for(const r of refs) deleting.add(r)
+    render()
+    const r=await ask('remove',refs)
+    if(mine!==gen) return
+    deleting.clear(); busy=null
+    if(r.error){
+      result={error:r.error,retry:items.map(idOf),place:items[0]?.channelName}
+      render(); renderResult(); return
+    }
+    const gone=[], failed=[]
+    for(const c of r.channels){
+      for(const ref of c.gone) gone.push(before.get(ref))
+      for(const f of c.failed) failed.push({e:before.get(f.ref),error:f.error})
+    }
+    const deletedRefs=new Set(r.channels.flatMap(c=>c.deleted))
+    const perm=failed.filter(f=>/permission/i.test(f.error))
+    for(const f of failed) if(f.e) refused.set(idOf(f.e),/permission/i.test(f.error)?'Not deleted: no permission here':`Not deleted: ${f.error}`)
+    result={deleted:r.deleted,gone,failed,perm,freed:r.freed,asked:items.length,place:[...new Set(items.map(e=>e.channelName))].join(', '),
+      retry:failed.filter(f=>!/permission/i.test(f.error)).map(f=>idOf(f.e)),
+      flood:failed.some(f=>/limiting requests/i.test(f.error))}
+    if(perm.length) for(const c of r.channels) if(c.failed.some(f=>/permission/i.test(f.error))) result.denied=c.channelName
+    // The re-list is what the server holds now; without a fresh gesture the
+    // rows the server confirmed gone are dropped from this list instead.
+    selected=new Set([...selected].filter(ref=>!deletedRefs.has(ref) && !gone.some(g=>g?.ref===ref)))
+    const relist=await scan({keep:true})
+    if(mine!==gen) return
+    if(relist) relisted=true
+    else if(list){
+      const drop=new Set([...deletedRefs,...gone.map(g=>g?.ref)])
+      list={...list,entries:list.entries.filter(e=>!drop.has(e.ref))}
+      stale=true
+    }
+    if(result.denied && !noted.has(result.denied)){ noted.add(result.denied); showNote() }
+    render(); renderResult()
+    say.textContent=r.deleted?`Deleted ${r.deleted} of ${items.length}. Freed ${bytes(r.freed)}.`:'Nothing deleted.'
+    onDone?.(deletedRefs,items)
+  }
+  function showNote(){
+    note.replaceChildren(ic('info'),el('div',{},el('b',{text:'Only people with file permissions can delete here.'}),el('span',{text:'Ask a server admin. Admins can turn on “Let members share & manage clips” in Server tools.'})))
+    note.hidden=false
+  }
+  function renderResult(){
+    if(!result){ resultEl.hidden=true; return }
+    const r=result, kids=[]
+    const done=el('button',{type:'button',class:'oa-btn oa-btn--sm',onclick:()=>{ result=null; refused.clear(); render(); listEl.focus() }},'Done')
+    const acts=el('div',{class:'ml-result__acts'})
+    const retry=(label,ids,wait=0)=>{
+      const b=el('button',{type:'button',class:'oa-btn oa-btn--sm'},label)
+      b.onclick=()=>{
+        const items=ids.map(id=>entries().find(e=>idOf(e)===id)).filter(Boolean)
+        if(items.length) void remove(items); else { result=null; render() }
+      }
+      if(wait){
+        let left=Math.ceil(wait/1000); b.disabled=true; b.textContent=`Try again in ${left} s`
+        const t=setInterval(()=>{ left--; if(left<=0 || !b.isConnected){ clearInterval(t); b.disabled=false; b.textContent='Try again' } else b.textContent=`Try again in ${left} s` },1000)
+      }
+      return b
+    }
+    if(r.error){
+      kids.push(el('div',{class:'ml-result__big'},el('b',{text:'Nothing deleted'})),el('p',{class:'oa-err'},ic('circle-alert'),r.error))
+      if(r.retry?.length) acts.append(retry(`Retry ${r.retry.length}`,r.retry))
+    }else{
+      const big=r.deleted?el('div',{class:'ml-result__big'},el('b',{text:`Freed ${bytes(r.freed)}`}),el('span',{text:`Deleted ${r.deleted} of ${r.asked} ${r.asked===1?'item':'items'}`}))
+        :el('div',{class:'ml-result__big'},el('b',{text:'Nothing deleted'}),el('span',{text:r.gone.length?`${r.gone.length} already gone`:''}))
+      kids.push(big)
+      for(const g of r.gone) if(g) kids.push(el('p',{},el('b',{text:safe(g.name)}),' was already gone. Someone else deleted or renamed it before your delete reached the server.'))
+      if(r.perm.length) kids.push(el('p',{class:'oa-err'},ic('circle-alert'),r.perm.length===r.asked
+        ?`The server didn’t let you delete files in ${r.denied} (permission). ${r.asked===1?'The file is':`All ${r.asked} items are`} still there.`
+        :`The server didn’t let you delete ${r.perm.length} ${r.perm.length===1?'item':'items'} in ${r.denied} (permission). ${r.perm.length===1?'It is':'They are'} still there.`))
+      const other=r.failed.filter(f=>!/permission/i.test(f.error))
+      if(other.length){
+        if(r.flood) kids.push(el('p',{class:'oa-err'},ic('circle-alert'),`The server asked Soundstage to slow down. ${other.map(f=>safe(f.e?.name ?? '')).join(', ')} ${other.length===1?'wasn’t':'weren’t'} deleted.`))
+        else if(other.some(f=>/connect/i.test(f.error))) kids.push(el('p',{class:'oa-err'},ic('circle-alert'),`The connection dropped before the other ${other.length}. They’re still on the server.`))
+        else for(const f of other) kids.push(el('p',{class:'oa-err'},ic('circle-alert'),`${safe(f.e?.name ?? 'A file')}: ${f.error}`))
+        acts.append(r.flood?retry('Try again',r.retry,2600):retry(`Retry ${r.retry.length}`,r.retry))
+      }
+    }
+    acts.append(done)
+    resultEl.replaceChildren(...kids,acts)
+    resultEl.setAttribute('role',r.error || r.failed?.length?'alert':'status')
+    resultEl.hidden=false
+  }
+
+  // ---- uploads and drops (the retired Files dialog's behaviour, unchanged)
+  function discard(ref){ if(scope && ref) api.files('discard',scope,ref).catch(()=>{}) }
+  function clearDrop(){ if(drop?.ref) discard(drop.ref); drop=null; dropCard.hidden=true; renderSpace() }
+  function clearAsk(){ if(pending?.op==='upload' && pending.ref) discard(pending.ref); pending=null; askCard.hidden=true }
+  function notify(text,relist=false){ if(!shown) return warn(text); footMsg={text,relist}; renderFoot() }
+  function promptPassword(ref,failed){
+    clearAsk()
+    pending={op:'upload',ref}
+    const input=el('input',{type:'password',maxLength:256,autocomplete:'off',required:true,'aria-label':'Channel password'})
+    askCard.replaceChildren(el('h3',{text:`Uploading to ${here?.name ?? 'this channel'} needs the channel password`}),
+      el('div',{class:'ml-pw'},el('span',{class:'oa-input'},input),el('button',{class:'oa-btn oa-btn--primary',type:'submit'},ref?'Upload':'Choose file…')),
+      failed?el('p',{class:'oa-err',role:'alert'},ic('circle-alert'),'Incorrect channel password. Try again.'):'',
+      el('p',{text:'Used for this upload only. Soundstage doesn’t save it.'}),
+      el('div',{class:'acts'},el('button',{type:'button',class:'oa-btn oa-btn--quiet oa-btn--sm',onclick:()=>{ clearAsk(); notify('Cancelled. Nothing was sent.') }},'Cancel')))
+    askCard.onsubmit=e=>{ e.preventDefault(); const p=pending, pw=input.value; input.value=''; if(!p) return; pending=null; askCard.hidden=true; void upload(p.ref,pw) }
+    askCard.hidden=false
+    input.focus()
+  }
+  let lateUpload=null   // a name uploaded while the list could not be re-read
+  async function upload(ref,password){
+    if(!scope || uploading || transfer) return
+    // The picker opens first, in this press; the column follows.
+    const id=scope, mine=gen
+    uploading=true; footMsg=null
+    const answer=api.files('upload',id,ref,password)
+    if(!shown) layout.show(true)
+    renderSpace(); renderFoot()
+    let r
+    try { r=await answer } catch { r={error:'File request failed. Try again.'} }
+    if(scope!==id || mine!==gen) return
+    uploading=false; transfer=null
+    if(r.needsPassword){ render(); return promptPassword(ref,password!==undefined) }
+    if(r.error) notify(r.error)
+    else if(r.cancelled) notify(r.picker?'Cancelled. Nothing was sent.':'Upload cancelled. List again to check for a partial file. Ask a channel admin to remove it before retrying.',!r.picker)
+    else {
+      const name=r.name, text=`Uploaded ${safe(name)} to ${here?.name ?? 'this channel'}.`
+      if(viewing!==here?.id && viewing!=='all'){ viewing=here?.id ?? viewing; list=null }
+      lateUpload={name,channel:here?.id}
+      if(await scan()) notify(text)
+      else notify(text+' List again to see it.',true)
+    }
+    render()
+  }
+  // After a re-list: the file this PC uploaded gets its local fact.
+  function markUploaded(){
+    const u=lateUpload
+    if(!u) return
+    const e=entries().filter(x=>x.channel===u.channel && x.folder==='/' && x.name===u.name).sort((a,b)=>(b.modified||0)-(a.modified||0))[0]
+    if(!e) return
+    lateUpload=null
+    const k=keys.get(e.ref)
+    if(k){ remember(k,{on:'uploaded'}); facts.set(e.ref,local.items[k]) }
+  }
+  function verdict(e){
+    const data=e.dataTransfer, types=[...data.types], files=types.includes('Files')
+    const editable=!!e.target.closest?.('textarea,input,[contenteditable]')
+    const blocked=!scope || document.querySelector('dialog[open]')
+    const zone=blocked ? null : shown ? column : !chat.hidden && chat.contains(e.target) ? chat : null
+    if(!files) return {zone,editable,text:zone && !editable && types.includes('text/uri-list') ? 'Only files from your computer can be uploaded. Links aren’t shared.' : ''}
+    if(blocked) return {files,text:''}
+    const channel=visible ? `#${here?.name ?? 'channel'}` : ''
+    if(!zone) return {files,text:channel ? `Drop on the ${channel} chat or Files to upload.` : 'Open your voice channel chat to share a file.'}
+    if(!channel) return {zone,files,text:'Private messages can’t receive files.\nOpen your voice channel chat to share one.'}
+    if([...data.items].filter(i=>i.kind==='file').length>1) return {zone,files,text:'Drop one file at a time.'}
+    if(uploading || transfer || drop || pending) return {zone,files,text:'Finish the current file request first.'}
+    return {zone,files,ok:true,text:`Drop to upload to ${channel}\nYou’ll confirm the file before it’s sent.`}
+  }
+  function mark(v={}){
+    const zone=v.text && v.zone
+    for(const node of [chat,column]) if(node!==zone) node.classList.remove('dropTarget','dropReject')
+    if(zone){ v.zone.dataset.drop=v.text; v.zone.classList.add('dropTarget'); v.zone.classList.toggle('dropReject',!v.ok) }
+    hint.textContent=v.zone?'':v.text || ''
+    hint.hidden=!hint.textContent
+  }
+  let depth=0
+  function dragging(e){
+    if(!e.dataTransfer) return
+    const v=verdict(e)
+    if(!v.files && v.editable) return
+    e.preventDefault()
+    e.dataTransfer.dropEffect=v.ok?'copy':'none'
+    mark(v)
+    return v
+  }
+  document.addEventListener('dragenter',e=>{ depth++; dragging(e) })
+  document.addEventListener('dragover',dragging)
+  document.addEventListener('dragleave',()=>{ if(--depth<=0){ depth=0; mark() } })
+  document.addEventListener('dragend',()=>{ depth=0; mark() })
+  document.addEventListener('drop',e=>{
+    depth=0
+    const v=dragging(e)
+    mark()
+    if(!v || (!v.files && v.editable)) return
+    if(!v.ok){ if(v.text) notify(v.text.replace('\n',' ')); return }
+    const data=e.dataTransfer
+    if([...data.items].some(i=>i.webkitGetAsEntry?.()?.isDirectory)) return notify('Folders can’t be uploaded. Drop one file.')
+    if(data.files.length!==1) return notify('Drop one file at a time.')
+    // The preload hands over only this event's native file; call it now.
+    const id=scope, ticket=drop={id}, response=api.files('drop',id)
+    if(!shown) layout.show(true)
+    const name=el('bdi',{text:'…'}), size=el('dd',{text:'…'}), to=el('bdi',{text:'…'}), dnote=el('p'), send=el('button',{class:'oa-btn oa-btn--primary oa-btn--sm',type:'submit',disabled:true},'Upload')
+    const cancel=el('button',{type:'button',class:'oa-btn oa-btn--sm'},'Cancel')
+    dropCard.replaceChildren(el('h3',{id:'mlDropTitle',text:'Upload this file?'}),el('dl',{},el('dt',{text:'File'}),el('dd',{},name),el('dt',{text:'Size'}),size,el('dt',{text:'To'}),el('dd',{},to)),dnote,el('div',{class:'acts'},cancel,send))
+    dropCard.hidden=false
+    footMsg=null; renderSpace(); renderFoot()
+    cancel.onclick=()=>{ clearDrop(); notify('Upload cancelled. Nothing was sent.') }
+    dropCard.onsubmit=ev=>{
+      ev.preventDefault()
+      const t=drop
+      if(!t?.ref || t.id!==scope || transfer) return
+      drop=null; dropCard.hidden=true
+      void upload(t.ref)
+    }
+    response.then(result=>{
+      if(drop!==ticket || scope!==id) return
+      if(result.error){ clearDrop(); notify(result.error); return }
+      ticket.ref=result.ref
+      name.textContent=safe(result.name)
+      size.textContent=`${bytes(result.size)} (${result.size.toLocaleString()} bytes)`
+      to.textContent=`#${result.channel} · channel files${serverName?' on '+serverName:''}`
+      dnote.textContent=result.locked?'Protected channel. You’ll be asked for its password for this upload.':'Visible to everyone with access to this channel.'
+      send.disabled=false
+      cancel.focus()
+    },()=>{ if(drop===ticket){ clearDrop(); notify('File request failed. Try again.') } })
+  })
+
+  // ==================================================================
+  // Viewer: a channel file on the stage (contract §4)
+  // ==================================================================
+  const viewer={open:false,seq:0}
+  const prog=el('div',{class:'ml-prog'})
+  const metaBug=el('span',{class:'oa-bug is-meta'})
+  const ltName=el('span',{class:'oa-lt__name'}), ltSub=el('span',{class:'oa-lt__sub'})
+  const backBtn=el('button',{type:'button',class:'oa-btn',id:'mlBackBtn'})
+  const backLive=el('span',{class:'oa-bug is-live',text:'Live'}), backTxt=el('span',{class:'ml-back__txt'})
+  const back=el('div',{class:'ml-back',id:'mlBack'},backLive,backTxt,backBtn)
+  const msg=el('div',{class:'ml-stagemsg',hidden:true})
+  // The stage message sits under the bug, the lower third and Back (DOM order).
+  prog.append(msg,el('div',{class:'tl'},metaBug),el('div',{class:'oa-lt'},ltName,ltSub),back)
+  const playBtn=el('button',{type:'button',class:'ml-play','aria-label':'Play',title:'Play (Space)'},ic('play'))
+  const tcNow=el('span',{class:'ml-tc'})
+  const buf=el('i',{class:'buf'}), pos=el('i',{class:'pos'}), knob=el('i',{class:'knob'})
+  const scrub=el('div',{class:'ml-scrub',role:'slider',tabIndex:0,'aria-label':'Position','aria-valuemin':'0'},buf,pos,knob)
+  const volBtn=el('button',{type:'button',class:'oa-icbtn','aria-label':'Mute',title:'Mute'},ic('volume'))
+  const vol=el('input',{type:'range',class:'ml-vol',min:'0',max:'100',step:'5',value:'100','aria-label':'File volume'})
+  const fullBtn=el('button',{type:'button',class:'oa-icbtn','aria-label':'Full screen',title:'Full screen'},ic('maximize'))
+  const trans=el('div',{class:'ml-trans'},playBtn,tcNow,scrub,volBtn,vol,fullBtn)
+  const editBtn=el('button',{type:'button',class:'oa-btn oa-btn--primary',id:'mlEdit'},ic('scissors'),'Edit a copy')
+  const saveBtn=el('button',{type:'button',class:'oa-btn',id:'mlSave'},ic('download'),el('span',{},'Save',el('span',{class:'ml-lbl-long',text:' to this PC'})))
+  const delBtn=el('button',{type:'button',class:'oa-btn',id:'mlViewDelete'},ic('trash'),el('span',{},'Delete',el('span',{class:'ml-lbl-long',text:' from server'}),'…'))
+  const vhint=el('span',{class:'oa-hint'})
+  const vbar=el('div',{class:'ml-vbar',id:'mlViewBar'},trans,el('div',{class:'ml-acts'},editBtn,saveBtn,delBtn,vhint))
+  stage.classList.add('ml-stage','oa-wallzone')
+  stage.setAttribute('aria-label','Channel file on the stage')
+  stage.append(prog,vbar)
+
+  // Live streams keep playing underneath, silent while the file plays; the
+  // theater's own gate restores each one's sound on Back. Voice is never touched.
+  let liveWatch=null
+  const liveVideos=()=>[...document.querySelectorAll('#theater video')].filter(v=>v.srcObject)
+  function muteLive(){
+    const hold=v=>{ if(v.__mlHeld) return; v.__mlHeld=()=>{ if(!v.muted) v.muted=true }; v.addEventListener('volumechange',v.__mlHeld); v.muted=true }
+    for(const v of liveVideos()) hold(v)
+    liveWatch=new MutationObserver(()=>{ for(const v of document.querySelectorAll('#theater video')) hold(v) })
+    const t=$('theater'); if(t) liveWatch.observe(t,{childList:true,subtree:true})
+  }
+  function unmuteLive(){
+    liveWatch?.disconnect(); liveWatch=null
+    for(const v of document.querySelectorAll('#theater video')) if(v.__mlHeld){ v.removeEventListener('volumechange',v.__mlHeld); delete v.__mlHeld }
+    layout.regate()
+  }
+  // Feed captions read "Maya · Window" or "You · Screen".
+  function liveName(){
+    const v=liveVideos()[0]
+    if(!v) return ''
+    const who=(v.closest('.ss-tile')?.querySelector('.ss-name')?.textContent || '').split(' · ')[0].trim()
+    return who || 'The live stream'
+  }
+  function stageMessage({icon:name,plain=true,title,text,acts=[],load}){
+    const box=el('div',{class:'oa-tilemsg'+(plain?' ml-plain':'')},name?ic(name):null,el('b',{text:title}),text?el('p',{text}):null,load??null,acts.length?el('div',{class:'acts'},acts):null)
+    msg.replaceChildren(box)
+    msg.hidden=false
+    return box
+  }
+  const wallBtn=(label,fn,primary=true)=>el('button',{type:'button',class:'oa-btn'+(primary?'':' is-quietwall'),onclick:fn},label)
+  function setMedia(node){
+    prog.querySelector('.ml-media')?.remove()
+    if(node){ node.classList.add('ml-media'); prog.prepend(node) }
+  }
+  function syncBack(){
+    const name=viewer.live
+    backLive.hidden=backTxt.hidden=!name
+    backTxt.textContent=!name?'':name==='You'?'Your stream continues':name==='The live stream'?'The live stream continues':`${name}’s stream continues`
+    backBtn.replaceChildren(ic('arrow-left'),name?'Back to live stream':'Close file')
+    backBtn.title=(name?'Back to live stream':'Close file')+' (Esc)'
+  }
+  backBtn.onclick=()=>closeViewer()
+  function paint(){
+    const p=viewer.player
+    if(!p){ trans.hidden=true; return }
+    const d=p.duration||0, t=Math.min(d,p.currentTime||0)
+    tcNow.replaceChildren(tc(t),el('small',{text:`of ${tc(d)}`}))
+    const pct=d?t/d*100:0
+    pos.style.width=`${pct}%`; knob.style.left=`${pct}%`; buf.style.width=`${d?Math.min(100,p.buffered()/d*100):0}%`
+    scrub.setAttribute('aria-valuemax',String(Math.round(d))); scrub.setAttribute('aria-valuenow',String(Math.round(t)))
+    scrub.setAttribute('aria-valuetext',`${tc(t)} of ${tc(d)}`)
+    playBtn.replaceChildren(ic(p.paused?'play':'pause'))
+    playBtn.ariaLabel=p.paused?'Play':'Pause'
+    playBtn.title=(p.paused?'Play':'Pause')+' (Space)'
+  }
+  playBtn.onclick=()=>{ const p=viewer.player; if(!p) return; if(p.paused) void p.play(); else p.pause() }
+  function seekTo(t){ const p=viewer.player; if(p) void p.seek(t); paint() }
+  scrub.onpointerdown=e=>{
+    const p=viewer.player; if(!p?.duration) return
+    scrub.setPointerCapture(e.pointerId)
+    const at=ev=>{ const r=scrub.getBoundingClientRect(); seekTo(Math.max(0,Math.min(1,(ev.clientX-r.left)/r.width))*p.duration) }
+    at(e)
+    scrub.onpointermove=ev=>{ if(ev.buttons) at(ev) }
+    scrub.onpointerup=()=>{ scrub.onpointermove=scrub.onpointerup=null }
+  }
+  scrub.onkeydown=e=>{
+    const p=viewer.player; if(!p) return
+    const step=e.shiftKey?1:5
+    const t={ArrowRight:p.currentTime+step,ArrowUp:p.currentTime+step,ArrowLeft:p.currentTime-step,ArrowDown:p.currentTime-step,Home:0,End:p.duration}[e.key]
+    if(t===undefined) return
+    e.preventDefault(); seekTo(t)
+  }
+  let muted=false, level=1
+  function applyVolume(){ if(viewer.player) viewer.player.volume=muted?0:level; volBtn.replaceChildren(ic(muted||!level?'volume-x':'volume')); volBtn.ariaLabel=volBtn.title=muted?'Unmute':'Mute' }
+  volBtn.onclick=()=>{ muted=!muted; applyVolume() }
+  vol.oninput=()=>{ level=Number(vol.value)/100; muted=false; applyVolume() }
+  fullBtn.onclick=()=>{ if(document.fullscreenElement) void document.exitFullscreen(); else void prog.requestFullscreen?.().catch(()=>{}) }
+  stage.addEventListener('keydown',e=>{
+    if(e.key===' ' && !e.target.closest('button,input,[role=slider]') && viewer.player){ e.preventDefault(); playBtn.click() }
+  })
+  // Esc returns to live (never while a dialog or menu is open).
+  document.addEventListener('keydown',e=>{
+    if(e.key!=='Escape' || !viewer.open || document.querySelector('dialog[open]') || document.querySelector('.ml-menu:popover-open') || document.fullscreenElement) return
+    e.preventDefault(); e.stopPropagation(); closeViewer()
+  },true)
+
+  // Reads of an opened preview, ≤ 4 MB per request (main's limit).
+  async function readRange(ref,start,end){
+    const out=new Uint8Array(end-start)
+    for(let at=start;at<end;){
+      const stop=Math.min(end,at+CHUNK)
+      const r=await ask('read',{ref,start:at,end:stop})
+      if(r.error) throw new Error(r.error)
+      out.set(r.bytes,at-start); at=stop
+    }
+    return out
+  }
+  function thumbFrom(source,w,h){
+    try {
+      const c=document.createElement('canvas'); c.width=128; c.height=72
+      const g=c.getContext('2d'); g.fillStyle='#000'; g.fillRect(0,0,128,72)
+      const s=Math.min(128/w,72/h); g.drawImage(source,(128-w*s)/2,(72-h*s)/2,w*s,h*s)
+      return c.toDataURL('image/jpeg',0.7)
+    } catch { return null }
+  }
+  function noteLocal(e,patch){
+    const k=keys.get(e.ref) ?? viewer.key
+    if(!k) return
+    remember(k,patch)
+    const cur=entries().find(x=>idOf(x)===idOf(e))
+    if(cur) facts.set(cur.ref,local.items[k])
+  }
+
+  async function openFile(e){
+    if(e.kind==='folder') return
+    const mine=++viewer.seq
+    teardownPlayer()
+    if(!viewer.open){ viewer.live=liveName(); if(viewer.live || liveVideos().length) muteLive() }
+    Object.assign(viewer,{open:true,entry:e,id:idOf(e),key:keys.get(e.ref),preview:null,duration:0,kind:viewKind(e.name),editable:false})
+    stage.hidden=false
+    main().classList.add('mlPlaying')
+    msg.hidden=true; setMedia(null)
+    ltName.textContent=safe(e.name)
+    ltSub.textContent=`Channel file${e.modified?`, ${day(e.modified)}`:''}`
+    metaBug.textContent='Channel file'
+    syncBack(); trans.hidden=true
+    actions()
+    render()
+    if(!viewer.kind) return refuse()
+    const info=await ask('info',e.ref)
+    if(mine!==viewer.seq) return
+    if(e.size>MEMORY_MAX && !info.preview){
+      vhint.textContent=`${bytes(e.size)}, loads when you press play`
+      return stageMessage({icon:'download',title:`Play downloads the whole ${bytes(e.size)} file first`,
+        text:'It’s kept in a private, encrypted cache while you watch and removed when you leave the server.',
+        acts:[wallBtn('Load and play',()=>void load(e,mine)),wallBtn('Cancel',()=>closeViewer(),false)]})
+    }
+    await load(e,mine)
+  }
+  function refuse(){
+    stageMessage({icon:'file',title:'No preview for this kind of file',text:'Soundstage doesn’t open SVG, HTML, PDF or programs inside the app. Save it to look at it.',
+      acts:[wallBtn('Save to this PC',()=>save())]})
+    vhint.textContent=bytes(viewer.entry.size)
+  }
+  async function load(e,mine){
+    const loading=el('div',{class:'oa-load'},el('i'))
+    const sub=el('span')
+    const box=stageMessage({title:`Loading ${safe(e.name)}`,load:loading,acts:[wallBtn('Cancel',()=>closeViewer(),false)]})
+    box.insertBefore(el('p',{},sub),loading)
+    const progress=(n)=>{ sub.textContent=`${bytes(n)} of ${bytes(e.size)}`; loading.firstChild.style.width=`${Math.floor(n/Math.max(1,e.size)*100)}%` }
+    progress(0)
+    const p=await ask('preview',e.ref)
+    if(mine!==viewer.seq) return
+    if(p.error){ return stageMessage({icon:'circle-alert',plain:false,title:'This file didn’t open',text:p.error,acts:[wallBtn(viewer.live?'Back to live stream':'Close file',()=>closeViewer())]}) }
+    if(p.mode==='none'){ return stageMessage({icon:'file',title:'This file can’t be shown here',text:p.reason,acts:[wallBtn('Save to this PC',()=>save())]}) }
+    viewer.preview=p
+    try {
+      const head=await readRange(e.ref,0,Math.min(e.size,4096))
+      if(mine!==viewer.seq) return
+      const type=sniff(head)
+      if(!type) return refuse()
+      viewer.type=type
+      if(p.mode==='memory'){
+        // ≤ 64 MB: in memory, read in 4 MB parts as they arrive.
+        const parts=[head], got=()=>parts.reduce((n,x)=>n+x.length,0)
+        progress(head.length)
+        for(let at=head.length;at<e.size;){
+          const stop=Math.min(e.size,at+CHUNK)
+          parts.push(await readRange(e.ref,at,stop)); at=stop
+          if(mine!==viewer.seq) return
+          progress(got())
+        }
+        const blob=new Blob(parts,{type:type.type})
+        if(type.kind==='image') return await showImage(blob,mine)
+        return await showMedia({blob,type,mine,e})
+      }
+      // Larger: streamed from the encrypted cache over ssmedia:// (Range).
+      const poll=setInterval(async()=>{ const i=await ask('info',e.ref); if(mine===viewer.seq && i.preview) progress(i.preview.received); else clearInterval(poll) },500)
+      viewer.poll=poll
+      return await showMedia({url:p.url,type,mine,e})
+    } catch (err) {
+      if(mine!==viewer.seq) return
+      stageMessage({icon:'circle-alert',plain:false,title:'This file didn’t open',text:String(err?.message || err).slice(0,200),acts:[wallBtn('Save to this PC',()=>save()),wallBtn(viewer.live?'Back to live stream':'Close file',()=>closeViewer(),false)]})
+    }
+  }
+  async function showImage(blob,mine){
+    // img-src allows data: only (no blob:): a raster image, checked above.
+    const url=await new Promise((resolve,reject)=>{ const r=new FileReader(); r.onload=()=>resolve(r.result); r.onerror=()=>reject(r.error); r.readAsDataURL(blob) })
+    if(mine!==viewer.seq) return
+    const img=el('img',{alt:safe(viewer.entry.name),decoding:'async'})
+    img.onload=()=>{
+      if(mine!==viewer.seq) return
+      msg.hidden=true
+      metaBug.textContent=`Channel image, ${img.naturalWidth}×${img.naturalHeight}`
+      const thumb=thumbFrom(img,img.naturalWidth,img.naturalHeight)
+      const prev=facts.get(currentRef())?.on
+      noteLocal(viewer.entry,{on:prev==='saved'||prev==='uploaded'?prev:'played',w:img.naturalWidth,h:img.naturalHeight,...(thumb?{thumb}:{})})
+      renderList()
+    }
+    img.onerror=()=>{ if(mine===viewer.seq) refuse() }
+    img.src=url
+    setMedia(img)
+    viewer.kindShown='image'
+    actions()
+  }
+  async function nativeDecodes(vt){
+    try {
+      const config=await vt.getDecoderConfig()
+      return !!config && !!(await VideoDecoder.isConfigSupported(config)).supported
+    } catch { return false }
+  }
+  async function probe(MB,source){
+    const input=new MB.Input({source,formats:MB.ALL_FORMATS})
+    const vt=await input.getPrimaryVideoTrack(), at=await input.getPrimaryAudioTrack()
+    return {input,vt,at}
+  }
+  async function showMedia({blob,url,type,mine,e}){
+    let mb=null, decodeNote=''
+    // MP4/MOV: look at the video codec first. H.265 that this PC can't decode
+    // in <video> plays through @hevcjs on a canvas instead.
+    if(type.kind==='video' && type.container==='mp4'){
+      const MB=await media()
+      const source=blob?new MB.BlobSource(blob):new (MB.CustomSource ?? MB.StreamSource)({getSize:()=>e.size,read:(s,x)=>readRange(e.ref,s,x)})
+      const pr=await probe(MB,source)
+      if(mine!==viewer.seq) return pr.input.dispose?.()
+      if(pr.vt?.codec==='hevc'){
+        // Asked of the platform decoder itself: once @hevcjs is registered,
+        // track.canDecode() is true either way.
+        if(!await nativeDecodes(pr.vt)){
+          try { await hevcDecoder() } catch { /* reported below */ }
+          if(!(await pr.vt.canDecode().catch(()=>false))) {
+            pr.input.dispose?.()
+            return cantDecode()
+          }
+          mb={MB,...pr}; decodeNote='H.265, decoded by Soundstage'
+        } else pr.input.dispose?.()
+      } else pr.input.dispose?.()
+    }
+    let player
+    if(mb){
+      const canvas=el('canvas',{'aria-label':safe(e.name)})
+      player=await canvasPlayer(mb.MB,mb.input,mb.vt,mb.at,canvas)
+      if(mine!==viewer.seq) return player.destroy()
+      setMedia(canvas)
+      viewer.engine='hevcjs'
+    }else{
+      const node=el(type.kind==='audio'?'audio':'video',{playsInline:true,preload:'auto'})
+      const src=blob?URL.createObjectURL(blob):url
+      if(blob) viewer.url=src
+      player=nativePlayer(node)
+      const ready=new Promise((resolve,reject)=>{ node.addEventListener('loadedmetadata',resolve,{once:true}); node.addEventListener('error',()=>reject(node.error),{once:true}) })
+      node.src=src
+      setMedia(node)
+      // A video whose picture <video> can't decode loads as sound only.
+      try { await ready; if(type.kind==='video' && !node.videoWidth) throw new Error('no picture') } catch {
+        if(mine!==viewer.seq) return
+        player.destroy()
+        // <video> refused it (codec or container): try the decoder path.
+        if(type.kind==='video'){
+          try {
+            const MB=await media()
+            const source=blob?new MB.BlobSource(blob):new (MB.CustomSource ?? MB.StreamSource)({getSize:()=>e.size,read:(s,x)=>readRange(e.ref,s,x)})
+            const pr=await probe(MB,source)
+            if(pr.vt?.codec==='hevc') await hevcDecoder().catch(()=>{})
+            if(pr.vt && await pr.vt.canDecode().catch(()=>false)){
+              const canvas=el('canvas',{'aria-label':safe(e.name)})
+              player=await canvasPlayer(MB,pr.input,pr.vt,pr.at,canvas)
+              if(mine!==viewer.seq) return player.destroy()
+              setMedia(canvas); viewer.engine='mediabunny'
+              if(pr.vt.codec==='hevc'){ viewer.engine='hevcjs'; decodeNote='H.265, decoded by Soundstage' }
+            } else { pr.input.dispose?.(); return cantDecode() }
+          } catch { return cantDecode() }
+        } else return cantDecode()
+      }
+      viewer.engine??='native'
+      if(type.kind==='audio'){
+        stageMessage({icon:'music',title:safe(e.name),text:'Audio file'})
+        msg.querySelector('.acts')?.remove()
+      }
+    }
+    if(mine!==viewer.seq) return player.destroy()
+    viewer.player=player
+    viewer.kindShown=type.kind
+    if(type.kind!=='audio') msg.hidden=true
+    clearInterval(viewer.poll)
+    const p=player
+    viewer.duration=p.duration
+    const h=p.height
+    metaBug.textContent=type.kind==='audio'?'Channel audio file':`Channel file${h?`, ${h>=2160?'4K':h+'p'}`:''}${decodeNote?`, ${decodeNote}`:''}`
+    for(const t of ['timeupdate','play','pause','progress','durationchange']) p.on(t,()=>{ if(viewer.player===p){ viewer.duration=p.duration; paint() } })
+    p.on('ended',()=>{ if(viewer.player===p){ paint(); backBtn.focus() } })
+    let thumbed=false
+    const grab=()=>{
+      if(thumbed || viewer.player!==p || type.kind==='audio') return
+      thumbed=true
+      const t=p.width && p.height ? thumbFrom(p.element,p.width,p.height) : null
+      const prev=facts.get(currentRef())?.on
+      noteLocal(viewer.entry,{on:prev==='saved'||prev==='uploaded'?prev:'played',dur:Math.round(p.duration),w:p.width,h:p.height,...(t?{thumb:t}:{})})
+      renderList()
+    }
+    p.on('loadeddata',grab)
+    if(p.element.tagName==='CANVAS' || p.element.readyState>=2) grab()
+    trans.hidden=false
+    applyVolume()
+    actions()
+    paint()
+    renderList()
+    await p.play()
+    paint()
+  }
+  function cantDecode(){
+    const linux=/Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent)
+    viewer.editable=false; actions()
+    stageMessage({icon:'film',plain:false,title:'This PC can’t play this video here',
+      text:linux?'Soundstage on Linux can’t play this video’s format. Save it and open it in your video player.':'Your graphics card doesn’t decode this video’s format in Soundstage. Save it and open it in your video player.',
+      acts:[wallBtn('Save to this PC',()=>save()),wallBtn(viewer.live?'Back to live stream':'Close file',()=>closeViewer(),false)]})
+  }
+  function actions(){
+    const e=viewer.entry
+    if(!e) return
+    const editor=window.soundstageEditor
+    editBtn.hidden=!(editor && typeof editor.open==='function' && viewer.player && viewer.kindShown==='video')
+    const fact=facts.get(e.ref)
+    vhint.textContent=fact?.on==='saved'?`Saved on this PC, ${bytes(e.size)}`:bytes(e.size)
+    delBtn.disabled=busy==='delete'
+  }
+  editBtn.onclick=()=>{
+    const e=viewer.entry, ref=viewer.preview?.ref ?? e?.ref, editor=window.soundstageEditor
+    if(!e || !ref || typeof editor?.open!=='function') return
+    viewer.player?.pause()
+    viewer.handedOff=true
+    // Hand-off: a copy is edited; the channel file stays as it is.
+    editor.open({source:'channel-file',name:e.name,size:e.size,type:viewer.type?.type ?? '',channel:e.channelName,modified:e.modified ?? null,
+      read:(start,end)=>{ if(!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start<0 || end>e.size || end<=start) return Promise.reject(new Error('Invalid range.')); return readRange(ref,start,end) },
+      getSize:()=>e.size})
+  }
+  function currentRef(){ return entries().find(x=>idOf(x)===viewer.id)?.ref ?? null }
+  async function save(){
+    const ref=currentRef()
+    if(!ref){ vhint.textContent='List again, then save.'; return }
+    const r=await ask('save',ref)
+    if(r.cancelled) return
+    if(r.error){ vhint.textContent=r.error; return }
+    noteLocal(viewer.entry,{on:'saved'})
+    vhint.textContent=`Saved ${safe(r.name)} on this PC, ${bytes(r.size)}`
+    renderList()
+  }
+  saveBtn.onclick=()=>save()
+  delBtn.onclick=()=>{
+    const ref=currentRef(), e=ref && byRef(ref)
+    if(!e){ vhint.textContent='List again, then delete.'; return }
+    confirmDelete([e],{onDone:deleted=>{ if(deleted.has(ref)) closeViewer() }})
+  }
+  viewer.relist=()=>{ actions() }
+  // Each preview is closed with its viewer (main frees the RAM copy or the
+  // encrypted cache file); one handed to the editor stays until leave.
+  function teardownPlayer(){
+    clearInterval(viewer.poll)
+    if(viewer.preview?.ref && !viewer.handedOff) void ask('close',viewer.preview.ref)
+    viewer.handedOff=false
+    viewer.player?.destroy(); viewer.player=null
+    if(viewer.url){ URL.revokeObjectURL(viewer.url); viewer.url=null }
+    viewer.engine=null; viewer.kindShown=null; viewer.type=null
+    if(document.fullscreenElement===prog) void document.exitFullscreen().catch(()=>{})
+  }
+  function closeViewer(){
+    if(!viewer.open) return
+    viewer.seq++
+    teardownPlayer()
+    setMedia(null); msg.hidden=true
+    const id=viewer.id
+    Object.assign(viewer,{open:false,entry:null,id:null,preview:null,live:''})
+    stage.hidden=true
+    main().classList.remove('mlPlaying')
+    unmuteLive()
+    renderList()
+    const r=entries().find(e=>idOf(e)===id)
+    const n=r && $('mlRow-'+r.ref)
+    if(n && shown){ focusKey=r.ref; n.tabIndex=0; n.focus() } else if(!main().hidden) ($('callFiles') ?? $('call'))?.focus()
+  }
+  const main=()=>document.querySelector('main')
+  // Leaving the call view ends the file (it has no other place to play).
+  new MutationObserver(()=>{ if(viewer.open && !main().classList.contains('inCall')) closeViewer() }).observe(main(),{attributes:true,attributeFilter:['class']})
+
+  // ---- column visibility, app hooks
+  function toggle(){ layout.show(!shown) }
+  function column_(on){
+    const was=shown
+    shown=!!on
+    column.hidden=!shown
+    callFiles.setAttribute('aria-pressed',String(shown))
+    trigger.setAttribute('aria-pressed',String(shown))
+    if(shown && !was){
+      if(!viewing) viewing=here?.id ?? null
+      // Opening Files is the user's press: list now (listing only).
+      if(!list && busy!=='scan' && viewing) void scan()
+      else render()
+      tabFiles.focus({preventScroll:true})
+    }
+    if(!shown && was){ menuEl?.hidePopover?.() }
+  }
+  function update(id,name,isShown,srv,state){
+    const cid=state?.channel ?? null
+    if(id!==scope){ clearDrop(); clearAsk(); transfer=null; uploading=false }
+    const moved=here && cid && here.id!==cid
+    scope=id; serverName=srv || ''
+    visible=!!id && isShown
+    trigger.hidden=!visible
+    callFiles.hidden=!id
+    if(moved){
+      if(viewer.open) closeViewer()
+      if(viewing===here.id){ viewing=cid; list=null; selected.clear(); result=null; refused.clear(); status='idle'; note.hidden=true; scanGen++; busy=busy==='scan'?null:busy }
+    }
+    // The voice channel you are in (the viewed chat may be another one).
+    here=cid?{id:cid,name:state.channels?.find(c=>c.id===cid)?.name || name || 'channel'}:null
+    if(!viewing) viewing=here?.id ?? null
+    peopleN.textContent=String(people())
+    tabPeople.setAttribute('aria-label',`People, ${people()}`)
+    if(shown && !moved) renderSpace()
+    else if(shown) render()
+  }
+  function progress({id,name,bytes:b,total:t}){
+    if(id!==scope || !uploading) return
+    transfer={name,bytes:b,total:t,finishing:!!t && b===t}
+    renderFoot()
+  }
+  function reset(){
+    gen++; scanGen++
+    closeViewer()
+    clearDrop(); clearAsk(); mark()
+    menuEl?.hidePopover?.()
+    if(confirmDlg.open) confirmDlg.close()
+    scope=null; here=null; viewing=null; list=null; status='idle'; selected.clear(); result=null; refused.clear(); noted.clear(); deleting.clear()
+    busy=null; transfer=null; uploading=false; footMsg=null; lateUpload=null; facts.clear(); keys.clear(); note.hidden=true; kind='all'; sort='size'
+    trigger.hidden=true
+    callFiles.hidden=true
+    if(shown) layout.show(false)
+    column_(false)
+    // Nothing of the old server's listing stays in the page.
+    render()
+  }
+  column.hidden=true
+  stage.hidden=true
+  callFiles.hidden=true
+  render()
+  return {update,reset,progress,toggle,column:column_,get shown(){ return shown },get viewing(){ return viewer.open },closeViewer,
+    escape(){ if(menuEl){ menuEl.hidePopover(); return true } if(selected.size){ clear(); return true } return false }}
+}

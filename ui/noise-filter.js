@@ -88,14 +88,45 @@ function release(node){
   setTimeout(()=>{ try { node.port.close() } catch { /* closed */ } },250)
 }
 
-// Fixed in/out points of the microphone chain. Without an engine the input
-// feeds the output directly (0 ms); an engine is swapped in only once ready,
-// so switching modes never interrupts capture.
+// Soft limiter after the microphone input gain (0 ms added: a WaveShaper
+// without oversampling works sample by sample, unlike a compressor with its
+// look-ahead). Identity up to LIMIT_KNEE (-1.4 dBFS), above it a tanh knee
+// with slope 1 at the knee that approaches LIMIT_CEILING (-0.18 dBFS) and
+// never reaches full scale. A WaveShaper clamps its input to [-1, 1], so the
+// gain stage is scaled by 1/LIMIT_RANGE first and the curve spans
+// ±LIMIT_RANGE: up to +12 dB over full scale (200 % gain on a full-scale
+// microphone is +6 dB) is shaped, not clipped.
+export const LIMIT_KNEE=0.85, LIMIT_CEILING=0.98, LIMIT_RANGE=4
+export function limit(x){
+  const a=Math.abs(x)
+  if(a<=LIMIT_KNEE) return x
+  const room=LIMIT_CEILING-LIMIT_KNEE
+  return Math.sign(x)*(LIMIT_KNEE+room*Math.tanh((a-LIMIT_KNEE)/room))
+}
+let curve
+function limiterCurve(){
+  if(!curve){
+    // Odd length, so 0 maps exactly to 0. Linear interpolation between points
+    // keeps the identity part exact.
+    const n=16385
+    curve=new Float32Array(n)
+    for(let i=0;i<n;i++) curve[i]=limit((i/(n-1)*2-1)*LIMIT_RANGE)
+  }
+  return curve
+}
+
+// Fixed in/out points of the microphone chain: input (gain) -> soft limiter
+// -> engine or direct -> output. Without an engine the limiter feeds the
+// output directly (0 ms); an engine is swapped in only once ready, so
+// switching modes never interrupts capture.
 export class Filter {
   constructor(ctx,{onchange=()=>{},onfail=()=>{}}={}){
     this.ctx=ctx; this.onchange=onchange; this.onfail=onfail
     this.input=new GainNode(ctx); this.output=new GainNode(ctx)
-    this.input.connect(this.output)
+    this.range=new GainNode(ctx,{gain:1/LIMIT_RANGE})
+    this.limiter=new WaveShaperNode(ctx,{curve:limiterCurve(),oversample:'none'})
+    this.input.connect(this.range).connect(this.limiter)
+    this.limiter.connect(this.output)
     this.mode='off'; this.active=null; this.turn=0; this.closed=false
     this.stats=null; this.bypassed=false; this.errors=0; this.bypasses=0
     this.note=''
@@ -144,18 +175,18 @@ export class Filter {
   swap(next){
     const old=this.active
     if(old===next) return
-    if(old){ this.input.disconnect(old.node); release(old.node) }
-    else this.input.disconnect(this.output)
+    if(old){ this.limiter.disconnect(old.node); release(old.node) }
+    else this.limiter.disconnect(this.output)
     this.active=next
-    if(next){ this.input.connect(next.node); next.node.connect(this.output) }
-    else this.input.connect(this.output)
+    if(next){ this.limiter.connect(next.node); next.node.connect(this.output) }
+    else this.limiter.connect(this.output)
   }
   close(){
     if(this.closed) return
     this.closed=true; this.turn++
     if(this.active) release(this.active.node)
     this.active=null; this.pending=false
-    try { this.input.disconnect(); this.output.disconnect() } catch { /* closed context */ }
+    try { this.input.disconnect(); this.range.disconnect(); this.limiter.disconnect(); this.output.disconnect() } catch { /* closed context */ }
   }
   // One line for the processing pill.
   describe(){

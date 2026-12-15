@@ -1,67 +1,81 @@
 /* Updates: start-screen and Voice settings chips, a quiet dot on the rail and
-   settings buttons when a newer release exists, and the Updates dialog. */
-.updatesChip{display:flex;align-items:center;gap:7px;padding:7px 12px;border-radius:999px;background:#2b2d31;color:#dbdee1;font-size:12px;font-weight:600}
-.updatesChip:hover{background:#393c43}
+   settings buttons when a newer release exists, and the Updates dialog.
+   On Air token pass (contract-026 §9.2): --oa-* tokens only. "Update available"
+   is unread-like = plate (D5); errors amber; progress fill = plate. */
+.updatesChip{display:flex;align-items:center;gap:7px;padding:7px 12px;border-radius:var(--oa-r-ctl);background:var(--oa-s3);color:var(--oa-ink);font-size:12px;font-weight:600}
+.updatesChip:hover{background:var(--oa-s4)}
 .updatesChip .icon{flex:none;width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.updatesChip.hasUpdate{color:#e8f8ee;box-shadow:inset 0 0 0 1px #3ba55d}
-.updatesChip.hasUpdate .icon{color:#3ba55d}
+.updatesChip.hasUpdate{color:var(--oa-plate-ink);background:var(--oa-plate)}
+.updatesChip.hasUpdate:hover{background:color-mix(in srgb,var(--oa-plate) 86%,var(--oa-s4))}
+.updatesChip.hasUpdate .icon{color:currentColor}
 .settingsChips{display:flex;flex-wrap:wrap;gap:8px}
 .settingsHead .updatesChip{margin:0}
 #prefs{position:relative}
-:is(#home,#prefs).hasUpdate::after{content:'';position:absolute;width:9px;height:9px;border-radius:50%;background:#3ba55d;pointer-events:none}
-#home.hasUpdate::after{top:3px;right:3px;box-shadow:0 0 0 3px var(--rail,#0f1117)}
-#prefs.hasUpdate::after{top:3px;right:3px;width:7px;height:7px;box-shadow:0 0 0 2px #232428}
+:is(#home,#prefs).hasUpdate::after{content:'';position:absolute;width:9px;height:9px;border-radius:50%;background:var(--oa-plate);pointer-events:none}
+#home.hasUpdate::after{top:3px;right:3px;box-shadow:0 0 0 3px var(--oa-s0)}
+#prefs.hasUpdate::after{top:3px;right:3px;width:7px;height:7px;box-shadow:0 0 0 2px var(--oa-s0)}
 
-#updateDialog{width:min(520px,94vw);max-height:calc(100vh - 24px);overflow:auto;overscroll-behavior:contain;padding:22px 24px;background:#313338;border:0;border-radius:12px;color:#f2f3f5}
-#updateDialog :focus-visible{outline:2px solid #aab4ff;outline-offset:2px}
+#updateDialog{width:min(520px,94vw);max-height:calc(100vh - 24px);overflow:auto;overscroll-behavior:contain;padding:22px 24px;background:var(--oa-s1);border:0;border-radius:var(--oa-r-pop);box-shadow:0 0 0 1px var(--oa-edge);color:var(--oa-ink)}
+#updateDialog :focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
 .upHead{display:flex;align-items:center;justify-content:space-between;gap:12px}
-#updateDialog h2{font-size:21px;letter-spacing:-.3px}
-#updateClose{background:none;font-size:22px;line-height:1;padding:4px 10px;color:#b5bac1}
-#updateClose:hover{background:#3f4248;color:white}
+#updateDialog h2{font-size:21px;font-stretch:var(--oa-w-cnd);font-weight:700;letter-spacing:0}
+#updateClose{background:none;font-size:22px;line-height:1;padding:4px 10px;color:var(--oa-ink2)}
+#updateClose:hover{background:var(--oa-s3);color:var(--oa-ink)}
 .upFacts{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;margin:14px 0 0;font-size:13px}
-.upFacts dt{color:#b5bac1}
+.upFacts dt{color:var(--oa-ink2)}
 .upFacts dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-.upStatus{margin:12px 0 0;color:#dbdee1;font-size:13px}
-.upError{margin:8px 0 0;color:#ffabb0;font-size:13px}
-.upRelease{margin-top:14px;padding:12px 14px;border-radius:8px;background:#2b2d31}
+.upStatus{margin:12px 0 0;color:var(--oa-ink);font-size:13px}
+.upError{margin:8px 0 0;color:var(--oa-attn-text);font-size:13px}
+.upError:not(:empty)::before{content:'';display:inline-block;flex:none;width:14px;height:14px;margin-inline-end:6px;vertical-align:-2px;background:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M12 8L12 12M12 16L12.01 16'/%3E%3C/svg%3E") center/contain no-repeat}
+.upRelease{margin-top:14px;padding:12px 14px;border-radius:var(--oa-r-ctl);background:var(--oa-s2)}
 .upReleaseHead{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:4px 12px}
 .upReleaseHead h3{margin:0;font-size:15px;overflow-wrap:anywhere}
-.upReleaseHead span{font-size:12px;color:#b5bac1;font-variant-numeric:tabular-nums}
-.upSkipped{margin:8px 0 0;padding:6px 10px;border-radius:6px;background:#47381a;color:#fff1d6;font-size:12px}
-.upNotes{margin-top:8px;max-height:clamp(84px,26vh,260px);overflow:auto;overscroll-behavior:contain;padding-right:6px;font-size:13px;color:#dbdee1;overflow-wrap:anywhere;scrollbar-width:thin;scrollbar-color:#626570 transparent}
-.upNotes h3{margin:10px 0 4px;font-size:13px;color:#f2f3f5}
+.upReleaseHead span{font-size:12px;color:var(--oa-ink2);font-variant-numeric:tabular-nums}
+/* Skipped-version notice: .oa-note look (s2 + 3px amber bar). */
+.upSkipped{margin:8px 0 0;padding:6px 10px;border-radius:var(--oa-r-bug);background:var(--oa-s2);box-shadow:inset 3px 0 0 var(--oa-attn);color:var(--oa-ink2);font-size:12px}
+.upNotes{margin-top:8px;max-height:clamp(84px,26vh,260px);overflow:auto;overscroll-behavior:contain;padding-right:6px;font-size:13px;color:var(--oa-ink);overflow-wrap:anywhere;scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent}
+.upNotes h3{margin:10px 0 4px;font-size:13px;color:var(--oa-ink)}
 .upNotes h3:first-child{margin-top:0}
-.upNotes p{margin:4px 0;color:#dbdee1;line-height:1.45}
+.upNotes p{margin:4px 0;color:var(--oa-ink);line-height:1.45}
 .upNotes ul{margin:4px 0 6px;padding-left:20px}
 .upNotes li{margin:2px 0;line-height:1.45}
 .upProgress{display:grid;grid-template-columns:1fr auto;align-items:center;gap:8px 10px;margin-top:14px}
-.upProgress progress{grid-column:1/-1;width:100%;height:10px;accent-color:#5865f2}
-.upProgress span{font-size:12px;color:#dbdee1;font-variant-numeric:tabular-nums}
-.upReady{margin-top:14px;padding:12px 14px;border-radius:8px;background:#1f3d2c;box-shadow:inset 0 0 0 1px #3ba55d}
-.upVerified{margin:0;color:#e8f8ee;font-size:13px;font-weight:600;overflow-wrap:anywhere}
-.upVerified::before{content:'✓ ';color:#3ba55d}
+.upProgress progress{grid-column:1/-1;width:100%;height:10px;accent-color:var(--oa-plate)}
+.upProgress span{font-size:12px;color:var(--oa-ink);font-variant-numeric:tabular-nums}
+.upReady{margin-top:14px;padding:12px 14px;border-radius:var(--oa-r-ctl);background:var(--oa-s2);box-shadow:inset 3px 0 0 var(--oa-live)}
+.upVerified{margin:0;color:var(--oa-ink);font-size:13px;font-weight:600;overflow-wrap:anywhere}
+.upVerified::before{content:'✓ ';color:var(--oa-live-text)}
 .upCommand{display:flex;gap:8px;align-items:stretch;margin-top:10px}
-.upCommand code{flex:1;min-width:0;padding:8px 10px;border-radius:6px;background:#1e1f22;font:12px ui-monospace,'Cascadia Mono',Consolas,monospace;overflow-wrap:anywhere;user-select:all}
-.upCommand button{flex:none;background:#4e5058;font-size:12px}
-.upSub{margin:8px 0 0;font-size:12px;color:#b5bac1;overflow-wrap:anywhere}
-.upConfirm{margin-top:14px;padding:14px;border-radius:8px;background:#2b2d31;box-shadow:inset 0 0 0 1px #f0b232}
+/* The install command is a code block: mono allowed (contract §3). */
+.upCommand code{flex:1;min-width:0;padding:8px 10px;border-radius:var(--oa-r-ctl);background:var(--oa-s0);color:var(--oa-ink);font:12px var(--oa-mono);overflow-wrap:anywhere;user-select:all}
+.upCommand button{flex:none;background:var(--oa-s3);color:var(--oa-ink);font-size:12px}
+.upCommand button:hover{background:var(--oa-s4)}
+.upSub{margin:8px 0 0;font-size:12px;color:var(--oa-ink2);overflow-wrap:anywhere}
+.upConfirm{margin-top:14px;padding:14px;border-radius:var(--oa-r-ctl);background:var(--oa-s2);box-shadow:inset 0 0 0 1px var(--oa-attn)}
 .upConfirm h3{margin:0;font-size:15px}
-.upConfirm p{margin:8px 0;color:#dbdee1;font-size:13px}
+.upConfirm p{margin:8px 0;color:var(--oa-ink);font-size:13px}
 .upConfirm>div{display:flex;justify-content:end;flex-wrap:wrap;gap:8px;margin-top:10px}
-.upConfirm button{background:#4e5058}
-#updateDialog .upDanger{background:#a12d2f;color:white}
-#updateDialog .upDanger:hover{background:#8f2528}
+.upConfirm button{background:var(--oa-s3);color:var(--oa-ink)}
+.upConfirm button:hover{background:var(--oa-s4)}
+/* "Disconnect and install": neutral, the form itself is the confirmation (D3). */
+#updateDialog .upDanger{background:var(--oa-s3);color:var(--oa-ink)}
+#updateDialog .upDanger:hover{background:var(--oa-s4)}
 .upActions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:16px}
-.upActions button{background:#4e5058;padding:8px 12px;font-size:13px}
-.upActions button:hover{background:#6d6f78}
-#updateDialog .upActions .primary{background:#5865f2;color:white}
-#updateDialog .upActions .primary:hover{background:#4752c4}
+.upActions button{background:var(--oa-s3);color:var(--oa-ink);padding:8px 12px;font-size:13px}
+.upActions button:hover{background:var(--oa-s4)}
+#updateDialog .upActions .primary{background:var(--oa-plate);color:var(--oa-plate-ink)}
+#updateDialog .upActions .primary:hover{background:color-mix(in srgb,var(--oa-plate) 86%,var(--oa-s4))}
 #updateCheck{margin-inline-end:auto}
 #updateDialog [inert]{opacity:.45}
-#updateDialog .upAuto{display:flex;align-items:flex-start;gap:10px;margin:16px 0 0;font-size:13px;font-weight:600;color:#e1e4ea;cursor:pointer}
-#updateDialog .upAuto input{flex:none;display:inline-block;width:17px;height:17px;margin:1px 0 0;padding:0;accent-color:#5865f2;cursor:pointer}
-#updateDialog .upAuto small{display:block;text-align:start;margin-top:2px;font-size:12px;font-weight:400;color:#b5bac1}
-.upSource{border-top:1px solid #3f4248;padding-top:10px;margin-top:14px}
+#updateDialog .upAuto{display:flex;align-items:flex-start;gap:10px;margin:16px 0 0;font-size:13px;font-weight:600;color:var(--oa-ink);cursor:pointer}
+#updateDialog .upAuto input{flex:none;display:inline-block;width:17px;height:17px;margin:1px 0 0;padding:0;accent-color:var(--oa-plate);cursor:pointer}
+#updateDialog .upAuto small{display:block;text-align:start;margin-top:2px;font-size:12px;font-weight:400;color:var(--oa-ink2)}
+.upSource{border-top:1px solid var(--oa-rule);padding-top:10px;margin-top:14px}
+/* Onyx (s0-s2 identical) and Ash (s1/s2 nearly equal): fill-only boxes get a hairline. */
+:root:is([data-theme=onyx],[data-theme=ash]) .upRelease{box-shadow:inset 0 0 0 1px var(--oa-rule)}
+:root:is([data-theme=onyx],[data-theme=ash]) .upReady{box-shadow:inset 3px 0 0 var(--oa-live),inset 0 0 0 1px var(--oa-rule)}
+:root:is([data-theme=onyx],[data-theme=ash]) .upSkipped{box-shadow:inset 3px 0 0 var(--oa-attn),inset 0 0 0 1px var(--oa-rule)}
+:root[data-theme=onyx] .upCommand code,:root[data-theme=onyx] .updatesChip:not(.hasUpdate){box-shadow:inset 0 0 0 1px var(--oa-rule)}
 @media (max-width:620px),(max-height:600px){
   #updateDialog{padding:16px 18px}
   .upNotes{max-height:clamp(64px,20vh,180px)}

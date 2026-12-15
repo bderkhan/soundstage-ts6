@@ -1,10 +1,12 @@
-/* Desktop overlay. Deliberately static: no transitions, animations, filters,
-   blur, backdrop-filter or soft shadows, so the compositor only produces a
-   frame when a pill or toast actually changes. */
-:root{--ov-alpha:.85;color-scheme:dark}
+/* Desktop overlay (On Air, contract §9.2). Deliberately static: no transitions,
+   animations, filters or soft shadows, so the compositor only produces a frame
+   when a pill or toast actually changes. It sits over games and other apps, so
+   it always uses the wall tokens (dark in every theme). A speaking pill is a
+   lower third: the name turns into the white plate on the scrim. */
+:root{--ov-alpha:.85;color-scheme:dark;--ov-bg:color-mix(in srgb,var(--oa-wall) calc(var(--ov-alpha) * 100%),transparent)}
 html,body{margin:0;height:100%;background:transparent;overflow:hidden}
 body{box-sizing:border-box;padding:8px;display:flex;flex-direction:column;gap:6px;align-items:flex-start;
-  font:600 13px/1.25 "Segoe UI",system-ui,-apple-system,"Noto Sans",Ubuntu,sans-serif;color:#f2f3f5;
+  font:600 13px/1.25 var(--oa-font);color:var(--oa-wall-ink);
   user-select:none;cursor:default}
 html[data-v=bottom] body{justify-content:flex-end}
 html[data-h=right] body{align-items:flex-end}
@@ -13,40 +15,44 @@ html[data-h=right] #voice{align-items:flex-end}
 html[data-h=left] #voice{align-items:flex-start}
 [hidden]{display:none!important}
 
-.pill,#channel,#more,.toast,#bar{background:rgba(17,19,25,var(--ov-alpha));border:1px solid rgba(255,255,255,.09)}
-.pill{display:flex;align-items:center;gap:7px;max-width:100%;box-sizing:border-box;height:32px;padding:0 10px 0 3px;border-radius:16px}
-.avatar{flex:none;display:grid;place-items:center;width:22px;height:22px;border-radius:50%;border:2px solid transparent;
-  font-size:10px;font-weight:700;color:#fff;letter-spacing:-.2px}
-.pill.speaking .avatar{border-color:#23a55a}
-.pill.speaking{border-color:#23a55a}
-.name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:180px;color:#c4c9d4}
-.pill.speaking .name{color:#fff}
-.pill.self .name:after{content:" (you)";color:#949ba8;font-weight:500}
-.state{display:flex;gap:3px;color:#f0717a}
-.state svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
-.live{font-size:9px;font-weight:800;letter-spacing:.3px;background:#d83a42;color:#fff;border-radius:3px;padding:1px 4px}
-.tint0{background:#5865f2}.tint1{background:#b25587}.tint2{background:#327e91}.tint3{background:#9759c8}.tint4{background:#387c5c}
-#channel{font-size:11px;font-weight:700;color:#b5bac1;border-radius:8px;padding:3px 8px;max-width:100%;box-sizing:border-box;
+.pill,#channel,#more,.toast,#bar{background:var(--ov-bg)}
+.pill{display:flex;align-items:center;gap:7px;max-width:100%;box-sizing:border-box;height:32px;padding:0 8px 0 5px;border-radius:var(--oa-r-bug)}
+.avatar{flex:none;display:grid;place-items:center;width:22px;height:22px;border-radius:50%;
+  font-size:12px;font-weight:700;color:var(--oa-id-ink);letter-spacing:0}
+/* Speaking: a 2 px wall-green ring (a zero-blur inset ring is a border) and
+   the name becomes the lower-third plate. State changes are instant. */
+.pill.speaking{box-shadow:inset 0 0 0 2px var(--oa-wall-live)}
+.name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:180px;padding:2px 6px;border-radius:var(--oa-r-bug);color:var(--oa-wall-ink2)}
+.pill.speaking .name{background:var(--oa-lt);color:var(--oa-lt-ink);font-weight:700;font-stretch:var(--oa-w-cnd)}
+.pill.self .name:after{content:" (you)";color:var(--oa-wall-ink2);font-weight:500;font-stretch:100%}
+.pill.speaking.self .name:after{color:var(--oa-lt-ink)}
+/* Muted / deafened need attention: amber (D4). */
+.state{display:flex;align-items:center;gap:3px;color:var(--oa-attn)}
+.state svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.live{font-size:12px;font-weight:700;font-stretch:var(--oa-w-cnd);letter-spacing:.04em;line-height:18px;background:var(--oa-rec);color:var(--oa-rec-ink);border-radius:var(--oa-r-bug);padding:0 5px}
+.tint0{background:var(--oa-id1)}.tint1{background:var(--oa-id2)}.tint2{background:var(--oa-id3)}.tint3{background:var(--oa-id4)}.tint4{background:var(--oa-id5)}
+#channel{font-size:12px;font-weight:700;font-stretch:var(--oa-w-cnd);color:var(--oa-wall-ink2);border-radius:var(--oa-r-bug);padding:3px 8px;max-width:100%;box-sizing:border-box;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#more{font-size:11px;color:#b5bac1;border-radius:10px;padding:2px 8px}
+#more{font-size:12px;color:var(--oa-wall-ink2);border-radius:var(--oa-r-bug);padding:2px 8px;font-variant-numeric:tabular-nums}
 
 #toasts{display:flex;flex-direction:column;gap:4px;width:100%}
 html[data-h=right] #toasts{align-items:flex-end}
-.toast{box-sizing:border-box;max-width:100%;border-radius:10px;padding:6px 10px;display:grid;gap:1px}
-.toast b{font-size:12px;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.toast b small{font-weight:500;color:#949ba8;margin-left:5px}
-.toast span{font-weight:500;font-size:12px;color:#dbdee1;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
+.toast{box-sizing:border-box;max-width:100%;border-radius:var(--oa-r-ctl);padding:6px 10px;display:grid;gap:1px}
+.toast b{font-size:13px;color:var(--oa-wall-ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.toast b small{font-weight:500;font-size:12px;color:var(--oa-wall-ink2);margin-left:5px}
+.toast span{font-weight:500;font-size:12px;color:var(--oa-wall-ink);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
 
 /* Positioning (unlocked): the whole window can be dragged. */
-html[data-editing] body{outline:2px dashed #7983f5;outline-offset:-2px;background:rgba(17,19,25,.35);cursor:move}
-#bar{display:flex;align-items:center;gap:8px;width:100%;box-sizing:border-box;border-color:#7983f5;border-radius:8px;padding:5px 6px 5px 10px;font-size:12px}
+html[data-editing] body{outline:2px dashed var(--oa-wall-ink2);outline-offset:-2px;background:color-mix(in srgb,var(--oa-wall) 35%,transparent);cursor:move}
+#bar{display:flex;align-items:center;gap:8px;width:100%;box-sizing:border-box;box-shadow:inset 0 0 0 1px var(--oa-wall-ink2);border-radius:var(--oa-r-ctl);padding:5px 6px 5px 10px;font-size:12px}
 #barText{flex:1;min-width:0;line-height:1.3;overflow-wrap:anywhere}
-#lock{font:inherit;font-weight:700;color:#fff;background:#5865f2;border:0;border-radius:5px;padding:4px 10px;cursor:pointer}
-.preview .name{color:#fff}
+#lock{font:inherit;font-weight:700;color:var(--oa-lt-ink);background:var(--oa-lt);border:0;border-radius:var(--oa-r-ctl);padding:4px 10px;cursor:pointer}
+.preview .name{color:var(--oa-wall-ink)}
+.preview.speaking .name{color:var(--oa-lt-ink)}
 
 /* Compact scale. */
 html.compact body{font-size:12px;gap:4px;padding:6px}
-html.compact .pill{height:26px;gap:6px;border-radius:13px;padding-right:8px}
-html.compact .avatar{width:18px;height:18px;font-size:9px}
-html.compact .name{max-width:140px}
+html.compact .pill{height:26px;gap:6px;padding-right:6px}
+html.compact .avatar{width:18px;height:18px;font-size:12px}
+html.compact .name{max-width:140px;padding:1px 5px}
 html.compact .toast{padding:4px 8px}

@@ -1,8 +1,9 @@
 // Channel management and member moderation for one live Session. The server
 // decides every permission: requests go out as typed and refusals come back
 // in plain words. Nothing here grants, assumes or caches admin rights.
-import {addClientToServerGroup, banClient, CommandTimeoutError, createChannel, deleteChannel, editChannel, ErrorCode, floodWaitMs, getClientProperties, getServerGroupsByClient, GroupType, kickClient, listChannelGroups, listServerGroups, moveChannel, moveClient, NotConnectedError, pokeClient, Reason, removeClientFromServerGroup, setClientChannelGroup} from '@honeybbq/teamspeak'
+import {addClientToServerGroup, addComplaint, banClient, CommandTimeoutError, createChannel, deleteAllComplaints, deleteChannel, deleteComplaint, editChannel, editClient, ErrorCode, floodWaitMs, getClientProperties, getServerGroupsByClient, GroupType, kickClient, listChannelGroups, listComplaints, listServerGroups, moveChannel, moveClient, NotConnectedError, pokeClient, Reason, removeClientFromServerGroup, setClientChannelGroup, updateClient} from '@honeybbq/teamspeak'
 import {getChannelDescription, muteClients, subscribeChannel, unmuteClients} from '@honeybbq/teamspeak/client'
+import {randomUUID} from 'node:crypto'
 
 const LIFETIMES=['temporary','semi','permanent']
 const BAN_SECONDS=[60,600,3600,86400,604800,0]
@@ -166,7 +167,8 @@ const operations={
       version:short(props.client_version,120), platform:short(props.client_platform,40),
       connectedMs:number(props.connection_connected_time), idleMs:number(props.client_idle_time ?? now.idleTimeMs),
       away:props.client_away==='1' || !!now.isAway, awayMessage:short(props.client_away_message ?? now.awayMessage,160),
-      description:short(props.client_description,200), country:short(props.client_country,4),
+      description:short(props.client_description,DESCRIPTION_MAX), country:short(props.client_country,4),
+      phonetic:short(props.client_nickname_phonetic ?? now.nicknamePhonetic,PHONETIC_MAX),
       serverGroups:mine, groupsError,
       channelGroup:cg ? {id:String(cg.id),name:short(cg.name,60)} : cgid ? {id:cgid,name:`Group ${cgid}`.slice(0,30)} : null,
       channel:{id:String(now.channelID),name:short(ch?.name ?? '',60)},
@@ -195,7 +197,94 @@ const operations={
     await setClientChannelGroup(c,group.id,now.channelID,now.databaseID,COMMAND)
     return {group:String(group.id),name:short(group.name,60)}
   },
+  // Your own phonetic nickname and description as the server has them (the
+  // view carries no description), for the profile editor.
+  async myProfile(session) {
+    const c=session.client, props=await getClientProperties(c,c.clientID,COMMAND)
+    return {phonetic:short(props.client_nickname_phonetic ?? c.view.client(c.clientID)?.nicknamePhonetic,PHONETIC_MAX),description:short(props.client_description,DESCRIPTION_MAX)}
+  },
+  // ---- Profile depth. Your own phonetic nickname (client_nickname_phonetic):
+  // beta15 lets guests set it, up to 30 characters (31 is refused with 1541),
+  // and pushes it into everyone's view.
+  async setPhonetic(session,arg) {
+    const value=text(arg.phonetic,'phonetic nickname',PHONETIC_MAX).trim()
+    if (/[\p{Cc}\p{Bidi_Control}]/u.test(value)) throw new Refused('Use letters, numbers and spaces only.')
+    try { await updateClient(session.client,{nicknamePhonetic:value},COMMAND) }
+    catch (err) { if (err?.code===ErrorCode.ParameterInvalidSize) throw new Refused(`Up to ${PHONETIC_MAX} characters.`); throw err }
+    if (session.live) session.snapshot()
+    return {phonetic:value}
+  },
+  // A description (client_description): your own ({self:true}) or another
+  // person's (needs the server's modify permission). Beta15 guests get 2568
+  // even for their own; that refusal is explained, never worked around.
+  async setDescription(session,arg) {
+    const value=text(arg.description,'description',DESCRIPTION_MAX)
+    if (/[\u0000-\u0008\u000b-\u001f\u007f\p{Bidi_Control}]/u.test(value)) throw new Refused('Use plain text only.')
+    const c=session.client, id=arg.self===true ? c.clientID : memberOf(session,arg).id
+    try { await editClient(c,id,{description:value},COMMAND) }
+    catch (err) {
+      if (err?.code===ErrorCode.PermissionsClientInsufficient) throw new Refused(arg.self===true
+        ? 'This server doesn’t let your groups set a description (b_client_modify_own_description).'
+        : 'This server doesn’t let your groups change other people’s descriptions (b_client_modify_description).')
+      if (err?.code===ErrorCode.ParameterInvalidSize) throw new Refused('This server refused a description this long.')
+      throw err
+    }
+    return {description:value}
+  },
+  // ---- Complaints. Filing works for guests on beta15; listing and removing
+  // need b_client_complain_list / _delete. A target with more power than you
+  // is refused (2568).
+  async complain(session,arg) {
+    const p=memberOf(session,arg), message=text(arg.message,'reason',COMPLAINT_MAX,{required:true}).trim()
+    try { await addComplaint(session.client,p.databaseID,message,COMMAND) }
+    catch (err) {
+      if (err?.code===ErrorCode.PermissionsClientInsufficient || err?.code===ErrorCode.PermissionsInsufficientPermissionPower || err?.code===ErrorCode.PermissionsInsufficientGroupPower)
+        throw new Refused('The server didn’t accept this report. You may have already reported them, or their rank is protected.')
+      if (err?.code===ErrorCode.DatabaseDuplicateEntry) throw new Refused(`You already reported ${p.nickname}.`)
+      throw err
+    }
+    return {name:short(p.nickname,60)}
+  },
+  // Complaints on the server, all or only those against one person ({client,
+  // ref}). Rows carry a one-use key; Dismiss names a row from this list only.
+  async complaints(session,arg) {
+    const c=session.client, about=arg.client===undefined ? undefined : memberOf(session,arg)
+    let list
+    try { list=await listComplaints(c,{...COMMAND,targetDatabaseID:about?.databaseID}) }
+    catch (err) {
+      if (err?.code===ErrorCode.DatabaseEmptyResult) list=[]
+      else if (err?.code===ErrorCode.PermissionsClientInsufficient) throw new Refused('Your groups can’t view complaints on this server (b_client_complain_list).')
+      else throw err
+    }
+    const seen=new Map(), online=new Map([...c.view.clients.values()].map(p=>[String(p.databaseID),p]))
+    const rows=list.slice(0,200).map(x=>{
+      const key=randomUUID()
+      seen.set(key,{target:x.targetDatabaseID,from:x.fromDatabaseID,name:short(x.targetName,60)})
+      return {key,target:short(x.targetName,60),from:short(x.fromName,60),message:short(x.message,COMPLAINT_MAX),
+        at:x.createdAt instanceof Date && Number.isFinite(x.createdAt.getTime()) ? x.createdAt.getTime() : null,
+        online:online.has(String(x.targetDatabaseID))}
+    })
+    session.complaintsSeen=seen
+    return {rows}
+  },
+  // Dismiss one listed complaint, or ({all:true}) every complaint against its target.
+  async dismissComplaint(session,{key,all}) {
+    const row=typeof key==='string' ? session.complaintsSeen?.get(key) : undefined
+    if (!row) throw new Refused('This list is out of date. Refresh it and try again.')
+    if (all===true) await deleteAllComplaints(session.client,row.target,COMMAND)
+    else await deleteComplaint(session.client,row.target,row.from,COMMAND)
+    for (const [k,r] of session.complaintsSeen) if (all===true ? r.target===row.target : k===key) session.complaintsSeen.delete(k)
+    return {name:row.name,all:all===true}
+  },
+  // Group names and icons are not announced when they change: ask again
+  // (guests may list groups), so the badge table follows.
+  async refreshGroups(session) {
+    await listServerGroups(session.client,COMMAND)
+    await listChannelGroups(session.client,COMMAND)
+    if (session.live) session.snapshot()
+  },
 }
+const PHONETIC_MAX=30, DESCRIPTION_MAX=200, COMPLAINT_MAX=200
 
 const plain={
   [ErrorCode.ClientInvalidID]:'That person is no longer connected.',

@@ -1,13 +1,16 @@
+/* Stream wall (main window and pop-outs). On Air (contract-026 §6.4, §9.2):
+   the wall is dark in every theme; names are lower thirds, controls sit on a
+   solid scrim HUD over the picture; no blur and no shadows over video. */
 .ss-theater {
-  --ss-base: #14161c;
-  --ss-panel: #1b1e26;
-  --ss-screen: #090a0e;
-  --ss-hover: #313544;
-  --ss-text: #f3f4fa;
-  --ss-secondary: #b9bece;
-  --ss-selected: #8b91ff;
-  --ss-live: #69e4bc;
-  --ss-warn: #ff9da8;
+  --ss-base: var(--oa-wall);
+  --ss-panel: var(--oa-s1);
+  --ss-screen: #000;
+  --ss-hover: var(--oa-s4);
+  --ss-text: var(--oa-wall-ink);
+  --ss-secondary: var(--oa-wall-ink2);
+  --ss-selected: var(--oa-plate);
+  --ss-live: var(--oa-wall-live);
+  --ss-warn: var(--oa-attn);
   color-scheme: dark;
   container: theater / size;
   display: grid;
@@ -18,73 +21,72 @@
   min-block-size: 0;
   background: var(--ss-base);
   color: var(--ss-text);
-  font: 500 .875rem/1.4 'Segoe UI', system-ui, sans-serif;
+  font: 500 var(--oa-t-14)/1.4 var(--oa-font);
   font-variant-numeric: tabular-nums;
   -webkit-app-region: no-drag;
 }
-
 .ss-theater *, .ss-theater *::before { box-sizing: border-box; }
 .ss-theater [hidden] { display: none; }
-.ss-theater ::selection { color: var(--ss-base); background: var(--ss-selected); }
+.ss-theater ::selection { color: var(--oa-ink); background: var(--oa-select); }
 .ss-theater svg {
   flex: none;
   width: 18px;
   height: 18px;
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.9;
+  stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
   pointer-events: none;
 }
-
 .ss-theater button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: none;
   gap: 7px;
-  min-inline-size: 34px;
-  min-block-size: 34px;
+  min-inline-size: 32px;
+  min-block-size: 32px;
   padding: 5px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--oa-r-ctl);
   background: transparent;
   color: var(--ss-secondary);
-  font: 600 .8125rem/1.4 'Segoe UI', system-ui, sans-serif;
+  font: 600 13.5px/1.4 var(--oa-font);
   cursor: pointer;
 }
-.ss-theater :disabled { cursor: default; opacity: .55; }
-/* The host's --focus token keeps one high-contrast ring across the app. */
+.ss-theater :disabled { cursor: default; opacity: .45; }
+/* One 2 px focus ring across the app; inset on the wall. */
 .ss-theater :focus-visible, .ss-theater:focus-visible {
-  outline: 2px solid var(--focus, var(--ss-live));
+  outline: var(--oa-focus-w) solid var(--oa-focus);
   outline-offset: -2px;
 }
-
 .ss-header, .ss-modes, .ss-hud {
   display: flex;
   align-items: center;
 }
 .ss-header { padding: 10px 14px; gap: 10px; }
-.ss-header > svg { width: 22px; height: 22px; color: var(--ss-live); stroke-width: 2.4; }
-.ss-title { color: var(--ss-text); font-size: 1rem; font-weight: 650; }
-.ss-count { min-inline-size: 0; overflow: hidden; color: var(--ss-secondary); font-size: .8125rem; white-space: nowrap; text-overflow: ellipsis; }
-.ss-modes { margin-inline-start: auto; gap: 3px; padding: 3px; background: var(--ss-panel); border-radius: 9px; }
-.ss-modes button { padding-inline: 12px; }
+.ss-header > svg { width: 18px; height: 18px; color: var(--ss-live); }
+.ss-title { color: var(--ss-text); font-size: var(--oa-t-17); font-stretch: var(--oa-w-cnd); font-weight: 700; }
+.ss-count { min-inline-size: 0; overflow: hidden; color: var(--ss-secondary); font-size: 13px; white-space: nowrap; text-overflow: ellipsis; }
+/* Layout switch: the .oa-seg look, the selected mode is the plate. */
+.ss-modes { margin-inline-start: auto; gap: 0; padding: 3px; background: var(--oa-wall-tile); border-radius: 5px; }
+.ss-modes button { padding-inline: 12px; min-block-size: 28px; border-radius: 3px; font-weight: 500; font-size: 13px; }
 .ss-modes [aria-pressed='true'], .ss-theater .ss-play {
-  color: var(--ss-base);
-  background: var(--ss-selected);
+  color: var(--oa-lt-ink);
+  background: var(--oa-lt);
+  font-weight: 700;
 }
-.ss-theater .ss-play { padding: 8px 14px; }
+.ss-theater .ss-play { padding: 0 14px; min-block-size: 30px; }
 .ss-theater :is(.ss-modes [aria-pressed='true'], .ss-play):focus-visible {
-  outline-color: var(--ss-screen);
-  outline-offset: -4px;
+  outline-color: var(--oa-focus);
+  outline-offset: 2px;
 }
 .ss-header > .ss-popout { margin-inline-start: 2px; }
 .ss-header > .ss-choose { margin-inline-start: 2px; anchor-name: --ss-choose; }
-.ss-header > .ss-choose[aria-expanded='true'] { color: var(--ss-text); background: var(--ss-hover); }
-
-/* Choose streams: a small list anchored under its header button. */
+.ss-header > .ss-choose[aria-expanded='true'] { color: var(--ss-text); background: var(--oa-hud-hover); }
+/* Choose streams: a small list anchored under its header button. An app
+   popover (s1 + 1 px edge ring), not part of the wall, so it uses app ink. */
 .ss-chooser {
   position-anchor: --ss-choose;
   position-area: block-end span-inline-start;
@@ -95,17 +97,17 @@
   max-block-size: calc(100vh - 16px);
   overflow: auto;
   padding: 14px 12px 12px;
-  border: 1px solid var(--ss-hover);
-  border-radius: 10px;
-  background: var(--ss-panel);
-  color: var(--ss-text);
-  box-shadow: 0 10px 28px #0009;
-  font: 500 .875rem/1.4 'Segoe UI', system-ui, sans-serif;
+  border: 0;
+  border-radius: var(--oa-r-pop);
+  background: var(--oa-s1);
+  color: var(--oa-ink);
+  box-shadow: 0 0 0 1px var(--oa-edge);
+  font: 500 var(--oa-t-14)/1.4 var(--oa-font);
 }
 .ss-chooser:focus { outline: none; }
 /* Reset the host page's generic h2, p, label and input rules. */
-.ss-chooser-title { margin: 0 4px 2px; font-size: .9375rem; font-weight: 650; letter-spacing: normal; }
-.ss-chooser-note { margin: 0 4px 10px; color: var(--ss-secondary); font-size: .8125rem; line-height: 1.4; text-wrap: pretty; }
+.ss-chooser-title { margin: 0 4px 2px; font-size: var(--oa-t-17); font-stretch: var(--oa-w-cnd); font-weight: 700; letter-spacing: normal; }
+.ss-chooser-note { margin: 0 4px 10px; color: var(--oa-ink2); font-size: 13px; line-height: 1.4; text-wrap: pretty; }
 .ss-choices { display: grid; gap: 2px; }
 .ss-choice {
   display: flex;
@@ -114,31 +116,30 @@
   min-block-size: 40px;
   margin: 0;
   padding: 0 8px;
-  border-radius: 6px;
-  color: var(--ss-text);
-  font-size: .875rem;
+  border-radius: var(--oa-r-ctl);
+  color: var(--oa-ink);
+  font-size: var(--oa-t-14);
   font-weight: 500;
   cursor: pointer;
 }
-.ss-choice:has(:focus-visible) { outline: 2px solid var(--focus, var(--ss-live)); outline-offset: -2px; }
-.ss-choice:has(:checked) { background: color-mix(in srgb, var(--ss-selected) 16%, transparent); }
-.ss-choice:has(:disabled) { cursor: default; color: var(--ss-secondary); }
-.ss-check { flex: none; display: inline-block; inline-size: 18px; block-size: 18px; margin: 0; padding: 0; accent-color: var(--ss-selected); cursor: inherit; }
+.ss-choice:has(:focus-visible) { outline: var(--oa-focus-w) solid var(--oa-focus); outline-offset: -2px; }
+.ss-choice:has(:checked) { background: var(--oa-s3); }
+.ss-choice:has(:disabled) { cursor: default; color: var(--oa-ink3); }
+.ss-check { flex: none; display: inline-block; inline-size: 18px; block-size: 18px; margin: 0; padding: 0; accent-color: var(--oa-plate); cursor: inherit; }
 .ss-check:focus-visible { outline: none; }
 .ss-choice-name { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.ss-choice-state { flex: none; color: var(--ss-warn); font-size: .75rem; }
-.ss-chooser-alert { margin: 8px 4px 0; color: var(--ss-warn); font-size: .8125rem; line-height: 1.4; }
+.ss-choice-state { flex: none; color: var(--oa-attn-text); font-size: 12px; }
+.ss-chooser-alert { margin: 8px 4px 0; color: var(--oa-attn-text); font-size: 13px; line-height: 1.4; }
 .ss-chooser-actions { display: flex; align-items: center; gap: 6px; margin-block-start: 12px; padding-inline-start: 4px; }
-.ss-tally { flex: 1; color: var(--ss-secondary); font-size: .8125rem; }
+.ss-tally { flex: 1; color: var(--oa-ink2); font-size: 13px; }
+.ss-theater .ss-chooser button { color: var(--oa-ink); }
 .ss-chooser .ss-cancel, .ss-chooser .ss-confirm { padding-inline: 12px; }
-.ss-chooser .ss-cancel { color: var(--ss-text); }
-.ss-chooser .ss-confirm { color: var(--ss-base); background: var(--ss-selected); }
-.ss-chooser .ss-confirm:focus-visible { outline-color: var(--ss-text); outline-offset: 2px; }
-.ss-header .ss-size { width: clamp(55px, 10cqi, 105px); height: 30px; padding: 0; margin: 0; accent-color: var(--ss-selected); cursor: pointer; }
-
+.ss-theater .ss-chooser .ss-confirm { color: var(--oa-plate-ink); background: var(--oa-plate); }
+.ss-chooser .ss-confirm:focus-visible { outline-color: var(--oa-focus); outline-offset: 2px; }
+.ss-header .ss-size { width: clamp(55px, 10cqi, 105px); height: 30px; padding: 0; margin: 0; accent-color: var(--ss-text); cursor: pointer; }
 .ss-stage {
   display: flex;
-  gap: 10px;
+  gap: 8px;
   min-inline-size: 0;
   padding: 0 12px 12px;
 }
@@ -146,23 +147,26 @@
   margin: auto;
   text-align: center;
   color: var(--ss-secondary);
+  font-size: 13px;
   text-wrap: balance;
 }
-.ss-empty strong { display: block; margin-block-end: 5px; }
+.ss-empty strong { display: block; margin-block-end: 5px; color: var(--ss-text); font-size: var(--oa-t-14); font-weight: 600; }
 .ss-wall {
   display: flex;
   flex: 1;
   flex-wrap: wrap;
   justify-content: center;
   align-content: safe center;
-  gap: 10px;
+  gap: 8px;
   min-inline-size: 0;
   min-block-size: 0;
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  scrollbar-color: var(--ss-secondary) transparent;
+  scrollbar-color: var(--oa-wall-track) transparent;
 }
+/* Tiles: 2 px radius, no borders. The HUD row overlays the picture's bottom
+   edge (grid row 1), so the picture keeps the whole tile. */
 .ss-tile {
   display: grid;
   /* A long caption or HUD never widens the picture past the tile. */
@@ -173,42 +177,72 @@
   min-inline-size: 0;
   min-block-size: 0;
   overflow: hidden;
-  border-radius: 9px;
-  background: var(--ss-panel);
+  border-radius: var(--oa-r-bug);
+  background: var(--oa-wall-tile);
 }
 .ss-stage:not(.ss-focused) .ss-tile {
   inline-size: var(--ss-width, 100%);
   grid-template-rows: var(--ss-picture, 160px) auto;
 }
-.ss-picture { position: relative; display: grid; place-items: center; background: var(--ss-screen); }
+/* Grid: theater.js gives each cell --ss-width x (--ss-picture + its HUD row).
+   The HUD now overlays the picture, so the cell becomes a size container and
+   the picture is the largest 16:9 box inside it, like the program feed. */
+.ss-stage:not(.ss-focused, .ss-canvas) .ss-tile {
+  container: feed / size;
+  block-size: calc(var(--ss-picture, 160px) + 40px);
+  grid-template-rows: minmax(0, 1fr);
+  place-items: center;
+  background: transparent;
+}
+.ss-stage:not(.ss-focused, .ss-canvas) .ss-tile > .ss-picture,
+.ss-focused > .ss-tile > .ss-picture {
+  inline-size: min(100cqw, 100cqh * 16 / 9);
+  block-size: auto;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--oa-r-bug);
+  overflow: hidden;
+}
+.ss-stage:not(.ss-focused, .ss-canvas) .ss-tile > .ss-hud,
+.ss-focused > .ss-tile > .ss-hud {
+  inline-size: min(100cqw, 100cqh * 16 / 9);
+  margin-block-end: calc((100cqh - min(100cqw * 9 / 16, 100cqh)) / 2);
+}
+/* theater.js measures this HUD to size grid rows: keep its box a constant
+   40 px so the measurement never feeds back into the tile size (a wrapped
+   narrow HUD grows upward over the picture instead). */
+.ss-stage:not(.ss-focused, .ss-canvas) .ss-tile > .ss-hud {
+  block-size: 40px;
+  flex-wrap: wrap;
+  align-content: flex-end;
+}
+.ss-picture { grid-row: 1; grid-column: 1; position: relative; display: grid; place-items: center; background: var(--ss-screen); }
 .ss-video { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: contain; }
 .ss-message, .ss-play { position: relative; }
-
-/* Stream info: a quiet corner readout over the picture, never in the layout. */
+/* Stream info: a meta bug in the picture's top-left (.oa-bug.is-meta look). */
 .ss-stats-readout {
   position: absolute;
   inset-block-start: 8px;
   inset-inline-start: 8px;
   max-inline-size: calc(100% - 16px);
-  padding: 2px 7px;
-  border-radius: 5px;
-  background: color-mix(in srgb, var(--ss-screen) 80%, transparent);
-  color: var(--ss-text);
-  font-size: .75rem;
-  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: var(--oa-r-bug);
+  background: var(--oa-scrim);
+  color: var(--oa-wall-ink);
+  font-size: var(--oa-t-12);
+  font-weight: 700;
+  letter-spacing: .02em;
   line-height: 1.45;
   contain: layout paint;
   pointer-events: none;
 }
 .ss-stats-readout:empty { display: none; }
-.ss-stats-readout:is([data-state='paused'], [data-state='stalled']) { color: var(--ss-warn); }
+.ss-stats-readout:is([data-state='paused'], [data-state='stalled']) { color: var(--oa-attn); }
 .ss-stats-readout:is([data-state='measuring'], [data-state='unavailable']) { color: var(--ss-secondary); }
 .ss-hud .ss-stats[aria-pressed='true'] { color: var(--ss-live); }
-.ss-message { padding: 5px 10px; color: var(--ss-secondary); background: var(--ss-screen); border-radius: 6px; }
-
+.ss-message { padding: 5px 10px; color: var(--ss-secondary); background: var(--oa-scrim); border-radius: var(--oa-r-ctl); font-size: 13px; }
 /* Spotlight keeps the other players and their audio controls in a strip.
    Thumbnails shrink together to fit the strip, then it scrolls (5+ feeds). */
-.ss-focused > .ss-tile { flex: 1; border: 2px solid var(--ss-selected); }
+.ss-focused > .ss-tile { flex: 1; }
 .ss-focused .ss-wall {
   flex: 0 0 max(210px, var(--ss-strip, 30%));
   flex-flow: column nowrap;
@@ -216,67 +250,112 @@
 }
 .ss-focused .ss-wall .ss-tile { flex: 0 1 auto; min-block-size: 120px; }
 .ss-focused .ss-wall .ss-picture { aspect-ratio: 16/9; inline-size: 100%; align-self: stretch; }
-.ss-hud { gap: 3px; padding: 4px 6px 4px 12px; }
+/* Program feed (the spotlit stream): the largest 16:9 box the space allows,
+   so the lower third and HUD sit on the picture, not on letterbox bars
+   (contract §5 program sizing; the strip keeps its own size control). */
+.ss-focused > .ss-tile {
+  container: prog / size;
+  grid-template-rows: minmax(0, 1fr);
+  place-items: center;
+  background: transparent;
+}
+/* HUD: the bar under the video became an overlay. Name left as the lower
+   third; controls right on one solid scrim box (30x28 buttons). */
+.ss-hud {
+  grid-row: 1;
+  grid-column: 1;
+  align-self: end;
+  position: relative;
+  z-index: 2;
+  gap: 0;
+  padding: 0 8px 8px;
+  align-items: flex-end;
+  min-inline-size: 0;
+  pointer-events: none;
+}
+.ss-hud > * { pointer-events: auto; }
+.ss-hud > :not(.ss-name) { background: var(--oa-scrim); border-radius: 0; }
+.ss-hud > .ss-name + * { border-start-start-radius: var(--oa-r-ctl); border-end-start-radius: var(--oa-r-ctl); padding-inline-start: 2px; }
+.ss-hud > :last-child { border-start-end-radius: var(--oa-r-ctl); border-end-end-radius: var(--oa-r-ctl); }
+.ss-theater .ss-hud button { min-inline-size: 30px; min-block-size: 32px; padding: 2px 1px; color: var(--oa-wall-ink); border-radius: 0; background-clip: padding-box; }
+.ss-hud > button:last-child { border-start-end-radius: var(--oa-r-ctl); border-end-end-radius: var(--oa-r-ctl); }
+/* A disabled HUD control dims its icon, never its scrim (video must not show through). */
+.ss-theater .ss-hud button:disabled { opacity: 1; color: var(--oa-wall-ink2); }
 .ss-name {
-  flex: 1;
+  flex: 0 1 auto;
   display: block;
   min-inline-size: 0;
+  max-inline-size: 60%;
+  margin-inline-end: auto;
+  padding: 2px 8px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 600;
+  background: var(--oa-scrim);
+  color: var(--oa-wall-ink);
+  font-size: 14px;
+  font-stretch: var(--oa-w-cnd);
+  font-weight: 700;
+  line-height: 1.45;
+  border-radius: 0;
 }
-.ss-name::before {
+/* The program's lower third is the white name plate (17 px). */
+.ss-focused > .ss-tile .ss-name {
+  background: var(--oa-lt);
+  color: var(--oa-lt-ink);
+  font-size: var(--oa-t-17);
+  padding: 3px 10px;
+  line-height: 1.2;
+}
+/* Audio from this stream is audible: a small live mark before the name. */
+.ss-playing .ss-name::before {
   content: '';
   display: inline-block;
-  margin-inline-end: 8px;
+  margin-inline-end: 7px;
   width: 7px;
   height: 7px;
-  border: 1px solid var(--ss-secondary);
   border-radius: 50%;
   vertical-align: .1em;
+  background: var(--oa-wall-live);
 }
-.ss-playing .ss-name::before { border-color: var(--ss-live); background: var(--ss-live); }
-.ss-hud .ss-spotlight[aria-pressed='true'] { color: var(--ss-selected); }
+.ss-hud .ss-spotlight[aria-pressed='true'] { color: var(--oa-lt-ink); background: var(--oa-lt); }
 .ss-level {
   margin: 0;
   width: clamp(58px, 19cqi, 120px);
-  height: 30px;
-  accent-color: var(--ss-live);
+  height: 32px;
+  padding: 0 6px;
+  accent-color: var(--oa-wall-ink);
   cursor: pointer;
 }
 .ss-level:disabled { display: none; }
-.ss-percent { width: 5ch; text-align: end; color: var(--ss-secondary); font-size: .8125rem; margin-inline-end: 6px; }
-.ss-silent .ss-volume { color: var(--ss-warn); }
-.ss-silent .ss-level { accent-color: var(--ss-secondary); }
-
+.ss-percent { width: 5ch; height: 32px; line-height: 32px; text-align: end; color: var(--oa-wall-ink2); font-size: 13px; padding-inline-end: 6px; }
+.ss-silent .ss-volume { color: var(--oa-attn); }
+.ss-silent .ss-level { accent-color: var(--oa-wall-ink2); }
 /* Fit shows the whole picture; Fill covers the tile's own shape and may crop. */
 .ss-tile.ss-fill .ss-video { object-fit: cover; }
 .ss-hud .ss-fit[aria-pressed='true'] { color: var(--ss-live); }
 /* Filmstrip thumbnails keep their names readable; the choice still applies. */
 .ss-focused .ss-wall .ss-fit { display: none; }
 .ss-header > .ss-arrange { padding-inline: 10px; color: var(--ss-text); }
-
 /* Grid drag-to-reorder: the lifted tile follows the pointer, the tile under
-   it lights up as the drop target. No handles or extra chrome in grid. */
+   it lights up as the drop target. Flat rings, no shadows over video. */
 .ss-wall.ss-reorderable :is(.ss-picture, .ss-name) { cursor: grab; }
 .ss-tile.ss-lifted {
   position: relative;
   z-index: 5;
   opacity: .92;
-  box-shadow: 0 0 0 2px var(--ss-selected), 0 16px 36px #000000b3;
+  box-shadow: 0 0 0 2px var(--oa-lt);
 }
 .ss-tile.ss-lifted, .ss-tile.ss-lifted * { cursor: grabbing; }
-.ss-tile.ss-drop-target { box-shadow: 0 0 0 2px var(--focus, var(--ss-live)); }
+.ss-tile.ss-drop-target { box-shadow: 0 0 0 2px var(--oa-focus); }
 .ss-tile.ss-drop-target .ss-picture::after {
   content: '';
   position: absolute;
   inset: 0;
-  background: color-mix(in srgb, var(--ss-selected) 24%, transparent);
+  background: var(--oa-hud-hover);
   pointer-events: none;
 }
 .ss-wall.ss-gesture, .ss-wall.ss-gesture * { user-select: none; }
-
 /* Canvas: every tile floats at its own normalized rect (theater.js and
    canvas-layout.js set transform, width, height and z-index). The stage keeps
    8px around the wall so edge grips stay inside it. A host may pad the stage
@@ -290,19 +369,18 @@
   left: 0;
   grid-template-rows: minmax(0, 1fr) auto;
   overflow: visible;
-  box-shadow: 0 0 0 1px #ffffff14, 0 12px 28px #0000008c;
+  box-shadow: 0 0 0 1px var(--oa-wall-track);
   touch-action: none;
 }
-.ss-canvas .ss-picture { min-block-size: 0; overflow: hidden; border-radius: 9px 9px 0 0; }
+.ss-canvas .ss-picture { min-block-size: 0; overflow: hidden; border-radius: var(--oa-r-bug); }
 .ss-canvas :is(.ss-picture, .ss-name) { cursor: grab; }
 /* Keep the bottom and right grips clear of every HUD button. */
-.ss-stage.ss-canvas .ss-tile > .ss-hud { padding-block-end: 6px; padding-inline-end: 10px; }
-.ss-canvas .ss-tile:is(.ss-moving, .ss-resizing) { box-shadow: 0 0 0 2px var(--ss-selected), 0 18px 44px #000000b3; }
+.ss-stage.ss-canvas .ss-tile > .ss-hud { padding-block-end: 8px; padding-inline-end: 10px; }
+.ss-canvas .ss-tile:is(.ss-moving, .ss-resizing) { box-shadow: 0 0 0 2px var(--oa-lt); }
 .ss-canvas .ss-tile.ss-moving, .ss-canvas .ss-tile.ss-moving * { cursor: grabbing; }
 .ss-wall.ss-arranging > .ss-tile {
-  transition: transform .24s cubic-bezier(.2, .8, .2, 1), width .24s cubic-bezier(.2, .8, .2, 1), height .24s cubic-bezier(.2, .8, .2, 1);
+  transition: transform .24s var(--oa-ease);
 }
-
 /* Eight resize grips: 12px edge strips and 18px corners straddling the tile
    border. Corners draw an L-bracket that wakes on hover and lights up while
    held; edges show a short bar on hover. */
@@ -325,17 +403,17 @@
   color: var(--ss-secondary);
   opacity: 0;
   pointer-events: none;
-  transition: opacity .12s, color .12s;
+  transition: opacity var(--oa-dur-hover) linear;
 }
 .ss-grip-nw::before, .ss-grip-ne::before, .ss-grip-sw::before, .ss-grip-se::before {
   width: 16px;
   height: 16px;
   border: 0 solid currentColor;
 }
-.ss-grip-nw::before { top: 8px; left: 8px; border-width: 3px 0 0 3px; border-top-left-radius: 9px; }
-.ss-grip-ne::before { top: 8px; right: 8px; border-width: 3px 3px 0 0; border-top-right-radius: 9px; }
-.ss-grip-sw::before { bottom: 8px; left: 8px; border-width: 0 0 3px 3px; border-bottom-left-radius: 9px; }
-.ss-grip-se::before { bottom: 8px; right: 8px; border-width: 0 3px 3px 0; border-bottom-right-radius: 9px; }
+.ss-grip-nw::before { top: 8px; left: 8px; border-width: 3px 0 0 3px; border-top-left-radius: 4px; }
+.ss-grip-ne::before { top: 8px; right: 8px; border-width: 3px 3px 0 0; border-top-right-radius: 4px; }
+.ss-grip-sw::before { bottom: 8px; left: 8px; border-width: 0 0 3px 3px; border-bottom-left-radius: 4px; }
+.ss-grip-se::before { bottom: 8px; right: 8px; border-width: 0 3px 3px 0; border-bottom-right-radius: 4px; }
 .ss-grip-n::before, .ss-grip-s::before { left: calc(50% - 16px); width: 32px; height: 4px; border-radius: 2px; background: currentColor; }
 .ss-grip-n::before { top: 4px; }
 .ss-grip-s::before { bottom: 4px; }
@@ -343,115 +421,117 @@
 .ss-grip-e::before { right: 4px; }
 .ss-grip-w::before { left: 4px; }
 .ss-canvas .ss-tile:is(:hover, :focus-visible, .ss-moving, .ss-resizing) :is(.ss-grip-nw, .ss-grip-ne, .ss-grip-sw, .ss-grip-se)::before { opacity: .65; }
-.ss-grip:hover::before { opacity: 1; color: var(--ss-selected); }
-.ss-grip.ss-active::before { opacity: 1; color: var(--focus, var(--ss-live)); }
-
+.ss-grip:hover::before { opacity: 1; color: var(--oa-lt); }
+.ss-grip.ss-active::before { opacity: 1; color: var(--oa-focus); }
 /* Alignment hairlines while a snap holds. */
 .ss-guides { position: absolute; inset: 0; z-index: 1000; pointer-events: none; }
-.ss-guide { position: absolute; background: var(--ss-selected); box-shadow: 0 0 6px var(--ss-selected); }
+.ss-guide { position: absolute; background: var(--oa-focus); }
 .ss-guide-x { top: -8px; bottom: -8px; left: 0; width: 1px; }
 .ss-guide-y { left: -12px; right: -12px; top: 0; height: 1px; }
-
 @media (hover: hover) {
   .ss-theater button:enabled:not([aria-pressed='true'], .ss-play):hover {
     color: var(--ss-text);
-    background: var(--ss-hover);
+    background: var(--oa-hud-hover);
   }
-  .ss-theater .ss-hud .ss-close:enabled:hover { color: var(--ss-warn); }
-  .ss-theater .ss-play:hover, .ss-theater .ss-chooser .ss-confirm:enabled:hover { color: var(--ss-base); background: var(--ss-text); }
-  .ss-choice:not(:has(:disabled)):hover { background: var(--ss-hover); }
+.ss-theater .ss-hud button:enabled:not([aria-pressed='true']):hover { background: linear-gradient(var(--oa-hud-hover), var(--oa-hud-hover)) var(--oa-scrim); }
+.ss-theater .ss-hud .ss-close:enabled:hover { color: var(--oa-wall-ink); }
+.ss-theater .ss-play:hover { color: var(--oa-lt-ink); background: color-mix(in srgb, var(--oa-lt) 86%, var(--oa-s4)); }
+.ss-theater .ss-chooser button:enabled:not(.ss-confirm):hover { color: var(--oa-ink); background: var(--oa-s3); }
+.ss-theater .ss-chooser .ss-confirm:enabled:hover { color: var(--oa-plate-ink); background: color-mix(in srgb, var(--oa-plate) 86%, var(--oa-s4)); }
+.ss-choice:not(:has(:disabled)):hover { background: var(--oa-s3); }
 }
 @container feed (width < 450px) {
   .ss-percent { display: none; }
-  .ss-hud { gap: 1px; padding-inline: 9px 4px; }
-  .ss-hud button { min-inline-size: 31px; }
-  .ss-name { font-size: .8125rem; }
+.ss-hud { padding-inline: 4px; padding-block-end: 4px; }
+.ss-theater .ss-hud button { min-inline-size: 28px; }
+.ss-name { font-size: 13px; }
 }
 /* Narrow tiles with a volume slider give the name its own row; video-only
    tiles keep one row so the picture keeps its height. */
 @container feed (width < 290px) {
-  .ss-hud:has(> .ss-level:enabled) { flex-wrap: wrap; padding: 5px 6px 3px; }
-  .ss-hud:has(> .ss-level:enabled) .ss-name { flex-basis: 100%; padding-inline: 5px; }
-  .ss-level { flex: 1; min-width: 40px; }
-  .ss-hud:has(> .ss-level:enabled) .ss-spotlight { margin-inline-start: auto; }
-  .ss-stats-readout { inset-block-start: 4px; inset-inline-start: 4px; max-inline-size: calc(100% - 8px); padding-inline: 5px; font-size: .6875rem; }
+  .ss-hud:has(> .ss-level:enabled) { flex-wrap: wrap; padding: 0 4px 4px; row-gap: 2px; }
+.ss-hud:has(> .ss-level:enabled) .ss-name { flex-basis: 100%; max-inline-size: 100%; }
+.ss-level { flex: 1; min-width: 40px; }
+.ss-hud:has(> .ss-level:enabled) .ss-spotlight { margin-inline-start: auto; }
+.ss-stats-readout { inset-block-start: 4px; inset-inline-start: 4px; max-inline-size: calc(100% - 8px); padding-inline: 5px; font-size: var(--oa-t-12); }
 }
 /* Three layout buttons plus Reset: drop captions before anything overflows.
    Every button keeps its accessible name and tooltip. */
 @container theater (width < 780px) {
   .ss-header > .ss-arrange .ss-caption { display: none; }
-  .ss-header > .ss-arrange { padding-inline: 8px; }
+.ss-header > .ss-arrange { padding-inline: 8px; }
 }
 @container theater (width < 680px) {
   .ss-modes .ss-caption { display: none; }
-  .ss-modes button { padding-inline: 8px; }
+.ss-modes button { padding-inline: 8px; }
 }
 /* Narrow canvas tiles (canvas-layout.js measures) give the title its own row
    above one row of controls instead of squeezing it. */
-.ss-stage.ss-canvas .ss-stacked > .ss-hud { flex-wrap: wrap; row-gap: 0; padding-block-start: 6px; }
-.ss-stage.ss-canvas .ss-stacked > .ss-hud > .ss-name { flex-basis: 100%; padding-inline: 2px; line-height: 1.6; }
+.ss-stage.ss-canvas .ss-stacked > .ss-hud { flex-wrap: wrap; row-gap: 2px; }
+.ss-stage.ss-canvas .ss-stacked > .ss-hud > .ss-name { flex-basis: 100%; max-inline-size: 100%; }
 .ss-stage.ss-canvas .ss-stacked > .ss-hud > .ss-level { flex: 1; min-inline-size: 48px; }
 @container theater (width < 540px) {
   .ss-header { padding: 7px 8px; gap: 6px; }
-  .ss-modes button { padding-inline: 6px; }
-  .ss-modes .ss-caption, .ss-header > .ss-arrange .ss-caption { display: none; }
-  .ss-header > .ss-arrange { padding-inline: 5px; }
-  .ss-stage { padding: 0 6px 6px; gap: 6px; }
-  .ss-stage.ss-canvas { padding: 8px; }
-  .ss-wall { gap: 6px; }
+.ss-modes button { padding-inline: 6px; }
+.ss-modes .ss-caption, .ss-header > .ss-arrange .ss-caption { display: none; }
+.ss-header > .ss-arrange { padding-inline: 5px; }
+.ss-stage { padding: 0 6px 6px; gap: 6px; }
+.ss-stage.ss-canvas { padding: 8px; }
+.ss-wall { gap: 6px; }
 }
 @container theater (width < 370px) {
   .ss-count { display: none; }
 }
 @container theater (width < 580px) or (aspect-ratio < 6/5) {
   .ss-focused { flex-direction: column; }
-  .ss-focused .ss-wall { flex: 0 0 max(120px, var(--ss-strip, 30%)); flex-direction: row; }
-  /* Three thumbnails share an 878px strip; from four on, 240px keeps names
+.ss-focused .ss-wall { flex: 0 0 max(120px, var(--ss-strip, 30%)); flex-direction: row; }
+/* Three thumbnails share an 878px strip; from four on, 240px keeps names
      readable and the strip scrolls sideways instead. */
   .ss-focused .ss-wall .ss-tile { flex: 0 1 320px; min-inline-size: min(240px, 100%); min-block-size: 0; }
-  .ss-focused .ss-wall .ss-picture { aspect-ratio: auto; }
+.ss-focused .ss-wall .ss-picture { aspect-ratio: auto; }
 }
 @container theater (width < 440px) {
   .ss-header:has(.ss-size:not([hidden])) .ss-title { display: none; }
 }
 @media (forced-colors: active) {
   .ss-theater button[aria-pressed='true'] { border: 2px solid Highlight; }
-  .ss-theater :focus-visible, .ss-choice:has(:focus-visible) { outline-color: Highlight; }
-  .ss-chooser { border-color: CanvasText; }
-  .ss-stats-readout { border: 1px solid CanvasText; }
-  .ss-stage.ss-canvas .ss-tile { border: 1px solid CanvasText; }
-  .ss-grip::before, .ss-guide { forced-color-adjust: none; color: Highlight; background-color: Highlight; }
-  .ss-grip-nw::before, .ss-grip-ne::before, .ss-grip-sw::before, .ss-grip-se::before { background: none; }
+.ss-theater :focus-visible, .ss-choice:has(:focus-visible) { outline-color: Highlight; }
+.ss-chooser { border: 1px solid CanvasText; }
+.ss-stats-readout { border: 1px solid CanvasText; }
+.ss-stage.ss-canvas .ss-tile { border: 1px solid CanvasText; }
+.ss-grip::before, .ss-guide { forced-color-adjust: none; color: Highlight; background-color: Highlight; }
+.ss-grip-nw::before, .ss-grip-ne::before, .ss-grip-sw::before, .ss-grip-se::before { background: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .ss-wall.ss-arranging > .ss-tile, .ss-grip::before { transition: none; }
 }
-
-/* Snapshot: a short shutter flash over the picture when a frame is taken, and
-   a neutral note saying where it went. Nothing animates between snapshots. */
+/* Snapshot: a short one-shot shutter flash over the picture when a frame is
+   taken (240 ms, allowed over video), and a neutral note saying where it went. */
 .ss-shutter {
   position: absolute;
   inset: 0;
   z-index: 2;
-  background: #fff;
+  background: var(--oa-lt);
   opacity: 0;
   pointer-events: none;
 }
 .ss-tile.ss-flash .ss-shutter { animation: ss-shutter 240ms ease-out; }
-@keyframes ss-shutter { 0% { opacity: .85; } 100% { opacity: 0; } }
+@keyframes ss-shutter { 0% { opacity: .85; }
+100% { opacity: 0; }
+}
 .ss-snap-note {
   position: absolute;
   z-index: 3;
-  inset-block-end: 10px;
+  inset-block-start: 10px;
   inset-inline: 10px;
   inline-size: fit-content;
   max-inline-size: calc(100% - 20px);
   margin-inline: auto;
   padding: 4px 10px;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--ss-screen) 86%, transparent);
-  color: var(--ss-text);
-  font-size: .8125rem;
+  border-radius: var(--oa-r-ctl);
+  background: var(--oa-scrim);
+  color: var(--oa-wall-ink);
+  font-size: 13px;
   font-weight: 600;
   line-height: 1.4;
   text-align: center;

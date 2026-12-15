@@ -1,48 +1,56 @@
-#modMenu{position:fixed;z-index:50;min-width:200px;max-width:min(280px,calc(100vw - 8px));max-height:calc(100vh - 8px);overflow-y:auto;overscroll-behavior:contain;padding:6px;background:#111214;border:1px solid #2b2d31;border-radius:8px;box-shadow:0 8px 24px #000a;display:flex;flex-direction:column}
-#modMenu [role=menuitem]{background:transparent;color:#dbdee1;text-align:left;font-size:14px;font-weight:500;padding:7px 9px;border-radius:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#modMenu [role=menuitem]:is(:hover,:focus){background:#5865f2;color:white;outline:none}
-#modMenu [role=menuitem].danger{color:#f87b7f}
-#modMenu [role=menuitem].danger:is(:hover,:focus){background:#da373c;color:white}
-#modMenu [role=separator]{height:1px;background:#2e3035;margin:4px 6px;flex:none}
+#modMenu{position:fixed;z-index:50;min-width:200px;max-width:min(280px,calc(100vw - 8px));max-height:calc(100vh - 8px);overflow-y:auto;overscroll-behavior:contain;padding:6px;background:var(--oa-s1);color:var(--oa-ink);border:0;border-radius:var(--oa-r-pop);box-shadow:0 0 0 1px var(--oa-edge);display:flex;flex-direction:column}
+#modMenu [role=menuitem]{background:transparent;color:var(--oa-ink);text-align:left;font-size:14px;font-weight:500;padding:7px 9px;border-radius:var(--oa-r-ctl);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#modMenu [role=menuitem]:is(:hover,:focus){background:var(--oa-s3);color:var(--oa-ink);outline:none}
+/* Destructive items stay neutral (D3); the JS confirms them in a dialog. */
+#modMenu [role=menuitem].danger{color:var(--oa-ink)}
+#modMenu [role=menuitem].danger:is(:hover,:focus){background:var(--oa-s3);color:var(--oa-ink)}
+#modMenu [role=menuitem]:focus-visible{box-shadow:inset 0 0 0 2px var(--oa-focus)}
+#modMenu [role=separator]{height:1px;background:var(--oa-rule);margin:4px 6px;flex:none}
 
 /* User menu: header, inline volume, Mute for me, checkable items */
 /* 248 px leaves a slider track over 200 px: every whole percent is one pixel or more. */
-#modMenu.userMenu{width:248px;scrollbar-width:thin;scrollbar-color:#2e3035 transparent}
+#modMenu.userMenu{width:248px;scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent}
 #modMenu.userMenu>*{flex:none}
 .umHead{display:flex;align-items:center;gap:10px;padding:6px 8px 8px}
 .umHead .umAvatar{width:36px;height:36px;font-size:13px}
 .umWho{display:flex;flex-direction:column;gap:4px;min-width:0}
-.umName{font-size:15px;font-weight:700;color:#f2f3f5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.umName{font-size:15px;font-weight:700;color:var(--oa-ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .umPills{display:flex;flex-wrap:wrap;gap:4px}
-.umPill{font-size:10.5px;font-weight:700;letter-spacing:.3px;text-transform:uppercase;line-height:1;padding:3px 6px;border-radius:9px;background:#2b2d31;color:#b5bac1}
-.umPill.live{background:#da373c;color:white}
-.umPill.muted,.umPill.deaf{background:#3a2b30;color:#ffa1a9}
-.umPill.away{background:#3d3420;color:#f0b232}
-.umPill.local{background:#2c2f45;color:#c9cdfb}
-.umPill.online{background:#1f3a31;color:#6edfc2}
+/* Status pills are bugs (§6.1): 2 px, 12 px 700 condensed caps. */
+.umPill{display:inline-flex;align-items:center;height:var(--oa-bug);font-size:var(--oa-t-12);font-weight:700;font-stretch:var(--oa-w-cnd);letter-spacing:.04em;text-transform:uppercase;line-height:1;padding:0 6px;border-radius:var(--oa-r-bug);background:var(--oa-s3);color:var(--oa-ink2);white-space:nowrap}
+.umPill.live{background:var(--oa-rec);color:var(--oa-rec-ink)}
+.umPill.muted,.umPill.deaf{background:var(--oa-attn);color:var(--oa-attn-ink)}
+.umPill.away{background:var(--oa-attn);color:var(--oa-attn-ink)}
+.umPill.local{background:var(--oa-s3);color:var(--oa-ink2)}
+.umPill.online{background:var(--oa-s3);color:var(--oa-live-text)}
 .umVolume{padding:6px 8px 4px}
-.umVolumeHead{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:650;color:#b5bac1;text-transform:uppercase;letter-spacing:.4px}
+.umVolumeHead{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--oa-ink2)}
 .umVolumeHead .umLabel{flex:1}
-.umPercent{font-variant-numeric:tabular-nums;color:#f2f3f5;font-size:12.5px;letter-spacing:0;text-transform:none;min-width:36px;text-align:right}
-.umReset{padding:1px 6px;font-size:11px;font-weight:600;border-radius:4px;background:#2b2d31;color:#dbdee1;text-transform:none;letter-spacing:0}
-.umReset:is(:hover,:focus-visible){background:#5865f2;color:white;outline:none}
-/* Track filled to the value (--fill: 0-100 %), with a mark at 100 %. */
-.umSlider{--fill:50%;-webkit-appearance:none;appearance:none;display:block;width:100%;height:18px;margin:6px 0 2px;padding:0;border:0;border-radius:0;cursor:pointer;
-  background:linear-gradient(90deg,transparent calc(50% - 1px),#80848e calc(50% - 1px),#80848e calc(50% + 1px),transparent calc(50% + 1px)) center/100% 10px no-repeat,
-             linear-gradient(90deg,#5865f2 var(--fill),#4e5058 var(--fill)) center/100% 4px no-repeat}
-.umSlider::-webkit-slider-thumb{-webkit-appearance:none;width:12px;height:18px;border-radius:3px;background:white;box-shadow:0 1px 3px #0009;transition:transform .1s}
+.umPercent{font-variant-numeric:tabular-nums;color:var(--oa-ink);font-size:12.5px;min-width:36px;text-align:right}
+.umReset{padding:1px 6px;font-size:12px;font-weight:600;border-radius:var(--oa-r-ctl);background:var(--oa-s3);color:var(--oa-ink)}
+.umReset:is(:hover,:focus-visible){background:var(--oa-s4);color:var(--oa-ink);outline:none}
+.umReset:focus-visible{box-shadow:inset 0 0 0 2px var(--oa-focus)}
+/* Track filled to the value (--fill: 0-100 %), with a mark at 100 %. input.umSlider
+   out-specifies style.css input[type=range]{background:none}, which hid the track. */
+input.umSlider{--fill:50%;-webkit-appearance:none;appearance:none;display:block;width:100%;height:18px;margin:6px 0 2px;padding:0;border:0;border-radius:0;box-shadow:none;cursor:pointer;
+  background:linear-gradient(90deg,transparent calc(50% - 1px),var(--oa-edge) calc(50% - 1px),var(--oa-edge) calc(50% + 1px),transparent calc(50% + 1px)) center/100% 10px no-repeat,
+             linear-gradient(90deg,var(--oa-ink) var(--fill),var(--oa-s4) var(--fill)) center/100% 4px no-repeat}
+.umSlider::-webkit-slider-thumb{-webkit-appearance:none;width:12px;height:18px;border-radius:var(--oa-r-bug);background:var(--oa-plate);box-shadow:0 0 0 1px var(--oa-edge)}
 .umSlider:active::-webkit-slider-thumb{transform:scaleX(1.15)}
 .umSlider:focus{outline:none}
-.umSlider:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 2px #aab4ff}
+.umSlider:focus-visible{outline:none}
+.umSlider:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 2px var(--oa-focus)}
 .umSlider:disabled{opacity:.45;cursor:not-allowed}
-#modMenu .umCheck{display:flex;align-items:center;justify-content:space-between;gap:10px;background:transparent;color:#dbdee1;text-align:left;font-size:14px;font-weight:500;padding:7px 9px;border-radius:4px}
-#modMenu .umCheck:is(:hover,:focus){background:#5865f2;color:white;outline:none}
+#modMenu .umCheck{display:flex;align-items:center;justify-content:space-between;gap:10px;background:transparent;color:var(--oa-ink);text-align:left;font-size:14px;font-weight:500;padding:7px 9px;border-radius:var(--oa-r-ctl)}
+#modMenu .umCheck:is(:hover,:focus){background:var(--oa-s3);color:var(--oa-ink);outline:none}
+#modMenu .umCheck:focus-visible{box-shadow:inset 0 0 0 2px var(--oa-focus)}
 #modMenu .umCheck:disabled{opacity:.5}
-.umBox{flex:none;width:16px;height:16px;border:2px solid #80848e;border-radius:4px;display:grid;place-items:center}
-.umCheck[aria-checked=true] .umBox{background:#5865f2;border-color:#5865f2}
-.umCheck[aria-checked=true] .umBox::after{content:'';width:5px;height:9px;border:solid white;border-width:0 2px 2px 0;transform:translateY(-1px) rotate(45deg)}
-.umCheck:is(:hover,:focus)[aria-checked=true] .umBox{border-color:white}
-.umNote{margin:0;padding:0 9px;font-size:12px;line-height:1.4;color:#ffa4af}
+.umBox{flex:none;width:16px;height:16px;border:2px solid var(--oa-edge);border-radius:var(--oa-r-bug);display:grid;place-items:center}
+.umCheck[aria-checked=true] .umBox{background:var(--oa-plate);border-color:var(--oa-plate)}
+.umCheck[aria-checked=true] .umBox::after{content:'';width:5px;height:9px;border:solid var(--oa-plate-ink);border-width:0 2px 2px 0;transform:translateY(-1px) rotate(45deg)}
+.umCheck:is(:hover,:focus)[aria-checked=true] .umBox{border-color:var(--oa-plate)}
+.umNote{margin:0;padding:0 9px;font-size:12px;line-height:1.4;color:var(--oa-attn-text)}
+.umNote:not(:empty)::before{content:'';display:inline-block;flex:none;width:14px;height:14px;margin-inline-end:6px;vertical-align:-2px;background:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M12 8L12 12M12 16L12.01 16'/%3E%3C/svg%3E") center/contain no-repeat}
 .umNote:empty{display:none}
 /* Short windows (840x570): tighter rows so the whole menu fits. */
 @media (max-height:700px){
@@ -52,65 +60,77 @@
   .umVolume{padding:4px 8px 2px}
 }
 
-/* "Muted for you" mark on member rows, tree participants and call tiles */
-.localMute{display:inline-grid;place-items:center;flex:none;width:16px;height:16px;color:#f2a1a8;font-style:normal;margin-left:auto}
-.localMute .icon{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
-.tile b .localMute{margin-left:4px;vertical-align:middle}
+/* "Muted for you" mark on member rows, tree participants and call tiles:
+   a personal choice, so neutral ink (amber is for server/self mutes). */
+.localMute{display:inline-grid;place-items:center;flex:none;width:16px;height:16px;color:var(--oa-ink2);font-style:normal;margin-left:auto}
+.localMute .icon{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.tile b .localMute{margin-left:4px;vertical-align:middle;color:inherit}
 .localMuted .avatar{opacity:.6}
-#stage .tile:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+#stage .tile:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:-2px}
 
-:is(#modDialog,#modInfo,#modUser,#modAlert){width:min(460px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;background:#313338;color:#f2f3f5;padding:22px 24px;border:0;border-radius:12px;overscroll-behavior:contain}
-:is(#modDialog,#modInfo,#modUser,#modAlert) h2{font-size:20px;letter-spacing:-.3px;overflow-wrap:anywhere}
-:is(#modDialog,#modInfo,#modUser,#modAlert) p{margin:8px 0;color:#cad0d9;overflow-wrap:anywhere}
-:is(#modUser) :focus-visible{outline:2px solid #aab4ff;outline-offset:1px}
-#modDialog label{margin:12px 0 0;font-size:12px;color:#c4c9d4;text-transform:uppercase;letter-spacing:.4px}
-#modDialog :is(input:not([type=checkbox],[type=radio]),select,textarea){display:block;width:100%;margin-top:6px;padding:9px 10px;font:inherit;font-size:14px;font-weight:400;text-transform:none;letter-spacing:0;color:#f2f3f5;background:#1e1f22;border:1px solid #1e1f22;border-radius:6px}
+:is(#modDialog,#modInfo,#modUser,#modAlert){width:min(460px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;background:var(--oa-s1);color:var(--oa-ink);padding:22px 24px;border:0;border-radius:var(--oa-r-pop);box-shadow:0 0 0 1px var(--oa-edge);overscroll-behavior:contain}
+:is(#modDialog,#modInfo,#modUser,#modAlert) h2{font-size:20px;font-weight:700;font-stretch:var(--oa-w-cnd);letter-spacing:0;overflow-wrap:anywhere}
+:is(#modDialog,#modInfo,#modUser,#modAlert) p{margin:8px 0;color:var(--oa-ink2);overflow-wrap:anywhere}
+:is(#modUser) :focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+#modDialog label{margin:12px 0 0;font-size:12px;font-weight:600;color:var(--oa-ink2)}
+#modDialog :is(input:not([type=checkbox],[type=radio]),select,textarea){display:block;width:100%;margin-top:6px;padding:9px 10px;font:inherit;font-size:14px;font-weight:400;text-transform:none;letter-spacing:0;color:var(--oa-ink);background:var(--oa-s2);border:0;box-shadow:inset 0 0 0 1px var(--oa-edge);border-radius:var(--oa-r-ctl)}
 #modDialog textarea{resize:vertical;min-height:72px;max-height:30vh}
-#modDialog :is(input,select,textarea):focus,:is(#modDialog,#modInfo,#modAlert) :focus-visible{outline:2px solid #aab4ff;outline-offset:1px}
+#modDialog textarea::placeholder{color:var(--oa-ink3)}
+:is(#modDialog,#modInfo,#modAlert) :focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+#modDialog :is(input:not([type=checkbox],[type=radio]),select,textarea):focus{outline:none;box-shadow:inset 0 0 0 2px var(--oa-focus)}
+#modDialog :is(input:not([type=checkbox],[type=radio]),textarea)[aria-invalid=true]{box-shadow:inset 0 0 0 2px var(--oa-attn)}
 #modDialog :disabled:not(button){opacity:.6}
-#modDialog .modHint{text-align:left;text-transform:none;letter-spacing:0;font-weight:400;font-size:12px;color:#a7adb8;margin-top:4px}
-#modDialog .modCheck{display:flex;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-size:14px;font-weight:500;color:#dbdee1}
-#modDialog .modCheck input{width:auto;margin:0;accent-color:#5865f2}
+#modDialog .modHint{text-align:left;font-weight:400;font-size:12px;color:var(--oa-ink2);margin-top:4px}
+#modDialog .modCheck{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:500;color:var(--oa-ink)}
+#modDialog .modCheck input{width:auto;margin:0;accent-color:var(--oa-plate)}
 #modDialog fieldset{border:0;padding:0;margin:12px 0 0}
-#modDialog legend{font-size:12px;font-weight:650;color:#c4c9d4;text-transform:uppercase;letter-spacing:.4px;padding:0}
+#modDialog legend{font-size:12px;font-weight:600;color:var(--oa-ink2);padding:0}
 #modDialog .modScope .modCheck{margin-top:8px}
-#modDialog .modNote{font-size:13px;color:#b5bac1;background:#2b2d31;border-radius:6px;padding:8px 10px;margin-top:14px}
-.modError:not(:empty){color:#ffa4af!important;font-size:13px;margin-top:12px!important}
+/* Notes about consequences (ban scope ...) use the .oa-note look. */
+#modDialog .modNote{font-size:13px;color:var(--oa-ink2);background:var(--oa-s2);border-radius:var(--oa-r-bug);padding:8px 10px 8px 13px;margin-top:14px;box-shadow:inset 3px 0 0 var(--oa-attn)}
+:root[data-theme=onyx] #modDialog .modNote{box-shadow:inset 3px 0 0 var(--oa-attn),inset 0 0 0 1px var(--oa-rule)}
+.modError:not(:empty){color:var(--oa-attn-text)!important;font-size:13px;margin-top:12px!important}
+.modError:not(:empty)::before{content:'';display:inline-block;flex:none;width:14px;height:14px;margin-inline-end:6px;vertical-align:-2px;background:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M12 8L12 12M12 16L12.01 16'/%3E%3C/svg%3E") center/contain no-repeat}
 .modButtons{display:flex;justify-content:end;gap:10px;margin-top:20px}
-.modButtons button{padding:9px 16px;border-radius:4px;background:#4e5058;color:white;font-size:14px}
-.modButtons button:hover{background:#6d6f78}
-.modButtons .primary{background:#5865f2}
-.modButtons .primary:hover{background:#4752c4}
-.modButtons .danger{background:#da373c}
-.modButtons .danger:hover{background:#a12828}
+.modButtons button{padding:9px 16px;border-radius:var(--oa-r-ctl);background:var(--oa-s3);color:var(--oa-ink);font-size:14px}
+.modButtons button:hover{background:var(--oa-s4)}
+.modButtons .primary{background:var(--oa-plate);color:var(--oa-plate-ink)}
+.modButtons .primary:hover{background:color-mix(in srgb,var(--oa-plate) 86%,var(--oa-s4))}
+/* Kick / Ban / Delete submit: neutral (D3), the dialog itself is the confirm. */
+.modButtons .danger{background:var(--oa-s3);color:var(--oa-ink)}
+.modButtons .danger:hover{background:var(--oa-s4)}
 .modButtons button:disabled{cursor:not-allowed}
 #modDialog[aria-busy=true] .modButtons button[value=submit]{cursor:progress}
 
 :is(#modInfo,#modUser) dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 14px;margin:14px 0;font-size:14px}
-:is(#modInfo,#modUser) dt{color:#a7adb8;font-weight:600}
+:is(#modInfo,#modUser) dt{color:var(--oa-ink2);font-weight:600}
 :is(#modInfo,#modUser) dd{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
 #modUser{width:min(500px,calc(100vw - 24px))}
-#modUser .umCard{display:flex;align-items:center;gap:14px;padding-bottom:14px;border-bottom:1px solid #3f4147}
+#modUser .umCard{display:flex;align-items:center;gap:14px;padding-bottom:14px;border-bottom:1px solid var(--oa-rule)}
 #modUser .umCardAvatar{width:56px;height:56px;font-size:20px}
 #modUser .umCardWho{min-width:0}
-#modUser .umCardSub{margin:2px 0 0;font-size:13px;color:#a7adb8}
+#modUser .umCardSub{margin:2px 0 0;font-size:13px;color:var(--oa-ink2)}
 #modUser dd{white-space:normal;display:flex;flex-wrap:wrap;align-items:center;gap:6px}
-#modUser .umUid{font:12.5px ui-monospace,monospace;background:#1e1f22;border-radius:4px;padding:3px 6px;overflow-wrap:anywhere;min-width:0}
-#modUser .umCopy{padding:3px 10px;font-size:12px;border-radius:4px;background:#4e5058;color:white}
-#modUser .umCopy:hover{background:#5865f2}
-#modUser .umGroup{font-size:12px;font-weight:600;padding:2px 8px;border-radius:10px;background:#2b2d31;color:#dbdee1}
+/* User Info is not an Identity / Server tools dialog: no mono (§3). */
+#modUser .umUid{font:12.5px var(--oa-font);font-variant-numeric:tabular-nums;color:var(--oa-ink);background:var(--oa-s3);border-radius:var(--oa-r-bug);padding:3px 6px;overflow-wrap:anywhere;min-width:0}
+#modUser .umCopy{padding:3px 10px;font-size:12px;border-radius:var(--oa-r-ctl);background:var(--oa-s3);color:var(--oa-ink)}
+#modUser .umCopy:hover{background:var(--oa-s4)}
+#modUser .umGroup{font-size:12px;font-weight:600;padding:2px 8px;border-radius:var(--oa-r-bug);background:var(--oa-s3);color:var(--oa-ink)}
 #modUser .modError:empty{display:none}
 #modDialog .modGroups{max-height:min(34vh,260px);overflow:auto;padding-right:4px}
 #modDialog .modGroups .modCheck{margin-top:8px}
-#modInfo h3{font-size:12px;text-transform:uppercase;letter-spacing:.4px;color:#c4c9d4;margin:16px 0 6px}
-#modInfo .modDescription{white-space:pre-wrap;overflow-wrap:anywhere;max-height:min(40vh,320px);overflow:auto;background:#2b2d31;border-radius:6px;padding:10px 12px;font-size:14px;line-height:1.5}
+#modInfo h3{font-size:12px;font-weight:600;color:var(--oa-ink2);margin:16px 0 6px}
+#modInfo .modDescription{white-space:pre-wrap;overflow-wrap:anywhere;max-height:min(40vh,320px);overflow:auto;background:var(--oa-s2);border-radius:var(--oa-r-ctl);padding:10px 12px;font-size:14px;line-height:1.5}
+:root[data-theme=onyx] #modInfo .modDescription{box-shadow:inset 0 0 0 1px var(--oa-rule)}
 
-#modAlert{width:min(400px,calc(100vw - 24px));border-top:4px solid #f0b232}
-#modAlert .modPoke{font-size:16px;color:#f2f3f5;white-space:pre-wrap}
-#modAlert .modOlder{font-size:13px;color:#a7adb8}
-#modAlert time{color:#a7adb8;font-size:12px}
+/* Poke: needs you, so the amber bar stays. */
+#modAlert{width:min(400px,calc(100vw - 24px));border-top:4px solid var(--oa-attn)}
+#modAlert .modPoke{font-size:16px;color:var(--oa-ink);white-space:pre-wrap}
+#modAlert .modOlder{font-size:13px;color:var(--oa-ink2)}
+#modAlert time{color:var(--oa-ink2);font-size:12px;font-variant-numeric:tabular-nums}
 
-#modStatus{position:fixed;top:62px;left:50%;transform:translateX(-50%);z-index:40;max-width:min(560px,85vw);padding:10px 18px;border-radius:8px;background:#1e3b31;color:#d8ffef;box-shadow:0 8px 24px #0007;overflow-wrap:anywhere}
-#channelInfo{width:32px;height:32px;padding:6px;display:grid;place-items:center;background:transparent;color:#b5bac1}
-#channelInfo:hover{background:#3f4147;color:white}
+/* Status line: a toast-like box (s1 + edge ring), no elevation. */
+#modStatus{position:fixed;top:62px;left:50%;transform:translateX(-50%);z-index:40;max-width:min(560px,85vw);padding:10px 18px;border-radius:var(--oa-r-ctl);background:var(--oa-s1);color:var(--oa-ink);box-shadow:0 0 0 1px var(--oa-edge);overflow-wrap:anywhere}
+#channelInfo{width:32px;height:32px;padding:6px;display:grid;place-items:center;background:transparent;color:var(--oa-ink2)}
+#channelInfo:hover{background:var(--oa-s3);color:var(--oa-ink)}
 #channelInfo .icon{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}

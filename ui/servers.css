@@ -1,104 +1,120 @@
 /* The connection desk and the call rail share the same destination marks. */
-#welcome{height:100vh;display:grid;place-items:safe center;overflow:auto;background:#1e1f22;color:#f2f3f5;--soft:#c3c7d0;padding:20px}
-.serverDesk{width:min(860px,100%);display:grid;grid-template-columns:minmax(0,1fr) minmax(390px,52%);border-radius:16px;overflow:hidden;box-shadow:0 16px 48px #0003}
-.serverShelf{padding:34px 28px;min-width:0;background:#282a2f;display:flex;flex-direction:column}
+#welcome{height:100vh;display:grid;place-items:safe center;overflow:auto;background:var(--oa-s0);color:var(--oa-ink);--soft:var(--oa-ink2);padding:20px}
+.serverDesk{width:min(860px,100%);display:grid;grid-template-columns:minmax(0,1fr) minmax(390px,52%);border-radius:var(--oa-r-pop);overflow:hidden;box-shadow:0 0 0 1px var(--oa-edge)}
+.serverShelf{padding:34px 28px;min-width:0;background:var(--oa-s1);display:flex;flex-direction:column}
 .serverShelf .brand{margin-inline:6px;font-size:22px}
 #intro{margin:auto 6px}
 #wave{display:block;width:100%;margin:16px 0 30px}
-.serverShelf h2{font-size:18px;letter-spacing:-.3px}
+#wave rect{fill:var(--oa-ink3)}
+.serverShelf h2{font-size:18px}
 #intro p{max-width:34ch;margin-bottom:0}
-#login{background:#313338;padding:32px 38px;min-width:0}
-#login h1{font-size:26px;letter-spacing:-.7px}
-#login label{color:#e1e4ea;font-size:13px}
-#login input:not([type=checkbox]){border-radius:6px;color:white;background:#1e1f22;border-color:#787c86;caret-color:var(--mint)}
-#login input::placeholder{color:#aeb3bd}
+#login{background:var(--oa-s2);padding:32px 38px;min-width:0}
+#login h1{font-size:26px}
+#login label{color:var(--oa-ink);font-size:13px}
+#login :is(input:not([type=checkbox]),select){border:0;border-radius:var(--oa-r-ctl);color:var(--oa-ink);background:var(--oa-s2);box-shadow:inset 0 0 0 1px var(--oa-edge);caret-color:var(--oa-ink)}
+#login :is(input:not([type=checkbox]),select):focus{outline:none;box-shadow:inset 0 0 0 2px var(--oa-focus)}
+#login input::placeholder{color:var(--oa-ink3)}
 #login .remember{display:flex;align-items:center;gap:9px;font-weight:500;cursor:pointer;min-height:24px;margin-bottom:0}
-.remember input{flex:none;inline-size:17px;block-size:17px;margin:0;accent-color:#5865f2;cursor:pointer}
-#connect{width:100%;margin:18px 0 12px;padding:13px;background:#505cdb;color:white;border-radius:6px;font-size:15px}
-#connect:hover{background:#4550c6}
+.remember input{flex:none;inline-size:17px;block-size:17px;margin:0;cursor:pointer}
+#connect{width:100%;margin:18px 0 12px;padding:13px;background:var(--oa-plate);color:var(--oa-plate-ink);border-radius:var(--oa-r-ctl);font-size:15px}
+#connect:hover{background:color-mix(in srgb,var(--oa-plate) 86%,var(--oa-s4))}
 #login small{font-size:12px}
-#loginError{color:#ffabb0;margin:10px 0 0;font-size:13px}
+#loginError{color:var(--oa-attn-text);margin:10px 0 0;font-size:13px}
 #loginError:empty{margin:0}
+/* Errors: amber text with the Lucide circle-alert icon (never colour alone). */
+:is(#loginError,.savedEditError):not(:empty)::before{content:'';display:inline-block;flex:none;width:14px;height:14px;margin-inline-end:6px;vertical-align:-2px;background:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M12 8L12 12M12 16L12.01 16'/%3E%3C/svg%3E") center/contain no-repeat}
 /* Secondary start actions: identity status and Voice settings share one row of matching chips. */
 .startTools{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:14px}
 .startTools>button{min-height:30px;margin:0}
-#voiceSettingsOpen{display:flex;align-items:center;gap:7px;padding:7px 12px;border-radius:999px;background:#2b2d31;color:#dbdee1;font-size:12px;font-weight:600}
-#voiceSettingsOpen:hover{background:#393c43}
+#voiceSettingsOpen{display:flex;align-items:center;gap:7px;padding:7px 12px;border-radius:var(--oa-r-ctl);background:var(--oa-s3);color:var(--oa-ink);font-size:12px;font-weight:600}
+#voiceSettingsOpen:hover{background:var(--oa-s4)}
 #voiceSettingsOpen .icon{flex:none;width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-#welcome :focus-visible,#serverConfirm :focus-visible,main nav button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
-#welcome ::selection{background:#454fc5;color:white}
+#welcome :focus-visible,#serverConfirm :focus-visible,main nav button:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+#welcome ::selection{background:var(--oa-select);color:var(--oa-ink)}
 #bookmarks{margin-top:36px;display:flex;flex-direction:column;min-height:0;flex:1}
 #savedTitle{margin:0 6px 12px}
 #savedServers,#serverRail{overflow-y:auto;overscroll-behavior:contain}
-#savedServers{height:0;flex:1;min-height:112px;contain:size;padding:4px;scroll-padding:4px;margin-inline:-4px;scrollbar-width:thin;scrollbar-color:#626570 transparent}
+#savedServers{height:0;flex:1;min-height:112px;contain:size;padding:4px;scroll-padding:4px;margin-inline:-4px;scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent}
 .savedRow{display:flex;align-items:center;gap:4px;margin-bottom:6px}
 .savedRow>button,#newServer{background:none}
 .savedRow>button:first-child,#newServer{display:flex;align-items:center;gap:12px;text-align:start;padding:10px 8px;min-width:0;flex:1;overflow-wrap:anywhere}
 .savedRow bdi{display:block;font-variant-numeric:tabular-nums}
-.savedRow bdi+bdi{font-size:13px;font-weight:400;color:#c9cdd7;margin-top:2px}
-.savedRow>button:last-child{color:#ced1da;padding:9px 7px;font-size:12px;font-weight:500}
-.savedRow>button:hover,#newServer:hover{background:#36393f}
-.savedRow>button[aria-pressed=true]{background:#424665;box-shadow:inset 0 0 0 1px #8992ff}
-.savedRow>button:last-child:hover{color:#ffb1b6;background:#53363c}
+.savedRow bdi+bdi{font-size:13px;font-weight:400;color:var(--oa-ink2);margin-top:2px}
+/* Forget is neutral (D3); the confirm dialog guards it. */
+.savedRow>button:last-child{color:var(--oa-ink2);padding:9px 7px;font-size:12px;font-weight:500}
+.savedRow>button:hover,#newServer:hover{background:var(--oa-s3)}
+.savedRow>button[aria-pressed=true]{background:var(--oa-s3);box-shadow:inset 0 0 0 2px var(--oa-plate)}
+.savedRow>button:last-child:hover{color:var(--oa-ink);background:var(--oa-s3)}
 /* Edit sits between the server and Forget; neutral, not destructive. */
-.savedRow .savedEditButton{flex:none;color:#ced1da;padding:9px 7px;font-size:12px;font-weight:500}
-.savedRow .savedEditButton:hover{color:white;background:#3a3e5c}
+.savedRow .savedEditButton{flex:none;color:var(--oa-ink2);padding:9px 7px;font-size:12px;font-weight:500}
+.savedRow .savedEditButton:hover{color:var(--oa-ink);background:var(--oa-s3)}
 .savedRow.editing{display:block;margin-bottom:10px}
-.savedEdit{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px;padding:12px;border-radius:8px;background:#313338;box-shadow:inset 0 0 0 1px #4e5162}
-.savedEdit label{margin:0;font-size:12px;font-weight:600;color:#c9cdd7;min-width:0}
-.savedEdit input{display:block;width:100%;box-sizing:border-box;margin-top:4px;padding:7px 9px;border-radius:6px;border:1px solid #4e5162;background:#1e1f22;color:white;font:inherit;font-size:13px;font-weight:400}
-.savedEdit input:focus{outline:none;border-color:#8b91ff}
-.savedEditError{grid-column:1/-1;margin:0;color:#ffabb0;font-size:12.5px}
+.savedEdit{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px;padding:12px;border-radius:var(--oa-r-pop);background:var(--oa-s2);box-shadow:inset 0 0 0 1px var(--oa-rule)}
+.savedEdit label{margin:0;font-size:12px;font-weight:600;color:var(--oa-ink2);min-width:0}
+.savedEdit :is(input,select){display:block;width:100%;box-sizing:border-box;margin-top:4px;padding:7px 9px;border-radius:var(--oa-r-ctl);border:0;background:var(--oa-s2);box-shadow:inset 0 0 0 1px var(--oa-edge);color:var(--oa-ink);font:inherit;font-size:13px;font-weight:400}
+.savedEdit :is(input,select):focus{outline:none;box-shadow:inset 0 0 0 2px var(--oa-focus)}
+.savedEditError{grid-column:1/-1;margin:0;color:var(--oa-attn-text);font-size:12.5px}
 .savedEditError:empty{display:none}
 .savedEditActions{grid-column:1/-1;display:flex;justify-content:flex-end;gap:8px}
-.savedEditActions button{padding:7px 14px;border-radius:6px;background:#484c56;color:#f2f3f5;font-size:13px}
-.savedEditActions button:hover{background:#575c67}
-.savedEditActions .primary{background:#505cdb;color:white}
-.savedEditActions .primary:hover{background:#4550c6}
+.savedEditActions button{padding:7px 14px;border-radius:var(--oa-r-ctl);background:var(--oa-s3);color:var(--oa-ink);font-size:13px}
+.savedEditActions button:hover{background:var(--oa-s4)}
+.savedEditActions .primary{background:var(--oa-plate);color:var(--oa-plate-ink)}
+.savedEditActions .primary:hover{background:color-mix(in srgb,var(--oa-plate) 86%,var(--oa-s4))}
+/* Identity per server: a select beside the text fields, same shape and colours (rule above). */
+#login select{cursor:pointer}
+/* A deleted identity is a note (needs you): .oa-note look. */
+#serverIdentityNote,.savedEditNote{padding:6px 10px;border-radius:var(--oa-r-bug);background:var(--oa-s2);box-shadow:inset 3px 0 0 var(--oa-attn);color:var(--oa-ink2)}
+#serverIdentityNote{margin:6px 0 0;font-size:12.5px}
+.savedEditNote{display:block;margin-top:4px;font-size:12px;font-weight:400}
+:root[data-theme=onyx] :is(#serverIdentityNote,.savedEditNote){box-shadow:inset 3px 0 0 var(--oa-attn),inset 0 0 0 1px var(--oa-rule)}
 @media(max-width:900px){.savedEdit{grid-template-columns:1fr}}
 /* Login form: alias and default channel stay folded away on first run. */
-#moreOptions{margin-top:14px;border-radius:6px}
-#moreOptions summary{width:max-content;max-width:100%;cursor:pointer;color:#c9cdd7;font-size:13px;font-weight:600;padding:2px 0;list-style-position:inside}
-#moreOptions summary:hover{color:white}
+#moreOptions{margin-top:14px;border-radius:var(--oa-r-ctl)}
+#moreOptions summary{width:max-content;max-width:100%;cursor:pointer;color:var(--oa-ink2);font-size:13px;font-weight:600;padding:2px 0;list-style-position:inside}
+#moreOptions summary:hover{color:var(--oa-ink)}
 #moreOptions[open] summary{margin-bottom:2px}
 #moreOptions label{margin-top:10px}
-#newServer{margin-top:12px;flex:none;color:var(--mint);gap:22px;padding:12px 18px}
+#newServer{margin-top:12px;flex:none;color:var(--oa-ink);gap:22px;padding:12px 18px}
 .plus{display:grid;place-items:center;width:20px;height:20px;flex:none}
-.plus:before,.plus:after{content:'';grid-area:1/1;width:18px;height:2px;background:currentColor;border-radius:2px}
+.plus:before,.plus:after{content:'';grid-area:1/1;width:18px;height:2px;background:currentColor;border-radius:var(--oa-r-bug)}
 .plus:after{transform:rotate(90deg)}
-#serverConfirm{width:min(420px,90vw);background:#313338;padding:24px;border:0;border-radius:12px;color:#f2f3f5;overscroll-behavior:contain}
+#serverConfirm{width:min(420px,90vw);background:var(--oa-s1);padding:24px;border:0;border-radius:var(--oa-r-pop);box-shadow:0 0 0 1px var(--oa-edge);color:var(--oa-ink);overscroll-behavior:contain}
 #serverConfirm h2{font-size:22px}
-#serverConfirm p{margin:12px 0;color:#cad0d9;overflow-wrap:anywhere}
-#serverConfirm #confirmDetail{color:#f2f3f5;font-weight:600}
+#serverConfirm p{margin:12px 0;color:var(--oa-ink2);overflow-wrap:anywhere}
+#serverConfirm #confirmDetail{color:var(--oa-ink);font-weight:600}
 #serverConfirm>div{display:flex;justify-content:end;gap:10px;margin-top:24px}
-#cancelServer{background:#484c56}#cancelServer:hover{background:#575c67}
-#confirmServer{background:#b52c3a}#confirmServer:hover{background:#a12531}
+/* Forget / Disconnect are neutral (D3): the dialog itself is the confirm. */
+#cancelServer,#confirmServer{background:var(--oa-s3);color:var(--oa-ink)}
+#cancelServer:hover,#confirmServer:hover{background:var(--oa-s4)}
 
 main nav{min-height:0;padding-bottom:12px}
 main nav>*{flex:none}
 #serverRail{display:flex;flex-direction:column;align-items:center;gap:10px;flex:0 1 auto;width:100%;min-height:0;scroll-padding-block:4px}
 #serverRail:empty{display:none}
 #serverRail::-webkit-scrollbar{width:4px}
-#serverRail::-webkit-scrollbar-thumb{background:#626570;border-radius:2px}
-.serverMark,main nav .serverMark,#addServer{display:grid;place-items:center;width:48px;height:48px;flex:none;border-radius:50%;font-size:13px;font-weight:700;font-variant-numeric:tabular-nums;padding:0;letter-spacing:-.3px}
-.savedRow .serverMark{width:40px;height:40px;font-size:11px}
-.serverMark.tint0{--disc:#3b426e;--ink:#e1e5ff}
-.serverMark.tint1{--disc:#633652;--ink:#ffdfeb}
-.serverMark.tint2{--disc:#2a505d;--ink:#c1f2ff}
-.serverMark.tint3{--disc:#533b71;--ink:#eedcff}
-.serverMark.tint4{--disc:#265247;--ink:#c1ffdf}
+#serverRail::-webkit-scrollbar-thumb{background:var(--oa-s4);border-radius:var(--oa-r-bug)}
+/* Rail (contract §5): 44 px squircles with identity tints; the current server
+   is the plate with its 4 px pill (desktop.css); + is a quiet s3 square. */
+.serverMark,main nav .serverMark,#addServer{display:grid;place-items:center;width:48px;height:48px;flex:none;border-radius:var(--oa-r-srv);font-size:13px;font-weight:700;font-stretch:var(--oa-w-cnd);font-variant-numeric:tabular-nums;padding:0;letter-spacing:0}
+main nav :is(.serverMark,#addServer){width:44px;height:44px}
+.savedRow .serverMark{width:40px;height:40px;font-size:12px}
+.serverMark.tint0{--disc:var(--oa-id1);--ink:var(--oa-id-ink)}
+.serverMark.tint1{--disc:var(--oa-id2);--ink:var(--oa-id-ink)}
+.serverMark.tint2{--disc:var(--oa-id3);--ink:var(--oa-id-ink)}
+.serverMark.tint3{--disc:var(--oa-id4);--ink:var(--oa-id-ink)}
+.serverMark.tint4{--disc:var(--oa-id5);--ink:var(--oa-id-ink)}
 .serverMark,main nav .serverMark{background:var(--disc);color:var(--ink)}
-main #badge.serverMark{background:#505cdb;color:white;font-size:13px}
-#addServer{background:var(--surface);color:var(--green)}
-#addServer:hover{background:var(--green);color:var(--rail);border-radius:15px}
-#serverRail button:is(:hover,:focus-visible){background:#505cdb;color:white;border-radius:15px}
-main nav button:focus-visible{outline-color:white;outline-offset:-2px}
-/* Rail pill: a short white bar on hover or keyboard focus; the current server keeps the tall one. */
+main #badge.serverMark{background:var(--oa-plate);color:var(--oa-plate-ink);font-size:13px}
+#addServer{background:var(--oa-s3);color:var(--oa-ink2)}
+#addServer:hover{background:var(--oa-s4);color:var(--oa-ink)}
+#serverRail button:is(:hover,:focus-visible){background:var(--oa-s4);color:var(--oa-ink)}
+main nav button:focus-visible{outline-color:var(--oa-focus);outline-offset:-2px}
+/* Rail pill: a short ink bar on hover or keyboard focus; the current server keeps the tall plate one. */
 #home,#serverRail button{position:relative}
-#home:before,#serverRail button:before{content:'';position:absolute;left:calc(24px - var(--servers)/2);top:50%;width:4px;height:0;transform:translateY(-50%);border-radius:0 4px 4px 0;background:white;pointer-events:none}
+#home:before,#serverRail button:before{content:'';position:absolute;left:calc(22px - var(--servers)/2);top:50%;width:4px;height:0;transform:translateY(-50%);border-radius:0 var(--oa-r-ctl) var(--oa-r-ctl) 0;background:var(--oa-ink);pointer-events:none}
 :is(#home,#serverRail button):is(:hover,:focus-visible):before{height:20px}
-#serverTip{position:fixed;inset-inline-start:calc(var(--servers) + 6px);background:#101113;color:white;padding:9px 12px;font-weight:600;font-size:14px;border-radius:7px;box-shadow:0 4px 12px #0004;max-width:360px;overflow-wrap:anywhere;z-index:5;pointer-events:none}
-@media(prefers-reduced-motion:no-preference){#serverRail button,#addServer{transition:border-radius .14s ease-out,background-color .14s}}
+#serverTip{position:fixed;inset-inline-start:calc(var(--servers) + 6px);background:var(--oa-s1);color:var(--oa-ink);padding:9px 12px;font-weight:600;font-size:14px;border-radius:var(--oa-r-ctl);box-shadow:0 0 0 1px var(--oa-edge);max-width:360px;overflow-wrap:anywhere;z-index:5;pointer-events:none}
+#serverRail button,#addServer{transition:background-color var(--oa-dur-hover) linear}
 @media(max-width:900px){#login{padding-inline:26px}.serverShelf{padding-inline:20px}}
 @media(max-height:640px){
   #welcome{padding-block:12px}#login,.serverShelf{padding-block:22px}#login label{margin-top:12px}

@@ -111,7 +111,8 @@ export function createUserPop({api,state,avatar,server,closeOthers,openSettings,
     const s=state(), p=self()
     if(!s || !p) return
     name.textContent=p.name; name.title=p.name
-    face.replaceChildren(avatar(p.name),dot)
+    // Your roster entry, so your uploaded TeamSpeak avatar shows (and follows a change).
+    face.replaceChildren(avatar(p.name,p),dot)
     dot.className='upDot'+(p.isAway?' away':'')
     dot.title=p.isAway?'Away':'Online'
     presence.textContent=p.isAway?('Away'+(p.awayMessage?` — ${p.awayMessage}`:'')):'Online'

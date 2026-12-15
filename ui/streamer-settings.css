@@ -1,0 +1,70 @@
+/* Streamer Mode settings page (ui/streamer-settings.js, contract-026 §7.5).
+   Layout only; On Air tokens and components. The Live preview reuses the
+   redaction of ui/streamer-mode.css (transparent text under a dotted
+   placeholder in ink3, 0.12em tracking): dots, never a smear (D8). */
+.smHead{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+.smHeadText{min-width:0}
+.smHeadActions{display:flex;align-items:center;gap:6px;flex:none;padding-top:6px}
+.smKbd{display:inline-flex;gap:4px;margin-inline-end:6px}
+.smKbd .oa-kbd{font-size:11px;padding:2px 6px}
+#settings .smHead .oa-switch,.smPage .oa-switch,.smPage .oa-check{border:0;padding:0}
+.smHead .oa-switch:focus-visible,.smPage .oa-switch:focus-visible,.smPage .oa-check:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+.smPage .oa-switch:disabled{opacity:.45;cursor:default}
+.smPage .oa-check:disabled{cursor:default}
+
+.smPage{display:grid;gap:16px}
+.smStatus[hidden]{display:none}
+.smStatus{display:flex;align-items:center;gap:8px;margin:0;font-size:var(--oa-t-13);color:var(--oa-ink2)}
+
+/* Preview pair: small copies of the sidebar and DM column. */
+.smPair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
+.smMini{margin:0;min-width:0;overflow:hidden;border-radius:var(--oa-r-bug);background:var(--oa-s0)}
+:root[data-theme=ash] .smMini{background:var(--oa-s1);box-shadow:inset 0 0 0 1px var(--oa-rule)}
+:root[data-theme=onyx] .smMini{box-shadow:inset 0 0 0 1px var(--oa-rule)}
+.smMini .lab{display:flex;align-items:center;gap:8px;padding:8px 10px;font-size:12.5px;color:var(--oa-ink2)}
+.smScr{height:172px;margin:0 10px 10px;display:grid;grid-template-columns:26px minmax(0,116px) minmax(0,1fr);overflow:hidden;background:var(--oa-s2);box-shadow:inset 0 0 0 1px var(--oa-rule)}
+.smScr .r1{background:var(--oa-s0);display:flex;flex-direction:column;align-items:center;gap:5px;padding-top:6px}
+.smScr .r1 i{width:16px;height:16px;border-radius:5px;background:var(--oa-s4)}
+.smScr .r1 i.w{background:var(--oa-plate)}
+.smScr .r2{background:var(--oa-s1);padding:7px;display:flex;flex-direction:column;gap:5px;font-size:10.5px;color:var(--oa-ink2);min-width:0}
+.smScr .r2>*,.smScr .r3>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.smScr .r2 b{font-size:11px;color:var(--oa-ink);font-stretch:var(--oa-w-cnd)}
+.smScr .r3{padding:8px;display:flex;flex-direction:column;gap:6px;font-size:10.5px;color:var(--oa-ink2);min-width:0}
+.smScr .dm{background:var(--oa-s3);padding:6px 7px;border-radius:var(--oa-r-bug);color:var(--oa-ink)}
+.smScr .dm b{font-size:10.5px;display:block}
+.smScr .dm span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* "What viewers see": the categories ticked under Hide, redacted the way
+   ui/streamer-mode.css does it while armed. */
+.smMini.is-live:is([data-prev-address]) [data-mini~="address"],
+.smMini.is-live:is([data-prev-invite]) [data-mini~="invite"],
+.smMini.is-live:is([data-prev-dm]) [data-mini~="dm"],
+.smMini.is-live:is([data-prev-ai-key]) [data-mini~="ai-key"]{position:relative;color:transparent;user-select:none}
+.smMini.is-live:is([data-prev-address]) [data-mini~="address"]::after,
+.smMini.is-live:is([data-prev-invite]) [data-mini~="invite"]::after,
+.smMini.is-live:is([data-prev-dm]) [data-mini~="dm"]::after,
+.smMini.is-live:is([data-prev-ai-key]) [data-mini~="ai-key"]::after{content:"••••••";position:absolute;inset:0;overflow:hidden;color:var(--oa-ink3);letter-spacing:.12em;white-space:nowrap;pointer-events:none}
+
+/* Turn on | Hide */
+.smCols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px}
+#settings .smSect{margin:0 0 4px;font-size:var(--oa-t-17);font-stretch:var(--oa-w-cnd);font-weight:700;color:var(--oa-ink)}
+.smRow{display:flex;align-items:center;gap:10px;min-width:0;padding:7px 0;border-bottom:1px solid var(--oa-rule);font-size:13.5px;color:var(--oa-ink)}
+.smLabel{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.smRow small{margin-inline-start:auto;flex:none;font-size:var(--oa-t-12);color:var(--oa-ink3);white-space:nowrap}
+.smRow.is-off .smLabel{color:var(--oa-ink3)}
+.smPage .oa-check .icon{width:13px;height:13px;stroke-width:3}
+.smPage .oa-check.is-off .icon{visibility:hidden}
+.smNote{margin-top:10px}
+.smNote>.icon{width:16px;height:16px;flex:none}
+.smNote span{text-wrap:pretty}
+
+/* Direct messages shown on request while armed (10 s). */
+[data-sensitive-shown]{outline:1px dashed var(--oa-edge);outline-offset:2px}
+
+@media (max-width:1000px),(max-height:640px){
+  .smPair{gap:10px}
+  .smScr{height:150px;grid-template-columns:22px minmax(0,96px) minmax(0,1fr)}
+  .smCols{gap:16px}
+  .smKbd{display:none}
+}
+@media (max-width:760px){.smCols{grid-template-columns:minmax(0,1fr)}}
+.smPage small{text-align:start}

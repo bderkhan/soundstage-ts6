@@ -1,0 +1,11 @@
+mediabunny: vendored by scripts/vendor-mediabunny.mjs from these npm tarballs (sha256 of the .tgz):
+  mediabunny 1.66.7 (MPL-2.0)  mediabunny-1.66.7.tgz  4183287ab2c9b12bea6a90bc73f5aadf1602b09a19c558ae42df03c93cab14e2
+  @mediabunny/aac-encoder 1.66.7 (MPL-2.0 (wrapper), LGPL-2.1-or-later (FFmpeg AAC encoder in WASM))  mediabunny-aac-encoder-1.66.7.tgz  e88685b53c2fac7be570e6db5b873d2592738fb9e2de5c856c74911144041dc5
+Copied unmodified except the import rewrites listed in the script. sha256  file  <- source
+d531d133181dd8e93b36dff812f6a308a543b2833f1cd3a820b9e4015fe2f1ab  mediabunny.min.mjs  <- mediabunny-1.66.7.tgz:package/dist/bundles/mediabunny.min.mjs
+13909378822229ded043761e5a16159c2ce8c431c176f3370d87f7f9e8221732  mediabunny.worker.js  <- mediabunny-1.66.7.tgz:package/dist/bundles/mediabunny.worker.js
+3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04  LICENSE  <- mediabunny-1.66.7.tgz:package/LICENSE
+fe3cadb6f06db90aac7aabc3a89d14a5473f71ff8a29556cf381b2988476e037  mediabunny-aac-encoder.min.mjs  <- mediabunny-aac-encoder-1.66.7.tgz:package/dist/bundles/mediabunny-aac-encoder.min.mjs (imports rewritten)
+d4e60010ff12b0ebc1c06e6866b1183542b36498396e6a1a1f94d992b5c0d968  mediabunny-aac-encoder.worker.js  <- mediabunny-aac-encoder-1.66.7.tgz:package/dist/bundles/mediabunny-aac-encoder.worker.js
+246041b6ecf9bc32d718a62c57877c78b5eb397b6467e74ed7ae2626ab189c30  licenses/ffmpeg/COPYING.LGPLv2.1  <- mediabunny-aac-encoder-1.66.7.tgz:package/licenses/ffmpeg/COPYING.LGPLv2.1
+e6dc72d5665a1ebd6dcc841de59278dad4ca77ecc47b03f1064a55c3e9ea8bb8  licenses/ffmpeg/LICENSE.txt  <- mediabunny-aac-encoder-1.66.7.tgz:package/licenses/ffmpeg/LICENSE.md

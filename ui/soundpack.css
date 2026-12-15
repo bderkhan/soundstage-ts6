@@ -1,0 +1,36 @@
+/* Sound Pack & Custom Sounds card (Settings > Notifications & Chat, ui/soundpack.js).
+   Reads the On Air tokens (Dark / Onyx / Ash). */
+#settings .soundPack{margin:20px 0 4px;padding:14px 16px 12px}
+#settings .soundPack .settingsHint{margin:4px 0 12px;line-height:1.45}
+.spThemeRow{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px}
+.spLabel{font-size:12px;font-weight:600;color:var(--oa-ink2)}
+/* Theme picker: .oa-seg look, the selected option is the plate. */
+.spThemes{position:relative;flex:1 1 300px;min-width:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;padding:3px;border-radius:var(--oa-r-ctl);background:var(--oa-s2);box-shadow:inset 0 0 0 1px var(--oa-edge)}
+.spRadio{position:absolute;inset:0 auto auto 0;inline-size:1px;block-size:1px;margin:0;padding:0;border:0;opacity:0;pointer-events:none}
+#settings label.spSeg{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;min-width:0;margin:0;padding:6px 8px;border-radius:var(--oa-r-bug);color:var(--oa-ink2);text-align:center;cursor:pointer;transition:background-color var(--oa-dur-hover) linear}
+#settings label.spSeg:hover{background:var(--oa-s3);color:var(--oa-ink)}
+.spSegName{font-size:13px;font-weight:600;color:inherit}
+.spSegHint{max-width:100%;overflow:hidden;font-size:12px;font-weight:400;white-space:nowrap;text-overflow:ellipsis;opacity:.85}
+#settings .spRadio:checked+label.spSeg{background:var(--oa-plate);color:var(--oa-plate-ink)}
+#settings .spRadio:checked+label.spSeg .spSegName{font-weight:700}
+#settings .spRadio:focus-visible+label.spSeg{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:-2px}
+.spGroup{margin-top:12px}
+#settings .spGroupTitle{margin:0 0 2px;font-size:12px;font-weight:600;letter-spacing:0;text-transform:none;color:var(--oa-ink2)}
+.spList{margin:0;padding:0;list-style:none}
+.spRow{display:grid;grid-template-columns:minmax(72px,104px) minmax(0,1fr) auto auto auto;align-items:center;gap:6px;min-height:34px;padding:3px 0;border-top:1px solid var(--oa-rule)}
+.spRow:first-child{border-top:0}
+.spName{overflow:hidden;font-size:13px;font-weight:600;white-space:nowrap;text-overflow:ellipsis;color:var(--oa-ink)}
+/* File-name chips: 2 px, s3. Custom = edge ring; broken = amber (needs you). */
+.spSource{justify-self:start;max-width:100%;overflow:hidden;padding:2px 9px;border-radius:var(--oa-r-bug);font-size:12px;line-height:18px;white-space:nowrap;text-overflow:ellipsis;background:var(--oa-s3);color:var(--oa-ink2)}
+.spSource.spCustom{background:var(--oa-s3);color:var(--oa-ink);box-shadow:inset 0 0 0 1px var(--oa-edge)}
+.spSource.spBroken{background:color-mix(in srgb,var(--oa-attn) 15%,transparent);color:var(--oa-attn-text);box-shadow:inset 0 0 0 1px var(--oa-attn)}
+#settings .spRow button,#settings #soundPackResetAll{padding:5px 10px;border-radius:var(--oa-r-ctl);font-size:12px;line-height:18px;background:var(--oa-s3);color:var(--oa-ink)}
+#settings .spRow button:hover:not(:disabled),#settings #soundPackResetAll:hover:not(:disabled){background:var(--oa-s4)}
+#settings .spRow button:disabled,#settings #soundPackResetAll:disabled{cursor:default}
+#settings .spRow button.spOff{visibility:hidden}
+.spFoot{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:28px;margin-top:10px}
+#settings #soundPackState{flex:1;min-width:0;margin:0;font-size:12.5px;line-height:1.4;color:var(--oa-ink2)}
+#settings #soundPackState.spBad{color:var(--oa-attn-text)}
+#settings #soundPackState.spBad:not(:empty)::before{content:'';display:inline-block;flex:none;width:14px;height:14px;margin-inline-end:6px;vertical-align:-2px;background:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M12 8L12 12M12 16L12.01 16'/%3E%3C/svg%3E") center/contain no-repeat}
+#settings #soundPackResetAll{flex:none}
+#settings #soundPackResetAll[hidden]{display:none}

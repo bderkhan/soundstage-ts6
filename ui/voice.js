@@ -1,7 +1,8 @@
 import {output} from './output.js'
-import {Filter,constraints,sameProcessing} from './noise-filter.js'
+import {Filter,constraints,sameProcessing,limit} from './noise-filter.js'
 import {prefs,audioPro} from './prefs.js'
 import {chimes} from './chimes.js'
+import {hideStreamSources} from './stream-audio.js'; hideStreamSources() // [lane-stream-audio] mic/speaker pickers never list the stream-audio virtual source/sink
 const $ = id => document.getElementById(id)
 // Voice settings microphone input gain as a linear factor (0..2).
 const inputGain=()=>audioPro.get('inputGain')/100
@@ -208,7 +209,7 @@ export class Voice {
   // or the capture is not the chosen device.
   async start() {
     if (!input.ready) throw new Stale()
-    this.hold=false
+    this.cancelled=false
     const choice=input.chosen
     // Echo cancellation, gain control and WebRTC noise suppression as set in
     // Voice settings; the AI modes run in the capture graph (wire).
@@ -218,26 +219,30 @@ export class Voice {
     try { stream=await navigator.mediaDevices.getUserMedia({audio}) }
     catch (error) {
       // Gone or access refused: require a new explicit choice.
-      if (!this.closed && !this.hold && choice===input.chosen && (['NotAllowedError','SecurityError'].includes(error?.name) || choice.id && ['NotFoundError','OverconstrainedError'].includes(error?.name))) input.fail()
+      if (!this.closed && !this.cancelled && choice===input.chosen && (['NotAllowedError','SecurityError'].includes(error?.name) || choice.id && ['NotFoundError','OverconstrainedError'].includes(error?.name))) input.fail()
       throw error
     }
     const track=stream.getAudioTracks()[0]
     const foreign=track?.readyState!=='live' || !!choice.id && track.getSettings().deviceId!==choice.id
-    if (this.closed || this.hold || choice!==input.chosen || !input.ready || foreign) {
+    if (this.closed || this.cancelled || choice!==input.chosen || !input.ready || foreign) {
       stream.getTracks().forEach(t=>t.stop())
       if (foreign && !this.closed && choice===input.chosen) input.fail()
       throw new Stale()
     }
     this.stream=stream; this.applied=applied; input.capturing=true
     try {
-      this.tx={hang:0,talking:false,time:0}
-      await this.wire(()=>{ if (this.closed || this.hold || choice!==input.chosen || !input.ready || !this.live) throw new Stale() })
+      this.tx={hang:0,talking:false,time:0,inFlight:0,eosPending:false}
+      await this.wire(()=>{ if (this.closed || this.cancelled || choice!==input.chosen || !input.ready || !this.live) throw new Stale() })
       const encoder=this.encoder=new AudioEncoder({output:chunk=>{
-        if (this.muted || encoder!==this.encoder || this.deaf) return
+        if (encoder!==this.encoder) return
+        const tx=this.tx
+        if (tx.inFlight>0) tx.inFlight--
+        if (this.muted || this.deaf) { tx.eosPending=false; return }
         const data=new Uint8Array(chunk.byteLength)
         chunk.copyTo(data)
         window.stage.transmit(data)
         this.activity('self')
+        if (tx.eosPending && tx.inFlight===0) { tx.eosPending=false; window.stage.transmit(new Uint8Array()) }
       },error:()=>{ if (encoder===this.encoder) this.dropped('Microphone encoder stopped. You are muted.') }})
       encoder.configure({codec:'opus',sampleRate:48000,numberOfChannels:1,bitrate:32000,opus:{frameDuration:20000}})
       // Unplugged, access revoked or stopped by the system.
@@ -285,6 +290,71 @@ export class Voice {
   // The processed microphone signal of the live capture graph (what voice
   // activity sees and the encoder sends), or null.
   get tap() { return this.capture?.filter.output ?? null }
+  // Soundboard seam: {active, allowed, input} where input is an AudioNode in
+  // this.ctx (the board bus, mono). While set, input feeds the frames
+  // worklet's second input and the transmit tap, and frame() mixes it after
+  // the noise filter; it is sent only while active and allowed are both true.
+  // Set it to null when the board is idle: the worklet then sees no second
+  // input and every frame is exactly the microphone frame. After a context
+  // change (taps changed()) the owner sets a bus built on the new context.
+  #board = null
+  #boardLink = null
+  get board() { return this.#board }
+  set board(board) {
+    const next=board && typeof board==='object' && board.input instanceof AudioNode ? board : null
+    if (next===this.#board) return
+    this.#detachBoard()
+    this.#board=next
+    this.#attachBoard()
+    this.#txWire()
+  }
+  #attachBoard() {
+    const b=this.#board, node=this.capture?.node
+    if (!b || !node || b.input.context!==this.ctx || this.#boardLink?.node===node) return
+    b.input.connect(node,0,1)
+    this.#boardLink={input:b.input,node}
+  }
+  #detachBoard() {
+    const link=this.#boardLink
+    this.#boardLink=null
+    if (link) try { link.input.disconnect(link.node) } catch { /* graph already gone */ }
+  }
+  // Transmit tap (recorders, the replay buffer): what is actually sent, the
+  // microphone while it transmits plus the board bus while it transmits,
+  // summed. The gates follow frame()'s decisions. Built on first use, once
+  // per context; never connected to the speakers, so unused it costs nothing.
+  #tx = null
+  get txTap() {
+    if (this.#tx?.ctx!==this.ctx) {
+      const ctx=this.ctx, tap=new GainNode(ctx), mic=new GainNode(ctx,{gain:0}), board=new GainNode(ctx,{gain:0})
+      mic.connect(tap); board.connect(tap)
+      this.#tx={ctx,tap,mic,board,micFrom:null,boardFrom:null,micOpen:false,boardOpen:false}
+      this.#txWire()
+    }
+    return this.#tx.tap
+  }
+  #txWire() {
+    const t=this.#tx
+    if (!t || t.ctx!==this.ctx) return
+    const micFrom=this.capture?.filter.output ?? null, boardFrom=this.#board?.input.context===this.ctx ? this.#board.input : null
+    if (t.micFrom!==micFrom) {
+      try { t.micFrom?.disconnect(t.mic) } catch { /* graph already gone */ }
+      t.micFrom=micFrom; micFrom?.connect(t.mic)
+    }
+    if (t.boardFrom!==boardFrom) {
+      try { t.boardFrom?.disconnect(t.board) } catch { /* graph already gone */ }
+      t.boardFrom=boardFrom; boardFrom?.connect(t.board)
+    }
+  }
+  #txGates(mic,board) {
+    const t=this.#tx
+    if (!t || t.ctx!==this.ctx) return
+    for (const [key,open] of [['mic',mic],['board',board]]) {
+      if (t[key+'Open']===open) continue
+      t[key+'Open']=open
+      t[key].gain.setTargetAtTime(open?1:0,t.ctx.currentTime,0.005)
+    }
+  }
   get filter() { return this.capture?.filter ?? null }
   // Capture graph on the current context, built again when the context is
   // replaced. check() throws when the capture is no longer wanted.
@@ -302,7 +372,8 @@ export class Voice {
       this.unwire()
       // Microphone -> noise filter (direct until its engine is ready) ->
       // 20 ms frames for voice activity and the Opus encoder.
-      const src=ctx.createMediaStreamSource(this.stream), node=new AudioWorkletNode(ctx,'frames')
+      // Input 0: the microphone; input 1: the soundboard bus while one is set.
+      const src=ctx.createMediaStreamSource(this.stream), node=new AudioWorkletNode(ctx,'frames',{numberOfInputs:2})
       const filter=new Filter(ctx,{onchange:()=>{ if(filter===this.capture?.filter) this.onchain() },onfail:()=>{ if(filter===this.capture?.filter) void this.reprocess() }})
       this.capture={src,node,filter}
       node.port.onmessage=({data})=>this.frame(data,node)
@@ -311,17 +382,21 @@ export class Voice {
       filter.input.gain.value=inputGain()
       src.connect(filter.input); filter.output.connect(node).connect(ctx.destination)
       void filter.set(prefs.get('noiseSuppression'))
+      this.#attachBoard(); this.#txWire()
       this.changed()
       return
     }
   }
   unwire() {
     if (!this.capture) return
+    this.#detachBoard()
     this.capture.src.disconnect(); this.capture.filter.close(); this.capture.node.disconnect(); this.capture.node.port.close(); this.capture=null
     this.send(false)
+    this.#txGates(false,false); this.#txWire()
     this.changed()
   }
-  // Transmit open/close edges (voice activity or push to talk, unmuted).
+  // Transmit open/close edges of your microphone (voice activity or push to
+  // talk, unmuted). The soundboard has its own gate in txTap.
   send(open) {
     if (open===this.sending) return
     this.sending=open
@@ -333,6 +408,19 @@ export class Voice {
     const input=this.capture?.filter.input
     if (input) input.gain.setTargetAtTime(inputGain(),input.context.currentTime,0.02)
   }
+  // Push-to-talk hold sources: 'app' (the in-app key) and 'global' (a global
+  // hold key). Transmit stays open while either is held, so releasing one
+  // never drops the other. Every press acts like the in-app key always did
+  // (a repeat re-presses after a mute); the release (with its delay) comes
+  // once the last source lets go.
+  #holds = new Set()
+  hold(source,down) {
+    if (source!=='app' && source!=='global') return
+    if (down) { this.#holds.add(source); this.pushToTalk(true); return }
+    this.#holds.delete(source)
+    if (!this.#holds.size) this.pushToTalk(false)
+  }
+  get holds() { return [...this.#holds] }
   // Push-to-talk key down/up. A release keeps the gate open for the release
   // delay so the end of a word is not cut; pressing again, mute, deafen and
   // disconnect (stop/close) cancel the tail at once.
@@ -349,21 +437,44 @@ export class Voice {
     return false
   }
   // One 20 ms frame of the current capture graph: voice activity or push to
-  // talk, then encode.
+  // talk, then encode. The worklet posts the microphone frame alone, or
+  // {mic, board} while the board bus carries audio. Voice activity reads the
+  // microphone only. An open board frame is mixed here (same frame, no added
+  // latency) and soft-limited with the noise filter's limit(); the
+  // microphone counts only while it is itself open. Without an open board
+  // the microphone frame is encoded exactly as it arrived.
   frame(data,node) {
     const encoder=this.encoder, tx=this.tx
     if (node!==this.capture?.node) return
-    if (this.muted || this.deaf || this.closed || !encoder) return this.send(false)
-    const rms=Math.sqrt(data.reduce((total,x)=>total+x*x,0)/data.length)
+    const mic=data instanceof Float32Array ? data : data?.mic, bus=data instanceof Float32Array ? null : data?.board
+    if (!(mic instanceof Float32Array)) return
+    if (this.muted || this.deaf || this.closed || !encoder) { this.#txGates(false,false); return this.send(false) }
+    const rms=Math.sqrt(mic.reduce((total,x)=>total+x*x,0)/mic.length)
     if (rms>Number($('threshold').value)/1000) tx.hang=14
-    const open=$('mode').value==='ptt' ? this.pttOpen : tx.hang>0
+    const userOpen=!!($('mode').value==='ptt' ? this.pttOpen : tx.hang>0)
     if (tx.hang>0) tx.hang--
-    this.send(!!open)
-    if (!open) { if(tx.talking) window.stage.transmit(new Uint8Array()); tx.talking=false; return }
+    const b=this.#board, boardOpen=bus instanceof Float32Array && bus.length===mic.length && b?.active===true && b?.allowed===true
+    const open=userOpen || boardOpen
+    this.send(userOpen)
+    this.#txGates(userOpen,boardOpen)
+    if (!open) {
+      if (tx.talking) {
+        if (tx.inFlight>0) tx.eosPending=true
+        else window.stage.transmit(new Uint8Array())
+      }
+      tx.talking=false
+      return
+    }
+    tx.eosPending=false
     if (encoder.encodeQueueSize>4) return
-    const frame=new AudioData({format:'f32',sampleRate:48000,numberOfFrames:data.length,numberOfChannels:1,timestamp:tx.time,data})
+    let pcm=mic
+    if (boardOpen) {
+      pcm=new Float32Array(mic.length)
+      for (let i=0;i<mic.length;i++) pcm[i]=limit((userOpen?mic[i]:0)+bus[i])
+    }
+    const frame=new AudioData({format:'f32',sampleRate:48000,numberOfFrames:pcm.length,numberOfChannels:1,timestamp:tx.time,data:pcm})
     tx.time+=20000
-    encoder.encode(frame); frame.close(); tx.talking=true
+    encoder.encode(frame); tx.inFlight++; frame.close(); tx.talking=true
   }
   get live() { return this.stream?.getAudioTracks()[0]?.readyState==='live' }
   stop() {

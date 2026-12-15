@@ -1,23 +1,29 @@
 /* Voice settings: microphone level meter, test row and processing options. */
-#micMeter{--level:0;--mark:.38;position:relative;height:10px;border-radius:6px;background:#12141b;border:1px solid #33394a;overflow:hidden;margin:2px 0 10px}
-#micLevel{position:absolute;inset:0;transform-origin:left center;transform:scaleX(var(--level));background:#4b5166;transition:transform 60ms linear}
-#micMeter.open #micLevel{background:var(--mint,#6edfc2)}
-#micMark{position:absolute;top:-1px;bottom:-1px;left:calc(var(--mark) * 100%);width:2px;margin-left:-1px;background:#ffd479}
+/* Meter: s3 track with a 1 px rule ring; the fill turns green while the voice
+   gate is open; the voice activation threshold mark is ink. */
+#micMeter{--level:0;--mark:.38;position:relative;height:10px;border-radius:var(--oa-r-bug);background:var(--oa-s3);border:1px solid var(--oa-rule);overflow:hidden;margin:2px 0 10px}
+#micLevel{position:absolute;inset:0;transform-origin:left center;transform:scaleX(var(--level));background:var(--oa-ink3);transition:transform 60ms linear}
+#micMeter.open #micLevel{background:var(--oa-live)}
+#micMark{position:absolute;top:-1px;bottom:-1px;left:calc(var(--mark) * 100%);width:2px;margin-left:-1px;background:var(--oa-ink)}
 #micMeter:not(.testing) #micLevel{transform:scaleX(0)}
 #micTestRow{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 #micTestRow button{padding:8px 12px;font-size:13px}
-#micTestRow button[aria-pressed="true"]{background:#3a2f4a;color:#e9d9ff}
+/* Test running: the pressed plate (not red: nothing is sent). */
+#micTestRow button[aria-pressed="true"]{background:var(--oa-plate);color:var(--oa-plate-ink)}
+#micTestRow button[aria-pressed="true"]:hover{background:color-mix(in srgb,var(--oa-plate) 86%,var(--oa-s4))}
 #micTestRow label{display:flex;align-items:center;gap:8px;margin:0;font-weight:500;cursor:pointer}
-#micTestRow input{inline-size:17px;block-size:17px;margin:0;padding:0;accent-color:#5865f2}
+#micTestRow input{inline-size:17px;block-size:17px;margin:0;padding:0}
 #micTestState{font-size:12px;margin:8px 0 4px}
 #processing{border:0;padding:0;margin:18px 0 0}
-#processing legend{font-size:12px;font-weight:650;color:#c9cedd;padding:0;margin-bottom:4px}
+#processing legend{font-size:12px;font-weight:600;color:var(--oa-ink2);padding:0;margin-bottom:4px}
 #processing label:not(.choice){display:grid;grid-template-columns:auto 1fr;gap:2px 9px;align-items:center;margin:10px 0 0;font-weight:500;cursor:pointer}
-#processing label:not(.choice) input{inline-size:17px;block-size:17px;margin:0;padding:0;accent-color:#5865f2;cursor:pointer}
-#processing small{grid-column:2;text-align:start;color:#a7adbf;font-weight:400}
+#processing label:not(.choice) input{inline-size:17px;block-size:17px;margin:0;padding:0;cursor:pointer}
+#processing small{grid-column:2;text-align:start;color:var(--oa-ink2);font-weight:400}
 #processing .choice{margin-top:10px}
 #nsHelp{font-size:12px;margin:6px 0 8px}
-#nsStatus{display:inline-block;font-size:12px;line-height:1.4;margin:0 0 4px;padding:4px 10px;border-radius:10px;background:#262a36;color:#a7adbf;font-variant-numeric:tabular-nums}
-#nsStatus.on{color:#d7dce6}
-#nsStatus.live{background:#1d3a35;color:#b9f5e6}
-#nsStatus.warn{background:#4a2f22;color:#ffd2b8}
+#nsStatus{display:inline-block;font-size:12px;line-height:1.4;margin:0 0 4px;padding:4px 10px;border-radius:var(--oa-r-bug);background:var(--oa-s3);color:var(--oa-ink2);font-variant-numeric:tabular-nums}
+#nsStatus.on{color:var(--oa-ink)}
+#nsStatus.live{color:var(--oa-live-text)}
+/* Fallback/unavailable: .oa-note look (needs you). */
+#nsStatus.warn{background:var(--oa-s2);color:var(--oa-ink2);box-shadow:inset 3px 0 0 var(--oa-attn)}
+:root[data-theme=onyx] #nsStatus.warn{box-shadow:inset 3px 0 0 var(--oa-attn),inset 0 0 0 1px var(--oa-rule)}

@@ -1,0 +1,77 @@
+/* Soundstage Server tools, "Clips and files" tab (media-studio-contract-026).
+   Ship as ui/clip-access.css (new file, its own lane; server-admin.css is not
+   touched). Prefix .ca-*. The switch reflects what the SERVER says now, and
+   the table shows every permission a press will change before you press it. */
+
+.ca{display:grid;gap:14px;align-content:start;min-width:0}
+.ca-head{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 14px;align-items:start}
+.ca-head .oa-switch{margin-top:3px}
+.ca-head h3{font-stretch:var(--oa-w-cnd);font-weight:700;font-size:var(--oa-t-17);margin:0;line-height:1.25}
+.ca-state{grid-column:2;font-size:13px;color:var(--oa-ink2)}
+.ca-state b{color:var(--oa-ink);font-weight:600}
+.ca-head .oa-icbtn{grid-row:1/span 2;grid-column:3}
+.ca-lead{font-size:13.5px;color:var(--oa-ink2);max-width:70ch;margin:0;text-wrap:pretty}
+.ca-scope{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px 16px}
+.ca-scope .oa-seg{justify-self:start}
+/* Permission table: real <table>; machine names in mono (Server tools rule, §3) */
+.ca-tbl{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+.ca-tbl th{font-size:12px;font-weight:600;color:var(--oa-ink3);text-align:left;padding:0 10px 6px 0;border-bottom:1px solid var(--oa-rule);white-space:nowrap}
+.ca-tbl td{padding:7px 10px 7px 0;border-bottom:1px solid var(--oa-rule);vertical-align:top;line-height:20px;color:var(--oa-ink2)}
+.ca-tbl td:first-child{color:var(--oa-ink)}
+.ca-tbl td code{display:block;font-family:var(--oa-mono);font-size:12px;color:var(--oa-ink3)}
+.ca-tbl .n{font-stretch:var(--oa-w-cnd);font-weight:700;font-size:15px;line-height:20px;color:var(--oa-ink);white-space:nowrap}
+.ca-tbl .to{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.ca-tbl .to .ic{width:14px;height:14px;color:var(--oa-ink3)}
+.ca-tbl .same{color:var(--oa-ink3);font-size:12.5px}
+.ca-foot{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12.5px;color:var(--oa-ink3)}
+.ca-done{display:inline-flex;gap:6px;align-items:center;font-size:12.5px;color:var(--oa-ink);font-weight:600}
+.ca-done .ic{width:16px;height:16px;color:var(--oa-ink2)}
+/* "Partly on": the server has some of these powers but not all */
+.oa-switch[aria-checked=mixed]{background:var(--oa-s4);box-shadow:inset 0 0 0 1px var(--oa-edge)}
+.oa-switch[aria-checked=mixed]::after{left:11px;background:var(--oa-ink)}
+.ca-progress{display:grid;gap:6px;font-size:12.5px;color:var(--oa-ink2)}
+
+/* ====================================================================
+   Builder integration (media-viewer-026): the panel inside Server tools,
+   the delete switch, the upload limit, and the first-connect ask. Tokens only.
+   ==================================================================== */
+.ca-ic{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.ca :is(p,h3){margin:0}
+.ca .oa-field>label{margin:0}
+.ca select{margin:0;height:36px;padding:0 10px;font-size:13.5px}
+.ca .oa-switch[aria-disabled=true]{opacity:.45;cursor:default}
+.ca .oa-switch:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+.ca .oa-icbtn{padding:0}
+.ca .oa-icbtn:disabled{opacity:.45;cursor:default}
+.ca .oa-btn{padding:0 14px}
+.ca .oa-btn--sm{padding:0 10px}
+.ca .oa-btn--quiet{padding:0 8px}
+.ca-head h3{color:var(--oa-ink)}
+.ca-del{padding-top:12px;border-top:1px solid var(--oa-rule)}
+.ca-quota{display:flex;gap:6px;align-items:center;min-width:0;flex-wrap:wrap}
+.ca-quota .oa-input{width:132px;flex:none}
+.ca-quota .oa-input input{all:unset;flex:1;min-width:0;height:100%;font:inherit;color:var(--oa-ink);font-variant-numeric:tabular-nums}
+.ca-unit{color:var(--oa-ink3);font-size:12.5px;flex:none}
+.ca .oa-err{margin:0}
+.ca .oa-err .ca-ic,.ca .oa-note .ca-ic,.ca-done .ca-ic{width:16px;height:16px;flex:none}
+.ca .oa-note .ca-ic{margin-top:1px;color:var(--oa-ink2)}
+.ca-tbl .to .ca-ic{width:14px;height:14px;color:var(--oa-ink3)}
+.ca-progress .oa-load>i{width:100%}
+.ca-foot .oa-btn{height:28px}
+@media (max-width:900px){.ca-scope{grid-template-columns:minmax(0,1fr)}}
+/* Server tools' own h3/button rules are ID-scoped; the panel keeps the contract's. */
+#adminDialog #caPanel .ca-head h3{font-stretch:var(--oa-w-cnd);font-weight:700;font-size:var(--oa-t-17);color:var(--oa-ink);margin:0;line-height:1.25}
+#adminDialog #caPanel button.oa-icbtn{padding:0;background:transparent;color:var(--oa-ink2)}
+#adminDialog #caPanel button.oa-icbtn:hover{background:var(--oa-s3);color:var(--oa-ink)}
+#adminDialog #caPanel button.oa-btn{padding:0 14px;font-size:13.5px}
+#adminDialog #caPanel button.oa-btn--sm{padding:0 10px;font-size:13px}
+#adminDialog #caPanel button.oa-btn--quiet{padding:0 8px;background:transparent;color:var(--oa-ink2)}
+#adminDialog #caPanel button.oa-btn--quiet:hover{background:var(--oa-s3);color:var(--oa-ink)}
+
+/* First-connect ask (contract §7.3): a toast at the stage's bottom right, no auto-dismiss. */
+.ca-ask{position:fixed;right:16px;bottom:84px;z-index:40;width:min(380px,calc(100vw - 32px))}
+.ca-ask p{margin:0}
+.ca-ask .oa-toast__hd .ca-ic{width:16px;height:16px;flex:none;color:var(--oa-ink2)}
+.ca-ask .act .oa-btn{padding:0 10px}
+.ca-ask__status:empty{display:none}
+.ca-ask__status{font-size:12.5px;color:var(--oa-ink2)}

@@ -1,8 +1,8 @@
-import {app, BrowserWindow, dialog, ipcMain, session, shell} from 'electron'
+import {app, BrowserWindow, dialog, ipcMain, protocol, session, shell} from 'electron'
 import {ErrorCode, floodWaitMs} from '@honeybbq/teamspeak'
 import {join} from 'node:path'
 import {pathToFileURL} from 'node:url'
-import {Session} from './session.mjs'
+import {Session, HostMessageQuit} from './session.mjs'
 import {StreamRefusedError} from './streams.mjs'
 import {installCapturePolicy} from './capture-policy.mjs'
 import {installDetached} from './detached.mjs'
@@ -19,11 +19,89 @@ import {installTrayHotkeys} from './tray-hotkeys.mjs'
 import {installIdle} from './idle.mjs'
 import {installRecording} from './recording.mjs'
 import {installSnapshot} from './snapshot.mjs'
+import {installSounds} from './sounds.mjs'
+// [lane-imports] Wave 026 lanes add their imports here, one line each:
+// [lane-A] protocol.mjs  [lane-B] icons.mjs  [lane-C] server-branding.mjs
+// [lane-E] streamer-mode.mjs  [lane-hotkeys] hotkeys.mjs
+// [lane-stream-audio] stream-audio.mjs  [lane-soundboard] soundboard.mjs
+// [lane-clips] clips.mjs  [lane-ai] ai-agents-store.mjs, ai-runtime.mjs
+import {installSoundboard} from './soundboard.mjs' // [lane-soundboard]
+import {installStreamAudio, stopStreamAudio} from './stream-audio.mjs' // [lane-stream-audio]
+// [lane-hotkeys] Global hold keys: input hook worker (Windows/X11) or the
+// Wayland GlobalShortcuts portal; started per connection by desktop.sync().
+import {installHotkeys} from './hotkeys.mjs'
+let hotkeys
+import {createInvites} from './invites.mjs'
+import {installProtocolHandler, requestInstanceLock} from './protocol-handler.mjs'
+import {installIcons} from './icons.mjs'
+import {installBranding} from './server-branding.mjs'
+import {installStreamer} from './streamer.mjs'
+import {installAiRuntime} from './ai-runtime.mjs'
+let aiRuntime
+// [lane-media] Media Studio: editor media I/O, server media + ssmedia://, admin clip sharing.
+import {installMediaIO} from './media-io.mjs'
+import {installMediaLibrary, MEDIA_SCHEME_PRIVILEGES} from './media-library.mjs'
+import {installServerClipsAdmin} from './server-clips-admin.mjs'
+let mediaIO, mediaLibrary
+import {installClips} from './clips.mjs' // [lane-clips]
+let clips // [lane-clips]
+
+// [lane-A] One Soundstage per profile (userData; set --user-data-dir or
+// app.setPath('userData') before this module loads to run another). A second
+// launch hands its argv to this one and quits without opening a window: a
+// single strict ts3server:// / tsserver:// argument becomes a pending invite
+// (never a connection by itself), anything else only focuses the window.
+const invites=createInvites()
+const primary=requestInstanceLock(app,{v:1})
+if (!primary) app.quit()
+else app.on('second-instance',(_e,argv)=>{ invites.secondInstance(argv) })
+// [lane-B] [lane-C] [lane-E] per-window and per-connection engines (openWindow).
+let icons, branding, streamer
 
 const page = pathToFileURL(join(import.meta.dirname,'ui/index.html')).href
 const identity=createIdentityStore()
 let win, active, capture, detached, browserViewer, files, overlay, desktop, idle, avatars, recording, connecting=false, generation=0
 function trusted(e) { return !!win && !win.isDestroyed() && e.sender===win.webContents && e.senderFrame===win.webContents.mainFrame && e.senderFrame?.url===page }
+
+// Wave 026 seams: one IPC channel per feature (preload.cjs namespaces of the
+// same name). Until a lane calls provide(channel, handler) from its tagged
+// block, the trusted page gets the empty state below for read operations
+// and {error:'Unavailable'} for everything else; nothing is started, stored
+// or fetched. Handlers receive (event, op, arg) from the trusted page only.
+const SEAMS={
+  invite:{state:{pending:null}},
+  protocol:{status:{registered:false}},
+  icon:{},
+  branding:{state:{banner:null,button:null}},
+  streamer:{state:{armed:false}},
+  hotkeys:{status:{backend:'none',live:false}},
+  'stream-audio':{},
+  soundboard:{list:{clips:[]}},
+  clips:{state:{armed:false}},
+  ai:{state:{agents:[],credentials:[]}},
+  'media-library':{state:{connected:false,scanning:false,previews:0,locked:[],deleteDenied:[]}},
+  media:{},
+  'server-clips':{},
+}
+const provided=new Map()
+function provide(channel,handler) {
+  if (!Object.hasOwn(SEAMS,channel) || typeof handler!=='function' || provided.has(channel)) throw Error(`No free seam for ${channel}`)
+  provided.set(channel,handler)
+}
+for (const channel of Object.keys(SEAMS)) ipcMain.handle(channel,async(e,op,arg)=>{
+  if (!trusted(e)) return {error:'Unavailable'}
+  const handler=provided.get(channel)
+  if (handler) return handler(e,op,arg)
+  return typeof op==='string' && Object.hasOwn(SEAMS[channel],op) ? structuredClone(SEAMS[channel][op]) : {error:'Unavailable'}
+})
+// Called for every new window, the main window included, before it shows
+// anything ([lane-E] Streamer Mode content protection adds its hook here).
+const windowHooks=new Set()
+app.on('browser-window-created',(_,window)=>{
+  for (const hook of windowHooks) { try { hook(window) } catch { /* a hook never blocks a window */ } }
+})
+// A server message for the start screen: plain text on one line, capped.
+const plain=(text,max)=>String(text ?? '').replace(/[\p{Cc}\p{Bidi_Control}\u2028\u2029]+/gu,' ').replace(/\s+/g,' ').trim().slice(0,max)
 // A local recording ends with the call: channel change, disconnect or window close.
 function resetMedia(reason='disconnect') {
   void recording?.stop(reason)
@@ -43,14 +121,30 @@ async function leave() {
   idle?.stop()
   // Avatar images are kept for the session only.
   avatars?.reset()
+  // [lane-leave] Wave 026 lanes end their per-connection work here
+  // (AI companions dismissAll, hotkey worker stop, pending invite kept).
+  stopStreamAudio() // [lane-stream-audio] audio helper/worker end with the call
+  // [lane-hotkeys] Release every held key, stop the input worker / portal session.
+  hotkeys?.leave()
+  // [lane-clips] Clip That uploads stop, fetched clips are forgotten, the
+  // per-connection "posting paused" state resets (the RAM ring is the page's).
+  clips?.reset()
+  // [lane-B] [lane-C] icon transfers and banner fetches stop; images forgotten.
+  icons?.reset()
+  branding?.reset()
+  // [lane-ai] Companions leave first (bounded 2.5 s), provider sockets close.
+  await aiRuntime?.dismissAll('left')
   resetMedia()
-  await Promise.all([files?.reset(),previous?.close()])
+  // [lane-media] Previews stop, ssmedia:// tokens die, passwords and refs are
+  // forgotten and this session's media-cache folder is removed.
+  await Promise.all([files?.reset(),mediaLibrary?.reset(),previous?.close()])
 }
 async function connect(options) {
   if (connecting || active) throw Error('Busy')
   connecting=true
   try {
-    const attempt=generation, id=await identity.get()
+    // The saved server's identity when it still exists, otherwise the default.
+    const attempt=generation, id=await identity.get(options?.identityId)
     if (generation!==attempt || win.isDestroyed()) throw Error('Cancelled')
     let channel
     const s=new Session(id,options,(kind,value)=>{
@@ -64,6 +158,16 @@ async function connect(options) {
       if (kind==='ended') void leave()
     })
     active=s
+    // [lane-connect] Wave 026 per-session hooks before start(): e.g. [lane-ai]
+    // s.isOwnCompanion=id=>ai.companionIds(s).has(id). Secrets stay in the
+    // session (s.secrets(), main only); never copy them to the renderer.
+    if (aiRuntime) {
+      s.isOwnCompanion=id=>aiRuntime.companionIds(s).has(id)
+      aiRuntime.bindSession(s)
+      // Local Assistant Push-to-Ask hears the owner's own frames (kept only while held).
+      const send=s.send.bind(s)
+      s.send=bytes=>{ try { aiRuntime.ownVoice(s,bytes) } catch { /* never blocks voice */ } return send(bytes) }
+    }
     try { await s.start() } catch(e) { if (active===s) await leave(); throw e }
     if (active===s) { overlay.sync(); desktop.sync() }
   } finally { connecting=false }
@@ -98,6 +202,8 @@ ipcMain.handle('action',async(e,kind,arg)=>{
     return null
   } catch (err) {
     if (err.name==='InvalidAddressError') return 'Enter a hostname or IP with an optional port (1–65535).'
+    // Host message mode 3: the server's own message, then it closed the connection.
+    if (err instanceof HostMessageQuit) return `The server closed the connection with this message: ${plain(err.text,300) || '(no text)'}`
     // Anti-flood (524) on any other request names the server's wait.
     if (kind!=='connect' && floodWaitMs(err)!==undefined) return `TeamSpeak is limiting requests from this client. Try again in ${Math.max(1,Math.ceil(floodWaitMs(err)/1000))} s.`
     return errors[err.code] || (kind==='connect' && refusal(err)) || (err.message==='Identity locked' ? 'Your saved identity is locked. Open Identity to recover it.' : kind==='connect' ? 'Connection failed. Check server, password and nickname.' : 'Request failed. Check permissions and connection.')
@@ -192,7 +298,12 @@ async function recover(hung) {
 // Electron waits for entry-module evaluation before it emits ready.
 app.commandLine.appendSwitch('no-proxy-server')
 app.on('session-created', created => created.setSpellCheckerLanguages([]))
-export const windowReady=app.whenReady().then(openWindow)
+// [lane-media] Privileged schemes must be registered before ready, in ONE
+// call (a later call replaces the list): add future schemes to this array.
+// ssmedia:// serves large server-media previews (HTTP Range, media-src only).
+protocol.registerSchemesAsPrivileged([MEDIA_SCHEME_PRIVILEGES])
+// [lane-A] A second instance opens nothing (it is quitting).
+export const windowReady=primary ? app.whenReady().then(openWindow) : Promise.resolve()
 windowReady.catch(()=>app.exit(1))
 async function openWindow() {
   session.defaultSession.setSpellCheckerLanguages([])
@@ -201,7 +312,8 @@ async function openWindow() {
     app.on('browser-window-created',(_,window)=>window.setIcon(icon))
   }
   win=new BrowserWindow({width:1210,height:780,minWidth:840,minHeight:570,autoHideMenuBar:true,backgroundColor:'#14161c',webPreferences:{preload:join(import.meta.dirname,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}})
-  capture=installCapturePolicy({win,page,trusted,isLive:()=>!!active?.live})
+  // [lane-E] A whole-screen share arms Streamer Mode before Chromium captures.
+  capture=installCapturePolicy({win,page,trusted,isLive:()=>!!active?.live,streamer:()=>streamer})
   detached=installDetached({win,page})
   browserViewer=installBrowserViewer({win,trusted,isLive:()=>!!active?.live})
   files=installChannelFiles({win,trusted})
@@ -214,6 +326,65 @@ async function openWindow() {
   avatars=installAvatars({win,trusted,session:()=>active})
   recording=installRecording({win,trusted,session:()=>active})
   installSnapshot({win,trusted})
+  // Custom notification sounds (Settings > Notifications & Chat).
+  installSounds({win,trusted})
+  // [lane-install] Wave 026 lanes install here and answer their seam, one
+  // block each, e.g. provide('invite',installProtocol({win,trusted,session:()=>active}).handle)
+  // or windowHooks.add(window=>streamer.protect(window)). Off by default:
+  // nothing may start a process, open a window, write a file or reach the
+  // network on a fresh profile.
+  // [lane-soundboard] Local clip library in <userData>/soundboard/ (created on the first import only).
+  provide('soundboard',installSoundboard({win,userData:app.getPath('userData')}).handle) // [lane-soundboard]
+  // [lane-stream-audio] Per-app stream audio: nothing starts until a share
+  // picker asks for app sound; capture-policy owns each grant's lifetime.
+  capture.audio=installStreamAudio({win,isLive:()=>!!active?.live,picker:id=>capture.picker(id)})
+  provide('stream-audio',capture.audio.handle)
+  // [lane-hotkeys] Off until the page enables global keys and you connect;
+  // on Wayland it also carries the tray's Mute/Deafen/Away shortcuts.
+  hotkeys=installHotkeys({win,isLive:()=>!!active?.live,desktop,overlayHotkey:()=>overlay.hotkey()})
+  provide('hotkeys',hotkeys.handle)
+  const userData=app.getPath('userData')
+  // [lane-E] Streamer-Safe Mode: content protection on every window (the
+  // ones open now and each new one) while armed; streamer.json only once
+  // a setting changes.
+  streamer=installStreamer({win,userData})
+  windowHooks.add(window=>streamer.protect(window))
+  provide('streamer',streamer.handle)
+  // [lane-A] Invites (copies run here, secrets never reach the page), the
+  // pending invite from a link, and opt-in ts3server:// registration.
+  invites.install({win,page,session:()=>active,streamer,leave,connect:options=>connect(options),
+    describe:err=>err?.name==='InvalidAddressError' ? 'Enter a hostname or IP with an optional port (1–65535).'
+      : err instanceof HostMessageQuit ? `The server closed the connection with this message: ${plain(err.text,300) || '(no text)'}`
+      : errors[err?.code] || refusal(err) || (err?.message==='Identity locked' ? 'Your saved identity is locked. Open Identity to recover it.' : 'Connection failed. Check server, password and nickname.')})
+  provide('invite',invites.handle)
+  provide('protocol',installProtocolHandler({app,userData}).handle)
+  // A link the app was started with, once the page can show it.
+  win.webContents.once('did-finish-load',()=>invites.offerArgv(process.argv))
+  app.on('before-quit',e=>invites.beforeQuit(e,app))
+  // [lane-B] TeamSpeak icons over file transfer (view-referenced ids only).
+  icons=installIcons({win,session:()=>active,userData})
+  provide('icon',icons.handle)
+  // [lane-C] Host banner / button images: Ask per server, SSRF-guarded.
+  branding=installBranding({win,page,session:()=>active,userData,streamer})
+  provide('branding',branding.handle)
+  // [lane-ai] BYOK AI agents: store loads on the first 'ai' op, the audio
+  // engine window opens only for a voice summon.
+  aiRuntime=installAiRuntime({win,page,trusted,session:()=>active})
+  provide('ai',aiRuntime.handle)
+  // [lane-media] Media Studio seams. Nothing runs until the page asks: no
+  // listing, download, file or dialog on a fresh profile. The media cache of
+  // any earlier run is swept now and again at quit; leave() removes the
+  // session's part.
+  mediaIO=installMediaIO({win,trusted,userData})
+  provide('media',mediaIO.handle)
+  mediaLibrary=installMediaLibrary({win,trusted,session:()=>active,userData})
+  provide('media-library',mediaLibrary.handle)
+  app.on('will-quit',()=>mediaLibrary.sweep())
+  provide('server-clips',installServerClipsAdmin({trusted,session:()=>active,userData}).handle)
+  // [lane-clips] Clip That: the replay buffer stays in the page's memory;
+  // main writes only a saved clip (and clips.json once a choice is made).
+  clips=installClips({win,trusted,session:()=>active,userData,mediaIO})
+  provide('clips',clips.handle)
   // Updates never start by themselves. Installing while connected needs the
   // page's explicit "disconnect and install" choice; then this disconnects
   // cleanly (the page returns to the start screen) before the update starts.

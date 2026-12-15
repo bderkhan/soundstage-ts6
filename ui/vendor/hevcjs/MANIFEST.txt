@@ -1,0 +1,12 @@
+hevcjs: vendored by scripts/vendor-mediabunny.mjs from these npm tarballs (sha256 of the .tgz):
+  @hevcjs/mediabunny-plugin 0.2.0 (MIT)  hevcjs-mediabunny-plugin-0.2.0.tgz  97c7006156174a6fa983ddd86fa04a20297ae900ab9ceb7919f9a560574ff90f
+  @hevcjs/core 1.9.3 (MIT)  hevcjs-core-1.9.3.tgz  e18ca5adfb37b0c75b7b1845c20f6fae2a91cfb0c47255c78ca6a16879419e4d
+Copied unmodified except the import rewrites listed in the script. sha256  file  <- source
+13032f77625abb4ded88d0ed568d33082dbe2d150a0224d17f1e83de6fd3065d  index.js  <- hevcjs-mediabunny-plugin-0.2.0.tgz:package/dist/index.js (imports rewritten)
+6c258b94d60fdea9726a0a3829bfc644323046d4a4c32c40a8d8de650fb532e3  decode-worker.js  <- hevcjs-mediabunny-plugin-0.2.0.tgz:package/dist/decode-worker.js
+1ff077415cb184d945fe9533f3e49423b6fb40f3f855631b5f8e3eeeaa6554a0  LICENSE  <- hevcjs-mediabunny-plugin-0.2.0.tgz:package/LICENSE
+52bc46311a54b7dd3228f1fc1a68257bc9c818ee194c5a7bb5b085ebb5c656e8  core/decoder-entry.js  <- hevcjs-core-1.9.3.tgz:package/dist/decoder-entry.js
+bb1684339a4bac970b81ea141a0e8af8eeb2ab9431506c51f2a2db881d7b6c9a  core/chunk-M6WO4WIK.js  <- hevcjs-core-1.9.3.tgz:package/dist/chunk-M6WO4WIK.js
+1ff077415cb184d945fe9533f3e49423b6fb40f3f855631b5f8e3eeeaa6554a0  core/LICENSE  <- hevcjs-core-1.9.3.tgz:package/LICENSE
+12401d76a5063082b9fd1e87ce1069c3ac73d45c2d4e434e32499755b19a99eb  hevc-decode.js  <- hevcjs-core-1.9.3.tgz:package/dist/wasm/hevc-decode.js
+450601a71473125e772f01437877eb97abcb3a55332553e205f352f500208a1d  hevc-decode.wasm  <- hevcjs-core-1.9.3.tgz:package/dist/wasm/hevc-decode.wasm

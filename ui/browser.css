@@ -1,41 +1,62 @@
-:root { color-scheme:dark; font:14px 'Segoe UI',system-ui,sans-serif; background:#101113; color:#f1f2f5 }
+/* Browser pop-out viewer (On Air token pass, contract §9.2 "token pass, optional
+   font"). The loopback viewer serves only browser.html/js/css, so it cannot load
+   onair-tokens.css or Archivo (§3 allows the system font here). Its wall palette
+   is therefore derived locally from CSS colour keywords, matched to the Dark
+   --oa-wall* tokens, and the font is the platform's own UI font (`caption`). */
+:root {
+  color-scheme:dark;
+  --wall:color-mix(in srgb,steelblue 6%,black);          /* ~ --oa-wall */
+  --tile:color-mix(in srgb,steelblue 24%,black);         /* ~ --oa-wall-tile */
+  --raise:color-mix(in srgb,steelblue 34%,black);        /* raised control */
+  --hover:color-mix(in srgb,steelblue 46%,black);        /* hover on raised */
+  --rule:color-mix(in srgb,steelblue 30%,black);         /* hairline */
+  --ink:color-mix(in srgb,white 96%,steelblue);          /* ~ --oa-wall-ink */
+  --ink2:lightsteelblue;                                 /* ~ --oa-wall-ink2 */
+  --scrim:color-mix(in srgb,var(--wall) 86%,transparent);/* ~ --oa-scrim */
+  --plate:var(--ink); --plate-ink:var(--wall);          /* ~ --oa-lt / --oa-lt-ink */
+  --attn:color-mix(in srgb,orange 70%,white);            /* ~ --oa-attn-text */
+  --focus:lightskyblue;                                  /* ~ --oa-focus */
+  font:caption; font-size:14px; font-weight:400; background:var(--wall); color:var(--ink)
+}
 body { margin:0; height:100dvh; display:flex; flex-direction:column }
 [hidden] { display:none !important }
 header, strong, #tools { display:flex; align-items:center; gap:12px }
-header { flex:none; min-height:52px; padding:8px 12px 8px 16px; background:#1e1f22; border-bottom:1px solid #2b2d31; color:#c4c7d0; font-size:13px; white-space:nowrap }
-strong { gap:8px; color:#fff; font-size:16px }
-svg { width:24px; stroke:#a7afff; stroke-width:2.6; stroke-linecap:round; fill:none }
+header { flex:none; min-height:52px; padding:8px 12px 8px 16px; background:var(--tile); box-shadow:inset 0 -1px 0 var(--rule); color:var(--ink2); font-size:13px; white-space:nowrap }
+strong { gap:8px; color:var(--ink); font-size:16px; font-weight:700 }
+svg { width:24px; stroke:var(--ink); stroke-width:2; stroke-linecap:round; fill:none }
 #count { margin-right:auto; overflow:hidden; text-overflow:ellipsis; min-width:0 }
 #tools { gap:6px }
-button { display:inline-flex; align-items:center; gap:6px; background:#2b2d31; padding:7px 12px; min-height:34px; color:#dbdee1; border:0; border-radius:6px; font:inherit; font-weight:600; cursor:pointer }
+button { display:inline-flex; align-items:center; gap:6px; background:var(--raise); padding:7px 12px; min-height:34px; color:var(--ink); border:0; border-radius:4px; font:inherit; font-size:13.5px; font-weight:600; cursor:pointer }
 button svg { width:18px; height:18px; stroke:currentColor; stroke-width:2; stroke-linejoin:round }
-button:hover { color:#fff; background:#393c43 }
-button[aria-pressed=true] { color:#fff; background:#3c45a5 }
-button[aria-pressed=true]:hover { background:#4752c4 }
-#end:hover { background:#a12d3e }
-button:focus-visible { outline:2px solid #fff; outline-offset:2px; box-shadow:0 0 0 4px #5865f2 }
-kbd { font:600 11px/1 'Segoe UI',system-ui,sans-serif; min-width:18px; padding:3px 5px; border-radius:4px; background:#ffffff1f; color:#dbdee1; text-align:center }
+button:hover { background:var(--hover) }
+button[aria-pressed=true] { color:var(--plate-ink); background:var(--plate) }
+button[aria-pressed=true]:hover { background:color-mix(in srgb,var(--plate) 86%,var(--hover)) }
+/* End view is not destructive in the broadcast sense: neutral, like Leave (D3). */
+#end:hover { background:var(--hover) }
+button:focus-visible { outline:2px solid var(--focus); outline-offset:2px }
+kbd { font:caption; font-size:11.5px; font-weight:600; line-height:1; min-width:18px; padding:3px 5px; border-radius:2px; background:color-mix(in srgb,var(--ink) 14%,transparent); color:var(--ink); text-align:center }
 main:not(:empty) { display:grid; flex:1; min-height:0; gap:8px; padding:8px; grid-auto-rows:minmax(0,1fr) }
-.tile { position:relative; margin:0; min-width:0; min-height:0; overflow:hidden; background:#070809; border-radius:8px; box-shadow:inset 0 0 0 1px #ffffff0f }
+.tile { position:relative; margin:0; min-width:0; min-height:0; overflow:hidden; background:#000; border-radius:2px }
 .tile.lead { order:-1 }
 canvas { display:block; width:100%; height:100%; object-fit:contain }
-figcaption { position:absolute; left:8px; bottom:8px; display:flex; align-items:center; gap:7px; max-width:calc(100% - 64px); padding:4px 8px 4px 5px; border-radius:5px; background:#000000b3; color:#fff; font-size:13px; font-weight:500 }
+/* Lower third: the name on a solid scrim (never blurred). */
+figcaption { position:absolute; left:8px; bottom:8px; display:flex; align-items:center; gap:7px; max-width:calc(100% - 64px); padding:4px 8px 4px 5px; border-radius:2px; background:var(--scrim); color:var(--ink); font-size:13px; font-weight:600 }
 figcaption bdi { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; unicode-bidi:isolate }
 figcaption kbd:empty { display:none }
-.spot { position:absolute; right:8px; bottom:8px; width:36px; height:36px; padding:0; justify-content:center; background:#000000b3; color:#fff; opacity:.72; transition:opacity .12s }
+.spot { position:absolute; right:8px; bottom:8px; width:36px; height:36px; padding:0; justify-content:center; background:var(--scrim); color:var(--ink); opacity:.72 }
 .tile:hover .spot, .spot:focus-visible, .spot[aria-pressed=true] { opacity:1 }
-.spot:hover { background:#4752c4 }
-.stats { position:absolute; left:8px; top:8px; max-width:calc(100% - 16px); padding:3px 8px; border-radius:5px; background:#000000b3; color:#e9ebef; font:600 12px/1.35 'Segoe UI',system-ui,sans-serif; font-variant-numeric:tabular-nums; pointer-events:none }
-.stats[data-state=stalled] { color:#ffcf7a }
-.stats[data-state=measuring], .stats:empty { color:#b5bac1 }
+.spot:hover { background:color-mix(in srgb,var(--ink) 14%,var(--scrim)) }
+.spot[aria-pressed=true] { color:var(--plate-ink); background:var(--plate) }
+.stats { position:absolute; left:8px; top:8px; max-width:calc(100% - 16px); padding:3px 8px; border-radius:2px; background:var(--scrim); color:var(--ink); font-size:12px; font-weight:600; line-height:1.35; font-variant-numeric:tabular-nums; pointer-events:none }
+.stats[data-state=stalled] { color:var(--attn) }
+.stats[data-state=measuring], .stats:empty { color:var(--ink2) }
 .stats:empty { display:none }
 main[data-layout=grid] .tile, main[data-layout=side] .tile:not(.lead) { align-self:center; width:100%; height:auto; aspect-ratio:16/9; max-height:100% }
 main[data-layout=below] .tile:not(.lead) { justify-self:center; height:100%; width:auto; aspect-ratio:16/9; max-width:100% }
 main[data-layout=side] .tile:not(.lead) .spot, main[data-layout=below] .tile:not(.lead) .spot { width:30px; height:30px; right:5px; bottom:5px }
 main[data-layout=side] .tile:not(.lead) figcaption, main[data-layout=below] .tile:not(.lead) figcaption { left:5px; bottom:5px; max-width:calc(100% - 44px); font-size:12px; padding:2px 6px 2px 4px }
 :root[data-fullscreen] header { min-height:44px; padding-block:4px }
-p { margin:auto; text-align:center; text-wrap:balance; padding:18px; color:#c4c7d0 }
-@media (prefers-reduced-motion:reduce) { .spot { transition:none } }
+p { margin:auto; text-align:center; text-wrap:balance; padding:18px; color:var(--ink2) }
 /* Up to 900 px the brand keeps only its mark and the tools sit tighter, so the stream status fits beside every labelled tool. */
 @media (max-width:900px) { header { gap:10px } strong { font-size:0; gap:0 } #tools button { padding-inline:10px } }
 @media (max-width:760px) { #audio { display:none } #tools button span { display:none } #tools button:not(#end) { padding:7px 8px } }

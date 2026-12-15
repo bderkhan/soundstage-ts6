@@ -73,23 +73,60 @@ function describe(video, list) {
   }
 }
 
-export function installCapturePolicy({ win, page, trusted, isLive }) {
+// streamer: () => the Streamer-Safe Mode engine (streamer.mjs) or undefined.
+// A whole-screen grant (and a Wayland portal grant, whose kind is unknown)
+// arms it BEFORE the display-media reply, after its composition wait, so the
+// first captured frame is already protected. Each picker owns one release(),
+// called when its screen guard is released, the picker fails, is cancelled or
+// expires, or on reset (channel change, disconnect, navigation, crash).
+// Window and camera grants never arm.
+export function installCapturePolicy({ win, page, trusted, isLive, streamer }) {
   const contents = win.webContents
   const session = contents.session
   let picker
+  const shields = new Map()
+  function unshield(id) {
+    const release = shields.get(id)
+    shields.delete(id)
+    try { release?.() } catch { /* already released */ }
+  }
+  async function shield(owner) {
+    const engine = typeof streamer === 'function' ? streamer() : streamer
+    if (!engine?.armForCapture || shields.has(owner.id)) return
+    let release
+    try { release = await engine.armForCapture() } catch { return }
+    if (typeof release !== 'function') return
+    shields.get(owner.id)?.()
+    shields.set(owner.id, release)
+  }
   // Electron can coalesce overlapping getSources calls. A cancelled portal
   // request must drain before another picker can issue a new one.
   let portalPending = false
 
+  // Per-app stream audio (stream-audio.mjs), attached by main after install.
+  // Its grant belongs to this picker until 'finish' hands it to the stream.
+  const policy = { reset, picker: id => !!picker && picker.id === id && live(), audio: null }
   // One pending picker, independent of any already published streams. A waiting
   // invoke lets reset dismiss the renderer UI without a second preload channel.
   // completed: true (confirmed), false (closed) or 'expired' (told to the user).
   function close(completed) {
     if (!picker) return
     clearTimeout(picker.timer)
+    if (completed === true) policy.audio?.finish(picker.id)
+    else { policy.audio?.release(picker.id); unshield(picker.id) }
     picker.notify?.(completed)
     picker.changed?.(false)
     picker = undefined
+  }
+  // 'none' | 'system' | 'app'. A boolean is the older form (system or none).
+  const audioMode = value => value === true ? 'system' : value === false || value === undefined ? 'none' :
+    ['none', 'system', 'app'].includes(value) ? value : null
+  // Starts the chosen sound source for the current picker. Chromium captures
+  // system audio itself only when stream-audio says so (via 'loopback').
+  async function grantAudio(owner, mode, appKey, windowId) {
+    if (mode === 'none') { policy.audio?.release(owner.id); return { via: null } }
+    if (!policy.audio) return mode === 'system' && systemAudio ? { via: 'loopback' } : { error: 'unavailable' }
+    return policy.audio.grant(owner.id, { mode, appKey: typeof appKey === 'string' ? appKey : undefined, windowId })
   }
   // An unconfirmed picker lapses on its own. Streams already shared, and
   // their display guards, belong to earlier pickers and are left alone.
@@ -102,11 +139,16 @@ export function installCapturePolicy({ win, page, trusted, isLive }) {
   function releaseScreen(id, changed) {
     const guard = screens.get(id)
     screens.delete(id)
+    unshield(id)
     guard?.notify?.(changed)
   }
+  // Also ends granted stream audio: channel change, disconnect, navigation
+  // and renderer crashes all come through here.
   function reset() {
     close(false)
     for (const id of screens.keys()) releaseScreen(id, true)
+    for (const id of [...shields.keys()]) unshield(id)
+    policy.audio?.reset()
   }
   const current = () => !win.isDestroyed() && !contents.isDestroyed() && contents.getURL() === page
   const live = () => current() && isLive() === true
@@ -213,10 +255,20 @@ export function installCapturePolicy({ win, page, trusted, isLive }) {
     if (picker?.state !== 'display' || !live() || request.frame !== contents.mainFrame ||
         request.frame.url !== page || !request.userGesture || !request.videoRequested ||
         request.audioRequested !== picker.audio) return deny(reply)
-    if (picker.source === 'portal') return void acquirePortal(picker, reply)
-    picker.state = 'used'
-    const video = picker.video
-    reply(picker.audio ? { video, audio: 'loopback' } : { video })
+    const owner = picker
+    if (owner.source === 'portal') {
+      return void shield(owner).then(() => {
+        if (picker !== owner || owner.state !== 'display' || !live()) { unshield(owner.id); return deny(reply) }
+        return acquirePortal(owner, reply)
+      })
+    }
+    owner.state = 'used'
+    const video = owner.video, answer = owner.audio ? { video, audio: 'loopback' } : { video }
+    if (owner.source !== 'screen') return reply(answer)
+    void shield(owner).then(() => {
+      if (picker !== owner || owner.state !== 'used' || !live()) { unshield(owner.id); return deny(reply) }
+      reply(answer)
+    })
   })
 
   ipcMain.handle('capture', async (event, op, arg) => {
@@ -253,12 +305,21 @@ export function installCapturePolicy({ win, page, trusted, isLive }) {
       // Keep the error dialog dismissible by reset, but revoke the grant now.
       picker.state = 'failed'
       picker.source = picker.video = picker.layout = undefined
+      policy.audio?.release(picker.id)
+      unshield(picker.id)
       return true
     }
     // Wayland: arm exactly one getDisplayMedia call from the user's click.
-    // The portal picker opens inside that request (acquirePortal).
+    // The portal picker opens inside that request (acquirePortal). App
+    // sound (PipeWire, never the portal) starts here for the preview.
     if (op === 'portal') {
       if (!portal || picker.state !== 'choosing' || portalPending) return null
+      const mode = audioMode(arg.audio)
+      if (mode === null || mode === 'app' && typeof arg.appKey !== 'string') return null
+      picker.state = 'arming'
+      const sound = await grantAudio(owner, mode, arg.appKey)
+      if (picker !== owner || picker.state !== 'arming' || !live()) { policy.audio?.release(owner.id); return null }
+      if (sound.error) { picker.state = 'choosing'; return sound.error === 'gone' ? 'gone' : 'audio' }
       picker.choices = picker.video = picker.layout = picker.outcome = undefined
       picker.source = 'portal'
       picker.audio = false
@@ -274,6 +335,8 @@ export function installCapturePolicy({ win, page, trusted, isLive }) {
     if (op === 'revoke') {
       if (picker.source !== 'portal' || picker.state === 'selecting') return null
       const outcome = picker.outcome ?? 'cancelled'
+      policy.audio?.release(picker.id)
+      unshield(picker.id)
       picker.source = picker.audio = picker.outcome = undefined
       picker.state = 'choosing'
       clearTimeout(picker.timer)
@@ -339,15 +402,20 @@ export function installCapturePolicy({ win, page, trusted, isLive }) {
       if (picker.source !== 'screen') picker.layout = undefined
       return items
     }
+    // audio: 'none' | 'system' | 'app' (+ appKey from stream-audio 'apps' on
+    // Linux; on Windows the app is the chosen window's process).
+    const mode = audioMode(arg.audio)
     if (op !== 'grant' || !picker.source || arg.source !== picker.source ||
-        typeof arg.audio !== 'boolean' || typeof arg.key !== 'string') return null
+        mode === null || typeof arg.key !== 'string') return null
+    if (mode === 'app' && (process.platform === 'linux' ? typeof arg.appKey !== 'string' : picker.source !== 'window')) return null
+    let sound = { via: null }
     if (picker.source === 'camera') {
       // Electron supplies media types, not device IDs, to the permission hook.
       // The trusted renderer requests this Chromium ID with an exact constraint.
-      if (arg.audio || !/^[0-9a-f]{64}$/.test(arg.key)) return null
+      if (mode !== 'none' || !/^[0-9a-f]{64}$/.test(arg.key)) return null
       picker.choices = undefined
     } else {
-      if ((arg.audio && !systemAudio) || !picker.choices?.has(arg.key)) return null
+      if (!picker.choices?.has(arg.key)) return null
       const chosen = picker.choices.get(arg.key)
       picker.choices = undefined
       picker.state = 'granting'
@@ -367,8 +435,20 @@ export function installCapturePolicy({ win, page, trusted, isLive }) {
         return 'gone'
       }
       picker.video = still
+      sound = await grantAudio(owner, mode, arg.appKey, still.id)
+      const stale = picker !== owner || !trusted(event) || !live()
+      if (!stale) invalidate()
+      if (stale || picker.state !== 'granting') {
+        policy.audio?.release(owner.id)
+        return !stale && picker.state === 'stale' ? 'changed' : null
+      }
+      if (sound.error) {
+        // The window's key is spent; the user picks again, or No sound.
+        picker.state = 'choosing'
+        return sound.error === 'gone' ? 'gone' : 'audio'
+      }
     }
-    picker.audio = arg.audio
+    picker.audio = sound.via === 'loopback'
     picker.state = 'armed'
     clearTimeout(picker.timer)
     picker.timer = setTimeout(expire, 10000)
@@ -382,5 +462,5 @@ export function installCapturePolicy({ win, page, trusted, isLive }) {
     for (const name of displayEvents) screen.removeListener(name, invalidate)
     ipcMain.removeHandler('capture')
   })
-  return { reset }
+  return policy
 }

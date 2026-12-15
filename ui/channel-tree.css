@@ -1,6 +1,6 @@
 /* Indent once per level, but keep room for the participant and Watch controls. */
 #channels .channelGroup{position:relative;margin:0 0 2px}
-#channels .channelChildren{margin-inline-start:10px;border-inline-start:1px solid #43454b;padding-inline-start:3px}
+#channels .channelChildren{margin-inline-start:10px;border-inline-start:1px solid var(--oa-rule);padding-inline-start:3px}
 #channels .depth3>.channelChildren{margin:0;padding:0;border:0}
 #channels .channelGroup>.item{padding-inline-start:23px;gap:7px}
 #channels .branchToggle{position:absolute;inset:3px auto auto 0;width:22px;height:30px;padding:0}
@@ -9,39 +9,46 @@
 #channels .voicePeer{margin-inline-start:28px}
 #channels .watchLink{margin-inline-start:12px}
 #channels .participant{padding-inline:6px;gap:8px}
-#sidebar :is(.item[aria-current=true]>.icon,.hasCurrent>.icon){color:var(--green)}
-#channels .item[aria-current=true]{color:white}
-#sidebar :is(.channelGroup>.item.unread,.hasUnread):after{content:'';flex:none;width:7px;height:7px;border-radius:50%;background:white}
+/* Current channel: green speaker icon (§6.5). */
+#sidebar :is(.item[aria-current=true]>.icon,.hasCurrent>.icon){color:var(--oa-live)}
+#channels .item[aria-current=true]{color:var(--oa-ink)}
+/* Unread = plate dot (D5). */
+#sidebar :is(.channelGroup>.item.unread,.hasUnread):after{content:'';flex:none;width:7px;height:7px;border-radius:50%;background:var(--oa-plate)}
 /* Your channel's unread count lives on its # row above, not twice. */
 #sidebar #channels .channelGroup>.item[aria-current=true].unread:after{content:none}
 #channels .branchToggle.hasUnread:after{position:absolute;top:0;right:0}
-#channels .branchToggle{border-radius:5px;color:#949ba4}
-#channels .branchToggle:hover{color:#dbdee1}
+/* Collapse chevrons: ink3, ink on hover. */
+#channels .branchToggle{border-radius:var(--oa-r-ctl);color:var(--oa-ink3);background:transparent}
+#channels .branchToggle:hover{color:var(--oa-ink);background:var(--oa-s3)}
 #channels .voicePeer:first-of-type{margin-top:1px}
 #channels .voicePeer{margin-bottom:1px}
-#channels .participant.talking{color:white}
-#channels .onAir{padding:2px 6px;border-radius:4px;background:#da373c;font-size:10px;line-height:12px;letter-spacing:.4px}
-#channels .watchLink{border-radius:6px}
+#channels .participant.talking{color:var(--oa-ink)}
+/* Live bug: same values as call.css (.oa-bug.is-rec). */
+#channels .onAir{height:var(--oa-bug);padding:0 6px;border-radius:var(--oa-r-bug);background:var(--oa-rec);color:var(--oa-rec-ink);font-size:var(--oa-t-12);font-weight:700;font-stretch:var(--oa-w-cnd);line-height:1;letter-spacing:.04em;text-transform:uppercase}
+#channels .watchLink{border-radius:var(--oa-r-ctl)}
 
 /* Drag a member onto a channel (channel-tree.js): every channel shows it can
    take the drop, the one under the pointer is highlighted, the member's own
-   channel is not a target. */
+   channel is not a target. Indicators use --oa-focus. */
 body.treeDragging,body.treeDragging *{cursor:grabbing!important;user-select:none}
-#channels.treeDropping .channelGroup>.item:not(.treeDragHome){box-shadow:inset 0 0 0 1px #5865f259}
-#channels.treeDropping .channelGroup>.item.treeDropTarget{background:#5865f2;color:white;box-shadow:inset 0 0 0 2px #c9cdfb}
-#channels .channelGroup>.item.treeDropTarget .icon{color:white}
+#channels.treeDropping .channelGroup>.item:not(.treeDragHome){box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--oa-focus) 45%,transparent)}
+#channels.treeDropping .channelGroup>.item.treeDropTarget{background:var(--oa-s4);color:var(--oa-ink);box-shadow:inset 0 0 0 2px var(--oa-focus)}
+#channels .channelGroup>.item.treeDropTarget .icon{color:var(--oa-ink)}
 #channels .participant.treeDragSource{opacity:.5}
-.treeDragGhost{position:fixed;top:0;left:0;z-index:1000;pointer-events:none;max-width:320px;padding:5px 10px;border:1px solid #5865f2;border-radius:6px;background:#111214;color:#f2f3f5;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 4px 14px #0008}
-.treeDragGhost.invalid{border-color:#4e5058;color:#b5bac1}
+.treeDragGhost{position:fixed;top:0;left:0;z-index:1000;pointer-events:none;max-width:320px;padding:5px 10px;border:0;border-radius:var(--oa-r-ctl);background:var(--oa-s1);color:var(--oa-ink);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 0 0 2px var(--oa-focus)}
+.treeDragGhost.invalid{box-shadow:0 0 0 1px var(--oa-edge);color:var(--oa-ink2)}
 
-#sidebar .search:focus-within{position:sticky;top:0;z-index:2;background:var(--sidebar);box-shadow:0 0 0 8px var(--sidebar)}
-.channelResults{position:absolute;inset:calc(100% + 6px) 0 auto;max-height:min(40vh,320px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;background:var(--rail);box-shadow:0 8px 18px #0006;border:1px solid #484b51;border-radius:8px;padding:4px}
-.channelResult,.noChannels{padding:8px;color:#dbdee1;font-size:14px}
-.channelResult{display:flex;align-items:center;gap:8px;cursor:pointer;border-radius:5px}
-.channelResult:hover{background:#383a40}
-.channelResult[aria-selected=true]{color:white;background:#414a90;box-shadow:inset 3px 0 #9da5ff}
+#sidebar .search:focus-within{position:sticky;top:0;z-index:2;background:var(--oa-s1);box-shadow:0 0 0 8px var(--oa-s1)}
+/* Channel search results: a popover (s1 + edge ring, 8 px, no elevation). */
+.channelResults{position:absolute;inset:calc(100% + 6px) 0 auto;max-height:min(40vh,320px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent;background:var(--oa-s1);box-shadow:0 0 0 1px var(--oa-edge);border:0;border-radius:var(--oa-r-pop);padding:4px}
+.channelResult,.noChannels{padding:8px;color:var(--oa-ink2);font-size:14px}
+.channelResult{display:flex;align-items:center;gap:8px;cursor:pointer;border-radius:var(--oa-r-ctl)}
+.channelResult:hover{background:var(--oa-s3);color:var(--oa-ink)}
+.channelResult[aria-selected=true]{color:var(--oa-plate-ink);background:var(--oa-plate);box-shadow:none}
 .channelResult .channelName,.channelResult small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.channelResult small{text-align:left;font-size:11px;color:#c5cad3}
-.channelResult mark{background:#fff3;color:white;font-weight:700;border-radius:2px}
-.channelResult.unread:after{content:'';margin-inline-start:auto;width:7px;height:7px;flex:none;border-radius:50%;background:white}
-.channelResult[aria-current=true] .icon{color:var(--green)}
+.channelResult small{text-align:left;font-size:12px;color:var(--oa-ink3)}
+.channelResult[aria-selected=true] small{color:inherit}
+.channelResult mark{background:var(--oa-s4);color:var(--oa-ink);font-weight:700;border-radius:var(--oa-r-bug)}
+.channelResult.unread:after{content:'';margin-inline-start:auto;width:7px;height:7px;flex:none;border-radius:50%;background:var(--oa-plate)}
+.channelResult[aria-selected=true].unread:after{background:var(--oa-plate-ink)}
+.channelResult[aria-current=true] .icon{color:var(--oa-live)}

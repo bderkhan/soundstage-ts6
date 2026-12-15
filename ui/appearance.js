@@ -81,9 +81,9 @@ const el=(tag,props={},...children)=>{
   return node
 }
 const describe={
-  dark:['Dark','Default charcoal'],
+  dark:['Dark','Broadcast navy'],
   onyx:['Onyx','True black for OLED'],
-  ash:['Ash','Soft slate, bright rooms']
+  ash:['Ash','Light, for bright rooms']
 }
 // Settings › Appearance. Native radio groups: Arrow keys move and apply.
 function mountSettings(pane){

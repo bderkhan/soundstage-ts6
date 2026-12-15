@@ -136,7 +136,7 @@ function Test-Window([switch]$PortableBuild, [switch]$CheckBusy) {
 
 # Use the actual default profile in a disposable account. Never inspect an existing identity.
 $marker = [guid]::NewGuid().ToString('N')
-$profileFiles = @('identity.bin','Local Storage\acceptance.marker') | ForEach-Object { Join-Path $data $_ }
+$profileFiles = @('identity.bin','identities.bin','Local Storage\acceptance.marker') | ForEach-Object { Join-Path $data $_ }
 $extras = @('unrelated.dll','unrelated.pak','locales\unrelated.pak','resources\unrelated.txt') | ForEach-Object { Join-Path $folder $_ }
 function Assert-Markers {
     foreach ($path in $profileFiles + $extras) {

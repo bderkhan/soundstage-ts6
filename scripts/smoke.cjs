@@ -21,7 +21,11 @@ const evidence = option('smoke-evidence')
 // Identity.export(): base64 private scalar, colon, decimal offset. UIDs have no colon.
 const KEY_FORM = /[A-Za-z0-9+/]{40,44}={0,2}:\d{1,20}/
 // Exactly the metadata the renderer may receive. Review any addition for secrets.
-const SAFE_INFO = ['cap', 'connected', 'level', 'lockReason', 'locked', 'reason', 'retryable', 'storage', 'uid', 'uid3', 'upgrading']
+const SAFE_INFO = ['activeId', 'cap', 'connected', 'defaultId', 'identities', 'level', 'lockReason', 'locked', 'max', 'reason', 'retryable', 'storage', 'uid', 'uid3', 'upgrading']
+// Per identity in the list: the same rule, no key material.
+const SAFE_ENTRY = ['id', 'inUse', 'isDefault', 'label', 'level', 'uid', 'uid3']
+// Every identity change and file dialog is refused without a live user gesture.
+const IDENTITY_CHANGES = ['create', 'rename', 'set-default', 'delete', 'upgrade', 'export', 'import', 'import-confirm', 'reset']
 const UNSANDBOXED = ['--no-sandbox', '--disable-seccomp-filter-sandbox', '--disable-namespace-sandbox', '--disable-setuid-sandbox']
 const $ = id => `document.getElementById(${JSON.stringify(id)})`
 // Checks after the walkthrough are collected, so one run reports every failure.
@@ -226,6 +230,32 @@ const probes = {
       },
     }
   },
+  // Media Studio seams on a fresh start: the three bridges answer without a
+  // connection or a gesture by refusing, nothing is listed or stored, and an
+  // unknown ssmedia:// token is a 404 under the page CSP (no violation).
+  mediaStudio: async () => {
+    const violations = []
+    document.addEventListener('securitypolicyviolation', e => violations.push(e.violatedDirective))
+    const s = window.stage, error = async p => (await p)?.error ?? 'allowed'
+    const video = document.createElement('video')
+    const media = await new Promise(resolve => {
+      const timer = setTimeout(() => resolve('timeout'), 5000)
+      video.onerror = () => { clearTimeout(timer); resolve(video.error?.code ?? 'error') }
+      video.onloadedmetadata = () => { clearTimeout(timer); resolve('loaded') }
+      video.src = `ssmedia://${'0'.repeat(32)}/media`
+    })
+    video.removeAttribute('src')
+    return {
+      bridges: ['mediaLibrary', 'media', 'serverClips'].map(n => typeof s[n]),
+      library: {state: await s.mediaLibrary('state'), channels: await error(s.mediaLibrary('channels')), scan: await error(s.mediaLibrary('scan')),
+        preview: await error(s.mediaLibrary('preview', 'x')), remove: await error(s.mediaLibrary('remove', ['x'])), bogus: await error(s.mediaLibrary('path', '/'))},
+      media: {projects: await s.media('project.list'), open: await error(s.media('open')), begin: await error(s.media('export.begin', {kind: 'mp4'})),
+        read: await error(s.media('read', {handle: 'x', start: 0, end: 1})), write: await error(s.media('export.write', {id: 'x', data: new Uint8Array(4)})),
+        drop: await error(s.media('drop')), bogus: await error(s.media('export', {}))},
+      serverClips: {state: await error(s.serverClips('state')), enable: await error(s.serverClips('enable', {sgid: '8'})), bogus: await error(s.serverClips('grant', {}))},
+      ssmedia: media, violations,
+    }
+  },
   // Everything page-visible that could carry a secret, returned for scanning
   // by the test process; the key itself is never sent into the page.
   strings: () => {
@@ -255,6 +285,11 @@ async function exercise(page) {
 
   // Identity: metadata only, opened from the first-run form, closed by button and Escape.
   r.info = await page.eval(`window.stage.identity('info')`)
+  // No trusted input has reached the page yet, so there is no user activation.
+  r.identityGestures = await page.eval(`(async () => { const out = {}; for (const op of ${JSON.stringify(IDENTITY_CHANGES)}) out[op] = (await window.stage.identity(op, {label: 'Smoke', id: '0000000000000000', target: 11, confirm: true}))?.error ?? 'allowed'; return out })()`)
+  r.identityAfterGestures = await page.eval(`window.stage.identity('info').then(r => r.info.identities.length)`)
+  // The server form's identity picker: Default (its name) plus each identity.
+  r.picker = await page.eval(`(() => { const s = ${$('serverIdentity')}; return {value: s.value, options: [...s.options].map(o => [o.value, o.textContent]), note: ${$('serverIdentityNote')}.hidden} })()`)
   await page.eval(`${$('identityOpen')}.click()`)
   await until(`${$('identityPanel')}.open && !!${$('identityUid')}.value`, 'identity details')
   r.identity = await page.eval(probes.identity)
@@ -293,6 +328,7 @@ async function exercise(page) {
   await until(`!${$('settings')}.open`, 'Escape to close Voice settings')
   r.after = await page.eval(`({first: (${probes.firstRun})(), captures: window.smokeCaptures, focus: document.activeElement?.id})`)
   r.native = await page.eval(probes.native)
+  r.mediaStudio = await page.eval(probes.mediaStudio)
   seen.push(await page.eval(probes.strings))
   r.noiseFilter = await page.eval(probes.noiseFilter)
   r.afterNoiseFilter = await page.eval(`({captures: window.smokeCaptures, stored: localStorage.length})`)
@@ -373,6 +409,13 @@ function check({r, seen}, secrets) {
   expect.match(info.uid, /^[A-Za-z0-9+/]{43}=$/)
   expect.match(info.uid3, /^[A-Za-z0-9+/]{27}=$/)
   expect.ok(Number.isInteger(info.level) && info.level >= 10 && info.level < info.cap)
+  const [only, ...others] = info.identities ?? []
+  expect.ok(only && !others.length && only.isDefault && !only.inUse && only.label === 'Default' && info.defaultId === only.id && info.activeId === null, 'one Default identity on a fresh profile')
+  expect.deepEqual(Object.keys(only ?? {}).sort(), SAFE_ENTRY, 'identity list entry fields')
+  expect.ok(only?.uid === info.uid && only?.uid3 === info.uid3 && only?.level === info.level && /^[0-9a-f]{16}$/.test(only?.id), 'list entry matches the identity metadata')
+  expect.deepEqual(r.identityGestures, Object.fromEntries(IDENTITY_CHANGES.map(op => [op, 'Select the button again to continue.'])), 'identity changes refused without a user gesture')
+  expect.equal(r.identityAfterGestures, 1, 'no identity created by scripted calls')
+  expect.deepEqual(r.picker, {value: '', options: [['', 'Default (Default)'], [only?.id, `Default · Lv ${info.level}`]], note: true}, 'server identity picker defaults to Default')
   const i = r.identity
   expect.ok(i.open && i.focus === 'identityClose' && i.uid === info.uid && i.uid3 === info.uid3 && i.level === String(info.level), 'identity dialog shows the same metadata')
   expect.ok(i.badge === info.storage && i.chip.startsWith('Identity · ') && i.actions && !i.error, 'identity dialog state')
@@ -384,7 +427,17 @@ function check({r, seen}, secrets) {
     processing: {noiseSuppression: 'standard', echoCancellation: true, autoGainControl: true}}, 'Voice settings opens without a microphone test; default processing')
   expect.equal(s.status, 'Applies when your microphone is on or while testing.', 'processing status idle without a capture')
   const nf = r.noiseFilter
-  expect.equal(nf.csp, "default-src 'none'; style-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; media-src 'self' blob:; img-src 'self' data:; base-uri 'none'; form-action 'none'", 'page CSP adds only wasm-unsafe-eval')
+  expect.equal(nf.csp, "default-src 'none'; style-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; media-src 'self' blob: ssmedia:; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'", 'page CSP adds only wasm-unsafe-eval, local fonts and ssmedia: media')
+  const m = r.mediaStudio
+  const GESTURE = 'Select the button again to continue.'
+  expect.deepEqual(m.bridges, ['function', 'function', 'function'], 'Media Studio bridges present')
+  expect.deepEqual(m.library, {state: {connected: false, scanning: false, previews: 0, locked: [], deleteDenied: []}, channels: 'Not connected.', scan: GESTURE, preview: GESTURE, remove: GESTURE, bogus: 'Unavailable'},
+    'server media: idle, listing needs a connection, scan/preview/delete need a gesture')
+  expect.deepEqual(m.media, {projects: {projects: [], invalid: 0}, open: GESTURE, begin: GESTURE, read: 'Open the file again.', write: 'This export has ended.', drop: 'Drop a file onto the channel chat or Files.', bogus: 'Unavailable'},
+    'editor media I/O: no projects, dialogs need a gesture, unknown handles and exports refused')
+  expect.deepEqual(m.serverClips, {state: 'Not connected.', enable: GESTURE, bogus: 'Unavailable'}, 'admin clip sharing needs a connection and a gesture')
+  expect.equal(m.ssmedia, 4, 'an unknown ssmedia:// token is refused (MEDIA_ERR_SRC_NOT_SUPPORTED)')
+  expect.deepEqual(m.violations, [], 'no CSP violation loading ssmedia: media')
   expect.deepEqual(nf.violations, [], 'no CSP violations running the noise filter')
   expect.equal(nf.worklet, 'ui/vendor/fastenhancer/processor.js', 'worklet loads from the bundled file')
   expect.equal(nf.unavailable, null, 'AI noise suppression available (WebAssembly SIMD, worklet)')
@@ -408,7 +461,7 @@ function check({r, seen}, secrets) {
   const n = r.native
   expect.deepEqual(n.inbox, {exists: true, hidden: true, open: false, dot: true}, 'offline messages button hidden until connected')
   expect.deepEqual(n.avatar, {card: true, upload: true, remove: true, status: 'Connect to a server to set your avatar there.', images: 0}, 'avatar settings idle until connected')
-  expect.deepEqual(n.adminTabs, ['Bans', 'Groups', 'Privilege keys', 'Invite passwords', 'Server info', 'Redeem key'], 'Server tools tabs')
+  expect.deepEqual(n.adminTabs, ['Bans', 'Groups', 'Privilege keys', 'Invite passwords', 'Server info', 'Redeem key', 'Clips and files'], 'Server tools tabs')
   expect.equal(n.bridge, 'function', 'avatar bridge')
   expect.deepEqual(n.requests.avatarGet, {error: 'Not connected.'}, 'avatar download needs a connection')
   expect.ok(['Select the button again to continue.', 'Not connected.'].includes(n.requests.avatarUpload), `avatar upload refused without a gesture and connection (${n.requests.avatarUpload})`)
@@ -482,7 +535,8 @@ function checkLinux(os) {
   expect.deepEqual(os.inetSockets, [], 'no TCP or UDP sockets')
 }
 
-// Profile files after the run: the key in any form, and identity.bin storage.
+// Profile files after the run: the key in any form, and identities.bin storage
+// (a fresh profile never writes the single-identity identity.bin of older versions).
 function scanProfile(profile, storage, secrets) {
   const hits = [], walk = dir => {
     for (const entry of fs.readdirSync(dir, {withFileTypes: true})) {
@@ -491,7 +545,7 @@ function scanProfile(profile, storage, secrets) {
       else if (entry.isFile() && fs.statSync(file).size < 64e6) {
         let raw
         try { raw = fs.readFileSync(file) } catch (err) {
-          if (entry.name !== 'identity.bin' && ['EBUSY', 'EACCES', 'EPERM', 'ENOENT'].includes(err?.code)) continue
+          if (entry.name !== 'identities.bin' && ['EBUSY', 'EACCES', 'EPERM', 'ENOENT'].includes(err?.code)) continue
           throw err
         }
         const text = raw.toString('latin1'), wide = raw.toString('utf16le')
@@ -500,11 +554,19 @@ function scanProfile(profile, storage, secrets) {
     }
   }
   walk(profile)
-  const bin = path.join(profile, 'identity.bin'), stat = fs.existsSync(bin) ? fs.statSync(bin) : null
+  const bin = path.join(profile, 'identities.bin'), stat = fs.existsSync(bin) ? fs.statSync(bin) : null
   expect.deepEqual(hits, [], 'no private key in profile files')
-  expect.equal(!!stat, storage === 'encrypted', 'identity.bin exists only for encrypted storage')
-  if (stat && process.platform !== 'win32') expect.equal(stat.mode & 0o077, 0, 'identity.bin private to the user')
+  expect.equal(!!stat, storage === 'encrypted', 'identities.bin exists only for encrypted storage')
+  expect.equal(fs.existsSync(path.join(profile, 'identity.bin')), false, 'no single-identity identity.bin on a fresh profile')
+  if (stat && process.platform !== 'win32') expect.equal(stat.mode & 0o077, 0, 'identities.bin private to the user')
   return {files: hits.length, identityFile: !!stat}
+}
+
+// Media Studio files in a profile: the encrypted preview cache, saved edit
+// projects and the admin clip-sharing record (none on a fresh profile).
+function mediaFiles(profile) {
+  const count = dir => { try { return fs.readdirSync(dir, {recursive: true, withFileTypes: true}).filter(e => e.isFile()).length } catch { return 0 } }
+  return {mediaCache: count(path.join(profile, 'media-cache')), edits: count(path.join(profile, 'edits')), serverClips: fs.existsSync(path.join(profile, 'server-clips.json'))}
 }
 
 // Network activity from Chromium's own log (every process, from startup): request
@@ -514,7 +576,7 @@ function netLogHosts(file) {
   try { text = fs.readFileSync(file, 'utf8') } catch { return ['(net log missing)'] }
   const hosts = new Set()
   for (const [, key, value] of text.matchAll(/"(url|host)":"([^"]+)"/g)) {
-    if (key === 'url' && /^(file|data|blob|devtools|chrome|chrome-extension|about):/.test(value)) continue
+    if (key === 'url' && /^(file|data|blob|devtools|chrome|chrome-extension|about|ssmedia):/.test(value)) continue
     hosts.add(key === 'url' ? value.replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?#]*).*$/i, '$1') : value)
   }
   return [...hosts].sort()
@@ -556,7 +618,8 @@ async function inProcess(profile) {
   // Observe every session from creation (before main.mjs or Electron initializes defaultSession).
   app.on('session-created', created => {
     created.webRequest.onBeforeRequest((details, done) => {
-      if (!/^(file|data|blob|devtools|chrome):/.test(details.url)) requests.push(new URL(details.url).protocol)
+      // ssmedia: is the app's in-process media scheme (no socket).
+      if (!/^(file|data|blob|devtools|chrome|ssmedia):/.test(details.url)) requests.push(new URL(details.url).protocol)
       done({})
     })
     // Browser-process downloads bypass webRequest; Linux Chromium fetches Hunspell dictionaries.
@@ -580,6 +643,9 @@ async function inProcess(profile) {
   // Load main.mjs before ready, matching real app startup so its session-created hooks run first.
   const {windowReady} = await import('../main.mjs')
   const {activity} = await import('../tray-hotkeys.mjs')
+  const {transferActivity} = await import('../channel-files.mjs')
+  const {mediaLibraryActivity} = await import('../media-library.mjs'), {mediaIOActivity} = await import('../media-io.mjs'), {serverClipsActivity} = await import('../server-clips-admin.mjs')
+  const hotkeys = await import('../hotkeys.mjs'), native = await import('../native.mjs')
   await app.whenReady()
   await netLog.startLogging(netFile)
   await windowReady
@@ -680,12 +746,21 @@ async function inProcess(profile) {
   const desktop = {calls: desktopCalls, activity: activity(), shortcutsRegistered: ['CommandOrControl+Shift+O', 'CommandOrControl+Shift+M', 'CommandOrControl+Shift+D'].filter(a => globalShortcut.isRegistered(a))}
   expect.deepEqual(desktop, {calls: [], activity: {traysCreated: 0, registerCalls: 0, trays: 0, shortcuts: 0, loginChanges: 0}, shortcutsRegistered: []},
     'fresh profile: no tray, no global shortcut, no login item change; close quits')
+  const input = app.getAppMetrics().filter(m => m.type === 'Utility' && (m.serviceName || m.name) === 'Soundstage Input').length
+  expect.deepEqual({hotkeys: hotkeys.activity(), native: native.activity(), input},
+    {hotkeys: {workersStarted: 0, workers: 0, workerMessages: 0, workerErrors: 0, portalSessions: 0, portalOpen: 0, delivered: 0}, native: {resolved: 0, loaded: 0}, input: 0},
+    'fresh profile: no input hook worker, no portal session, no hotkey event, no native addon resolved or loaded')
+  const mediaStudio = {transfers: transferActivity(), library: mediaLibraryActivity(), io: mediaIOActivity(), serverClips: serverClipsActivity(), files: mediaFiles(profile)}
+  expect.deepEqual(mediaStudio, {transfers: {lists: 0, downloads: 0, uploads: 0, deletes: 0, mkdirs: 0},
+    library: {scans: 0, previews: 0, memory: 0, disk: 0, tokens: 0, removes: 0, saves: 0}, io: {opened: 0, reads: 0, exports: 0, committed: 0, aborted: 0, saved: 0, rejected: 0},
+    serverClips: {reads: 0, writes: 0, restores: 0}, files: {mediaCache: 0, edits: 0, serverClips: false}},
+  'fresh profile: no file listing or ftinitdownload, no media-cache file, no project, no clip-sharing record')
   await netLog.stopLogging()
   const network = netLogHosts(netFile)
   expect.deepEqual(network, [], 'no network activity in the net log')
   const storage = result.r.info.info.storage
   const files = scanProfile(profile, storage, secrets)
-  return report('source', {storage, webPreferences: prefs.sandbox && prefs.contextIsolation && !prefs.nodeIntegration, identityReplies: replies.length, windows, network, linux, files, desktop, checks: result.r, join})
+  return report('source', {storage, webPreferences: prefs.sandbox && prefs.contextIsolation && !prefs.nodeIntegration, identityReplies: replies.length, windows, network, linux, files, desktop, mediaStudio, checks: result.r, join})
 }
 
 // Built app: drive the real executable over a private DevTools pipe (no port).
@@ -736,7 +811,7 @@ async function external(executable) {
         if (attached === id) resolve()
       } else if (sessionId === attached) {
         if (method === 'Runtime.exceptionThrown' || (method === 'Runtime.consoleAPICalled' && params.type === 'error')) errors.push(method)
-        if (method === 'Network.requestWillBeSent' && !/^(file|data|blob|devtools|chrome):/.test(params.request.url)) requests.push(new URL(params.request.url).protocol)
+        if (method === 'Network.requestWillBeSent' && !/^(file|data|blob|devtools|chrome|ssmedia):/.test(params.request.url)) requests.push(new URL(params.request.url).protocol)
       }
     }))
     // The window may load before this attaches; the net log covers startup.
@@ -786,7 +861,9 @@ async function external(executable) {
     expect.deepEqual(network, [], 'no network activity in the net log')
     const storage = result.r.info.info.storage
     const files = scanProfile(profile, storage, [])
-    return report('packaged', {storage, pages, network, linux, files, checks: result.r, join})
+    const mediaStudio = mediaFiles(profile)
+    expect.deepEqual(mediaStudio, {mediaCache: 0, edits: 0, serverClips: false}, 'fresh profile: no media-cache file, no project, no clip-sharing record')
+    return report('packaged', {storage, pages, network, linux, files, mediaStudio, checks: result.r, join})
   } catch (error) {
     kill()
     if (log.length) console.error(log.filter(Boolean).slice(-20).join('\n'))

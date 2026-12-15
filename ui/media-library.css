@@ -1,0 +1,256 @@
+/* Soundstage Media A, "In the channel" (media-studio-contract-026).
+   Ship as ui/media-library.css, loaded after onair.css. Layout and feature
+   atoms only: every colour, radius and size comes from onair-tokens.css.
+   Prefix .ml-*. States use ARIA first (aria-selected, aria-current,
+   aria-busy, aria-invalid); .is-hover/.is-focus exist only for plates. */
+
+/* ---------- Files column: the side column widens while Files is open ---------- */
+:root{--ml-w:clamp(320px,34vw,392px)}
+.ml{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(--oa-s1);container:ml/inline-size}
+@container ml (width < 360px){.ml-foot .ml-clear{display:none}}
+
+/* Space block: what this channel's files add up to (listing only, no downloads) */
+.ml-space{flex:none;display:grid;gap:8px;padding:12px 14px 12px;border-bottom:1px solid var(--oa-rule)}
+.ml-space__top{display:flex;align-items:baseline;gap:8px;min-width:0}
+.ml-total{font-stretch:var(--oa-w-cnd);font-weight:700;font-size:30px;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ml-space__where{font-size:13px;color:var(--oa-ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.ml-space__top .ml-tools{margin-left:auto;display:flex;gap:2px;flex:none;align-self:center}
+.ml-meter{display:flex;gap:2px;height:8px;min-width:0}
+.ml-meter>i{display:block;height:100%;min-width:2px;border-radius:1px}
+.ml-k1{background:var(--oa-ink)}.ml-k2{background:var(--oa-ink2)}.ml-k3{background:var(--oa-ink3)}.ml-k4{background:var(--oa-edge)}
+.ml-legend{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:12px;color:var(--oa-ink2);font-variant-numeric:tabular-nums}
+.ml-legend span{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.ml-legend i{width:8px;height:8px;border-radius:1px;flex:none}
+.ml-legend b{color:var(--oa-ink);font-weight:600}
+.ml-asof{font-size:12px;color:var(--oa-ink3)}
+@media (max-height:640px){.ml-asof{display:none}}   /* the time moves into the List again tooltip */
+
+/* Filter + sort */
+.ml-filter{flex:none;display:grid;gap:8px;padding:10px 14px 8px}
+.ml-filter .oa-seg{justify-self:start}
+.ml-filter .oa-seg>*{padding:4px 10px}
+.ml-selrow{display:flex;align-items:center;gap:10px;min-width:0;font-size:12.5px;color:var(--oa-ink2)}
+.ml-selrow .oa-btn{margin-left:auto}
+.ml-selrow .oa-btn .ic:last-child{width:14px;height:14px;color:var(--oa-ink3)}
+
+/* The list: a real listbox (aria-multiselectable). Rows 52 px, hairline-ruled. */
+.ml-list{flex:1;min-height:0;overflow:auto;scrollbar-color:var(--oa-s4) transparent;border-top:1px solid var(--oa-rule)}
+.ml-row{position:relative;display:grid;grid-template-columns:18px 64px minmax(0,1fr) auto;gap:10px;align-items:center;height:52px;padding:0 14px;border-bottom:1px solid var(--oa-rule);cursor:pointer;transition:background-color var(--oa-dur-hover) linear}
+.ml-row:hover,.ml-row.is-hover{background:var(--oa-s3)}
+.ml-row[aria-selected=true]{background:var(--oa-s3)}
+.ml-row:focus-visible,.ml-row.is-focus{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:-2px}
+.ml-row[aria-current=true]{box-shadow:inset 0 0 0 2px var(--oa-plate)}          /* the file on the stage now */
+.ml-slate,.ml-thumb{width:64px;height:36px;border-radius:var(--oa-r-bug);overflow:hidden;flex:none}
+.ml-slate{display:grid;place-items:center;background:var(--oa-s0);box-shadow:inset 0 0 0 1px var(--oa-rule);font-stretch:var(--oa-w-cnd);font-weight:700;font-size:12px;color:var(--oa-ink2)}
+.ml-slate.is-dir .ic{width:16px;height:16px;color:var(--oa-ink2)}
+.ml-thumb{background:#000}.ml-thumb>img{width:100%;height:100%;object-fit:cover;display:block}
+.ml-name{min-width:0;display:grid;gap:1px}
+.ml-name b{font-size:14px;font-weight:600;color:var(--oa-ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;min-width:0}
+/* File names are cut in the middle: the head ellipsizes, the tail (version + extension) always shows */
+.ml-fn-h{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.ml-fn-t{flex:none;white-space:pre}
+.ml-meta{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--oa-ink3);white-space:nowrap;overflow:hidden;min-width:0}
+.ml-meta .ic{width:14px;height:14px;flex:none}
+.ml-meta>span{overflow:hidden;text-overflow:ellipsis}
+.ml-meta .ml-local{color:var(--oa-ink2)}                                         /* "Uploaded from this PC", "Saved on this PC": local facts */
+.ml-size{font-stretch:var(--oa-w-cnd);font-weight:700;font-size:15px;font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right}
+.ml-row .oa-check{cursor:pointer}
+.ml-row[aria-busy=true] .ml-name b,.ml-row[aria-busy=true] .ml-size{color:var(--oa-ink3)}
+.ml-row[aria-busy=true] .oa-load{position:absolute;left:0;right:0;bottom:-1px}
+.ml-row[aria-invalid=true] .ml-meta{color:var(--oa-attn-text);font-weight:500}  /* refused or failed: says why */
+.ml-row[aria-invalid=true] .ml-meta .ic{color:var(--oa-attn-text)}
+
+/* Sticky selection bar. Delete is neutral (D3): words, count and a confirm carry it. */
+.ml-foot{flex:none;display:flex;align-items:center;gap:10px;padding:10px 14px;background:var(--oa-s0);border-top:1px solid var(--oa-rule);min-width:0}
+.ml-foot__n{font-size:13.5px;font-weight:600;white-space:nowrap}
+.ml-foot__sz{font-stretch:var(--oa-w-cnd);font-weight:700;font-size:20px;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ml-foot__acts{margin-left:auto;display:flex;gap:6px;flex:none}
+.ml-foot .oa-load{flex:1;min-width:40px}
+.ml-foot__msg{font-size:12.5px;color:var(--oa-ink2);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Result: replaces the bar after a delete; stays until Done or a new selection */
+.ml-result{flex:none;display:grid;gap:8px;padding:12px 14px 12px;background:var(--oa-s0);border-top:1px solid var(--oa-rule)}
+.ml-result__big{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.ml-result__big b{font-stretch:var(--oa-w-cnd);font-weight:700;font-size:30px;line-height:1;font-variant-numeric:tabular-nums}
+.ml-result__big span{font-size:13px;color:var(--oa-ink2)}
+.ml-result p{font-size:12.5px;color:var(--oa-ink2);margin:0;text-wrap:pretty}
+.ml-result p b{color:var(--oa-ink);font-weight:600}
+.ml-result .oa-btn{justify-self:end}
+:root[data-theme=onyx] :is(.ml-foot,.ml-result){box-shadow:inset 0 1px 0 var(--oa-rule)}
+
+/* Empty, locked and refused panel states use .oa-empty inside .ml-state */
+.ml-state{flex:1;min-height:0;padding:16px 14px;display:grid;align-content:start;gap:10px}
+.ml-state .oa-empty{max-width:none}
+.ml-state .oa-input{max-width:100%}
+.ml-pw{display:flex;gap:8px;align-items:center}.ml-pw .oa-input{flex:1}
+
+/* ---------- Confirm dialog (dialog.ml-dlg) ---------- */
+.ml-dlg{width:min(480px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;background:var(--oa-s1);color:var(--oa-ink);border-radius:var(--oa-r-pop);box-shadow:0 0 0 1px var(--oa-edge);padding:20px 22px 18px;display:grid;gap:12px}
+.ml-dlg h2{font-stretch:var(--oa-w-cnd);font-weight:700;font-size:var(--oa-t-20);line-height:1.15;margin:0}
+.ml-dlg>p{font-size:13.5px;color:var(--oa-ink2);margin:0;text-wrap:pretty}
+.ml-dlg>p b{color:var(--oa-ink);font-weight:600}
+.ml-dlg__files{list-style:none;margin:0;padding:0;border-top:1px solid var(--oa-rule)}
+.ml-dlg__files li{display:flex;gap:10px;align-items:center;height:34px;border-bottom:1px solid var(--oa-rule);font-size:13.5px;min-width:0}
+.ml-dlg__files li span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.ml-dlg__files li b{margin-left:auto;font-stretch:var(--oa-w-cnd);font-weight:700;font-size:15px;font-variant-numeric:tabular-nums;flex:none}
+.ml-dlg__opt{display:grid;grid-template-columns:18px minmax(0,1fr);gap:2px 10px;align-items:start;font-size:13.5px;font-weight:500;cursor:pointer}
+.ml-dlg__opt .oa-check{margin-top:1px}
+.ml-dlg__opt small{grid-column:2;font-size:12.5px;color:var(--oa-ink3);font-weight:400}
+.ml-dlg__acts{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
+
+/* ---------- Viewer: a channel file plays on the stage ---------- */
+/* The program shows the file; the stream that was there moves to the first
+   multiview tile and keeps playing (its audio is muted while the file plays). */
+.ml-back{position:absolute;right:10px;top:10px;display:flex;align-items:center;gap:8px;background:var(--oa-scrim);padding:4px 4px 4px 6px;border-radius:var(--oa-r-ctl);font-size:12.5px;color:var(--oa-wall-ink);max-width:calc(100% - 20px);min-width:0}
+.ml-back__txt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.ml-back .oa-btn{height:28px;padding:0 10px;font-size:13px;background:var(--oa-lt);color:var(--oa-lt-ink)}
+.ml-back .oa-btn:hover{background:color-mix(in srgb,var(--oa-lt) 86%,var(--oa-wall-tile))}
+.ml-back .oa-kbd{background:var(--oa-wall-tile);color:var(--oa-wall-ink2);box-shadow:none}
+@container stage (width < 520px){.ml-back__txt{display:none}}
+
+/* Viewer bar: chrome (not wall) so it reads the same in all three themes */
+.ml-vbar{flex:none;display:grid;gap:8px;padding:10px 14px 12px;background:var(--oa-s1);border-top:1px solid var(--oa-rule);container:vbar/inline-size;min-width:0}
+.ml-trans{display:flex;align-items:center;gap:10px;min-width:0}
+.ml-play{width:36px;height:36px;border-radius:var(--oa-r-ctl);display:grid;place-items:center;background:var(--oa-plate);color:var(--oa-plate-ink);border:0;flex:none;cursor:pointer}
+.ml-play .ic{width:18px;height:18px;fill:currentColor}
+.ml-tc{font-stretch:var(--oa-w-cnd);font-weight:700;font-size:20px;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ml-tc small{font-stretch:100%;font-weight:400;font-size:12.5px;color:var(--oa-ink3);margin-left:4px}
+.ml-scrub{flex:1;min-width:60px;height:16px;position:relative;cursor:pointer}
+.ml-scrub::before{content:"";position:absolute;left:0;right:0;top:6px;height:4px;border-radius:2px;background:var(--oa-s4)}
+.ml-scrub>.buf{position:absolute;left:0;top:6px;height:4px;border-radius:2px;background:var(--oa-edge)}
+.ml-scrub>.pos{position:absolute;left:0;top:6px;height:4px;border-radius:2px;background:var(--oa-ink)}
+.ml-scrub>.knob{position:absolute;top:2px;width:12px;height:12px;margin-left:-6px;border-radius:50%;background:var(--oa-ink)}
+.ml-acts{display:flex;align-items:center;gap:6px;min-width:0}
+.ml-acts .oa-hint{margin-left:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+@container vbar (width < 600px){.ml-acts .oa-hint,.ml-acts .ml-wide{display:none}}
+@container vbar (width < 460px){.ml-acts .ml-lbl-long{display:none}}
+
+/* Things the stage can say instead of playing (uses .oa-tilemsg on the wall) */
+.ml-stagemsg{position:absolute;inset:0;display:grid;place-items:center;background:var(--oa-wall-tile)}
+.ml-stagemsg .oa-tilemsg{max-width:420px}
+.ml-stagemsg .ml-plain .ic{width:20px;height:20px;color:var(--oa-wall-ink2)}   /* not an error: neutral icon */
+.ml-stagemsg .acts{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+.ml-stagemsg .acts .oa-btn.is-quietwall{background:var(--oa-wall-tile);color:var(--oa-wall-ink);box-shadow:inset 0 0 0 1.5px var(--oa-wall-ink2)}
+
+/* ====================================================================
+   Builder integration (media-viewer-026): how the contract's blocks sit
+   in the real app shell. Tokens only; #000 only as the video letterbox.
+   ==================================================================== */
+.ml-ic{fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round}
+.ml-ic.is-solid{fill:currentColor;stroke:none}
+.ml-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+:is(.ml,.ml-stage,.ml-dlg,.ml-menu) :is(p,h3,ul,dl,dd){margin:0}
+
+/* The Files column takes the call view's side slot, like the side chat. */
+main.withFiles{--side:var(--ml-w)}
+#sideFiles{grid-area:1/4/-1;position:relative;box-shadow:inset 1px 0 var(--oa-rule);color:var(--oa-ink);font-size:var(--oa-t-14)}
+#sideFiles>.hd{display:flex;align-items:center;gap:4px;min-height:var(--head);padding:0 8px 0 10px;box-shadow:inset 0 -1px 0 var(--oa-rule);flex:none;font-size:var(--oa-t-14)}
+.ml-tabs{display:flex;gap:2px;min-width:0;flex:1}
+#sideFiles .ml-tab{height:32px;padding:0 8px;font-size:var(--oa-t-14);font-weight:500;color:var(--oa-ink2);background:none;border-radius:var(--oa-r-ctl);white-space:nowrap;gap:0}
+#sideFiles .ml-tab:hover{background:var(--oa-s3);color:var(--oa-ink)}
+#sideFiles .ml-tab[aria-selected=true]{color:var(--oa-ink);font-weight:700}
+.ml-tab .n{color:var(--oa-ink3);font-weight:500;margin-inline-start:4px;font-variant-numeric:tabular-nums}
+#sideFiles .oa-icbtn{padding:0}
+#sideFiles .oa-icbtn .ic{width:18px;height:18px}
+#sideFiles .oa-btn{padding:0 14px}
+#sideFiles .oa-btn--sm{padding:0 10px}
+#sideFiles .oa-btn--quiet{padding:0 8px}
+#sideFiles .oa-btn .ic{width:16px;height:16px}
+#sideFiles .oa-icbtn:disabled{opacity:.45;cursor:default}
+
+/* "in <channel menu>, 41 files": the channel is a quiet menu button. */
+.ml-space__where{display:flex;align-items:baseline;gap:4px}
+.ml-space__where>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+#sideFiles .ml-wherebtn{flex:0 1 auto;min-width:0;height:auto;padding:0 2px;gap:2px;border-radius:3px;background:none;color:var(--oa-ink);font-size:13px;font-weight:600}
+#sideFiles .ml-wherebtn:hover{background:var(--oa-s3)}
+.ml-space__where>.ml-wcount{margin-inline-start:-4px;flex:none}
+.ml-wherebtn>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.ml-wherebtn .ic{width:14px;height:14px;color:var(--oa-ink3)}
+.ml-total.is-pending{color:var(--oa-ink3)}
+.ml-listing{display:grid;gap:6px;font-size:12.5px;color:var(--oa-ink2)}
+#sideFiles .ml-selrow .oa-btn{margin-left:auto;gap:6px}
+.ml-selrow .oa-check{cursor:pointer}
+.ml-selrow .oa-check:focus-visible,.ml-row .oa-check:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+.ml-list:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:-2px}
+.ml-row .ml-slate{font-size:12px;letter-spacing:.02em}
+#sideFiles .ml-foot .oa-btn,#sideFiles .ml-result .oa-btn{height:32px}
+.ml-foot .ml-clear{color:var(--oa-ink2)}
+.ml-result__acts{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap}
+.ml-result .oa-err{margin:0}
+.ml-result .oa-err .ic{margin-top:1px}
+#sideFiles>.oa-note{margin:8px 14px 0;flex:none}
+#sideFiles>.oa-note>div{display:grid;gap:2px}
+
+/* Drop card and upload password: above the list, unchanged behaviour. */
+.ml-drop{flex:none;display:grid;gap:8px;margin:10px 14px 0;padding:12px;border-radius:var(--oa-r-bug);background:var(--oa-s2);box-shadow:inset 0 0 0 1px var(--oa-edge)}
+.ml-drop h3{font-size:14px;font-weight:700}
+.ml-drop dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;font-size:13px}
+.ml-drop dt{color:var(--oa-ink2)}
+.ml-drop dd{font-weight:600;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.ml-drop>p{font-size:12.5px;color:var(--oa-ink2)}
+.ml-drop .acts{display:flex;justify-content:flex-end;gap:6px;flex-wrap:wrap}
+.ml-pw .oa-input input{all:unset;flex:1;min-width:0;height:100%;font:inherit;color:var(--oa-ink)}
+.ml-pw .oa-input input::placeholder{color:var(--oa-ink3)}
+.ml-state .oa-empty>p{font-size:13px;color:var(--oa-ink2)}
+.ml-state .oa-err{margin:0}
+#sideFiles.dropTarget{position:relative}
+
+/* Menus (sort, channel): popovers in the top layer, positioned by script. */
+.ml-menu{margin:0;padding:4px;border:0;border-radius:var(--oa-r-pop);background:var(--oa-s1);color:var(--oa-ink);box-shadow:0 0 0 1px var(--oa-edge);min-width:180px;max-width:min(320px,calc(100vw - 16px));max-height:min(360px,calc(100vh - 16px));overflow:auto;inset:auto}
+.ml-menu:popover-open{display:grid;gap:1px}
+.ml-menu button{display:flex;align-items:center;gap:8px;width:100%;height:32px;padding:0 10px;border-radius:var(--oa-r-ctl);background:none;color:var(--oa-ink2);font-size:13.5px;font-weight:500;text-align:start;white-space:nowrap;min-width:0}
+.ml-menu button>span{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.ml-menu button:hover,.ml-menu button:focus-visible{background:var(--oa-s3);color:var(--oa-ink)}
+.ml-menu button:focus-visible{outline-offset:-2px}
+.ml-menu button[aria-checked=true]{color:var(--oa-ink);font-weight:700}
+.ml-menu button .ic{width:14px;height:14px;flex:none}
+.ml-menu button[aria-checked=false]>.ic:first-child{visibility:hidden}
+.ml-menu hr{border:0;height:1px;background:var(--oa-rule);margin:3px 0}
+
+/* Confirm dialog: folder contents under their folder. */
+dialog.ml-dlg{border:0;margin:auto}
+dialog.ml-dlg[open]{display:grid}
+.ml-dlg__files li.is-sub{height:28px;padding-inline-start:16px;font-size:12.5px;color:var(--oa-ink2)}
+.ml-dlg__files li.is-sub b{font-size:13px;color:var(--oa-ink2)}
+.ml-dlg__files li .ic{width:14px;height:14px;color:var(--oa-ink3);flex:none}
+.ml-dlg .oa-btn .ic{width:16px;height:16px}
+.ml-dlg .oa-hint{margin:0}
+
+/* Viewer (M6): the file is the program, the live wall keeps playing under it
+   (muted), the call bar stays. The call article gains one row while a file plays. */
+#mlStage{grid-area:3/1/4/-1;z-index:2;display:flex;flex-direction:column;min-width:0;min-height:0}
+main.inCall.mlPlaying article{grid-template-rows:var(--head) auto minmax(0,3fr) minmax(96px,2fr) auto}
+main.mlPlaying :is(#callBody,#theater,#theater .ss-theater){grid-area:1/1/5/-1}
+main.mlPlaying :is(#theater .ss-stage,#stage){grid-area:4/1/5/-1}
+main.mlPlaying #theater .ss-stage{padding-top:0}
+main.mlPlaying #stage{padding-top:0}
+main.mlPlaying #callBar{grid-area:5/1/6/-1}
+@media (max-height:640px){main.inCall.mlPlaying article{grid-template-rows:var(--head) auto minmax(0,5fr) minmax(84px,2fr) auto}}
+.ml-prog{position:relative;flex:1;min-height:0;margin:8px 12px 8px;border-radius:var(--oa-r-bug);overflow:hidden;background:#000;container:stage/inline-size}
+.ml-prog:fullscreen{margin:0;border-radius:0}
+.ml-media{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;display:block}
+.ml-prog>.tl{position:absolute;left:10px;top:10px;display:flex;gap:4px;max-width:calc(50% - 20px)}
+.ml-prog>.tl .oa-bug{overflow:hidden;text-overflow:ellipsis}
+.ml-prog>.oa-lt{max-width:calc(100% - 20px)}
+.ml-back .oa-bug{flex:none}
+#mlStage .ml-back .oa-btn{padding:0 10px;gap:6px}
+#mlStage .ml-back .oa-btn .ic{width:16px;height:16px}
+/* The bar under the stage is app chrome, not wall: chrome ink in every theme. */
+#mlStage .ml-vbar{margin:0;color:var(--oa-ink)}
+#mlStage .ml-play{padding:0}
+#mlStage .ml-play:hover{background:color-mix(in srgb,var(--oa-plate) 86%,var(--oa-s4));color:var(--oa-plate-ink)}
+.ml-scrub:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px;border-radius:2px}
+.ml-trans .oa-icbtn .ic{width:18px;height:18px}
+input.ml-vol{width:72px;flex:none;margin:0;padding:0;height:16px;accent-color:var(--oa-ink)}
+#mlStage .ml-acts .oa-btn{padding:0 12px;gap:6px}
+#mlStage .ml-acts .oa-btn .ic{width:16px;height:16px}
+.ml-trans[hidden]{display:none}
+.ml-tc small{display:inline;text-align:start}
+.ml-row[aria-busy=true] .oa-load>i,.oa-load.is-busy>i{width:100%}
+.ml-stagemsg .oa-tilemsg>p{font-size:13px;color:var(--oa-wall-ink2)}
+.ml-stagemsg .oa-load{width:220px;max-width:100%}
+#mlStage .ml-stagemsg .oa-btn{padding:0 12px}
+
+/* Call strip: Files shows like the open chat panel (plate). */
+#callBar #callFiles[aria-pressed=true],#callBar #callFiles[aria-pressed=true]:hover{background:var(--oa-plate);color:var(--oa-plate-ink)}
+#files[aria-pressed=true]{background:var(--oa-s3);color:var(--oa-ink)}
+@media (max-height:640px){.ml-space{gap:6px;padding:10px 14px}.ml-filter{padding:8px 14px 6px}}

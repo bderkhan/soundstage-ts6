@@ -1,14 +1,16 @@
-/* Persistent paused-speaker cue (ui/speaker-cue.js). Amber, not the red used
-   for disconnect, mute and deafen, so it never reads as a lost connection. */
-main .speakerCue{display:flex;align-items:center;justify-content:flex-start;gap:7px;min-height:30px;padding:5px 10px;border-radius:6px;background:#3d321a;color:#fbd38a;font-size:13px;font-weight:600;white-space:nowrap}
-main .speakerCue:hover{background:#4d3e1e;color:#ffe2ab}
+/* Persistent paused-speaker cue (ui/speaker-cue.js). Amber attention note,
+   like the lost-microphone cue: it needs you, it is not a lost connection. */
+main .speakerCue{display:flex;align-items:center;justify-content:flex-start;gap:8px;min-height:32px;padding:4px 10px 4px 13px;border-radius:var(--oa-r-bug);background:var(--oa-s2);box-shadow:inset 3px 0 0 var(--oa-attn),inset 0 0 0 1px var(--oa-rule);color:var(--oa-attn-text);font-size:13px;font-weight:600;white-space:nowrap}
+main .speakerCue:hover{background:var(--oa-s3);color:var(--oa-attn-text)}
 main .speakerCue .icon{width:16px;height:16px;flex:none}
 main .speakerCue span{overflow:hidden;text-overflow:ellipsis;min-width:0}
 #speakerCue{width:calc(100% - 16px);margin:8px 8px 0}
-/* Call bar copy only while the dock is hidden. */
+/* Call strip copy only while the dock is hidden. */
 #callBar{position:relative}
-#callBar #callSpeakerCue{position:absolute;left:12px;top:50%;transform:translateY(-50%);width:auto;height:auto;max-width:calc(50% - 150px);border-radius:6px;background:#3d321a;color:#fbd38a}
-#callBar #callSpeakerCue:hover{background:#4d3e1e}
+#callBar #callSpeakerCue{position:absolute;left:12px;top:50%;transform:translateY(-50%);width:auto;height:auto;max-width:calc(50% - 150px);background:var(--oa-s2);color:var(--oa-attn-text)}
+#callBar #callSpeakerCue:hover{background:var(--oa-s3)}
 main:not(.wideCall) #callSpeakerCue{display:none}
-/* Beside docked chat the bar is narrow: keep the amber icon, name and title. */
-@container theater (width < 680px){#callBar #callSpeakerCue{padding-inline:8px}#callSpeakerCue span{display:none}}
+/* Beside docked chat the strip is narrow: keep the amber icon, name and title. */
+@container theater (width < 680px){#callBar #callSpeakerCue{padding-inline:11px 8px}
+#callSpeakerCue span{display:none}
+}

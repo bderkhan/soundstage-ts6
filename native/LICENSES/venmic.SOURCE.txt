@@ -1,0 +1,26 @@
+venmic (resources/native/venmic.node, Linux x64 only)
+
+What it is
+  The unmodified prebuilt N-API addon from the npm package @vencord/venmic
+  version 7.2.5 (MPL-2.0, Copyright Curve and the venmic contributors).
+  Soundstage loads it only inside its "Soundstage Stream Audio" utility
+  process, while you share an app's sound on Linux (PipeWire).
+  Licence text: venmic.MPL-2.0.txt (this folder).
+
+Exact file shipped
+  package path : prebuilds/venmic-addon-linux-x64/node-napi-v7.node
+  size         : 1339448 bytes
+  SHA-256      : b9645bfb48380b2012e1ae7d074c05bf06df4bea87b1d9f8f596207a97e32eb1
+
+Source code (MPL-2.0 section 3.2)
+  The npm tarball contains the complete source of this addon (src/, addon/,
+  include/, private/, CMakeLists.txt, cmake/):
+    https://registry.npmjs.org/@vencord/venmic/-/venmic-7.2.5.tgz
+    tarball SHA-256 : c3b145b2b020a1d4b22a76bb735a9125f83482583e10d77576c6feefc39595a1
+    npm integrity   : sha512-8KjxnpF+wVo36eO12XzCoS6T1IduqYFFSf4gtpORVl1+dPuX4b7rfumMSDOVbNpG5iHJSo1wvsr1ZCvZxNH/+g==
+  Upstream repository: https://github.com/Vencord/venmic
+
+Replacing it
+  venmic.node is a separate file outside app.asar. Soundstage refuses any
+  other build (size and SHA-256 are pinned in stream-audio-worker.mjs); to
+  use a rebuilt venmic, update that pin in a Soundstage build of your own.

@@ -1,12 +1,15 @@
-:root { --focus: #d0d4ff; }
+/* Pop-out window (detached.html: onair-tokens.css -> theater.css -> this).
+   A video-wall page: its chrome uses the wall tokens, so it stays dark in
+   every theme. */
+:root { --focus: var(--oa-focus); }
 body {
   margin: 0;
   height: 100vh;
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
-  background: #14161c;
-  color: #b9bece;
-  font: 500 .8125rem/1.4 'Segoe UI', system-ui, sans-serif;
+  background: var(--oa-wall);
+  color: var(--oa-wall-ink2);
+  font: 500 .8125rem/1.4 var(--oa-font);
 }
 
 /* Watching and mixing are controlled exclusively in the main window. */
@@ -45,8 +48,9 @@ footer {
   min-height: 48px;
   box-sizing: border-box;
   padding: 6px 10px 6px 14px;
-  background: #1b1e26;
-  box-shadow: inset 0 1px #262a35;
+  background: var(--oa-wall);
+  box-shadow: inset 0 1px 0 var(--oa-wall-tile);
+  color-scheme: dark;
 }
 .ss-audio {
   display: inline-flex;
@@ -63,7 +67,7 @@ footer svg {
   height: 18px;
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.9;
+  stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
@@ -78,29 +82,32 @@ footer svg {
   min-height: 36px;
   padding: 6px 12px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--oa-r-ctl);
   background: transparent;
-  color: #d4d8e3;
-  font: 600 .8125rem/1.4 'Segoe UI', system-ui, sans-serif;
+  color: var(--oa-wall-ink);
+  font: 600 .8125rem/1.4 var(--oa-font);
   white-space: nowrap;
   cursor: pointer;
+  transition: background-color var(--oa-dur-hover) linear;
 }
-.ss-window button:enabled:hover { background: #313544; color: #f3f4fa; }
-.ss-window button:disabled { color: #999fb1; cursor: not-allowed; }
-.ss-window [aria-pressed='true'] { background: #1d3a33; color: #69e4bc; }
-.ss-window [aria-pressed='true']:hover { background: #24483f; color: #8af0cf; }
-.ss-window .ss-reattach { background: #8b91ff; color: #14161c; }
-.ss-window .ss-reattach:hover { background: #aeb2ff; color: #14161c; }
-.ss-window button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.ss-window button:enabled:hover { background: var(--oa-hud-hover); color: var(--oa-wall-ink); }
+.ss-window button:disabled { color: var(--oa-wall-ink2); cursor: not-allowed; }
+/* Keep on top, on: the wall's pressed-toggle idiom (like Stats / Fit in the HUD). */
+.ss-window [aria-pressed='true'] { background: var(--oa-hud-hover); color: var(--oa-wall-live); }
+.ss-window [aria-pressed='true']:hover { background: linear-gradient(var(--oa-hud-hover), var(--oa-hud-hover)) var(--oa-hud-hover); color: var(--oa-wall-live); }
+/* Reattach is the primary action: the lower-third plate used on the wall. */
+.ss-window .ss-reattach { background: var(--oa-lt); color: var(--oa-lt-ink); }
+.ss-window .ss-reattach:hover { background: color-mix(in srgb, var(--oa-lt) 86%, var(--oa-wall)); color: var(--oa-lt-ink); }
+.ss-window button:focus-visible { outline: var(--oa-focus-w) solid var(--oa-focus); outline-offset: 2px; }
 .ss-exit, :root[data-fullscreen] .ss-enter { display: none; }
 :root[data-fullscreen] .ss-exit { display: inline; }
 
 /* Full screen: the bar recedes into the stage and comes back at once on
    pointer or keyboard focus. Its controls stay in place and hit-testable;
    at rest the labels still keep 4.5:1 contrast. */
-:root[data-fullscreen] footer { background: #14161c; box-shadow: none; }
+:root[data-fullscreen] footer { background: var(--oa-wall); box-shadow: none; }
 :root[data-fullscreen] footer:not(:hover):not(:has(:focus-visible)) > * { opacity: .7; }
-:root[data-fullscreen] footer:not(:hover):not(:has(:focus-visible)) .ss-reattach { background: transparent; color: #aeb2ff; }
+:root[data-fullscreen] footer:not(:hover):not(:has(:focus-visible)) .ss-reattach { background: transparent; color: var(--oa-wall-ink); }
 
 /* Compact: icon buttons keep their accessible names and 36px targets. */
 @media (width < 560px) {

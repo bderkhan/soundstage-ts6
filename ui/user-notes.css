@@ -1,0 +1,47 @@
+/* Local nicknames and private notes (ui/user-notes.js): the note badge on
+   roster rows, the real-name line in the user menu and User Info card, and
+   the editor inside the User Info card (#modUser, ui/moderation.js). */
+
+/* Note badge after the name in the channel tree and member list. It never
+   shrinks, so a long name ellipsizes first, even at a 196 px sidebar. */
+.unNoteMark{display:inline-grid;place-items:center;flex:none;width:14px;height:14px;margin-inline-start:-3px;color:var(--oa-ink3);font-style:normal;opacity:.85}
+.unNoteMark .unNoteIcon{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+:is(#channels .participant,#people .item):hover .unNoteMark{opacity:1;color:var(--oa-ink)}
+:is(#channels .participant,#people .item)>.unAliased{min-width:0}
+
+/* User menu header: the real server nickname under the alias. */
+#modMenu .umReal{font-size:12px;font-weight:500;color:var(--oa-ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:-3px}
+#modMenu .umReal[hidden]{display:none}
+
+/* User Info card */
+#modUser .umCardWho h2 bdi{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#modUser p.umCardReal{margin:2px 0 0;font-size:13px;font-weight:600;color:var(--oa-ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#modUser p.umCardReal[hidden]{display:none}
+#modUser .unEditor{display:flex;flex-direction:column;gap:6px;margin:14px 0 2px;padding:12px;border-radius:var(--oa-r-ctl);background:var(--oa-s2)}
+:root[data-theme=onyx] #modUser .unEditor{box-shadow:inset 0 0 0 1px var(--oa-rule)}
+#modUser .unLabel{display:block;margin:0;font-size:12px;font-weight:600;color:var(--oa-ink2)}
+#modUser .unNoteHead{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-top:8px}
+#modUser .unCount{font-size:12px;color:var(--oa-ink2);font-variant-numeric:tabular-nums}
+#modUser .unCount.full{color:var(--oa-attn-text)}
+#modUser .unEditor :is(input,textarea){display:block;width:100%;min-width:0;padding:8px 10px;font:inherit;font-size:14px;color:var(--oa-ink);background:var(--oa-s2);border:0;box-shadow:inset 0 0 0 1px var(--oa-edge);border-radius:var(--oa-r-ctl);box-sizing:border-box}
+#modUser .unEditor textarea{resize:vertical;min-height:62px;max-height:28vh;line-height:1.4}
+#modUser .unEditor :is(input,textarea)::placeholder{color:var(--oa-ink3)}
+#modUser .unEditor :is(input,textarea):focus{outline:none;box-shadow:inset 0 0 0 2px var(--oa-focus)}
+#modUser .unActions{display:flex;align-items:center;gap:8px;margin-top:4px;min-width:0}
+#modUser .unHint{display:block;flex:1;min-width:0;text-align:start;font-size:12px;color:var(--oa-ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#modUser .unStatus{flex:none;font-size:12.5px;font-weight:600;color:var(--oa-live-text)}
+#modUser .unStatus:empty{display:none}
+#modUser .unActions button{flex:none;padding:5px 12px;font-size:13px;border-radius:var(--oa-r-ctl);color:var(--oa-ink);background:var(--oa-s3)}
+#modUser .unActions button:hover{background:var(--oa-s4)}
+#modUser .unActions .unSave{background:var(--oa-plate);color:var(--oa-plate-ink)}
+#modUser .unActions .unSave:hover{background:color-mix(in srgb,var(--oa-plate) 86%,var(--oa-s4))}
+#modUser .unActions button[hidden]{display:none}
+/* Short windows (840x570): a tighter card so it scrolls less. */
+@media (max-height:700px){
+  #modUser .unEditor{margin-top:10px;padding:10px;gap:4px}
+  #modUser .unEditor textarea{min-height:54px}
+  #modUser .umCard{padding-bottom:10px}
+  #modUser .umCardAvatar{width:48px;height:48px}
+}
+/* Narrow windows: the hint gives way to the buttons. */
+@media (max-width:520px){ #modUser .unHint{display:none} #modUser .unActions{justify-content:flex-end} }

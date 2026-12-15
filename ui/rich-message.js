@@ -112,9 +112,22 @@ function fence(lines,start,end){
   return block
 }
 
+// Message decorators (e.g. ui/clip-card.js): fn(body, {text, message, links,
+// mention}) runs on every rendered message after formatting and may add DOM
+// nodes built with createElement/textContent only (never markup strings). It
+// should leave the original text in place (selectable, copyable). A decorator
+// that throws is skipped for that message. Returns an unregister function.
+const decorators=new Set()
+export function registerDecorator(fn){
+  if(typeof fn!=='function') throw new TypeError('A decorator is a function')
+  decorators.add(fn)
+  return ()=>{decorators.delete(fn)}
+}
+
 // options.links: clickable web addresses; options.mention: own nickname to
 // highlight (sets body.mentioned). Both only wrap text, never change it.
-export function richMessage(text,{links=false,mention}={}){
+// options.message: the chat message being rendered, for decorators.
+export function richMessage(text,{links=false,mention,message}={}){
   const body=document.createElement('p')
   body.className='richMessage'
   // Keep the separators themselves, including CRLF and trailing blank lines.
@@ -145,5 +158,8 @@ export function richMessage(text,{links=false,mention}={}){
     }else inline(body,line,links)
   }
   if(mention) highlight(body,mention)
+  for(const fn of [...decorators]){
+    try { fn(body,{text,message,links,mention}) } catch { /* the message renders without it */ }
+  }
   return body
 }

@@ -451,6 +451,36 @@ export function createTheater(host, { streams = [], onPopout, onTeardown, output
       feed.focus.title = selected ? 'Return to grid (Esc)' : `Spotlight ${feed.name}`;
     }
     fit();
+    spotlightChanged();
+  }
+
+  // The feed a clip buffer would follow: the spotlight, or the only stream
+  // open. Listeners hear about every change of that feed or of its live
+  // video track (replaced, ended), never about layout-only changes.
+  const spotlightListeners = new Set();
+  let spotlightSeen = { id: null, track: null };
+  function spotlightFeed() {
+    const id = spotlightId ?? (feeds.size === 1 ? feeds.keys().next().value : null);
+    return id === null || id === undefined ? null : feeds.get(id) ?? null;
+  }
+  /** @returns {MediaStreamTrack | null} */
+  function spotlightTrack() {
+    return destroyed ? null : liveTrack(spotlightFeed()) ?? null;
+  }
+  function spotlightChanged() {
+    const feed = destroyed ? null : spotlightFeed();
+    const now = { id: feed?.id ?? null, track: feed ? liveTrack(feed) ?? null : null };
+    if (now.id === spotlightSeen.id && now.track === spotlightSeen.track) return;
+    spotlightSeen = now;
+    for (const fn of [...spotlightListeners]) {
+      try { fn({ id: now.id, name: feed?.name ?? '', track: now.track }); } catch { /* a listener never breaks the theater */ }
+    }
+  }
+  /** @param {(spot: {id: StreamId|null, name: string, track: MediaStreamTrack|null}) => void} fn @returns {() => void} */
+  function onSpotlightChange(fn) {
+    if (typeof fn !== 'function' || destroyed) return () => {};
+    spotlightListeners.add(fn);
+    return () => { spotlightListeners.delete(fn); };
   }
 
   // A state-preserving move keeps playback, keyboard focus and tab order intact.
@@ -818,6 +848,7 @@ export function createTheater(host, { streams = [], onPopout, onTeardown, output
         : !camera ? 'Audio only' : camera.muted ? 'Waiting for video…' : '';
       message.hidden = !message.textContent;
       mix();
+      spotlightChanged();
     }
     async function play() {
       if (!stream.active) return;
@@ -898,6 +929,8 @@ export function createTheater(host, { streams = [], onPopout, onTeardown, output
     root.remove();
     for (const id of feeds.keys()) removeStream(id, 'destroyed');
     canvas.destroy();
+    spotlightChanged();
+    spotlightListeners.clear();
   }
 
   const unroute = output?.subscribe(id => {
@@ -913,5 +946,6 @@ export function createTheater(host, { streams = [], onPopout, onTeardown, output
     if (layout === 'canvas' && spotlightId === null && id !== null) return;
     setSpotlight(id);
   }
-  return { addStream, removeStream, setSpotlight: hostSpotlight, setDeaf, duck: setDucking, selection: () => selectionFor(), destroy };
+  return { addStream, removeStream, setSpotlight: hostSpotlight, setDeaf, duck: setDucking, selection: () => selectionFor(), destroy,
+    spotlightTrack, onSpotlightChange };
 }

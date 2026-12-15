@@ -1,41 +1,48 @@
 /* Connection Info popover, presence badges, shortcuts sheet. The #me button
    and your status card are styled in user-pop.css. */
-#connectionInfo{flex:none;width:32px;height:32px;padding:7px;background:transparent;color:#c6c9ce;display:grid;place-items:center}
-#connectionInfo:hover,#connectionInfo.active{background:#ffffff16;color:#fff}
+#connectionInfo{flex:none;width:32px;height:32px;padding:7px;background:transparent;color:var(--oa-ink2);display:grid;place-items:center}
+#connectionInfo:hover,#connectionInfo.active{background:var(--oa-s3);color:var(--oa-ink)}
 #connectionInfo .icon{width:18px;height:18px}
-#me.isAway .avatar:after,#people .isAway .avatar:after{background:#f0b232}
+#me.isAway .avatar:after,#people .isAway .avatar:after{background:var(--oa-attn)}
 
-.ssPopover{position:fixed;inset:auto;margin:0;width:min(340px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:auto;padding:14px 16px;background:#111318;color:#dbdee1;border:1px solid #2b2d31;border-radius:10px;box-shadow:0 12px 32px #000a}
+/* Popover: s1 + 1 px edge ring, 8 px radius, no elevation shadow. */
+.ssPopover{position:fixed;inset:auto;margin:0;width:min(340px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:auto;padding:14px 16px;background:var(--oa-s1);color:var(--oa-ink);border:0;border-radius:var(--oa-r-pop);box-shadow:0 0 0 1px var(--oa-edge)}
 .ssPopHead{display:flex;align-items:center;gap:8px;min-height:0;padding:0 0 10px;box-shadow:none;font-size:14px}
 .ssPopHead h3{margin:0;font-size:15px;flex:1;overflow:hidden;text-overflow:ellipsis}
-.ssClose{flex:none;width:28px;height:28px;padding:0;background:transparent;font-size:18px;line-height:1;color:#b5bac1}
-.ssClose:hover{background:#ffffff14;color:#fff}
+.ssClose{flex:none;width:28px;height:28px;padding:0;background:transparent;font-size:18px;line-height:1;color:var(--oa-ink2)}
+.ssClose:hover{background:var(--oa-s3);color:var(--oa-ink)}
 .ssStats{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;margin:0;font-size:12.5px}
-.ssStats dt{color:#949ba4}.ssStats dd{margin:0;color:#f2f3f5;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-.ssNote{font-size:11.5px;margin:10px 0 0;line-height:1.45;color:#949ba4}
-.ssStatus{font-size:12px;margin:8px 0 0;color:#f0b232}.ssStatus:empty{display:none}
+.ssStats dt{color:var(--oa-ink3)}.ssStats dd{margin:0;color:var(--oa-ink);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.ssNote{font-size:12px;margin:10px 0 0;line-height:1.45;color:var(--oa-ink3)}
+/* Status lines need you (warnings, errors, "press a key"): amber text, never red. */
+.ssStatus{font-size:12px;margin:8px 0 0;color:var(--oa-attn-text)}.ssStatus:empty{display:none}
+/* In the popover the status line only ever carries an error: add the circle-alert icon. */
+.ssPopover .ssStatus:not(:empty)::before{content:'';display:inline-block;flex:none;width:14px;height:14px;margin-inline-end:6px;vertical-align:-2px;background:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M12 8L12 12M12 16L12.01 16'/%3E%3C/svg%3E") center/contain no-repeat}
 .ssRow{display:flex;gap:8px;align-items:center;margin-top:10px}.ssRow button{padding:8px 12px;font-size:13px}
 
 .presence{display:inline-flex;gap:3px;align-items:center;flex:none;overflow:visible!important;margin-left:-3px}
-.badge{display:inline-grid;place-items:center;width:16px;height:16px;border-radius:4px;flex:none}
+.badge{display:inline-grid;place-items:center;width:16px;height:16px;border-radius:var(--oa-r-ctl);flex:none}
 .badge .ssGlyph{width:13px;height:13px;fill:currentColor;stroke:none}
-.badge.away{color:#f0b232}.badge.priority{color:#b5bac1}.badge.priority .ssGlyph{fill:none;stroke:currentColor;stroke-width:2.4}
-.badge.commander{color:#f0b232}.badge.recording{color:#f23f43}
+/* Away needs you (amber); priority speaker and commander are neutral; recording is on air (red). */
+.badge.away{color:var(--oa-attn-text)}.badge.priority{color:var(--oa-ink2)}.badge.priority .ssGlyph{fill:none;stroke:currentColor;stroke-width:2.4}
+.badge.commander{color:var(--oa-ink)}.badge.recording{color:var(--oa-rec)}
 .tile b .presence{margin-left:4px;vertical-align:middle}
 .isAway>span:not(.avatar):not(.presence){opacity:.78}
 
 .ssShortcuts{width:min(560px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;padding:24px 26px}
 .ssShortcuts h2{font-size:20px;margin-bottom:12px}
 .ssKeys{list-style:none;margin:0;padding:0;display:grid;gap:2px}
-.ssKeys li{display:grid;grid-template-columns:minmax(150px,auto) 1fr auto;gap:12px;align-items:center;padding:7px 8px;border-radius:6px;font-size:13px}
-.ssKeys li:focus{outline:2px solid var(--brand);outline-offset:-2px;background:#ffffff0b}
-.ssCombo{display:flex;flex-wrap:wrap;gap:4px;align-items:center}.ssCombo i{font-style:normal;font-size:11px;color:#949ba4;margin:0 2px}
-.ssShortcuts kbd,.ssCombo kbd{font:600 11.5px/1 'Segoe UI',system-ui,sans-serif;padding:4px 6px;border-radius:4px;background:#2b2d31;border-bottom:2px solid #1a1b1e;color:#f2f3f5}
-.ssWhat{color:#dbdee1}.ssWhere{font-size:11px;color:#949ba4;text-align:right;white-space:nowrap}
-.ssPtt{justify-content:space-between;border-top:1px solid #2b2d31;padding-top:12px;margin-top:12px;font-size:13px}
-.pttKey{min-width:110px}.pttKey.listening{background:#4e3c1a;color:#ffd58a;outline:2px solid #f0b232}
+.ssKeys li{display:grid;grid-template-columns:minmax(150px,auto) 1fr auto;gap:12px;align-items:center;padding:7px 8px;border-radius:var(--oa-r-ctl);font-size:13px}
+.ssKeys li:focus{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:-2px;background:var(--oa-s3)}
+.ssCombo{display:flex;flex-wrap:wrap;gap:4px;align-items:center}.ssCombo i{font-style:normal;font-size:12px;color:var(--oa-ink3);margin:0 2px}
+/* kbd chips match style.css kbd (11.5 px is the allowed kbd exception). */
+.ssShortcuts kbd,.ssCombo kbd{font:600 11.5px/1 var(--oa-font);padding:4px 6px;border:0;border-radius:var(--oa-r-bug);background:var(--oa-s3);box-shadow:inset 0 -1px 0 var(--oa-s4);color:var(--oa-ink2)}
+.ssWhat{color:var(--oa-ink)}.ssWhere{font-size:12px;color:var(--oa-ink3);text-align:right;white-space:nowrap}
+.ssPtt{justify-content:space-between;border-top:1px solid var(--oa-rule);padding-top:12px;margin-top:12px;font-size:13px}
+/* Waiting for a key press needs you: amber. */
+.pttKey{min-width:110px}.pttKey.listening{background:var(--oa-attn);color:var(--oa-attn-ink);outline:2px solid var(--oa-attn)}
 .ssShortcuts>.primary{margin-top:16px;float:right}
-#pttRow{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:14px 0 4px;font-size:12px;font-weight:650;color:#c9cedd}
+#pttRow{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:14px 0 4px;font-size:12px;font-weight:600;color:var(--oa-ink2)}
 #pttRow button{padding:8px 12px;font-size:13px}
 #pttStatus{margin:6px 0 0;font-size:12px}
 

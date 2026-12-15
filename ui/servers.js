@@ -2,8 +2,9 @@ const $=id=>document.getElementById(id)
 const storageKey='soundstage.servers.v1'
 // Optional per-server fields, saved only with "Remember" (never a password):
 // label, a friendly alias shown instead of the address; defaultChannel, a
-// channel name joined once after connecting when it exists and is open.
-const LABEL_MAX=40, CHANNEL_MAX=40
+// channel name joined once after connecting when it exists and is open;
+// identityId, the saved identity this server connects with (none = Default).
+const LABEL_MAX=40, CHANNEL_MAX=40, IDENTITY=/^[0-9a-f]{16}$/
 
 // Compare destinations, not server names. Keep the original spelling for the SDK
 // (notably, an omitted port and a raw IPv6 literal). Never parse URL credentials.
@@ -31,8 +32,8 @@ function optional(value,max){
 export const serverName=record=>record?.label || record?.key || ''
 
 function store(list){
-  if(list.length) localStorage.setItem(storageKey,JSON.stringify(list.map(({address,nickname,label,defaultChannel})=>({address,nickname,
-    ...(label?{label}:{}),...(defaultChannel?{defaultChannel}:{})}))))
+  if(list.length) localStorage.setItem(storageKey,JSON.stringify(list.map(({address,nickname,label,defaultChannel,identityId})=>({address,nickname,
+    ...(label?{label}:{}),...(defaultChannel?{defaultChannel}:{}),...(identityId?{identityId}:{})}))))
   else localStorage.removeItem(storageKey)
   for(const key of ['address','nickname','remember']) localStorage.removeItem(key)
 }
@@ -47,7 +48,8 @@ function load(){
     const address=row.address.trim(), nickname=row.nickname.trim(), key=endpoint(address)
     // Older bookmarks have neither field; a damaged field is dropped, not the server.
     const label=optional(row.label,LABEL_MAX)??'', defaultChannel=optional(row.defaultChannel,CHANNEL_MAX)??''
-    if(key && nickname && nickname.length<=30 && !saved.has(key)) saved.set(key,{address,nickname,key,label,defaultChannel})
+    const identityId=typeof row.identityId==='string' && IDENTITY.test(row.identityId)?row.identityId:''
+    if(key && nickname && nickname.length<=30 && !saved.has(key)) saved.set(key,{address,nickname,key,label,defaultChannel,identityId})
   }
   const list=[...saved.values()]
   if(data || ['address','nickname','remember'].some(k=>localStorage.getItem(k)!==null)) store(list)
@@ -65,12 +67,40 @@ function mark(node,key,label=''){
   node.className='serverMark tint'+(Array.from(key).reduce((n,c)=>n*31+c.codePointAt(0)>>>0,0)%5)
 }
 
-export function createServers({el,disconnect,warn}){
+export function createServers({el,disconnect,warn,identities}){
   const address=$('address'), nick=$('nick'), password=$('password'), remember=$('remember')
   const alias=$('alias'), channel=$('defaultChannel'), more=$('moreOptions')
+  const picker=$('serverIdentity'), pickerNote=$('serverIdentityNote')
   const rail=$('serverRail'), nav=rail.closest('nav'), list=$('savedServers'), dialog=$('serverConfirm'), tip=$('serverTip')
-  let saved=[], selected, current, unavailable=false, editing=null
+  let saved=[], selected, current, unavailable=false, editing=null, wanted=''
   try {saved=load()} catch {unavailable=true}
+
+  // Identity picker: "Default (<name>)" plus every saved identity, safe
+  // metadata only. A server bound to an identity that no longer exists
+  // connects with the default and says so.
+  const known=()=>{ const info=identities?.info; return info && !info.locked ? info.identities ?? [] : null }
+  const identityName=id=>known()?.find(i=>i.id===id)?.label
+  function options(select,want){
+    const all=known(), fallback=all?.find(i=>i.isDefault)
+    const rows=[el('option',fallback?`Default (${fallback.label})`:'Default')]
+    rows[0].value=''
+    for(const i of all ?? []){ const row=el('option',`${i.label} · Lv ${i.level}`); row.value=i.id; rows.push(row) }
+    select.replaceChildren(...rows)
+    const missing=!!want && !!all && !all.some(i=>i.id===want)
+    select.value=all?.some(i=>i.id===want)?want:''
+    return missing
+  }
+  function showPicker(){
+    const missing=options(picker,wanted), fallback=known()?.find(i=>i.isDefault)
+    pickerNote.textContent=missing?`The identity saved for this server was deleted. It will connect with your default identity${fallback?` (${fallback.label})`:''}.`:''
+    pickerNote.hidden=!missing
+  }
+  picker.onchange=()=>{ wanted=picker.value; pickerNote.hidden=true }
+  identities?.onchange(()=>{
+    showPicker()
+    // Saved rows name their identity; keep an open editor as it is.
+    if(!editing && !$('welcome').hidden) bookmarks()
+  })
 
   function update(next){
     try {store(next)} catch {
@@ -88,6 +118,8 @@ export function createServers({el,disconnect,warn}){
     nick.value=record?.nickname??''
     alias.value=record?.label??''
     channel.value=record?.defaultChannel??''
+    wanted=record?.identityId??''
+    showPicker()
     // The extra fields stay folded away unless this server uses them.
     more.open=!!(record?.label || record?.defaultChannel)
   }
@@ -110,6 +142,7 @@ export function createServers({el,disconnect,warn}){
       if(nick.value===selected.nickname) nick.value=''
       if(alias.value===selected.label) alias.value=''
       if(channel.value===selected.defaultChannel) channel.value=''
+      if(wanted===selected.identityId){ wanted=''; showPicker() }
       selected=null
       pressed()
     }
@@ -165,11 +198,16 @@ export function createServers({el,disconnect,warn}){
     const [addressLabel,addressInput]=field('Server address',record.address,{maxLength:256,required:true,id:'editAddress'})
     const [nickLabel,nickInput]=field('Nickname',record.nickname,{maxLength:30,minLength:3,required:true,id:'editNick'})
     const [channelLabel,channelInput]=field('Default channel',record.defaultChannel,{maxLength:CHANNEL_MAX,placeholder:'Optional, joined after connecting',id:'editChannel'})
+    const identityLabel=el('label','Identity','savedEditField'), identitySelect=el('select')
+    identitySelect.id='editIdentity'
+    const gone=options(identitySelect,record.identityId)
+    identityLabel.append(identitySelect)
+    if(gone) identityLabel.append(el('small','Its identity was deleted: Default is used.','savedEditNote'))
     const error=el('p','','savedEditError'); error.setAttribute('role','alert')
     const actions=el('div','','savedEditActions'), cancel=el('button','Cancel'), save=el('button','Save','primary')
     cancel.type='button'; save.type='submit'; save.id='editSave'
     actions.append(cancel,save)
-    form.append(aliasLabel,addressLabel,nickLabel,channelLabel,error,actions)
+    form.append(aliasLabel,addressLabel,nickLabel,channelLabel,identityLabel,error,actions)
     row.replaceChildren(form)
     row.classList.add('editing')
     const close=focusRecord=>{
@@ -191,7 +229,9 @@ export function createServers({el,disconnect,warn}){
         :defaultChannel===undefined?[channelInput,'Use up to 40 plain characters for the channel name.']
         :saved.some(s=>s!==record && s.key===key)?[addressInput,'Another saved server already uses this address.']:null
       if(problem){ error.textContent=problem[1]; problem[0].focus(); return }
-      const next={address:nextAddress,nickname,key,label,defaultChannel}
+      // Identities not loaded yet: keep the saved choice as it was.
+      const identityId=known()?identitySelect.value:record.identityId
+      const next={address:nextAddress,nickname,key,label,defaultChannel,identityId}
       if(!update(saved.map(s=>s===record?next:s))){ error.textContent='Could not save. Check local storage and try again.'; return }
       if(selected===record){
         selected=next
@@ -213,10 +253,12 @@ export function createServers({el,disconnect,warn}){
       row.record=record
       mark(badge,record.key,record.label);badge.setAttribute('aria-hidden','true')
       // Alias first when set; the address always stays visible beneath it.
-      const detail=[record.label?record.key:'',record.nickname,record.defaultChannel?'#'+record.defaultChannel:''].filter(Boolean).join(' · ')
+      // A bound identity is named; one deleted since says Default is used.
+      const bound=record.identityId?identityName(record.identityId) ?? (known()?'Default identity':''):''
+      const detail=[record.label?record.key:'',record.nickname,record.defaultChannel?'#'+record.defaultChannel:'',bound?'as '+bound:''].filter(Boolean).join(' · ')
       label.append(el('bdi',serverName(record)),el('bdi',detail))
       pick.append(badge,label)
-      pick.title=described(record)+(record.defaultChannel?` · joins #${record.defaultChannel} after connecting`:'')
+      pick.title=described(record)+(record.defaultChannel?` · joins #${record.defaultChannel} after connecting`:'')+(bound?` · connects as ${bound}`:'')
       pick.setAttribute('aria-pressed',String(record===selected))
       pick.onclick=()=>choose(record)
       const change=el('button','Edit','savedEditButton')
@@ -305,6 +347,8 @@ export function createServers({el,disconnect,warn}){
       problem[0].focus()
       return
     }
-    return {address:address.value.trim(),nickname,key,label,defaultChannel}
+    // '' = Default. A deleted identity already shows (and connects as) Default.
+    const identityId=known()?picker.value:wanted
+    return {address:address.value.trim(),nickname,key,label,defaultChannel,identityId}
   }}
 }

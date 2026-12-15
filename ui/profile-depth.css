@@ -1,0 +1,53 @@
+/* Profile depth and complaints (ui/profile-depth.js): your profile in
+   Settings > Account and app, User Info additions, the report and complaint
+   dialogs. Layout only; On Air tokens (contract-026 §2, §6). Report and
+   Dismiss are neutral buttons, never red (D3). */
+.profileGroup{display:grid;gap:12px}
+#settings .profileGroup .profileHead{margin:0;font-size:var(--oa-t-17);font-stretch:var(--oa-w-cnd);font-weight:700;color:var(--oa-ink)}
+#settings .profileGroup>.oa-hint{margin:-8px 0 0;font-size:var(--oa-t-13)}
+.profileField{display:grid;gap:6px;max-width:560px}
+.profileLabel{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+#settings .profileLabel label,.pdForm .profileLabel label{margin:0;font-size:12.5px;font-weight:500;color:var(--oa-ink2)}
+.profileCount{font-size:var(--oa-t-12);color:var(--oa-ink3);font-variant-numeric:tabular-nums}
+.profileRow{display:flex;gap:8px;align-items:center}
+.profileRowEnd{justify-content:flex-end}
+#settings .profileRow input{flex:1;margin:0;min-height:36px;padding:0 10px}
+.profileField textarea,.pdForm textarea,.pdArea{width:100%;min-height:72px;padding:9px 11px;border:0;border-radius:var(--oa-r-ctl);background:var(--oa-s2);box-shadow:inset 0 0 0 1px var(--oa-edge);color:var(--oa-ink);font:inherit;font-size:13.5px;line-height:1.5;resize:vertical}
+.profileField textarea:focus,.pdForm textarea:focus,.pdArea:focus{outline:none;box-shadow:inset 0 0 0 2px var(--oa-focus)}
+.profileField textarea:disabled,#settings .profileRow input:disabled{opacity:.5}
+.profileField .oa-hint{font-size:12.5px}
+.profileField .oa-ok,.profileField .oa-err,.pdForm .oa-ok,.pdForm .oa-err,.pdDescBox .oa-err{margin:0}
+:is(.profileField,.pdForm,.pdDescBox,.pdList) :is(.oa-ok,.oa-err)[hidden]{display:none}
+:is(.profileField,.pdForm,.pdDescBox) :is(.oa-ok,.oa-err) .icon{width:14px;height:14px;flex:none;margin-top:1px}
+
+/* User Info: description with Edit, actions row. */
+.pdDescBox{display:grid;gap:6px;min-width:0}
+.pdDescription{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:140px;overflow:auto;font-size:13.5px;color:var(--oa-ink)}
+.pdDescription.is-empty{color:var(--oa-ink3)}
+#modUser .pdEdit{justify-self:start;height:26px;padding:0 8px}
+.pdEditRow{display:flex;align-items:center;justify-content:flex-end;gap:8px}
+.pdEditRow .profileCount{margin-inline-end:auto}
+.pdActions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0}
+#modUser .pdActions .oa-btn{display:inline-flex}
+
+/* Report and complaint dialogs. */
+dialog.pdDialog{width:min(460px,calc(100vw - 48px));padding:22px 24px}
+dialog.pdDialog.pdWide{width:min(620px,calc(100vw - 48px))}
+.pdForm{display:grid;gap:10px}
+.pdForm h2{margin:0;font-size:var(--oa-t-20);font-stretch:var(--oa-w-cnd)}
+.pdLead{margin:-4px 0 2px;font-size:var(--oa-t-13);color:var(--oa-ink2);text-wrap:pretty}
+.pdButtons{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
+.pdList{display:grid;gap:2px;max-height:min(420px,calc(100vh - 240px));overflow:auto;scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent}
+.pdList .oa-empty{max-width:none}
+.pdRow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;align-items:start;padding:10px 4px;border-bottom:1px solid var(--oa-rule)}
+.pdRowText{display:grid;gap:2px;min-width:0}
+.pdRowText b{font-size:var(--oa-t-14)}
+.pdMessage{margin:0;font-size:13.5px;color:var(--oa-ink);white-space:pre-wrap;overflow-wrap:anywhere}
+.pdRowActions{display:flex;flex-direction:column;align-items:stretch;gap:4px}
+.pdRowActions .oa-btn--quiet{max-width:200px}
+.pdRowActions .oa-btn--quiet bdi{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.pdSure{grid-column:1/-1;align-items:center;flex-wrap:wrap}
+.pdSure>.icon{width:16px;height:16px;flex:none}
+.pdSure>span{flex:1 1 220px}
+.pdRowText small,.pdRowText .oa-hint{text-align:start;margin:0}
+.profileGroup small,.pdDialog small,#modUser .pdDescBox small{text-align:start}

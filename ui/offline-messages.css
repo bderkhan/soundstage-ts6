@@ -1,56 +1,71 @@
-/* Offline messages: envelope beside Server tools, and the inbox dialog. */
+/* Offline messages: envelope beside Server tools, and the inbox dialog.
+   On Air token pass (contract-026 §9.2): --oa-* tokens only. Unread = plate (D5);
+   Delete is neutral, the JS already asks for a second click (D3). */
 #sidebar>#server{padding-right:84px}
-#inboxBtn{position:absolute;top:8px;right:44px;width:32px;height:32px;padding:6px;display:grid;place-items:center;background:transparent;color:#b5bac1;border-radius:6px;z-index:2}
+#inboxBtn{position:absolute;top:8px;right:44px;width:32px;height:32px;padding:6px;display:grid;place-items:center;background:transparent;color:var(--oa-ink2);border-radius:var(--oa-r-ctl);z-index:2}
 #inboxBtn[hidden]{display:none}
-#inboxBtn:hover{background:#3f4147;color:white}
+#inboxBtn:hover{background:var(--oa-s3);color:var(--oa-ink)}
 #inboxBtn .icon,#inboxDialog .icon{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-#inboxBtn .inboxDot{position:absolute;top:-1px;right:-3px;min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:#f23f43;color:white;font-size:10px;font-weight:700;line-height:16px;text-align:center;box-shadow:0 0 0 2px var(--panel,#2b2d31)}
+#inboxBtn .inboxDot{position:absolute;top:-2px;right:-4px;min-width:16px;height:16px;padding:0 4px;border-radius:var(--oa-r-bug);background:var(--oa-plate);color:var(--oa-plate-ink);font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;line-height:16px;text-align:center;box-shadow:0 0 0 2px var(--oa-s1)}
 #inboxBtn .inboxDot[hidden]{display:none}
 
-#inboxDialog{width:min(820px,calc(100vw - 24px));height:min(620px,calc(100vh - 24px));max-height:calc(100vh - 24px);padding:0;border:0;border-radius:12px;background:#313338;color:#f2f3f5;overflow:hidden;overscroll-behavior:contain}
+#inboxDialog{width:min(820px,calc(100vw - 24px));height:min(620px,calc(100vh - 24px));max-height:calc(100vh - 24px);padding:0;border:0;border-radius:var(--oa-r-pop);background:var(--oa-s1);color:var(--oa-ink);box-shadow:0 0 0 1px var(--oa-edge);overflow:hidden;overscroll-behavior:contain}
 #inboxDialog[open]{display:flex;flex-direction:column}
-#inboxDialog :focus-visible{outline:2px solid #aab4ff;outline-offset:1px}
+#inboxDialog :focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:1px}
 #inboxDialog .inboxHead{display:flex;align-items:start;justify-content:space-between;gap:12px;padding:18px 20px 8px}
-#inboxDialog h2{font-size:20px;letter-spacing:-.3px}
-#inboxServer{display:block;color:#b5bac1;font-size:13px;margin-top:2px;overflow-wrap:anywhere}
-#inboxDialog .inboxClose{width:32px;height:32px;flex:none;border-radius:6px;background:transparent;color:#b5bac1;font-size:22px;line-height:1;padding:0}
-#inboxDialog .inboxClose:hover{background:#3f4147;color:white}
-#inboxDialog .inboxTools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:0 20px 10px;border-bottom:1px solid #3f4147}
-#inboxDialog button:not(.inboxClose,.inboxItem){padding:7px 14px;border-radius:4px;background:#4e5058;color:white;font-size:14px;font-weight:500}
-#inboxDialog button:not(.inboxClose,.inboxItem):hover{background:#6d6f78}
-#inboxDialog button:disabled{opacity:.6;cursor:not-allowed}
-#inboxDialog button.primary{background:#5865f2}
-#inboxDialog button.primary:hover{background:#4752c4}
-#inboxDialog button.danger{background:#a12828}
-#inboxDialog button.danger:hover,#inboxDialog button.danger[data-confirm]{background:#da373c}
-#inboxDialog .inboxStatus{margin:0 0 0 4px;color:#b5bac1;font-size:13px}
-#inboxDialog .inboxError:not(:empty){color:#ffa4af;font-size:14px;margin:10px 20px;padding:10px 12px;background:#3e2427;border-radius:6px;overflow-wrap:anywhere}
+#inboxDialog h2{font-size:20px;font-stretch:var(--oa-w-cnd);font-weight:700;letter-spacing:0}
+#inboxServer{display:block;color:var(--oa-ink2);font-size:13px;margin-top:2px;overflow-wrap:anywhere}
+#inboxDialog .inboxClose{width:32px;height:32px;flex:none;border-radius:var(--oa-r-ctl);background:transparent;color:var(--oa-ink2);font-size:22px;line-height:1;padding:0}
+#inboxDialog .inboxClose:hover{background:var(--oa-s3);color:var(--oa-ink)}
+#inboxDialog .inboxTools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:0 20px 10px;border-bottom:1px solid var(--oa-rule)}
+#inboxDialog button:not(.inboxClose,.inboxItem){padding:7px 14px;border-radius:var(--oa-r-ctl);background:var(--oa-s3);color:var(--oa-ink);font-size:14px;font-weight:600}
+#inboxDialog button:not(.inboxClose,.inboxItem):hover{background:var(--oa-s4)}
+#inboxDialog button:disabled{opacity:.45;cursor:not-allowed}
+#inboxDialog button.primary{background:var(--oa-plate);color:var(--oa-plate-ink)}
+#inboxDialog button.primary:hover{background:color-mix(in srgb,var(--oa-plate) 86%,var(--oa-s4))}
+#inboxDialog button.danger{background:var(--oa-s3);color:var(--oa-ink)}
+/* Armed second click ("Confirm delete"): pressed look + edge ring, still neutral. */
+#inboxDialog button.danger:hover,#inboxDialog button.danger[data-confirm]{background:var(--oa-s4)}
+#inboxDialog button.danger[data-confirm]{box-shadow:inset 0 0 0 1px var(--oa-edge)}
+#inboxDialog .inboxStatus{margin:0 0 0 4px;color:var(--oa-ink2);font-size:13px}
+#inboxDialog .inboxError:not(:empty){color:var(--oa-attn-text);font-size:14px;margin:10px 20px;padding:10px 12px;background:var(--oa-s2);border-radius:var(--oa-r-ctl);box-shadow:inset 3px 0 0 var(--oa-attn);overflow-wrap:anywhere}
+#inboxDialog .inboxError:not(:empty)::before{content:'';display:inline-block;flex:none;width:14px;height:14px;margin-inline-end:6px;vertical-align:-2px;background:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M12 8L12 12M12 16L12.01 16'/%3E%3C/svg%3E") center/contain no-repeat}
 #inboxDialog .inboxReader .inboxError:not(:empty),#inboxDialog .inboxForm .inboxError:not(:empty){margin:10px 0}
 #inboxDialog .inboxBody{flex:1;min-height:0;display:grid;grid-template-columns:minmax(220px,300px) minmax(0,1fr)}
-#inboxDialog .inboxList{list-style:none;margin:0;padding:8px;overflow:auto;border-right:1px solid #3f4147}
-#inboxDialog .inboxItem{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;width:100%;padding:8px 10px;border-radius:6px;background:transparent;color:#b5bac1;text-align:start;font-size:13px}
-#inboxDialog .inboxItem:hover{background:#383a40;color:#dbdee1}
-#inboxDialog .inboxItem.active{background:#404249;color:white}
-#inboxDialog .inboxItem time{font-size:11px;color:#949ba4;white-space:nowrap}
+#inboxDialog .inboxList{list-style:none;margin:0;padding:8px;overflow:auto;border-right:1px solid var(--oa-rule)}
+#inboxDialog .inboxItem{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;width:100%;padding:8px 10px;border-radius:var(--oa-r-ctl);background:transparent;color:var(--oa-ink2);text-align:start;font-size:13px}
+#inboxDialog .inboxItem:hover{background:var(--oa-s3);color:var(--oa-ink)}
+/* Selected message = plate. */
+#inboxDialog .inboxItem.active{background:var(--oa-plate);color:var(--oa-plate-ink)}
+#inboxDialog .inboxItem time{font-size:12px;color:var(--oa-ink3);font-variant-numeric:tabular-nums;white-space:nowrap}
+#inboxDialog .inboxItem.active time{color:inherit}
 #inboxDialog .inboxFrom{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #inboxDialog .inboxSubject{grid-column:1/-1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:inherit;font-size:14px}
-#inboxDialog .inboxItem.unread{color:#f2f3f5;font-weight:650}
-#inboxDialog .inboxItem.unread .inboxFrom::before{content:'';display:inline-block;width:8px;height:8px;margin-inline-end:6px;border-radius:50%;background:#f23f43;vertical-align:1px}
-#inboxDialog .inboxEmpty{color:#b5bac1;font-size:14px;list-style:none;padding:12px 6px}
+#inboxDialog .inboxItem.unread{color:var(--oa-ink);font-weight:650}
+#inboxDialog .inboxItem.unread.active{color:var(--oa-plate-ink)}
+/* Unread mark: 8px plate dot (currentColor on the plate-selected row). */
+#inboxDialog .inboxItem.unread .inboxFrom::before{content:'';display:inline-block;width:8px;height:8px;margin-inline-end:6px;border-radius:50%;background:var(--oa-plate);vertical-align:1px}
+#inboxDialog .inboxItem.unread.active .inboxFrom::before{background:currentColor}
+#inboxDialog .inboxEmpty{color:var(--oa-ink2);font-size:14px;list-style:none;padding:12px 6px}
 #inboxDialog .inboxReader{min-width:0;overflow:auto;padding:14px 20px 18px}
 #inboxDialog .inboxReadSubject{font-size:18px;margin:0 0 4px;overflow-wrap:anywhere}
-#inboxDialog .inboxMeta{color:#b5bac1;font-size:13px;margin:0 0 12px;overflow-wrap:anywhere}
-#inboxDialog .inboxUid{font-family:ui-monospace,monospace;font-size:12px;color:#949ba4}
-#inboxDialog .inboxText{white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;line-height:1.45;color:#dbdee1;background:#2b2d31;border-radius:8px;padding:12px 14px}
+#inboxDialog .inboxMeta{color:var(--oa-ink2);font-size:13px;margin:0 0 12px;overflow-wrap:anywhere}
+/* Outside Identity / Server tools, UIDs stay in the UI font (contract §3). */
+#inboxDialog .inboxUid{font-family:var(--oa-font);font-size:12px;color:var(--oa-ink3)}
+#inboxDialog .inboxText{white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;line-height:1.45;color:var(--oa-ink);background:var(--oa-s2);border-radius:var(--oa-r-ctl);padding:12px 14px}
 #inboxDialog .inboxButtons{display:flex;justify-content:end;gap:10px;margin-top:12px}
-#inboxDialog .inboxForm{margin:10px 20px;background:#2b2d31;border-radius:8px;padding:12px 14px;flex:none}
-#inboxDialog .inboxForm h3{font-size:12px;text-transform:uppercase;letter-spacing:.4px;color:#c4c9d4;margin:0}
-#inboxDialog .inboxForm label{display:block;font-size:12px;color:#c4c9d4;text-transform:uppercase;letter-spacing:.4px;font-weight:650;margin-top:8px}
+#inboxDialog .inboxForm{margin:10px 20px;background:var(--oa-s2);border-radius:var(--oa-r-ctl);padding:12px 14px;flex:none}
+#inboxDialog .inboxForm h3{font-size:12px;font-weight:600;font-stretch:100%;color:var(--oa-ink2);margin:0}
+#inboxDialog .inboxForm label{display:block;font-size:12px;color:var(--oa-ink2);font-weight:600;margin-top:8px}
 #inboxDialog .inboxForm label[hidden]{display:none}
-#inboxDialog .inboxForm :is(input,select,textarea){display:block;width:100%;margin-top:6px;padding:8px 10px;font:inherit;font-size:14px;font-weight:400;text-transform:none;letter-spacing:0;color:#f2f3f5;background:#1e1f22;border:1px solid #1e1f22;border-radius:6px;resize:vertical}
-#inboxDialog .inboxHint{color:#a7adb8;font-size:12px;margin:6px 0}
+#inboxDialog .inboxForm :is(input,select,textarea){display:block;width:100%;margin-top:6px;padding:8px 10px;font:inherit;font-size:14px;font-weight:400;text-transform:none;letter-spacing:0;color:var(--oa-ink);background:var(--oa-s2);border:0;border-radius:var(--oa-r-ctl);box-shadow:inset 0 0 0 1px var(--oa-edge);resize:vertical}
+#inboxDialog .inboxForm :is(input,select,textarea):focus{outline:none;box-shadow:inset 0 0 0 2px var(--oa-focus)}
+#inboxDialog .inboxHint{color:var(--oa-ink2);font-size:12px;margin:6px 0}
 #inboxDialog .inboxForm:not([hidden])~.inboxBody{display:none}
+/* Onyx (s0-s2 identical) and Ash (s1/s2 nearly equal): fill-only boxes get a hairline. */
+:root:is([data-theme=onyx],[data-theme=ash]) #inboxDialog :is(.inboxText,.inboxForm){box-shadow:inset 0 0 0 1px var(--oa-rule)}
+:root:is([data-theme=onyx],[data-theme=ash]) #inboxDialog .inboxError:not(:empty){box-shadow:inset 3px 0 0 var(--oa-attn),inset 0 0 0 1px var(--oa-rule)}
 @media (max-width:700px){
   #inboxDialog .inboxBody{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,40%) minmax(0,1fr)}
-  #inboxDialog .inboxList{border-right:0;border-bottom:1px solid #3f4147}
+  #inboxDialog .inboxList{border-right:0;border-bottom:1px solid var(--oa-rule)}
 }

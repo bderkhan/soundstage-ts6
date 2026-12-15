@@ -1,0 +1,174 @@
+/* Clip That (ui/clip-that.js): Settings > Clip That, save/post toasts, the
+   call-strip Clip button and the received clip card. On Air contract-026
+   §7.4 + media-studio contract-026 §8 (memory block merged from
+   src/clip-memory.css below, unchanged). Layout only: every colour, size
+   and radius is an --oa-* token; components come from onair.css. */
+
+/* ---------- Settings page ---------- */
+.ct-page{display:grid;gap:0;min-width:0}
+.ct-page p,.ct-page small{text-align:start}
+.ct-page button{font-family:var(--oa-font)}
+#settings .ct-page .oa-switch{border:0;padding:0;background-color:var(--oa-s4)}
+#settings .ct-page .oa-switch[aria-checked=true]{background-color:var(--oa-rec)}
+#settings .ct-page .oa-switch:disabled{opacity:.45;cursor:default}
+#settings .ct-page .oa-switch:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+
+/* Arm banner: s0 strip, REC bug, the red switch. */
+.ct-banner{display:flex;align-items:center;gap:12px;min-width:0;padding:9px 14px;border-radius:var(--oa-r-bug);background:var(--oa-s0)}
+:root[data-theme=onyx] .ct-banner{box-shadow:inset 0 0 0 1px var(--oa-rule)}
+:root[data-theme=ash] .ct-banner{background:var(--oa-s1);box-shadow:inset 0 0 0 1px var(--oa-rule)}
+.ct-banner .oa-bug[hidden]{display:none}
+.ct-banner p{margin:0;flex:1;min-width:0;font-size:13px;color:var(--oa-ink2);text-wrap:pretty}
+.ct-banner p b{color:var(--oa-ink);font-weight:700}
+.ct-note{margin-top:10px}
+.ct-note[hidden]{display:none}
+.ct-note .icon{width:16px;height:16px;flex:none}
+.ct-note.is-info{box-shadow:inset 3px 0 0 var(--oa-ink3)}
+.ct-note.is-info .icon{color:var(--oa-ink3)}
+:root[data-theme=onyx] .ct-note.is-info{box-shadow:inset 3px 0 0 var(--oa-ink3),inset 0 0 0 1px var(--oa-rule)}
+
+/* Length: big timecode left, eight equal stops + fill meter right. */
+.ct-cliprow{display:grid;grid-template-columns:220px minmax(0,1fr);gap:28px;align-items:start;margin-top:18px}
+.ct-tc{font-stretch:var(--oa-w-tc);font-weight:700;font-size:var(--oa-t-tc);line-height:.85;letter-spacing:-.01em;font-variant-numeric:tabular-nums;color:var(--oa-ink)}
+.ct-page .ct-tccap{font-size:13.5px;margin:10px 0 0;color:var(--oa-ink)}
+.ct-page .ct-tchint{margin:8px 0 0;text-wrap:pretty}
+.ct-right{min-width:0}
+.ct-stops{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+#settings .ct-stop{height:40px;padding:0;display:grid;place-items:center;border-radius:var(--oa-r-ctl);background:var(--oa-s2);box-shadow:inset 0 0 0 1px var(--oa-edge);
+  font-stretch:var(--oa-w-cnd);font-weight:700;font-size:16px;font-variant-numeric:tabular-nums;color:var(--oa-ink2);min-width:0}
+#settings .ct-stop:hover{background:var(--oa-s3);color:var(--oa-ink)}
+#settings .ct-stop[aria-checked=true]{background:var(--oa-plate);color:var(--oa-plate-ink);box-shadow:none}
+#settings .ct-stop[aria-disabled=true]{opacity:.4;box-shadow:inset 0 0 0 1px var(--oa-rule);cursor:default}
+#settings .ct-stop[aria-disabled=true]:hover{background:var(--oa-s2);color:var(--oa-ink2)}
+.ct-fillbox{margin-top:18px}
+.ct-fillhead{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;font-size:13px;color:var(--oa-ink2);margin-bottom:6px;gap:4px 12px}
+.ct-fillhead b{color:var(--oa-ink);font-weight:600}
+.ct-fill{height:36px;background:var(--oa-s2);box-shadow:inset 0 0 0 1px var(--oa-edge);border-radius:var(--oa-r-bug);position:relative;overflow:hidden}
+.ct-fill .done{position:absolute;right:0;top:0;bottom:0;background:var(--oa-s3);display:flex;align-items:center;gap:1px;justify-content:flex-end;padding:0 1px;overflow:hidden;max-width:100%}
+.ct-fill .done i{width:2px;flex:none;background:var(--oa-ink2);border-radius:1px}
+.ct-fill .now{position:absolute;right:0;top:0;bottom:0;width:2px;background:var(--oa-rec)}
+.ct-ticks{position:relative;height:18px;font-size:12px;color:var(--oa-ink3);font-variant-numeric:tabular-nums}
+.ct-ticks span{position:absolute;top:4px;transform:translateX(-50%);white-space:nowrap}
+.ct-ticks span:first-child{transform:none}
+.ct-ticks span:last-child{transform:translateX(-100%)}
+
+/* What to keep: two option cards. */
+.ct-opts{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin-top:18px}
+.ct-opt{background:var(--oa-s2);border-radius:var(--oa-r-ctl);padding:11px 14px;display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:4px 10px;
+  box-shadow:inset 0 0 0 1px var(--oa-edge);align-items:start;cursor:pointer;min-width:0;align-content:start}
+.ct-opt:hover{background:var(--oa-s3)}
+.ct-opt[aria-checked=true]{box-shadow:inset 0 0 0 2px var(--oa-plate)}
+.ct-opt:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+.ct-opt .oa-radio{margin-top:2px}
+.ct-opt b{font-weight:600;font-size:13.5px;display:block;color:var(--oa-ink)}
+.ct-opt small{font-size:12.5px;color:var(--oa-ink3);display:block}
+.ct-opt em{font-style:normal;font-stretch:var(--oa-w-cnd);font-weight:700;font-size:15px;text-align:right;white-space:nowrap;color:var(--oa-ink)}
+.ct-opt em small{font-stretch:100%;font-weight:400;font-size:12px;margin-top:2px}
+.ct-opt .sub{grid-column:2/-1;display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap;cursor:default}
+.ct-opt .oa-seg>[aria-disabled=true]{opacity:.45;cursor:default}
+.ct-opt .oa-seg>[aria-disabled=true]:hover{background:none;color:var(--oa-ink2)}
+.ct-opt:not([aria-checked=true]) .sub{display:none}
+.ct-why{min-width:0;text-wrap:pretty}
+/* Include party chat: a switch row on its own line inside the video card. */
+.ct-party{flex-basis:100%;display:flex;align-items:flex-start;gap:10px;margin-top:4px;padding-top:9px;box-shadow:inset 0 1px 0 var(--oa-rule);min-width:0}
+.ct-party>div{min-width:0}
+.ct-party b{font-weight:600;font-size:13px}
+.ct-party small{font-size:12.5px;color:var(--oa-ink3);text-wrap:pretty}
+#settings .ct-party .oa-switch{border:0;padding:0;margin-top:1px}
+#settings .ct-party .oa-switch:hover{background-color:var(--oa-s4)}
+#settings .ct-party .oa-switch[aria-checked=true],#settings .ct-party .oa-switch[aria-checked=true]:hover{background-color:var(--oa-live)}
+#settings .ct-party .oa-switch:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+.ct-page .oa-seg>[role=radio]:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:-2px}
+.ct-page .oa-seg>[hidden]{display:none}
+
+/* Section heads and the two-column hotkey / folder row. */
+.ct-sect{margin:22px 0 8px;font-size:var(--oa-t-17);font-stretch:var(--oa-w-cnd);font-weight:700;color:var(--oa-ink)}
+.ct-two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px;margin-top:18px}
+#settings .ct-two .oa-field>label{margin:0;font-size:12.5px;color:var(--oa-ink2);font-weight:500}
+.ct-kbds{display:flex;align-items:center;gap:6px;min-height:36px;flex-wrap:wrap}
+.ct-kbds .oa-kbd{font-size:12.5px;padding:4px 8px}
+#settings .ct-folder{width:100%;cursor:pointer;justify-content:flex-start;font-weight:400;padding:0 10px;text-align:start}
+#settings .ct-folder:hover{background:var(--oa-s3)}
+.ct-folder .icon{margin-left:auto;width:16px;height:16px;color:var(--oa-ink3);flex:none}
+
+/* Posting. */
+.ct-share{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+#settings .ct-max{display:inline-block;width:96px;height:36px;padding:0 10px}
+.ct-max[hidden],.ct-share .oa-hint[hidden]{display:none}
+.ct-fit{min-width:0}
+.ct-sharenote{margin-top:10px}
+.ct-sharenote[hidden]{display:none}
+.ct-sharenote .icon{width:16px;height:16px;flex:none}
+.ct-plain{list-style:none;display:grid;gap:3px;margin:8px 0 0;padding:0}
+.ct-plain li{font-size:12.5px;color:var(--oa-ink3);padding-left:12px;position:relative}
+.ct-plain li::before{content:"";position:absolute;left:0;top:.62em;width:5px;height:1.5px;background:var(--oa-ink3)}
+#settings .ct-server{display:flex;align-items:center;gap:8px;margin:12px 0 0;font-size:13px;font-weight:500;color:var(--oa-ink2);cursor:pointer}
+#settings .ct-server[hidden]{display:none}
+#settings .ct-server input{width:16px;height:16px;margin:0;padding:0;min-height:0;flex:none;display:inline-block}
+
+/* ---------- Memory block (media-studio-contract-026 src/clip-memory.css, verbatim) ---------- */
+.cm{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px 24px;align-items:end;margin-top:6px}
+.cm-now{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;min-width:0}
+.cm-now b{font-stretch:var(--oa-w-cnd);font-weight:700;font-size:30px;line-height:1;font-variant-numeric:tabular-nums}
+.cm-now>span{font-size:13px;color:var(--oa-ink2)}
+.cm-meter{grid-column:1/-1;position:relative;height:8px;background:var(--oa-s4);border-radius:2px}
+.cm-meter>.use{position:absolute;left:0;top:0;bottom:0;border-radius:2px;background:var(--oa-ink)}
+.cm-meter>.full{position:absolute;top:0;bottom:0;border-radius:2px;background:var(--oa-ink3)}   /* what the chosen length will reach */
+.cm-meter>.lim{position:absolute;right:0;top:-4px;bottom:-4px;width:2px;background:var(--oa-ink)}
+.cm-ticks{grid-column:1/-1;display:flex;justify-content:space-between;gap:12px;font-size:12px;color:var(--oa-ink3);font-variant-numeric:tabular-nums;margin-top:-4px}
+.cm-ticks b{color:var(--oa-ink2);font-weight:600}
+.cm-facts{grid-column:1/-1;display:grid;gap:6px;margin-top:2px}
+.cm-fact{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;color:var(--oa-ink2);text-wrap:pretty}
+.cm-fact .ic{width:16px;height:16px;color:var(--oa-ink3);margin-top:1px}
+.cm-fact b{color:var(--oa-ink);font-weight:600}
+@media (max-width:1000px),(max-height:640px){.cm{grid-template-columns:minmax(0,1fr)}.cm .oa-seg{justify-self:start}}
+/* (end of merged block) */
+.cm-fact>span{min-width:0}
+
+/* ---------- Compact settings (840x570, contract §5) ---------- */
+@media (max-width:1000px),(max-height:640px){
+  .ct-cliprow{grid-template-columns:minmax(0,1fr);gap:12px;margin-top:12px}
+  .ct-tcwrap{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
+  .ct-tc{font-size:64px}
+  .ct-page .ct-tccap{margin-top:0}
+  .ct-tcwrap .ct-tchint{display:none}
+  .ct-opts{grid-template-columns:minmax(0,1fr);gap:10px;margin-top:12px}
+  .ct-two{grid-template-columns:minmax(0,1fr);gap:12px}
+  #settings .ct-stop{font-size:14px;height:36px}
+}
+
+/* ---------- Toasts: bottom-right of the stage (placed by clip-that.js) ---------- */
+.ct-toasts{position:fixed;right:16px;bottom:16px;z-index:50;display:grid;gap:8px;justify-items:end;pointer-events:none;max-width:calc(100vw - 32px)}
+.ct-toasts:empty{display:none}
+.ct-toasts .oa-toast{pointer-events:auto}
+.ct-toasts .oa-toast button{font-family:var(--oa-font)}
+.ct-toasts .oa-toast__hd>.ic,.ct-toasts .oa-toast__hd>.icon{width:16px;height:16px;flex:none}
+.ct-toasts .oa-toast__hd .ct-title{min-width:0;overflow-wrap:anywhere}
+.ct-toasts .oa-toast .oa-icbtn.x{width:26px;height:26px;padding:0}
+.ct-toasts .oa-toast .oa-icbtn .ic{width:16px;height:16px}
+.ct-toasts .oa-toast .oa-btn .ic{width:14px;height:14px}
+.ct-toasts .oa-toast .oa-btn .ic.is-fill{fill:currentColor}
+.ct-toasts .oa-toast.is-attn .oa-toast__hd>.ic{color:var(--oa-attn-text)}
+
+/* ---------- Call strip: Clip button (red while Clip That is on) ---------- */
+#callBar #callClip[hidden]{display:none}
+#callBar #callClip[aria-pressed=true],#callBar #callClip[aria-pressed=true]:hover{background:var(--oa-rec);color:var(--oa-rec-ink)}
+
+/* ---------- Received clip card (.oa-clip, contract §6.8) ---------- */
+.ct-card{text-align:start}
+.ct-card small{text-align:start}
+.ct-card .pl{padding:0;border-radius:0}
+.ct-card .pl:disabled{opacity:1}
+.ct-card .bd>b .oa-bug{height:18px}
+.ct-card .scrub>span:not(.oa-load){white-space:nowrap;font-variant-numeric:tabular-nums}
+.ct-card .scrub .oa-load{cursor:pointer}
+.ct-card .scrub .oa-load>i{border-radius:2px}
+.ct-card .act .oa-btn{height:28px}
+.ct-card .act .ic{width:14px;height:14px}
+.ct-media{display:block;max-width:320px;width:100%;margin-top:6px;border-radius:var(--oa-r-bug)}
+video.ct-media{aspect-ratio:16/9;background:var(--oa-wall)}
+audio.ct-media{display:none}
+
+/* ---------- The share picker, when it picks for Clip That ---------- */
+/* Its Sound row stays (the game's own sound joins the clip where the PC can capture it). */
+#share-picker.ct-picker .share-quality{display:none}

@@ -1,24 +1,26 @@
 /* In-chat search: an inline bar at the top of the conversation pane (below
    the channel header, never over it) and the match highlights. */
-#chatSearch{display:flex;align-items:center;gap:4px;flex:none;margin:10px 16px 0;padding:3px 4px 3px 10px;background:#1e1f22;border:1px solid #3f4147;border-radius:8px;box-shadow:0 4px 12px #0003}
+#chatSearch{display:flex;align-items:center;gap:4px;flex:none;margin:10px 16px 0;padding:4px 5px 4px 11px;background:var(--oa-s2);border:0;border-radius:var(--oa-r-ctl);box-shadow:inset 0 0 0 1px var(--oa-edge)}
 #chatSearch[hidden]{display:none}
-#chatSearch:focus-within{border-color:#8b91ff}
-#chatSearch>.icon{flex:none;width:16px;height:16px;color:#949ba4}
-main #chatSearchInput{flex:1;min-width:0;width:auto;margin:0;padding:6px 4px;background:none;border:0;border-radius:0;outline:none;box-shadow:none;color:#f2f3f5;font:inherit;font-size:14px}
-#chatSearchInput::placeholder{color:#949ba4}
+#chatSearch:focus-within{box-shadow:inset 0 0 0 2px var(--oa-focus)}
+#chatSearch>.icon{flex:none;width:16px;height:16px;color:var(--oa-ink3)}
+main #chatSearchInput{flex:1;min-width:0;width:auto;margin:0;padding:6px 4px;background:none;border:0;border-radius:0;outline:none;box-shadow:none;color:var(--oa-ink);font:inherit;font-size:14px}
+#chatSearchInput::placeholder{color:var(--oa-ink3)}
 #chatSearchInput::-webkit-search-cancel-button{display:none}
-#chatSearchCount{flex:none;min-width:4ch;padding:0 6px;font-size:12px;font-weight:600;color:#b5bac1;text-align:end;white-space:nowrap;font-variant-numeric:tabular-nums}
-#chatSearch.none #chatSearchCount{color:#ffabb0}
-main #chatSearch button{flex:none;width:28px;height:28px;padding:5px;border-radius:5px}
+#chatSearchCount{flex:none;min-width:4ch;padding:0 6px;font-size:12px;font-weight:600;color:var(--oa-ink2);text-align:end;white-space:nowrap;font-variant-numeric:tabular-nums}
+/* "No matches" is a result, not an error: neutral ink, a step brighter. */
+#chatSearch.none #chatSearchCount{color:var(--oa-ink)}
+main #chatSearch button{flex:none;width:28px;height:28px;padding:5px;border-radius:var(--oa-r-ctl);background:transparent;color:var(--oa-ink2)}
+main #chatSearch button:enabled:hover{background:var(--oa-s3);color:var(--oa-ink)}
 main #chatSearch button .icon{width:16px;height:16px}
-main #chatSearch button:disabled{opacity:.4;background:none;cursor:default}
+main #chatSearch button:disabled{opacity:.45;background:none;cursor:default}
 #chatSearchClose{margin-inline-start:2px}
 /* Header opener: an icon button beside Call and Members. */
 main #chatSearchOpen{width:32px;height:32px;padding:6px}
-main #chatSearchOpen[aria-expanded=true]{background:#ffffff1a;color:white}
-/* Matches: soft amber; the current one solid, Discord-style. No padding, so
+main #chatSearchOpen[aria-expanded=true]{background:var(--oa-s3);color:var(--oa-ink)}
+/* Matches: s4 tint; the current one is the plate. No padding, so
    highlighting never reflows a message or shifts the scroll position. */
-#messages mark.chatHit{background:#f0b23240;color:inherit;border-radius:2px;box-shadow:0 0 0 1px #f0b23266}
-#messages mark.chatHit.active{background:#f0b232;color:#17181b;box-shadow:0 0 0 2px #f0b232}
+#messages mark.chatHit{background:var(--oa-s4);color:var(--oa-ink);border-radius:var(--oa-r-bug);box-shadow:0 0 0 1px var(--oa-s4)}
+#messages mark.chatHit.active{background:var(--oa-plate);color:var(--oa-plate-ink);box-shadow:0 0 0 2px var(--oa-plate)}
 .withChat #chatSearch{margin:8px 10px 0}
-@media(prefers-reduced-motion:no-preference){#messages mark.chatHit{transition:background-color .12s,box-shadow .12s}}
+@media(prefers-reduced-motion:no-preference){#messages mark.chatHit{transition:background-color var(--oa-dur-hover) linear}}

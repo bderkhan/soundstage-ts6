@@ -1,13 +1,16 @@
-/* Persistent lost-microphone cue (ui/mic-cue.js). Red like the muted mic; the
-   amber Speakers paused cue sits on the opposite side of the call bar. */
-main .micCue{display:flex;align-items:center;justify-content:flex-start;gap:7px;min-height:30px;padding:5px 10px;border-radius:6px;background:#43202a;color:#ffb3bf;font-size:13px;font-weight:600;white-space:nowrap}
-main .micCue:hover{background:#56283a;color:#ffd0d8}
+/* Persistent lost-microphone cue (ui/mic-cue.js). It needs you, so it is the
+   amber attention note (contract D2/D4, §7.1), never the red reserved for
+   on-air. The Speakers paused cue sits on the opposite side of the call strip. */
+main .micCue{display:flex;align-items:center;justify-content:flex-start;gap:8px;min-height:32px;padding:4px 10px 4px 13px;border-radius:var(--oa-r-bug);background:var(--oa-s2);box-shadow:inset 3px 0 0 var(--oa-attn),inset 0 0 0 1px var(--oa-rule);color:var(--oa-attn-text);font-size:13px;font-weight:600;white-space:nowrap}
+main .micCue:hover{background:var(--oa-s3);color:var(--oa-attn-text)}
 main .micCue .icon{width:16px;height:16px;flex:none}
 main .micCue span{overflow:hidden;text-overflow:ellipsis;min-width:0}
 #micCue{width:calc(100% - 16px);margin:8px 8px 0}
-/* Call bar copy only while the dock is hidden; right side, opposite the speaker cue. */
+/* Call strip copy only while the dock is hidden; right side, opposite the speaker cue. */
 #callBar{position:relative}
-#callBar #callMicCue{position:absolute;right:12px;top:50%;transform:translateY(-50%);width:auto;height:auto;max-width:calc(50% - 150px);border-radius:6px;background:#43202a;color:#ffb3bf}
-#callBar #callMicCue:hover{background:#56283a}
+#callBar #callMicCue{position:absolute;right:12px;top:50%;transform:translateY(-50%);width:auto;height:auto;max-width:calc(50% - 150px);background:var(--oa-s2);color:var(--oa-attn-text)}
+#callBar #callMicCue:hover{background:var(--oa-s3)}
 main:not(.wideCall) #callMicCue{display:none}
-@container theater (width < 680px){#callBar #callMicCue{padding-inline:8px}#callMicCue span{display:none}}
+@container theater (width < 680px){#callBar #callMicCue{padding-inline:11px 8px}
+#callMicCue span{display:none}
+}

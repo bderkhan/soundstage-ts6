@@ -222,10 +222,16 @@ export function createDiagnostics({request,state,whisperKey,closeOthers}){
   const pttLabel=el('span','Push-to-talk key'), pttButton=el('button','','pttKey'); pttButton.type='button'; pttButton.id='shortcutsPtt'
   const pttStatus=el('p','','ssStatus'); pttStatus.setAttribute('role','status')
   pttLine.append(pttLabel,pttButton)
-  const scope=el('p','These shortcuts work only while a Soundstage window is focused; optional global Mute, Deafen and Away hotkeys are in Settings → Account & App. System-wide (OS-level) push-to-talk is not available yet; on Wayland it would also need desktop portal (GlobalShortcuts) support.','ssNote')
+  // Global keys live in Settings → Keybinds (ui/hotkeys-settings.js).
+  const scope=el('p','','ssNote')
+  const keybinds=el('button','Settings → Keybinds','hk-inline'); keybinds.type='button'; keybinds.id='shortcutsKeybinds'
+  // A button is laid out inline-block: keep its full stop on the same line.
+  const link=el('span','','hk-nowrap'); link.append(keybinds,'.')
+  scope.append('These shortcuts work while a Soundstage window is focused. Keys that also work in other apps and games (push to talk, push to whisper, Clip That, Stop all sounds) are in ',link,' Global Mute, Deafen and Away are in Settings → Account and app.')
   const done=el('button','Close','primary'); done.type='button'; done.id='shortcutsClose'
   dialog.append(title,list,pttLine,pttStatus,scope,done)
   document.body.append(dialog)
+  keybinds.onclick=()=>{ dialog.close(); $('prefs')?.click(); $('settingsTabKeybinds')?.click(); $('settingsTabKeybinds')?.focus() }
   pttButton.onclick=()=>rebind(pttButton,pttStatus)
   done.onclick=()=>dialog.close()
   dialog.onclose=()=>{if(rebinding?.button===pttButton) stopRebind('');pttStatus.textContent=''}

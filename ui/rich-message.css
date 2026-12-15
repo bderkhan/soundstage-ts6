@@ -1,11 +1,13 @@
 .richMessage{white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4}
 .richMessage .richMark{font-size:0}
-.richMessage strong{font-weight:700;color:#f2f3f5}
-.richMessage code{font: .9em/1.4 Consolas,'Liberation Mono',monospace;background:#1e1f22;color:#e3e5e8;border-radius:4px;padding:1px 4px;box-decoration-break:clone}
-.richMessage .richQuote{border-inline-start:4px solid #636873;padding-inline-start:10px;color:#c9cdd5;box-decoration-break:clone}
-.richMessage .richBlock{display:inline-block;max-width:100%;vertical-align:top;line-height:0;margin-block:3px;padding:8px 12px;border:1px solid #1e1f22;border-radius:5px;background:#2b2d31}
+.richMessage strong{font-weight:700;color:var(--oa-ink)}
+.richMessage code{font:.9em/1.4 var(--oa-mono);background:var(--oa-s0);color:var(--oa-ink);border-radius:var(--oa-r-ctl);padding:1px 4px;box-decoration-break:clone}
+.richMessage .richQuote{border-inline-start:4px solid var(--oa-edge);padding-inline-start:10px;color:var(--oa-ink2);box-decoration-break:clone}
+.richMessage .richBlock{display:inline-block;max-width:100%;vertical-align:top;line-height:0;margin-block:3px;padding:8px 12px;border:1px solid var(--oa-rule);border-radius:var(--oa-r-ctl);background:var(--oa-s0)}
 .richMessage .richFence{padding:0;background:none}
-.richMessage .richLink{color:#8fb8ff;background:#8fb8ff14;text-decoration:underline;text-decoration-color:#8fb8ff80;text-underline-offset:2px;cursor:pointer;border-radius:4px;padding:0 3px;box-decoration-break:clone}
-.richMessage .richLink:hover{text-decoration-color:currentColor;background:#8fb8ff29}
-.richMessage .richLink:focus-visible{outline:2px solid var(--brand);outline-offset:1px}
-.richMessage .richMention{color:#c9cdfb;background:#5865f24d;border-radius:3px;padding:0 2px;box-decoration-break:clone}
+/* Onyx: s0 and s2 are the same fill, so inline code carries a hairline (fenced blocks already have the border). */
+:root[data-theme=onyx] .richMessage code:not(.richFence){box-shadow:inset 0 0 0 1px var(--oa-rule)}
+.richMessage .richLink{color:var(--oa-focus);background:color-mix(in srgb,var(--oa-focus) 8%,transparent);text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--oa-focus) 50%,transparent);text-underline-offset:2px;cursor:pointer;border-radius:var(--oa-r-ctl);padding:0 3px;box-decoration-break:clone}
+.richMessage .richLink:hover{text-decoration-color:currentColor;background:color-mix(in srgb,var(--oa-focus) 16%,transparent)}
+.richMessage .richLink:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:1px}
+.richMessage .richMention{color:var(--oa-ink);font-weight:600;background:color-mix(in srgb,var(--oa-focus) 18%,transparent);border-radius:var(--oa-r-bug);padding:0 2px;box-decoration-break:clone}

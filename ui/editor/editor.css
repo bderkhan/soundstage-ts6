@@ -1,0 +1,242 @@
+/* Soundstage Editor B, "Rundown" (media-studio-contract-026).
+   Ship as ui/editor/editor.css, loaded after onair.css. Prefix .ed-*.
+   The editor takes over the main window; voice, Clip That and the rack keep
+   running in its strip. One video track per section, its own audio, no music
+   track in v1. Every value is a token. */
+
+.ed-app{position:absolute;inset:0;display:grid;grid-template-rows:48px minmax(0,1fr) auto;grid-template-columns:minmax(0,1fr) var(--ed-rd);--ed-rd:clamp(300px,31vw,400px);background:var(--oa-s2);color:var(--oa-ink);min-width:0;min-height:0}
+
+/* ---------- On-air strip ---------- */
+.ed-strip{grid-column:1/-1;grid-row:1;display:flex;align-items:center;gap:8px;padding:0 10px 0 6px;background:var(--oa-s0);border-bottom:1px solid var(--oa-rule);min-width:0;container:edstrip/inline-size}
+.ed-strip .vline{width:1px;height:22px;background:var(--oa-rule);flex:none;margin:0 4px}
+.ed-title{display:flex;align-items:baseline;gap:8px;min-width:0;flex:0 1 auto}
+.ed-title b{font-stretch:var(--oa-w-cnd);font-weight:700;font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.ed-title small{font-size:12.5px;color:var(--oa-ink3);white-space:nowrap}
+.ed-strip .oa-rack{margin-left:auto}
+.ed-strip .oa-rack .ed-where{font-size:12.5px;color:var(--oa-ink2);white-space:nowrap;margin-right:4px}
+@container edstrip (width < 760px){.ed-title small,.ed-strip .ed-where,.ed-strip .ed-help{display:none}.ed-strip .oa-rack .long{display:none}.ed-strip .oa-rack .short{display:inline}}
+.ed-strip .oa-rack .short{display:none}
+
+/* ---------- Source panel ---------- */
+.ed-src{grid-column:1;grid-row:2;display:grid;grid-template-rows:auto minmax(0,1fr) auto auto;gap:8px;padding:10px 16px 12px;min-width:0;min-height:0;container:edsrc/size}
+.ed-srctop{display:flex;align-items:center;gap:6px;min-width:0}
+.ed-tabs{display:flex;gap:4px;min-width:0;overflow:hidden;flex:0 1 auto}
+.ed-tab{display:inline-flex;align-items:baseline;gap:6px;height:30px;padding:0 10px;border-radius:var(--oa-r-ctl);background:var(--oa-s2);box-shadow:inset 0 0 0 1px var(--oa-edge);font-size:13px;font-weight:600;color:var(--oa-ink2);white-space:nowrap;line-height:30px;cursor:pointer;flex:none}
+.ed-tab em{font-style:normal;font-weight:500;color:var(--oa-ink3);font-variant-numeric:tabular-nums}
+.ed-tab[aria-selected=true]{background:var(--oa-plate);color:var(--oa-plate-ink);box-shadow:none}
+.ed-tab[aria-selected=true] em{color:var(--oa-plate-ink)}
+.ed-srctop .ed-mode{margin-left:auto;flex:none}
+/* Monitor: the largest 16:9 that fits; wall surround in every theme */
+.ed-monbox{min-height:0;min-width:0;display:grid;place-items:center;container:edmon/size}
+.ed-mon{position:relative;aspect-ratio:16/9;width:min(100cqw,100cqh * 16 / 9);background:#000;border-radius:var(--oa-r-bug);overflow:hidden}
+.ed-mon>img,.ed-mon>video,.ed-mon>canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.ed-mon .tl{position:absolute;left:8px;top:8px;display:flex;gap:4px}
+.ed-mon .oa-lt__name{font-variant-numeric:tabular-nums}
+
+/* Overview: whole recording at once. Real peaks, used ranges, marks, In/Out */
+.ed-ov{position:relative;height:64px;min-width:0;--in:0%;--out:0%;--ph:0%}
+.ed-ov__used{position:absolute;left:0;right:0;top:0;height:14px}
+.ed-ov__used span{position:absolute;top:8px;height:4px;border-radius:1px;background:var(--oa-ink3)}
+.ed-ov__used span::before{content:attr(data-n);position:absolute;left:0;top:-10px;font-size:12px;line-height:1;color:var(--oa-ink3);font-variant-numeric:tabular-nums;font-weight:600;transform:translateY(-3px)}
+.ed-wave{position:absolute;left:0;right:0;top:16px;height:32px;background:var(--oa-s1);border-radius:var(--oa-r-bug);display:flex;align-items:center;gap:1px;padding:0 2px;overflow:hidden;box-shadow:inset 0 0 0 1px var(--oa-rule)}
+.ed-wave i{flex:1;min-width:1px;background:var(--oa-ink3);border-radius:1px}
+.ed-wave i.is-out{background:var(--oa-s4)}                                       /* trimmed away (single-clip trim) */
+.ed-ov__range{position:absolute;top:14px;height:36px;left:var(--in);width:calc(var(--out) - var(--in));box-shadow:inset 0 0 0 2px var(--oa-plate);border-radius:var(--oa-r-bug);pointer-events:none}
+.ed-ov__ph{position:absolute;top:12px;height:40px;left:var(--ph);width:2px;margin-left:-1px;background:var(--oa-ink)}
+.ed-ov__ph::before{content:"";position:absolute;left:-3px;top:0;width:8px;height:4px;background:var(--oa-ink)}
+.ed-ov__mark{position:absolute;top:2px;margin-left:-5px;width:10px;height:10px;color:var(--oa-ink2)}
+.ed-ov__mark .ic{width:10px;height:10px;stroke-width:3}
+.ed-ruler{position:absolute;left:0;right:0;top:51px;height:12px;font-size:12px;line-height:1;color:var(--oa-ink3);font-variant-numeric:tabular-nums}
+.ed-ruler span{position:absolute;top:0;transform:translateX(-50%);white-space:nowrap}       /* left: n% from the time base */
+.ed-ruler span:first-child{transform:none}.ed-ruler span:last-child{transform:translateX(-100%)}
+.ed-ov:focus-visible,.ed-ov.is-focus{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:3px;border-radius:var(--oa-r-bug)}
+
+/* Marks row: transport, In/Out timecode fields, Add */
+.ed-ctl{display:flex;align-items:center;gap:6px;min-width:0}
+
+.ed-tcf{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 4px 0 10px;border-radius:var(--oa-r-ctl);background:var(--oa-s2);box-shadow:inset 0 0 0 1px var(--oa-edge);font-size:12.5px;color:var(--oa-ink2);white-space:nowrap;flex:none}
+.ed-tcf b{font-stretch:var(--oa-w-cnd);font-weight:700;font-size:16px;color:var(--oa-ink);font-variant-numeric:tabular-nums}
+.ed-tcf .oa-kbd{margin-left:2px}
+.ed-tcf:focus-within,.ed-tcf.is-focus{box-shadow:inset 0 0 0 2px var(--oa-focus)}
+.ed-len{font-size:12.5px;color:var(--oa-ink2);white-space:nowrap;font-variant-numeric:tabular-nums}
+.ed-len b{color:var(--oa-ink);font-weight:600}
+.ed-ctl .oa-btn--primary{margin-left:auto}
+.ed-ctl .oa-btn .oa-kbd{background:color-mix(in srgb,var(--oa-plate-ink) 14%,var(--oa-plate));color:var(--oa-plate-ink);box-shadow:none}
+.ed-trimnote{font-size:12.5px;color:var(--oa-ink2);display:flex;gap:6px;align-items:center;min-width:0}
+.ed-trimnote .ic{color:var(--oa-ink3);width:14px;height:14px}
+.ed-trimnote span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@container edsrc (width < 640px){.ed-ctl .ed-step,.ed-tcf .oa-kbd,.ed-ctl .ed-len,.ed-ctl .oa-btn .oa-kbd{display:none}.ed-tab em{display:none}}
+@container edsrc (width < 460px){.ed-srctop .ed-mode{display:none}}
+
+/* ---------- Rundown ---------- */
+.ed-rd{grid-column:2;grid-row:2;display:flex;flex-direction:column;min-height:0;min-width:0;background:var(--oa-s1);border-left:1px solid var(--oa-rule);container:edrd/inline-size}
+.ed-rdh{flex:none;display:flex;align-items:flex-end;justify-content:space-between;gap:12px;padding:10px 16px 10px;border-bottom:1px solid var(--oa-rule);min-width:0}
+.ed-rdh>div:first-child{display:flex;align-items:baseline;gap:8px;min-width:0}
+.ed-rdh .rt{display:grid;justify-items:end;gap:2px}
+.ed-rdh h2{font-stretch:var(--oa-w-cnd);font-weight:700;font-size:var(--oa-t-20);margin:0;white-space:nowrap}
+.ed-rdh span{font-size:12.5px;color:var(--oa-ink3);white-space:nowrap}
+
+.ed-runtime{font-stretch:var(--oa-w-cnd);font-weight:700;font-size:34px;line-height:.9;font-variant-numeric:tabular-nums}
+.ed-list{flex:1;min-height:0;overflow:auto;list-style:none;margin:0;padding:0;scrollbar-color:var(--oa-s4) transparent}
+.ed-row{position:relative;display:grid;grid-template-columns:16px 18px 64px minmax(0,1fr) auto;gap:10px;align-items:center;height:56px;padding:0 12px 0 8px;border-bottom:1px solid var(--oa-rule);cursor:default;transition:background-color var(--oa-dur-hover) linear}
+.ed-row:hover,.ed-row.is-hover{background:var(--oa-s3)}
+.ed-row[aria-selected=true]{background:var(--oa-s3);box-shadow:inset 0 0 0 2px var(--oa-plate)}
+.ed-row:focus-visible,.ed-row.is-focus{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:-2px}
+.ed-grip{color:var(--oa-ink3);cursor:grab;display:grid;place-items:center}
+.ed-grip .ic{width:16px;height:16px}
+.ed-num{font-stretch:var(--oa-w-cnd);font-weight:700;font-size:17px;text-align:center;font-variant-numeric:tabular-nums}
+.ed-thumb{width:64px;height:36px;border-radius:var(--oa-r-bug);overflow:hidden;background:#000}
+.ed-thumb>img{width:100%;height:100%;object-fit:cover;display:block}
+.ed-rname{min-width:0;display:grid;gap:1px}
+.ed-rname b{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ed-rname small{font-size:12px;color:var(--oa-ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;display:flex;gap:5px;align-items:center}
+.ed-rname small .ic{width:14px;height:14px;flex:none}
+.ed-tail{display:flex;align-items:center;gap:2px}
+.ed-tail .oa-icbtn{width:28px;height:28px;display:none}
+.ed-tail .oa-icbtn .ic{width:16px;height:16px}
+.ed-row:hover .ed-tail .oa-icbtn,.ed-row.is-hover .ed-tail .oa-icbtn,.ed-row[aria-selected=true] .ed-tail .oa-icbtn,.ed-row:focus-within .ed-tail .oa-icbtn{display:grid}
+.ed-dur{font-stretch:var(--oa-w-cnd);font-weight:700;font-size:15px;font-variant-numeric:tabular-nums;min-width:34px;text-align:right}
+.ed-row.is-muted .ed-dur{color:var(--oa-ink2)}
+/* Drag: the lifted row is a flat raised plate; the slot shows where it lands. No shadows. */
+.ed-row.is-lifted{background:var(--oa-s4);box-shadow:inset 0 0 0 2px var(--oa-plate);transform:translateX(8px);z-index:2}
+.ed-row.is-lifted .ed-rname small{color:var(--oa-ink2)}
+.ed-slot{height:56px;border-bottom:1px solid var(--oa-rule);position:relative}
+.ed-slot::after{content:"";position:absolute;inset:5px 8px;border-radius:var(--oa-r-ctl);outline:1.5px dashed var(--oa-edge);outline-offset:-1.5px}
+.ed-rdkeys{flex:none;display:flex;flex-wrap:wrap;gap:6px 12px;padding:10px 16px 12px;border-top:1px solid var(--oa-rule);font-size:12px;color:var(--oa-ink3)}
+.ed-rdkeys span{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.ed-rdkeys .oa-kbd .ic{width:12px;height:12px;vertical-align:-2px}
+.ed-rdempty{padding:16px}
+@container edrd (width < 340px){.ed-row{grid-template-columns:16px 18px minmax(0,1fr) auto;gap:8px;height:48px}.ed-thumb{display:none}.ed-slot{height:48px}.ed-runtime{font-size:28px}}
+
+/* ---------- Program strip: the whole result, proportional ---------- */
+.ed-prog{grid-column:1/-1;grid-row:3;display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:14px;align-items:center;padding:10px 16px 12px;background:var(--oa-s0);border-top:1px solid var(--oa-rule);min-width:0}
+.ed-pplay{width:40px;height:40px;border-radius:var(--oa-r-ctl);display:grid;place-items:center;background:var(--oa-plate);color:var(--oa-plate-ink);border:0;cursor:pointer}
+.ed-pplay .ic{width:20px;height:20px;fill:currentColor}
+.ed-ptc{display:grid;gap:2px}
+.ed-ptc small{font-size:12px;color:var(--oa-ink3)}
+.ed-ptc b{font-stretch:var(--oa-w-cnd);font-weight:700;font-size:22px;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ed-ptc b small{font-stretch:100%;font-weight:400;font-size:12.5px;margin-left:4px}
+.ed-film{position:relative;display:flex;gap:2px;height:48px;min-width:0;--ph:0%}
+.ed-sec{position:relative;height:100%;min-width:6px;border-radius:var(--oa-r-bug);overflow:hidden;background:var(--oa-wall-tile) left center/auto 100% repeat-x}   /* thumbnails tile along time, like a filmstrip */
+.ed-sec>span{position:absolute;left:0;top:0;background:var(--oa-scrim);color:var(--oa-wall-ink);font-stretch:var(--oa-w-cnd);font-weight:700;font-size:12px;line-height:1;padding:3px 5px;font-variant-numeric:tabular-nums}
+.ed-sec[aria-selected=true]{box-shadow:inset 0 0 0 2px var(--oa-lt)}
+.ed-sec[aria-selected=true]>span{background:var(--oa-lt);color:var(--oa-lt-ink)}
+.ed-film__ph{position:absolute;top:-4px;bottom:-4px;left:var(--ph);width:2px;margin-left:-1px;background:var(--oa-ink);z-index:1}
+.ed-film__ph::before{content:"";position:absolute;left:-3px;top:0;width:8px;height:4px;background:var(--oa-ink)}
+
+/* ---------- Save sheet (dialog.ed-save) ---------- */
+.ed-modal{position:absolute;inset:0;z-index:20;display:grid;place-items:center;padding:16px}
+.ed-dim{position:absolute;inset:0;background:var(--oa-dim)}
+.ed-save{position:relative;width:min(600px,100%);max-height:100%;overflow:auto;background:var(--oa-s1);border-radius:var(--oa-r-pop);box-shadow:0 0 0 1px var(--oa-edge);display:grid;gap:14px;padding:18px 22px 18px;color:var(--oa-ink);scrollbar-color:var(--oa-s4) transparent}
+.ed-save__hd{display:flex;align-items:baseline;gap:10px;min-width:0}
+.ed-save__hd h2{font-stretch:var(--oa-w-cnd);font-weight:700;font-size:var(--oa-t-20);margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.ed-save__hd .ed-runtime{font-size:26px;margin-left:auto}
+.ed-save__hd .oa-icbtn{align-self:center}
+.ed-grp{display:grid;gap:6px}
+.ed-grp>h3{font-size:12.5px;font-weight:600;color:var(--oa-ink2);margin:0}
+.ed-opt{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:2px 10px;align-items:start;padding:10px 12px;border-radius:var(--oa-r-ctl);background:var(--oa-s2);box-shadow:inset 0 0 0 1px var(--oa-edge);cursor:pointer}
+.ed-opt[aria-checked=true]{box-shadow:inset 0 0 0 2px var(--oa-plate)}
+.ed-opt b{font-size:13.5px;font-weight:600}
+.ed-opt small{grid-column:2/-1;font-size:12.5px;color:var(--oa-ink3)}
+.ed-opt em{font-style:normal;font-stretch:var(--oa-w-cnd);font-weight:700;font-size:15px;white-space:nowrap;font-variant-numeric:tabular-nums;text-align:right}
+.ed-opt .oa-check,.ed-opt .oa-radio{margin-top:1px}
+.ed-opt[aria-disabled=true]{opacity:.5;cursor:default}
+.ed-q{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.ed-q .oa-hint b{color:var(--oa-ink);font-weight:600}
+/* Encoder line: which engine this PC will really use, never implied */
+.ed-enc{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:2px 10px;align-items:start;padding:10px 12px;border-radius:var(--oa-r-ctl);background:var(--oa-s2);box-shadow:inset 0 0 0 1px var(--oa-rule)}
+.ed-enc>.ic{width:20px;height:20px;color:var(--oa-ink2);grid-row:span 2}
+.ed-enc b{font-size:13.5px;font-weight:600;grid-column:2}
+.ed-enc>span{grid-column:2}
+.ed-enc>.oa-btn{grid-column:3;grid-row:1/span 2;align-self:center}
+.ed-enc span{font-size:12.5px;color:var(--oa-ink2);text-wrap:pretty}
+/* Steps: each marker is a span holding its number or a Lucide icon (check, circle-alert) */
+.ed-steps{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+.ed-steps li{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:8px;align-items:center;font-size:13px;color:var(--oa-ink2);min-height:24px}
+.ed-sn{width:22px;height:22px;border-radius:var(--oa-r-bug);display:grid;place-items:center;background:var(--oa-s3);color:var(--oa-ink2);font-stretch:var(--oa-w-cnd);font-weight:700;font-size:13px;font-variant-numeric:tabular-nums}
+.ed-sn .ic{width:14px;height:14px;stroke-width:2.5}
+.ed-steps li.is-done .ed-sn{background:var(--oa-plate);color:var(--oa-plate-ink)}
+.ed-steps li.is-now{color:var(--oa-ink);font-weight:600}
+.ed-steps li.is-now .ed-sn{box-shadow:inset 0 0 0 2px var(--oa-plate);background:none;color:var(--oa-ink)}
+.ed-steps li.is-stop{color:var(--oa-attn-text);font-weight:500}
+.ed-steps li.is-stop .ed-sn{background:var(--oa-attn);color:var(--oa-attn-ink)}
+.ed-steps li em{font-style:normal;font-size:12px;color:var(--oa-ink3);font-variant-numeric:tabular-nums;white-space:nowrap}
+.ed-save__acts{display:flex;align-items:center;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.ed-save__acts .oa-hint{margin-right:auto}
+:root[data-theme=onyx] :is(.ed-enc,.ed-wave){box-shadow:inset 0 0 0 1px var(--oa-rule)}
+:root[data-theme=onyx] :is(.ed-prog){box-shadow:inset 0 1px 0 var(--oa-rule)}
+
+/* ---------- Shortcut sheet (? key) ---------- */
+.ed-keysheet{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px 24px}
+.ed-keysheet div{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--oa-ink2);min-height:28px;border-bottom:1px solid var(--oa-rule)}
+.ed-keysheet div>span:first-child{flex:1;min-width:0}
+.ed-keysheet .oa-kbd .ic{width:12px;height:12px;vertical-align:-2px}
+
+/* ======================================================================
+   Soundstage app integration (editor-rundown-026). Everything above this
+   line is media-studio-contract-026 src/editor.css, unchanged. Below: the
+   mount over the app, resets for the app's global element rules
+   (style.css/desktop.css style bare header/footer/label/small/button/input,
+   which the plates did not load), and the few parts the plates show only as
+   specimens (start screen, menus, toast placement). Tokens only.
+   ====================================================================== */
+#editor.ed-app{position:fixed;z-index:40;font-family:var(--oa-font);font-size:13px;line-height:1.35}
+body.ed-open>:is(main,#welcome){content-visibility:hidden}
+.ed-app .visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.ed-app small{text-align:start}
+.ed-app .ed-strip{min-height:0;box-shadow:none;font-size:13px;font-weight:400;overflow:visible;z-index:auto}
+.ed-app .ed-prog{box-shadow:none}
+.ed-app label.ed-tcf{margin:0;font-weight:500}
+.ed-app .ed-tcf input{all:unset;box-sizing:content-box;width:7ch;font-stretch:var(--oa-w-cnd);font-weight:700;font-size:16px;color:var(--oa-ink);font-variant-numeric:tabular-nums;cursor:text}
+.ed-app .ed-tcf input:disabled{color:var(--oa-ink3);cursor:default}
+.ed-app .ed-tcn{min-width:0}
+.ed-app .ed-ptc small{display:block}
+.ed-app .ed-ptc b small{display:inline}
+.ed-app .ed-tab{border:0;font-family:inherit}
+/* More recordings than fit: other tabs shrink to an ellipsis, the current one stays whole */
+.ed-app .ed-tab:not([aria-selected=true]){flex:0 1 auto;min-width:52px}
+.ed-app .ed-tabn{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.ed-app .ed-tab:hover{background:var(--oa-s3)}
+.ed-app .ed-tab[aria-selected=true]:hover{background:var(--oa-plate)}
+.ed-app .ed-pplay:hover{background:var(--oa-plate);filter:none}
+.ed-app .ed-pplay:disabled{opacity:.45}
+.ed-app .ed-title b[role=button]{cursor:text}
+.ed-app .ed-title b[role=button]:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px;border-radius:var(--oa-r-bug)}
+.ed-app .ed-rename{all:unset;box-sizing:border-box;min-width:0;max-width:100%;padding:0 6px;border-radius:var(--oa-r-ctl);background:var(--oa-s2);box-shadow:inset 0 0 0 2px var(--oa-focus);color:var(--oa-ink);font-size:14px;font-weight:600}
+.ed-app .ed-title .ed-rename{font-stretch:var(--oa-w-cnd);font-weight:700;font-size:18px;width:28ch}
+.ed-app .ed-list{outline:none;overflow-x:clip}
+.ed-app .ed-list:focus-visible .ed-row[aria-selected=true]{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:-2px}
+.ed-app .ed-row{touch-action:none;user-select:none}
+.ed-app .ed-row.is-lifted{transition:none}
+.ed-app .ed-ov{touch-action:none;cursor:pointer;user-select:none}
+.ed-app .ed-ov__marks{position:absolute;inset:0;pointer-events:none}
+.ed-app .ed-film{cursor:pointer;touch-action:none}
+.ed-app .ed-mon>canvas{background:#000}
+/* Monitor states (reading, can't decode, missing): centred on the picture */
+.ed-app .ed-monmsg{position:absolute;inset:0;display:grid;place-items:center;background:var(--oa-wall)}
+.ed-app .ed-monmsg .oa-load{width:180px}
+/* No recording yet: start card where the monitor goes (outside the wall) */
+.ed-app .ed-start{min-height:0;display:grid;place-items:center;overflow:auto;padding:12px}
+.ed-app .ed-startbox{max-width:min(52ch,100%)}
+.ed-app .ed-recenth{margin:6px 0 0;font-size:12.5px;font-weight:600;color:var(--oa-ink2)}
+.ed-app .ed-recent{display:grid;gap:4px;width:100%}
+.ed-app .ed-recentrow{display:grid;gap:1px;justify-items:start;text-align:start;padding:8px 10px;border-radius:var(--oa-r-ctl);background:var(--oa-s2);box-shadow:inset 0 0 0 1px var(--oa-edge);font-weight:400;color:var(--oa-ink)}
+.ed-app .ed-recentrow:hover{background:var(--oa-s3)}
+.ed-app .ed-recentrow b{font-size:13.5px;font-weight:600;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ed-app .ed-recentrow span{font-size:12px;color:var(--oa-ink3);font-variant-numeric:tabular-nums}
+/* Menus (Add recording, row actions): flat plate, zero-blur ring */
+.ed-app .ed-menu{position:absolute;z-index:30;display:grid;gap:1px;min-width:230px;max-width:min(340px,calc(100% - 16px));padding:4px;border-radius:var(--oa-r-pop);background:var(--oa-s1);box-shadow:inset 0 0 0 1px var(--oa-edge)}
+.ed-app .ed-menuh{padding:8px 10px 4px;font-size:12px;font-weight:600;color:var(--oa-ink3)}
+.ed-app .ed-menuitem{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:2px 8px;align-items:center;text-align:start;padding:7px 10px;border-radius:var(--oa-r-ctl);background:none;color:var(--oa-ink);font-size:13px;font-weight:500}
+.ed-app .ed-menuitem:hover,.ed-app .ed-menuitem:focus-visible{background:var(--oa-s3);outline:none}
+.ed-app .ed-menuitem>span:first-of-type{grid-column:2;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ed-app .ed-menuitem .ic{color:var(--oa-ink2)}
+.ed-app .ed-menuitem small{grid-column:2/-1;font-size:12px;color:var(--oa-ink3);font-variant-numeric:tabular-nums}
+.ed-app .ed-menukeys{display:flex;gap:3px;grid-column:3}
+.ed-app .ed-menukeys .ic,.ed-app .ed-rdkeys .oa-kbd .ic{width:12px;height:12px;vertical-align:-2px}
+/* Saved toast: bottom right, above the program strip */
+.ed-app .ed-toast{position:absolute;right:16px;bottom:84px;z-index:25}
+.ed-app .ed-save .oa-note{margin:0}
+.ed-app .ed-save__hd h2+.oa-icbtn{margin-left:auto}
+.ed-app .ed-save h3,.ed-app .oa-empty h3{letter-spacing:normal}
+.ed-app .ed-keysheet .oa-kbd{flex:none}

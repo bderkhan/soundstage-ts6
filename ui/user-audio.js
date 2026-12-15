@@ -165,19 +165,59 @@ export function createUserAudio({$,voice,state,call,serverUnmute,serverMute,warn
     }
   }
 
+  // Mute for me at the server follows the person, not the client id: the
+  // server forgets a clientmute when they reconnect (new id) or when you do.
+  // Each roster entry ({id, ref}) seen for the first time while its UID is
+  // saved as muted gets one clientmute, sent one at a time. A 524 anti-flood
+  // refusal is retried once its named wait has passed (at most RETRIES
+  // times); any other refusal stays silent, since the volume is 0 anyway.
+  // A gain changed later on a person already here is left to the menu and
+  // the member list, so a slider at 0 stays local as before.
+  const RETRIES=3
+  const enforced=new Map() // `${id}:${ref}` -> {tries, timer}
+  let queue=Promise.resolve()
+  const entryKey=p=>`${p.id}:${p.ref}`
+  const sameEntry=p=>{ const s=state(); return s?.people.find(x=>x.id===p.id && x.ref===p.ref && x.uid===p.uid) }
+  function enforce(p){
+    const k=entryKey(p), job=enforced.get(k)
+    if(!job || !serverMute) return
+    queue=queue.then(async()=>{
+      if(enforced.get(k)!==job) return
+      const now=sameEntry(p)
+      // Gone, already muted at the server, or no longer muted for you.
+      if(!now || now.localMuted || !userAudio.muted(now.uid)) return
+      job.tries++
+      let error
+      try { error=await serverMute(now,true) } catch { error='Request failed.' }
+      const wait=Number(/limiting requests\. Try again in (\d+) s/.exec(error ?? '')?.[1])
+      if(error && wait && job.tries<RETRIES && enforced.get(k)===job){
+        job.timer=setTimeout(()=>enforce(p),wait*1000+300)
+      }
+    })
+  }
+
   // Roster arrived: give everyone their saved UID gain (including across
   // reconnects and newly assigned numeric client IDs).
   function roster(next){
     const v=voice()
     if(!v || !next) return
+    const here=new Set()
     for(const p of next.people){
       if(p.id===next.self) continue
       if(validUid(p.uid)){
         touch(p.uid)
         const gain=userAudio.gain(p.uid)
         if((v.volumes.get(p.id)??1)!==gain) v.setGain(p.id,gain)
+        const k=entryKey(p)
+        here.add(k)
+        if(!enforced.has(k)){
+          enforced.set(k,{tries:0,timer:0})
+          if(gain===0 && !p.localMuted) enforce(p)
+        }
       }else if(!v.volumes.has(p.id)) v.setGain(p.id,1)
     }
+    // Entries that left: forget them (a returning id gets a new ref).
+    for(const [k,job] of enforced) if(!here.has(k)){ clearTimeout(job.timer); enforced.delete(k) }
   }
 
   // One slider (0-200 %, 1 % step, double-click resets to 100 %) with a live
@@ -308,6 +348,8 @@ export function createUserAudio({$,voice,state,call,serverUnmute,serverMute,warn
   function reset(){
     restore(); open=null
     views.clear(); marks.clear()
+    for(const job of enforced.values()) clearTimeout(job.timer)
+    enforced.clear()
   }
   return {roster,member,menu,heard,restore,called,reset,toggleMute,set,gainFor,markLocal}
 }

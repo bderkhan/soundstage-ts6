@@ -3,18 +3,20 @@ import {randomUUID} from 'node:crypto'
 import {constants} from 'node:fs'
 import {link, lstat, open, unlink} from 'node:fs/promises'
 import pathApi, {basename, dirname, join, win32} from 'node:path'
-import {ErrorCode} from '@honeybbq/teamspeak'
-import {listFiles, uploadFile, initFileDownload, downloadFileData} from '@honeybbq/teamspeak/file/classic'
+import {setTimeout as delay} from 'node:timers/promises'
+import {ErrorCode, floodWaitMs} from '@honeybbq/teamspeak'
+import {listFiles, listFilesRecursive, uploadFile, initFileDownload, downloadFileData, deleteFile, createDirectory} from '@honeybbq/teamspeak/file/classic'
 
 // A server entry is one portable leaf, never a path. Reject device names,
 // alternate streams, invisible direction changes and ambiguous suffixes.
-function validName(name) {
+// Exported read-only for media-library.mjs and media-io.mjs.
+export function validName(name) {
   return !!name && Buffer.byteLength(name)<=255 && name===name.trim() &&
     !/[<>:"/\\|?*\p{Cc}\p{Cf}\p{Cs}]|[.]$/u.test(name) &&
     !/^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³]) *(\.|$)/i.test(name)
 }
-class FileNotice extends Error {}
-function message(err) {
+export class FileNotice extends Error {}
+export function message(err) {
   if (err instanceof FileNotice) return err.message
   switch (err.code) {
     case ErrorCode.PermissionsClientInsufficient:
@@ -43,7 +45,7 @@ export function checkPath(path, paths=pathApi) {
   }
 }
 // Open a regular, non-empty local file without following links.
-async function regular(path) {
+export async function regular(path) {
   checkPath(path)
   const kind=await lstat(path)
   if (kind.isDirectory()) throw new FileNotice('Folders can’t be uploaded. Choose one file.')
@@ -115,6 +117,187 @@ async function list(job, scope, password) {
     files.push({ref,name,size,modified:row.modifiedAt?.getTime()})
   }
   return {files,skipped}
+}
+
+// ---- Server-wide helpers for media-library.mjs, server-clips-admin.mjs and
+// Clip That sharing. They take a live Session and a channel id (bigint) and
+// work on paths inside that channel's file area. Passwords pass through in
+// memory only. Counters (no names or paths) for the smoke and lab checks.
+const counters={lists:0,downloads:0,uploads:0,deletes:0,mkdirs:0}
+export const transferActivity=()=>({...counters})
+const COMMAND_MS=15000
+// '/a/b.webm': 1–16 levels of portable names (validName), no '.' or '..'.
+export function serverPath(path) {
+  const parts=typeof path==='string' && path.length<=1024 && path.startsWith('/') ? path.slice(1).split('/') : null
+  if (!parts || parts.length>16 || !parts.every(validName)) throw new FileNotice('Invalid file path.')
+  return '/'+parts.join('/')
+}
+function live(session) { if (!session?.live) throw new FileNotice('Not connected.') }
+const stopped=(session,signal)=>AbortSignal.any([session.abort.signal,signal].filter(Boolean))
+// One 524 is waited out (the server's wait + 600 ms) and the command sent
+// again; a second refusal comes back as the error (named wait, F8).
+async function paced(task,signal) {
+  try { return await task() } catch (err) {
+    const wait=floodWaitMs(err)
+    if (wait===undefined) throw err
+    await delay(wait+600,undefined,{signal})
+    return task()
+  }
+}
+const missing=err=>err?.code===ErrorCode.FileNotFound || err?.code===ErrorCode.FileInvalidPath
+
+// Every file and folder of one channel (bounded walk, listing only: no
+// transfer is opened). Entries the app could not name safely are counted
+// in `skipped`, never returned.
+export async function listTree(session,cid,password,{maxDepth=4,max=5000,signal}={}) {
+  live(session)
+  if (!Number.isInteger(maxDepth) || maxDepth<1 || maxDepth>16) throw new FileNotice('Invalid folder depth.')
+  const sig=stopped(session,signal)
+  counters.lists++
+  const rows=await paced(()=>listFilesRecursive(session.client,cid,'/',{password,maxDepth,signal:sig,timeoutMs:COMMAND_MS}),sig)
+  const entries=[]
+  let skipped=0, truncated=false
+  for (const row of rows) {
+    const size=Number(row.size)
+    let path
+    try { path=serverPath(row.path) } catch { skipped++; continue }
+    if (!Number.isSafeInteger(size) || size<0) { skipped++; continue }
+    if (entries.length>=max) { truncated=true; break }
+    entries.push({path,name:row.name,size:row.isDirectory?0:size,modified:row.modifiedAt?.getTime() ?? null,isDirectory:!!row.isDirectory,depth:path.split('/').length-1})
+  }
+  return {entries,skipped,truncated}
+}
+
+// Delete paths in one channel. ftdeletefile is not atomic (F5): the server
+// stops at the first path it cannot delete, and the rows before it are
+// already gone. So: batches of at most 50, a re-list after every batch, and
+// each path reported from what the server shows afterwards:
+//   deleted  removed by this request (a folder takes its contents, F6)
+//   gone     missing when the server reached it (deleted by someone else)
+//   failed   still there, with the reason (permission, password, …)
+// Rows the server never reached because an earlier row was missing are sent
+// again in the next pass.
+export async function deletePaths(session,cid,paths,password,{signal}={}) {
+  live(session)
+  if (!Array.isArray(paths) || !paths.length || paths.length>5000) throw new FileNotice('Choose files to delete.')
+  const wanted=[...new Set(paths.map(serverPath))]
+  const sig=stopped(session,signal), c=session.client
+  // A path inside a folder that is also being deleted goes with that folder.
+  const parentOf=new Map()
+  for (const p of wanted) { const up=wanted.find(q=>q!==p && p.startsWith(q+'/')); if (up) parentOf.set(p,up) }
+  const queue=wanted.filter(p=>!parentOf.has(p))
+  const depth=Math.max(...queue.map(p=>p.split('/').length-1))
+  const out={deleted:[],gone:[],failed:[],batches:0,relists:0}
+  const present=async()=>{ out.relists++; return new Set((await listTree(session,cid,password,{maxDepth:depth,max:1e6,signal:sig})).entries.map(e=>e.path)) }
+  for (let i=0;i<queue.length;i+=50) {
+    let batch=queue.slice(i,i+50)
+    while (batch.length) {
+      let error
+      out.batches++
+      counters.deletes++
+      try { await paced(()=>deleteFile(c,cid,batch,{password,signal:sig,timeoutMs:COMMAND_MS}),sig) }
+      catch (err) { if (sig.aborted) throw err; error=err }
+      const now=await present()
+      const firstLeft=batch.findIndex(p=>now.has(p))
+      if (!error) {
+        for (const p of batch) (now.has(p) ? out.failed.push({path:p,error:'Still on the server after deleting. Refresh and try again.',code:null}) : out.deleted.push(p))
+        break
+      }
+      // A missing row ended the command: rows before it were deleted, it was
+      // gone, rows after it were not tried (send those again).
+      const refused=firstLeft<0 ? batch.length-1 : firstLeft-1
+      if (missing(error) && refused>=0) {
+        batch.forEach((p,k)=>{ if (k<refused) out.deleted.push(p); else if (k===refused || !now.has(p)) out.gone.push(p) })
+        batch=batch.filter((p,k)=>k>refused && now.has(p))
+        continue
+      }
+      // Anything else (2568, 781, 524 twice, a network error): what is gone
+      // went with this request, the rest stays with the reason.
+      const reason=error.code===ErrorCode.ChannelInvalidPassword ? 'Enter this channel’s password.' : floodWaitMs(error)!==undefined ? 'TeamSpeak is limiting requests. Try again in a moment.' : message(error)
+      for (const p of batch) (now.has(p) ? out.failed.push({path:p,error:reason,code:typeof error.code==='number'?error.code:null}) : out.deleted.push(p))
+      break
+    }
+  }
+  for (const [p,up] of parentOf) {
+    const fate=out.deleted.includes(up) ? 'deleted' : out.gone.includes(up) ? 'gone' : 'failed'
+    if (fate==='failed') out.failed.push({path:p,error:out.failed.find(f=>f.path===up)?.error ?? 'Not deleted.',code:out.failed.find(f=>f.path===up)?.code ?? null})
+    else out[fate].push(p)
+  }
+  return out
+}
+
+// A download as a Web ReadableStream of the file's bytes (from `offset`).
+// The transfer is opened here (one ftinitdownload) and only here; `done`
+// settles when the transfer ends. Cancel the stream or abort `signal` to stop.
+export async function openDownloadStream(session,cid,path,{password,signal,offset=0}={}) {
+  live(session)
+  const p=serverPath(path), sig=stopped(session,signal), c=session.client
+  if (!Number.isSafeInteger(offset) || offset<0) throw new FileNotice('Invalid offset.')
+  counters.downloads++
+  const info=await paced(()=>initFileDownload(c,cid,p,{password,signal:sig,timeoutMs:COMMAND_MS,seekPosition:BigInt(offset)}),sig)
+  const size=Number(info.size)
+  const {readable,writable}=new TransformStream({},new CountQueuingStrategy({highWaterMark:8}),new CountQueuingStrategy({highWaterMark:8}))
+  // The SDK never closes its sink: end the stream here, either way.
+  const done=downloadFileData(c.remoteHost,info,writable,{signal:sig,timeoutMs:COMMAND_MS,idleTimeoutMs:COMMAND_MS})
+    .then(()=>writable.close(),err=>{ writable.abort(err).catch(()=>{}); throw err })
+  done.catch(()=>{})
+  return {size,offset,stream:readable,done}
+}
+
+// Save one server file to a local path chosen by the user: private .part
+// next to it, published by hard link without replacing anything (as the
+// Files panel's downloads).
+export async function saveFile(session,cid,path,destination,{password,signal,size,progress}={}) {
+  live(session)
+  checkPath(destination)
+  try { await lstat(destination); throw new FileNotice('Choose a new file name. Existing files are never replaced.') } catch (err) { if (err.code!=='ENOENT') throw err }
+  const {stream,size:total,done}=await openDownloadStream(session,cid,path,{password,signal})
+  if (size!==undefined && total!==size) { await stream.cancel().catch(()=>{}); throw new FileNotice('File size changed. Refresh before saving.') }
+  const temp=join(dirname(destination),`.soundstage-${randomUUID()}.part`)
+  const file=await open(temp,'wx',0o600)
+  try {
+    try {
+      let bytes=0
+      for await (const chunk of stream) { await file.write(chunk); bytes+=chunk.byteLength; progress?.(bytes,total) }
+      await done
+      if ((await file.stat()).size!==total) throw new FileNotice('Incomplete download. Try again.')
+    } finally { await file.close() }
+    await link(temp,destination)
+    return {name:basename(destination),size:total}
+  } finally { await unlink(temp).catch(()=>{}) }
+}
+
+// Uploads the app makes by itself (Clip That sharing): at least 300 ms
+// apart per connection (F8: 524 after ~39 unpaced ftinitupload), never
+// replacing a file. `mkdir` creates missing parent folders first.
+const uploadSlots=new WeakMap()
+export async function uploadInternal(session,cid,path,data,{password,signal,size,mkdir=false}={}) {
+  live(session)
+  const p=serverPath(path), sig=stopped(session,signal), c=session.client
+  if (!Number.isSafeInteger(size) || size<=0) throw new FileNotice('Invalid file size.')
+  const previous=uploadSlots.get(c) ?? Promise.resolve()
+  let release
+  const mine=new Promise(r=>{release=r})
+  uploadSlots.set(c,previous.then(()=>mine))
+  await previous
+  try {
+    if (mkdir) {
+      const parts=p.split('/').slice(1,-1)
+      for (let k=1;k<=parts.length;k++) {
+        const dir='/'+parts.slice(0,k).join('/')
+        counters.mkdirs++
+        try { await paced(()=>createDirectory(c,cid,dir,{password,signal:sig,timeoutMs:COMMAND_MS}),sig) }
+        catch (err) {
+          if (err.code!==ErrorCode.FileAlreadyExists && !(await listFiles(c,cid,k>1?'/'+parts.slice(0,k-1).join('/'):'/',{password,signal:sig,timeoutMs:COMMAND_MS}).catch(()=>[])).some(e=>e.isDirectory && e.name===parts[k-1])) throw err
+        }
+      }
+    }
+    counters.uploads++
+    await paced(()=>uploadFile(c,cid,p,data,{password,size,overwrite:false,resume:false,signal:sig,timeoutMs:COMMAND_MS,idleTimeoutMs:COMMAND_MS}),sig)
+    return {path:p}
+  } finally {
+    setTimeout(release,300)
+  }
 }
 
 export function installChannelFiles({win,trusted}) {

@@ -128,12 +128,14 @@ function cleanOverlay(value){
     hotkey:overlayHotkey(v.hotkey) ?? overlayDefaults.hotkey
   }
 }
-// Quality-of-life settings (soundstage.qol.v1): Auto-Away (off by default)
-// and push-to-talk / whisper mic clicks (on by default; they only ever play
-// in push to talk or while whispering). Nothing is written until changed.
+// Quality-of-life settings (soundstage.qol.v1): Auto-Away (off by default),
+// push-to-talk / whisper mic clicks (on by default; they only ever play
+// in push to talk or while whispering) and the built-in sound theme
+// ('soundstage' by default; see chimes.js). Nothing is written until changed.
 const qolEntry='soundstage.qol.v1'
 export const awayChoices=[0,300,600,900,1800]
-export const qolDefaults=Object.freeze({awayAfter:0,awayOnLock:false,awayMute:false,micClicks:true})
+export const soundThemes=Object.freeze(['soundstage','classic','minimal'])
+export const qolDefaults=Object.freeze({awayAfter:0,awayOnLock:false,awayMute:false,micClicks:true,soundTheme:'soundstage'})
 function cleanQol(value){
   const v=value && typeof value==='object' ? value : {}
   const after=Number(v.awayAfter)
@@ -141,7 +143,8 @@ function cleanQol(value){
     awayAfter:awayChoices.includes(after) ? after : qolDefaults.awayAfter,
     awayOnLock:flag(v.awayOnLock,qolDefaults.awayOnLock),
     awayMute:flag(v.awayMute,qolDefaults.awayMute),
-    micClicks:flag(v.micClicks,qolDefaults.micClicks)
+    micClicks:flag(v.micClicks,qolDefaults.micClicks),
+    soundTheme:soundThemes.includes(v.soundTheme) ? v.soundTheme : qolDefaults.soundTheme
   }
 }
 let qol=(()=>{

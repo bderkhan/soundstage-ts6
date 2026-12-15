@@ -1,53 +1,60 @@
+/* Channel Files dialog. On Air token pass (contract-026 §9.2): --oa-* tokens only. */
 #files{position:relative}
-#files.working:after,#files.updated:after{content:'';position:absolute;top:1px;right:1px;width:9px;height:9px;background:var(--green);border-radius:50%}
-#files.working:after{background:#adb5ff}
-#filePanel{margin:56px 10px auto auto;width:min(420px,90vw);height:min(680px,calc(100vh - 68px));padding:0;color:inherit;background:var(--sidebar);border:1px solid #45464e;border-radius:12px;box-shadow:0 14px 48px #0007;overflow:hidden}
+/* New files = plate dot (unread, D5); a transfer in progress = quiet ink2 dot. */
+#files.working:after,#files.updated:after{content:'';position:absolute;top:1px;right:1px;width:9px;height:9px;background:var(--oa-plate);border-radius:50%}
+#files.working:after{background:var(--oa-ink2)}
+#filePanel{margin:56px 10px auto auto;width:min(420px,90vw);height:min(680px,calc(100vh - 68px));padding:0;color:inherit;background:var(--oa-s1);border:0;border-radius:var(--oa-r-pop);box-shadow:0 0 0 1px var(--oa-edge);overflow:hidden}
 #filePanel[open]{display:flex;flex-direction:column}
-#filePanel::backdrop{background:#08090d59}
+#filePanel::backdrop{background:var(--oa-dim)}
 .fileHeading,.fileActions,#fileList li{display:flex;align-items:center;gap:10px}
-.fileHeading{background:#25262b;padding:15px 16px;border-bottom:1px solid #191a1d}
+.fileHeading{background:transparent;padding:15px 16px;border-bottom:1px solid var(--oa-rule)}
 .fileHeading div,#fileList div{min-width:0;flex:1}
-#fileTitle{font-size:18px;letter-spacing:-.3px}
+#fileTitle{font-size:18px;font-stretch:var(--oa-w-cnd);font-weight:700;letter-spacing:0}
 #filePanel bdi,#fileList span{display:block;overflow-wrap:anywhere;white-space:pre-wrap}
-#fileRoom,#fileCount,#fileBytes,#fileList span,#filePanel p{font-size:12px;color:#c1c5ce;margin-top:3px}
+#fileRoom,#fileCount,#fileBytes,#fileList span,#filePanel p{font-size:12px;color:var(--oa-ink2);margin-top:3px}
+#fileCount,#fileBytes,#fileList span{font-variant-numeric:tabular-nums}
 #fileClose{width:32px;height:32px}
 .fileActions{padding:14px 16px}
 #filePanel button{gap:7px;flex:none;font-size:13px}
 #filePanel #fileClose{font-size:23px}
-#filePanel button:where(:not(#fileClose)){border-radius:6px;background:#41434a;color:white;padding:8px 11px}
-#filePanel button:where(:not(#fileClose)):hover{background:#50535b}
-#filePanel :is(#fileUpload,#fileContinue){background:var(--blurple)}
-#filePanel :is(#fileUpload,#fileContinue):hover{background:#4752c4}
+#filePanel button:where(:not(#fileClose)){border-radius:var(--oa-r-ctl);background:var(--oa-s3);color:var(--oa-ink);padding:8px 11px}
+#filePanel button:where(:not(#fileClose)):hover{background:var(--oa-s4)}
+#filePanel :is(#fileUpload,#fileContinue){background:var(--oa-plate);color:var(--oa-plate-ink)}
+#filePanel :is(#fileUpload,#fileContinue):hover{background:color-mix(in srgb,var(--oa-plate) 86%,var(--oa-s4))}
 #filePanel button .icon{width:17px;height:17px}
 #fileCount{margin-left:auto}
-#fileStatus:not(:empty){padding:0 16px 12px;font-size:13px;color:#86e5be;overflow-wrap:anywhere;white-space:pre-wrap}
-#fileStatus.error{color:#ffa4af}
+#fileStatus:not(:empty){padding:0 16px 12px;font-size:13px;color:var(--oa-live-text);overflow-wrap:anywhere;white-space:pre-wrap}
+#fileStatus.error{color:var(--oa-attn-text)}
+#fileStatus.error:not(:empty)::before{content:'';display:inline-block;flex:none;width:14px;height:14px;margin-inline-end:6px;vertical-align:-2px;background:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M12 8L12 12M12 16L12.01 16'/%3E%3C/svg%3E") center/contain no-repeat}
 #fileAuth{display:flex;align-items:end;gap:8px;margin:0 16px 16px}
 #fileAuth label{min-width:0;flex:1;margin:0}
 #fileKey{padding:8px}
 
-#fileTransfer{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;margin:0 16px 12px;padding:12px;background:#1e1f22;border-radius:8px;font-size:14px}
+#fileTransfer{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;margin:0 16px 12px;padding:12px;background:var(--oa-s2);border-radius:var(--oa-r-ctl);font-size:14px;font-variant-numeric:tabular-nums}
 #fileCancel{grid-column:2;grid-row:1/4}
-#fileBar{width:100%;height:8px;accent-color:#98a2ff}
-#fileList{margin:0;list-style:none;padding:0 12px 8px;overflow-y:auto;flex:1;min-height:0;scrollbar-width:thin}
-#fileList li{border-radius:8px;background:var(--surface);padding:14px 10px;margin-bottom:6px;font-size:14px;font-weight:550}
-#fileList li>svg{color:#acb4ff;width:24px;height:24px}
+#fileBar{width:100%;height:8px;accent-color:var(--oa-plate)}
+#fileList{margin:0;list-style:none;padding:0 12px 8px;overflow-y:auto;flex:1;min-height:0;scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent}
+#fileList li{border-radius:var(--oa-r-ctl);background:var(--oa-s2);padding:14px 10px;margin-bottom:6px;font-size:14px;font-weight:550}
+#fileList li>svg{color:var(--oa-ink2);width:24px;height:24px}
 #fileList span{font-weight:400}
-#fileList .empty{flex-direction:column;justify-content:center;height:100%;margin:0;color:#bec2cc;background:none}
+#fileList .empty{flex-direction:column;justify-content:center;height:100%;margin:0;color:var(--oa-ink2);background:none}
 #fileList .empty svg{width:44px;height:44px;stroke-width:1.4}
-#filePanel>p{padding:12px 16px;border-top:1px solid #41434a;margin:0}
+#filePanel>p{padding:12px 16px;border-top:1px solid var(--oa-rule);margin:0}
 
 #conversation.dropTarget{position:relative}
-.dropTarget::after{content:attr(data-drop);position:absolute;inset:8px;z-index:30;display:grid;place-content:center;padding:24px;border:2px dashed #98a2ff;border-radius:12px;background:#1e1f22eb;color:#f2f3f5;font-size:16px;font-weight:650;line-height:1.6;text-align:center;white-space:pre-line;pointer-events:none}
-.dropTarget.dropReject::after{border-color:#ff8f9c;color:#ffd6db}
-#fileDropHint{position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:30;max-width:85%;padding:10px 16px;border-radius:8px;background:#2b2d31;border:1px solid #45464e;color:#f2f3f5;font-size:14px;pointer-events:none}
-#fileDrop{margin:0 16px 14px;padding:14px;background:#1e1f22;border:1px solid #5865f2;border-radius:8px}
+.dropTarget::after{content:attr(data-drop);position:absolute;inset:8px;z-index:30;display:grid;place-content:center;padding:24px;border:2px dashed var(--oa-focus);border-radius:var(--oa-r-pop);background:color-mix(in srgb,var(--oa-s0) 92%,transparent);color:var(--oa-ink);font-size:16px;font-weight:650;line-height:1.6;text-align:center;white-space:pre-line;pointer-events:none}
+.dropTarget.dropReject::after{border-color:var(--oa-attn);color:var(--oa-attn-text)}
+#fileDropHint{position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:30;max-width:85%;padding:10px 16px;border-radius:var(--oa-r-pop);background:var(--oa-s1);border:0;box-shadow:0 0 0 1px var(--oa-edge);color:var(--oa-ink);font-size:14px;pointer-events:none}
+#fileDrop{margin:0 16px 14px;padding:14px;background:var(--oa-s2);border:0;box-shadow:inset 0 0 0 1px var(--oa-edge);border-radius:var(--oa-r-ctl)}
 #fileDrop h3{margin:0 0 10px;font-size:15px}
 #fileDrop dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 12px;margin:0;font-size:13px}
-#fileDrop dt{color:#b5bac1}
-#fileDrop dd{margin:0;font-weight:600;overflow-wrap:anywhere;white-space:pre-wrap}
-#fileDrop #fileDropNote:not(:empty){margin:10px 0 0;font-size:12px;color:#c1c5ce}
+#fileDrop dt{color:var(--oa-ink2)}
+#fileDrop dd{margin:0;font-weight:600;overflow-wrap:anywhere;white-space:pre-wrap;font-variant-numeric:tabular-nums}
+#fileDrop #fileDropNote:not(:empty){margin:10px 0 0;font-size:12px;color:var(--oa-ink2)}
 #fileDrop div{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
-#filePanel #fileDropSend{background:var(--blurple)}
-#filePanel #fileDropSend:hover{background:#4752c4}
-#filePanel #fileDropSend:disabled{opacity:.5}
+#filePanel #fileDropSend{background:var(--oa-plate);color:var(--oa-plate-ink)}
+#filePanel #fileDropSend:hover{background:color-mix(in srgb,var(--oa-plate) 86%,var(--oa-s4))}
+#filePanel #fileDropSend:disabled{opacity:.45}
+
+/* Onyx (s0-s2 identical) and Ash (s1/s2 nearly equal): fill-only boxes get a hairline. */
+:root:is([data-theme=onyx],[data-theme=ash]) :is(#fileTransfer,#fileList li:not(.empty)){box-shadow:inset 0 0 0 1px var(--oa-rule)}

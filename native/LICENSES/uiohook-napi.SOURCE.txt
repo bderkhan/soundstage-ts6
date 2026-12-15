@@ -1,0 +1,31 @@
+Soundstage global hold keys: resources/native/uiohook.node
+
+What it is
+  The unmodified prebuilt N-API addon from the npm package uiohook-napi 1.5.5
+  (MIT, uiohook-napi.MIT.txt), which statically links libuiohook
+  (LGPL-3.0-or-later, libuiohook.LGPL-3.0.txt, which refers to GPL-3.0.txt).
+    Linux x64:   prebuilds/linux-x64/uiohook-napi.node  69984 bytes
+                 sha256 8725ed2668b6f48e711ed8bb861106bc3b77eebddd76d02226f2c6e8704b687c
+    Windows x64: prebuilds/win32-x64/uiohook-napi.node  173056 bytes
+                 sha256 ee68f046628d2e4406d8aa85c6489ad06578b64a0e19ed64822bd22e7c473b85
+
+Corresponding source
+  The npm tarball contains the complete source of both the binding and the
+  libuiohook it links (libuiohook/src, libuiohook/include, src/lib,
+  binding.gyp):
+    https://registry.npmjs.org/uiohook-napi/-/uiohook-napi-1.5.5.tgz
+    integrity sha512-oSlTdnECw2GBfsJPTbBQBeE4v/EXP0EZmX6BJq5nzH/JgFaBE8JpFwEA/kLhiEP7HxQw28FViWiYgdIZzWuuJQ==
+  Upstream projects:
+    https://github.com/SnosMe/uiohook-napi
+    https://github.com/kwhat/libuiohook
+
+Replacing it (LGPL-3.0 section 4)
+  The addon is a separate file outside app.asar. Soundstage loads it only
+  from resources/native/uiohook.node, inside its "Soundstage Input" utility
+  process, through the plain N-API interface (start, stop). To use a modified
+  libuiohook, rebuild uiohook-napi from the source above (node-gyp or
+  prebuildify --napi) and put the result at that path; Soundstage loads
+  whatever addon is there (it must export start and stop). If it cannot load,
+  global hold keys report "unavailable" and the rest of the app keeps
+  working. The release build checks the shipped copy against the size and
+  SHA-256 above; source runs (npm start) load only that exact npm file.

@@ -10,6 +10,7 @@ import {createHash, randomBytes} from 'node:crypto'
 import {spawn} from 'node:child_process'
 import {constants, createReadStream, existsSync, promises as fsp, readFileSync, rmSync, rmdirSync} from 'node:fs'
 import {basename, dirname, extname, isAbsolute, join} from 'node:path'
+import {requestInstanceLock} from './protocol-handler.mjs'
 
 const RELEASES='https://api.github.com/repos/bderkhan/soundstage-ts6/releases?per_page=10'
 const HOSTS=new Set(['api.github.com','github.com','objects.githubusercontent.com','release-assets.githubusercontent.com','uploads.github.com'])
@@ -182,8 +183,11 @@ function launchEnv() {
 }
 function launch(file,args) {
   return new Promise((resolve,reject)=>{
+    // The new AppImage (or portable build) shares this profile: it must not
+    // find our single-instance lock and quit. Taken back if it never starts.
+    app.releaseSingleInstanceLock()
     const child=spawn(file,args,{detached:true,stdio:'ignore',env:launchEnv(),cwd:dirname(file),windowsHide:false})
-    child.once('error',()=>reject(new UpdateError('Could not start the update. It was kept so you can open it yourself.')))
+    child.once('error',()=>{ requestInstanceLock(app,{v:1}); reject(new UpdateError('Could not start the update. It was kept so you can open it yourself.')) })
     child.once('spawn',()=>{ child.unref(); resolve() })
   })
 }

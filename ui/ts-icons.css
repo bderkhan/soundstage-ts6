@@ -1,0 +1,79 @@
+/* TeamSpeak group badges, channel icons, server icon and the admin icon
+   dialogs (ui/ts-icons.js). Layout only; colours, type and radii are On Air
+   tokens (contract-026 §2, §4). Badges are plain glyphs in ink, not bugs:
+   bugs are only for live states (D6). */
+.tsIcon{display:inline-grid;place-items:center;width:16px;height:16px;flex:none;color:var(--oa-ink2);overflow:visible}
+.tsIcon>.icon{width:14px;height:14px;margin:0;stroke-width:2}
+.tsIcon.is-dot>.icon,.tsIcon.is-none>.icon{width:10px;height:10px;stroke-width:2.5}
+.tsIcon.is-none{color:var(--oa-ink3)}
+.tsIcon>img{display:block;width:16px;height:16px;object-fit:contain;image-rendering:auto}
+.tsIcon>img[hidden]{display:none}
+:root[data-theme=ash] .tsIcon>img{box-shadow:inset 0 0 0 1px var(--oa-av-ring)}
+
+/* Badges after a name (tree participants, member list): at most three. */
+#sidebar .item span.tsBadges,#people .item span.tsBadges,.tsBadges{display:inline-flex;align-items:center;gap:3px;flex:none;overflow:visible;min-width:auto}
+:is(#channels,#people,#stage,#modUser) .tsBadges .icon{margin:0;width:14px;height:14px;color:var(--oa-ink2)}
+#sidebar .item span.tsIcon,#people .item span.tsIcon{overflow:visible;flex:none;min-width:auto}
+.isAway .tsBadges{opacity:.78}
+
+/* Channel row glyph: a custom icon replaces the speaker; the lock always wins,
+   with the custom icon as a small inset at its lower right. */
+#channels .item>.tsChannelIcon{width:16px;height:16px}
+#channels .item[aria-current=true]>.tsChannelIcon{color:var(--oa-live)}
+.tsChannelGlyph{position:relative;display:inline-grid;place-items:center;width:16px;height:16px;flex:none;overflow:visible}
+.tsChannelGlyph>.icon{width:16px;height:16px;color:var(--oa-ink3)}
+.tsChannelGlyph>.tsInset{position:absolute;right:-5px;bottom:-4px;width:11px;height:11px;background:var(--oa-s1);border-radius:var(--oa-r-bug)}
+.tsChannelGlyph>.tsInset>img,.tsChannelGlyph>.tsInset>.icon{width:10px;height:10px}
+#channels .item:hover .tsInset,#channels .item[aria-current=true] .tsInset{background:var(--oa-s3)}
+.channelResult>.tsIcon,.channelResult>.tsChannelGlyph{margin-inline-end:2px}
+
+/* Server icon before the server name. */
+#server>.tsServerIcon{display:inline-grid;vertical-align:-2px;margin-inline-end:8px;width:18px;height:18px}
+#server>.tsServerIcon>img{width:18px;height:18px}
+
+/* User Info: every group with its icon. */
+#modUser .tsGroupLine{display:inline-flex;align-items:center;gap:6px;margin:0 10px 2px 0}
+
+/* ---- Admin dialogs: icon picker, group icons ---- */
+dialog.tsDialog{width:min(520px,calc(100vw - 48px));padding:22px 24px}
+.tsForm{display:grid;gap:12px}
+.tsForm h2{font-size:var(--oa-t-20);font-stretch:var(--oa-w-cnd);margin:0}
+.tsLead{margin:-6px 0 0;font-size:var(--oa-t-13);color:var(--oa-ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tsCurrent{display:flex;align-items:center;gap:8px;margin:0;font-size:var(--oa-t-13);color:var(--oa-ink2)}
+.tsChoices{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:6px}
+.tsChoice{display:flex;align-items:center;gap:8px;min-height:36px;padding:0 10px;border:0;border-radius:var(--oa-r-ctl);background:var(--oa-s2);color:var(--oa-ink2);font-size:var(--oa-t-13);font-weight:500;text-align:start;box-shadow:inset 0 0 0 1px var(--oa-rule);cursor:pointer;min-width:0}
+.tsChoice>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.tsChoice:hover{background:var(--oa-s3);color:var(--oa-ink)}
+.tsChoice[aria-checked=true]{background:var(--oa-plate);color:var(--oa-plate-ink);box-shadow:none}
+.tsChoice[aria-checked=true] .tsIcon{color:var(--oa-plate-ink)}
+.tsChoice:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+.tsButtons{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
+.tsForm .oa-err,.tsForm .oa-ok{margin:0}
+.tsForm .oa-err[hidden],.tsForm .oa-ok[hidden]{display:none}
+.tsForm .oa-err .icon,.tsForm .oa-ok .icon{width:14px;height:14px;flex:none;margin-top:1px}
+.tsForm .oa-hint{margin:0}
+.tsGroupList{display:grid;gap:2px;max-height:min(420px,calc(100vh - 220px));overflow:auto;scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent}
+.tsGroupHead{margin:8px 0 2px;font-size:var(--oa-t-12);font-weight:600;font-stretch:100%;color:var(--oa-ink3)}
+.tsGroupRow{display:grid;grid-template-columns:24px minmax(0,1fr) auto;align-items:center;gap:8px;min-height:36px;padding:0 4px 0 6px;border-radius:var(--oa-r-ctl)}
+.tsGroupRow:hover{background:var(--oa-s2)}
+.tsGroupName{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--oa-t-14)}
+.tsGroupIcon{display:grid;place-items:center}
+:root[data-theme=onyx] .tsChoice{box-shadow:inset 0 0 0 1px var(--oa-rule)}
+:root[data-theme=onyx] .tsChoice[aria-checked=true]{box-shadow:none}
+
+/* ---- Settings > Account and app: links, banners, icons rows (shared by
+   invites.js, server-branding.js and ts-icons.js) ---- */
+#settingsSlotLinks{display:grid;gap:2px}
+.linkRow{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px 16px;padding:10px 0;border-bottom:1px solid var(--oa-rule)}
+.linkRow:last-child{border-bottom:0}
+.linkText{display:grid;gap:2px;min-width:0}
+.linkText b{font-size:var(--oa-t-14);font-weight:600;color:var(--oa-ink)}
+.linkText .oa-hint{text-wrap:pretty}
+.linkActions{display:flex;align-items:center;gap:10px}
+.linkRow>.oa-hint,.linkRow>.oa-err{grid-column:1/-1;margin:0}
+.linkRow>.oa-err[hidden]{display:none}
+.linkRow .oa-err .icon{width:14px;height:14px;flex:none}
+.linkRow .oa-switch{border:0;padding:0}
+.linkRow .oa-switch:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+.linkRow .oa-switch:disabled{opacity:.45;cursor:default}
+.tsDialog small,.linkRow small{text-align:start}

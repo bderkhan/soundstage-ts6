@@ -19,15 +19,39 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+          # The privacy guard checks every path that ever existed in history.
+          fetch-depth: 0
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24
+      # Private markers (optional secret) go to a temp file outside the
+      # workspace; the guard prints path:line only, never the marker.
+      - name: Privacy guard (tracked files, contents and history)
+        shell: bash
+        env:
+          MARKERS: ${{ secrets.SOUNDSTAGE_PRIVACY_MARKERS }}
+        run: |
+          if [ -n "$MARKERS" ]; then
+            umask 077
+            printf '%s\n' "$MARKERS" > "$RUNNER_TEMP/privacy-markers.txt"
+            echo "SOUNDSTAGE_PRIVACY_MARKERS=$RUNNER_TEMP/privacy-markers.txt" >> "$GITHUB_ENV"
+            export SOUNDSTAGE_PRIVACY_MARKERS="$RUNNER_TEMP/privacy-markers.txt"
+          fi
+          node scripts/privacy-guard.cjs --git
       - run: npm ci --ignore-scripts
+      - name: Privacy guard self-test
+        run: node scripts/test-privacy-guard.cjs
+      - name: Wayland GlobalShortcuts D-Bus client test
+        if: runner.os == 'Linux'
+        run: node scripts/test-dbus-portal.cjs
       - run: node node_modules/electron/install.js
       # Linux only: a Windows checkout may convert line endings.
       - name: Bundled noise filter matches fastenhancer-web
         if: runner.os == 'Linux'
         run: node scripts/vendor-fastenhancer.mjs --check
+      - name: Bundled media codecs match pinned manifests
+        if: runner.os == 'Linux'
+        run: node scripts/vendor-mediabunny.mjs --check
       - name: Launch Windows UI
         if: runner.os == 'Windows'
         run: npx --no-install electron scripts/smoke.cjs
@@ -35,7 +59,18 @@ jobs:
         if: runner.os == 'Linux'
         run: xvfb-run -a -s "-screen 0 1280x800x24 -nolisten tcp" npx --no-install electron scripts/smoke.cjs --password-store=basic
       - if: runner.os == 'Windows'
+        name: Build Windows loopback helper (MinGW-w64)
+        shell: pwsh
+        run: |
+          node scripts/build-native.mjs --win
+          node scripts/build-native.mjs --check
+          build/native/win32-x64/soundstage-loopback.exe --selftest
+          if ($LASTEXITCODE -ne 0) { throw 'loopback helper selftest failed' }
+      - if: runner.os == 'Windows'
         run: npm run windows
+      - name: Privacy guard (Windows app.asar)
+        if: runner.os == 'Windows'
+        run: node scripts/privacy-guard.cjs --asar release/win-unpacked/resources/app.asar
       - name: Install, open and remove the Windows build
         if: runner.os == 'Windows'
         shell: pwsh
@@ -56,18 +91,31 @@ jobs:
           if (!$app.CloseMainWindow() -or !$app.WaitForExit(15000)) { throw 'Could not close app' }
           node scripts/smoke.cjs "--app=$exe"
           if ($LASTEXITCODE -ne 0) { throw 'Installed build failed the desktop smoke test' }
+          node scripts/privacy-guard.cjs --dir $folder
+          if ($LASTEXITCODE -ne 0) { throw 'Installed build failed the privacy guard' }
           $remove = Start-Process (Join-Path $folder 'Uninstall.exe') -ArgumentList '/S' -PassThru -Wait
-          if ($remove.ExitCode -ne 0 -or (Test-Path $exe)) { throw 'Uninstall failed' }
+          if ($remove.ExitCode -ne 0 -or (Test-Path $exe) -or (Test-Path (Join-Path $folder 'resources\native'))) { throw 'Uninstall failed' }
       - name: Build Linux packages
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends desktop-file-utils
+          sudo apt-get install -y --no-install-recommends desktop-file-utils gcc-mingw-w64-x86-64
+          node scripts/build-native.mjs --win
+          node scripts/build-native.mjs --venmic
+          node scripts/build-native.mjs --check
           npm run linux
+      - name: Privacy guard (Linux app.asar and extracted .deb)
+        if: runner.os == 'Linux'
+        run: |
+          node scripts/privacy-guard.cjs --asar release/linux-unpacked/resources/app.asar
+          mkdir "$RUNNER_TEMP/deb-root"
+          dpkg-deb -x release/*.deb "$RUNNER_TEMP/deb-root"
+          node scripts/privacy-guard.cjs --dir "$RUNNER_TEMP/deb-root"
       - name: Open the built AppImage
         if: runner.os == 'Linux'
         run: |
           (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE"/release/*.AppImage --appimage-extract >/dev/null)
+          node scripts/privacy-guard.cjs --dir "$RUNNER_TEMP/squashfs-root"
           xvfb-run -a -s "-screen 0 1280x800x24 -nolisten tcp" node scripts/smoke.cjs "--app=$RUNNER_TEMP/squashfs-root/AppRun" --password-store=basic
       - name: Install, open and remove the Debian package
         if: runner.os == 'Linux'

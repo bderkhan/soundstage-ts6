@@ -191,7 +191,7 @@ export function createCall(warn,refreshRoster){
     if(theater.selection().spotlightId===null) return false
     theater.setSpotlight(null);return true
   }
-  return {shortcuts,streamsOf,unpin,setDeaf:theater.setDeaf,duck:theater.duck,destroy(){
+  return {shortcuts,streamsOf,unpin,setDeaf:theater.setDeaf,duck:theater.duck,spotlightTrack:theater.spotlightTrack,onSpotlightChange:theater.onSpotlightChange,destroy(){
     life.abort()
     browser.reset()
     engine?.dispose().catch(()=>{})

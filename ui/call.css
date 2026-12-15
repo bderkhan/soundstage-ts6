@@ -1,75 +1,82 @@
 #notice{pointer-events:none;bottom:90px;z-index:4}
 /* A docked conversation gets its own column, never a layer over a player. */
-#conversation{grid-area:2/3;display:flex;flex-direction:column;min-height:0;min-width:0;background:var(--surface)}
-#sideHeading{justify-content:space-between}
+#conversation{grid-area:2/3;display:flex;flex-direction:column;min-height:0;min-width:0;background:var(--oa-s2)}
+#sideHeading{justify-content:space-between;font-size:var(--oa-t-17);font-stretch:var(--oa-w-cnd);font-weight:700}
 #closeChat{font-size:20px;width:32px;height:32px}
 main.withChat{--side:clamp(280px,25vw,360px)}
-.withChat #conversation{grid-area:1/4/-1;box-shadow:-1px 0 #1e1f22}
+.withChat #conversation{grid-area:1/4/-1;background:var(--oa-s1);box-shadow:inset 1px 0 var(--oa-rule)}
 .withChat .threadIntro{padding:0 14px}
-.withChat .threadIntro .icon{width:40px;height:40px;padding:8px}
-.withChat .threadIntro h2{font-size:18px;letter-spacing:-.35px}
+.withChat .threadIntro .icon{width:40px;height:40px;padding:9px}
+.withChat .threadIntro h2{font-size:var(--oa-t-20)}
 .withChat .threadIntro p{font-size:13px;margin-bottom:10px}
 .withChat #messages:has(.message) .threadIntro{display:none}
 .withChat .date{margin:6px 12px 8px}
 .withChat #messages:has(.message) .date{margin-top:auto}
 .withChat .message{gap:10px;padding-inline:12px;margin-top:8px}
 .withChat .message.follow{padding-inline-start:54px;margin-top:0}
-.withChat .message .avatar{width:32px;height:32px;font-size:12px}
-.withChat .message p,.withChat .message b,.withChat #text{font-size:14px}
-.withChat #composer{margin:6px 10px 12px;padding:4px;gap:2px}
+.withChat .message .avatar{width:30px;height:30px;font-size:12px}
+.withChat .message p,.withChat .message b,.withChat #text{font-size:var(--oa-t-14)}
+.withChat #composer{margin:8px 12px 12px;padding:4px;gap:2px}
 .withChat #text{padding-inline:8px}
 .message time{white-space:nowrap}
-#callBar #chatView[aria-pressed=true]{background:var(--blurple)}
+/* Call strip states: panel open = plate, unread = an 8 px plate dot (D5). */
+#callBar #chatView[aria-pressed=true],#callBar #chatView[aria-pressed=true]:hover{background:var(--oa-plate);color:var(--oa-plate-ink)}
 #chatView,#toggleChannels{position:relative}
-#chatView.unread:after,.wideCall:has(#dms .unread) #toggleChannels:after{content:'';position:absolute;top:2px;right:2px;width:10px;height:10px;border-radius:50%;background:#fa4b59}
+#chatView.unread:after,.wideCall:has(#dms .unread) #toggleChannels:after{content:'';position:absolute;top:4px;right:4px;width:8px;height:8px;border-radius:50%;background:var(--oa-plate);box-shadow:0 0 0 2px var(--oa-s3)}
 /* The status badge is not part of the DM target. Each source has its own button. */
 .voicePeer{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center}
-.onAir{margin-inline-end:8px;text-transform:uppercase;font-size:10px;font-weight:750;border-radius:4px;background:#b7243a;color:white;padding:1px 5px}
-main .watchLink{grid-column:1/-1;margin:0 0 4px 36px;font-size:12px;gap:6px;padding:0 4px 0 9px;color:#c5cad3;min-height:28px}
+/* Someone streaming: the red Live bug (.oa-bug.is-rec look, contract §6.1). */
+.onAir,#channels .onAir{display:inline-flex;align-items:center;height:var(--oa-bug);margin-inline-end:8px;padding:0 6px;border-radius:var(--oa-r-bug);background:var(--oa-rec);color:var(--oa-rec-ink);font-size:var(--oa-t-12);font-stretch:var(--oa-w-cnd);font-weight:700;letter-spacing:.04em;line-height:1;text-transform:uppercase}
+main .watchLink{grid-column:1/-1;margin:0 0 4px 36px;font-size:12.5px;gap:6px;padding:0 4px 0 9px;color:var(--oa-ink2);min-height:28px;border-radius:var(--oa-r-ctl)}
 .watchLink span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;text-align:left}
-.watchLink strong{color:#c7ceff;background:#404569;flex:none;padding:4px 7px;border-radius:5px}
-.watchLink[title^="Leave "] strong{color:#c9cdd5;background:#393c42}
-.watchLink:hover strong{background:#505acb;color:white}
-.watchLink[title^="Leave "]:hover strong{background:#b7243a}
+.watchLink strong{color:var(--oa-plate-ink);background:var(--oa-plate);flex:none;padding:0 8px;height:22px;display:inline-flex;align-items:center;border-radius:var(--oa-r-ctl);font-weight:600}
+.watchLink[title^="Leave "] strong{color:var(--oa-ink);background:var(--oa-s3)}
+.watchLink:hover strong{background:color-mix(in srgb,var(--oa-plate) 86%,var(--oa-s4))}
+.watchLink[title^="Leave "]:hover strong{background:var(--oa-s4)}
 .wideCall{--servers:0px;--channels:0px}
 .wideCall nav,.wideCall #sidebar,.inCall #liveCount{display:none}
-.inCall article{grid-row:1/-1;grid-template-rows:var(--head) auto minmax(0,1fr) auto;background:#101113;box-shadow:none}
-.inCall article header{padding-left:10px}
+.inCall article{grid-row:1/-1;grid-template-rows:var(--head) auto minmax(0,1fr) auto;background:var(--oa-wall);box-shadow:none}
+.inCall article header{padding-left:12px;background:var(--oa-s2);box-shadow:inset 0 -1px 0 var(--oa-rule)}
+.inCall .viewTools{background:var(--oa-s2);box-shadow:inset 0 -1px 0 var(--oa-rule);align-self:stretch}
 /* Share a single toolbar with the channel. Leave the engine's DOM and the
    detached theater alone, including its ResizeObserver and keyboard events. */
 #callBody,#theater,#theater .ss-theater{grid-area:1/1/4/-1;display:grid;grid-template:subgrid/subgrid;min-width:0;min-height:0}
-#theater .ss-theater{container-type:normal;--ss-base:#101113;--ss-panel:#232428;--ss-selected:#9da5ff;--ss-live:#46d5a1}
-#theater .ss-header{grid-area:1/2;gap:6px;padding:0 8px 0 0}
+#theater .ss-theater{container-type:normal;--ss-base:var(--oa-wall);--ss-panel:var(--oa-s1);--ss-selected:var(--oa-plate);--ss-live:var(--oa-wall-live)}
+#theater .ss-header{grid-area:1/2;gap:6px;padding:0 8px 0 0;background:var(--oa-s2);color:var(--oa-ink);box-shadow:inset 0 -1px 0 var(--oa-rule)}
 #theater .ss-header>:is(svg,.ss-title,.ss-count),#theater .ss-header:not(:has(>button:not([hidden]),.ss-modes:not([hidden]))){display:none}
-#theater .ss-modes{padding:2px;border-radius:7px}
-#theater .ss-modes button{min-height:30px;font-size:12px}
+#theater .ss-header button{color:var(--oa-ink2)}
+#theater .ss-header button:hover{background:var(--oa-s3);color:var(--oa-ink)}
+#theater .ss-modes{padding:3px;border-radius:5px;background:var(--oa-s2);box-shadow:inset 0 0 0 1px var(--oa-edge)}
+#theater .ss-modes button{min-height:28px;font-size:13px}
 #theater .ss-stage,#stage{grid-area:3/1/4/-1}
-#theater .ss-stage{padding:4px 10px 0;min-height:0}
+#theater .ss-stage{padding:8px 12px 0;min-height:0}
 #theater .ss-wall{gap:8px}
-#callBar{grid-area:4/1/5/-1;padding:14px 0 16px}
+#callBar{grid-area:4/1/5/-1}
 @container theater (width < 680px){
   .ss-modes .ss-caption{display:none}
-  #theater .ss-modes button{padding-inline:6px}
-  #theater .ss-stage{padding-inline:6px}
-  #theater .ss-header{gap:3px;padding-right:3px}
-  #toggleChannels{padding-inline:6px;gap:2px}
+#theater .ss-modes button{padding-inline:6px}
+#theater .ss-stage{padding-inline:6px}
+#theater .ss-header{gap:3px;padding-right:3px}
+#toggleChannels{padding-inline:6px;gap:2px}
 }
 .ss-hud .ss-level{padding:0;background:transparent;border:0}
-#catalog{grid-area:2/1/3/-1;display:flex;align-items:center;gap:8px;padding:4px 10px 8px;overflow-x:auto;scrollbar-width:thin;z-index:1}
-#catalog button{flex:none;gap:8px;background:#2b2d31;color:white;font-size:13px;padding:7px 10px;border-radius:7px}
+#catalog{grid-area:2/1/3/-1;display:flex;align-items:center;gap:8px;padding:8px 12px 0;overflow-x:auto;scrollbar-width:thin;z-index:1}
+#catalog button{flex:none;gap:8px;background:var(--oa-s1);color:var(--oa-ink);font-size:13px;padding:0 10px;height:32px;border-radius:var(--oa-r-ctl)}
 #catalog bdi,#catalog span{max-width:128px;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
-#catalog span{color:#c0c4cb;font-weight:400}
-#catalog strong{color:#bec4ff;font-size:13px}
+#catalog span{color:var(--oa-ink2);font-weight:400}
+#catalog strong{color:var(--oa-ink);font-size:13px}
 /* Watched feeds already have a stop control in their HUD and in the roster. */
 #catalog button.watching,#catalog:not(:has(.watch,.pending)){display:none}
-#catalog button.pending strong{color:#f1c381}
-#catalog button:hover{background:#41434a}
-#liveCount,#stopShare,#callBar #share.live{background:#b7243a;color:white}
-#liveCount{padding:4px 7px;font-size:11px;font-weight:750}
+#catalog button.pending strong{color:var(--oa-attn-text)}
+#catalog button:hover{background:var(--oa-s3)}
+/* Red only because you are broadcasting (D2). */
+#liveCount,#stopShare,#callBar #share.live{background:var(--oa-rec);color:var(--oa-rec-ink)}
+#liveCount{padding:0 6px;height:var(--oa-bug-rack);font-size:12.5px;font-stretch:var(--oa-w-cnd);font-weight:700;letter-spacing:.04em;text-transform:uppercase;border-radius:var(--oa-r-bug)}
 #stopShare{width:calc(100% - 16px);margin:8px 8px 0;font-size:13px}
-#liveCount:hover,#stopShare:hover,#callBar #share.live:hover{background:#d03046}
+#liveCount:hover,#stopShare:hover,#callBar #share.live:hover{background:var(--oa-rec);color:var(--oa-rec-ink)}
 .viewerRequest bdi,.viewerRequest code{display:block;overflow-wrap:anywhere}
-.viewerRequest bdi{margin:14px 0 5px;font-size:17px;font-weight:650}
-.viewerRequest code{font-size:12px;color:#b6bccb;margin-bottom:16px}
+.viewerRequest bdi{margin:14px 0 5px;font-size:var(--oa-t-17);font-stretch:var(--oa-w-cnd);font-weight:700}
+.viewerRequest code{font:12px var(--oa-mono);color:var(--oa-ink2);margin-bottom:16px}
 .viewerRequest button+button{margin-left:10px}
-@media(max-width:1020px),(max-height:640px){#callBar{gap:9px;padding:10px 0 12px}#callBar button{width:42px;height:42px}}
+@media(max-width:1020px),(max-height:640px){#callBar{gap:6px;padding:6px 10px 8px}
+}

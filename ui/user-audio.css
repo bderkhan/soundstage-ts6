@@ -1,30 +1,32 @@
 /* Pro voice & audio (ui/user-audio.js): settings sliders, per-user volume in
    the member list and in a member's right-click menu. */
 #settings label.proSlider{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:0 10px;margin-bottom:12px}
-#settings .proSlider output{color:#a7adbf;font-weight:500;font-variant-numeric:tabular-nums}
-#settings .proSlider input[type=range]{grid-column:1/-1;padding:0;border:0;background:none;margin-top:10px;accent-color:#5865f2}
-#settings .proSlider small{grid-column:1/-1;margin-top:4px;color:#a7adbf;font-weight:400;text-align:start}
-#settingsSlotStreamAudio .settingsGroup{margin-top:16px;padding-top:16px;border-top:1px solid #3f4147}
-#notifyLevel{margin-top:16px;padding-top:16px;border-top:1px solid #3f4147}
+#settings .proSlider output{color:var(--oa-ink2);font-weight:500;font-variant-numeric:tabular-nums}
+#settings .proSlider input[type=range]{grid-column:1/-1;padding:0;border:0;background:none;box-shadow:none;margin-top:10px;accent-color:var(--oa-ink)}
+#settings .proSlider small{grid-column:1/-1;margin-top:4px;color:var(--oa-ink2);font-weight:400;text-align:start}
+#settingsSlotStreamAudio .settingsGroup{margin-top:16px;padding-top:16px;border-top:1px solid var(--oa-rule)}
+#notifyLevel{margin-top:16px;padding-top:16px;border-top:1px solid var(--oa-rule)}
 #notifyLevel label{margin-top:0}
 
 /* Member list: the volume panel under a member row. */
 .userVolume label{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:0 8px;margin:0}
-.userVolume output{color:#a7adbf;font-weight:500;font-variant-numeric:tabular-nums}
-.userVolume input[type=range]{grid-column:1/-1;padding:0;border:0;background:none;accent-color:#5865f2}
+.userVolume output{color:var(--oa-ink2);font-weight:500;font-variant-numeric:tabular-nums}
+.userVolume input[type=range]{grid-column:1/-1;padding:0;border:0;background:none;box-shadow:none;accent-color:var(--oa-ink)}
 .userVolume .localMute{margin-top:8px;padding:6px 10px;font-size:12px;width:100%}
-.userVolume .localMute[aria-pressed=true],.userVolume .localMute[aria-checked=true]{background:#da373c;color:#fff}
+/* "Mute for me" on: a selected state (plate), not red: it is a personal choice. */
+.userVolume .localMute[aria-pressed=true],.userVolume .localMute[aria-checked=true]{background:var(--oa-plate);color:var(--oa-plate-ink)}
 .userVolume.muted input[type=range]{opacity:.55}
 /* A muted or changed volume stays visible on the row, not only on hover. */
 .volumeToggle.adjusted{opacity:1}
-.volumeToggle.localMuted{position:relative;color:#f87b7f}
-.volumeToggle.localMuted::after{content:'';position:absolute;left:50%;top:50%;width:18px;height:2px;background:currentColor;transform:translate(-50%,-50%) rotate(-45deg);border-radius:1px}
+.volumeToggle.localMuted{position:relative;color:var(--oa-ink)}
+.volumeToggle.localMuted::after{content:'';position:absolute;left:50%;top:50%;width:18px;height:2px;background:currentColor;transform:translate(-50%,-50%) rotate(-45deg);border-radius:0}
 #people .item.localMuted>span{opacity:.6}
 
 /* Right-click menu of a member (#modMenu, ui/moderation.css). */
 #modMenu .userVolume{padding:6px 9px 4px;font-size:12px}
-#modMenu .userVolume label{font-size:12px;color:#b5bac1}
+#modMenu .userVolume label{font-size:12px;color:var(--oa-ink2)}
 #modMenu .userVolume input[type=range]{margin-top:6px}
-#modMenu .userVolume .localMute{background:#2b2d31;text-align:left;font-size:13px;font-weight:500}
-#modMenu .userVolume .localMute:is(:hover,:focus){background:#5865f2;color:#fff;outline:none}
-#modMenu .userVolume .localMute[aria-checked=true]{background:#da373c;color:#fff}
+#modMenu .userVolume .localMute{background:var(--oa-s3);color:var(--oa-ink);text-align:left;font-size:13px;font-weight:500}
+#modMenu .userVolume .localMute:is(:hover,:focus){background:var(--oa-s4);color:var(--oa-ink);outline:none}
+#modMenu .userVolume .localMute:focus-visible{box-shadow:inset 0 0 0 2px var(--oa-focus)}
+#modMenu .userVolume .localMute[aria-checked=true]{background:var(--oa-plate);color:var(--oa-plate-ink)}

@@ -1,0 +1,268 @@
+/* BYOK AI agents (On Air, contract-026 §7.3). Layout only: components come
+   from onair.css (.oa-*), every colour, size and radius from onair-tokens.css.
+   No colour literals, no filters, and no shadows other than hard inset rings. */
+
+/* ---------- Settings -> AI agents: page head ---------- */
+#settingsAgents .settingsPageHead.aiHead{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:16px;align-items:start}
+.aiHead>h3,.aiHead>p{grid-column:1}
+.aiHead>.aiNewTop{grid-column:2;grid-row:1/span 2;align-self:start}
+.aiHead>.aiNewTop[hidden]{display:none}
+.aiHead .oa-btn .icon{width:16px;height:16px;flex:none}
+.aiList>[hidden]{display:none}
+
+/* ---------- Studio grid: list | editor | preview ---------- */
+.aia{display:grid;grid-template-columns:214px minmax(0,1fr) 252px;gap:22px;align-items:start;color:var(--oa-ink);font-size:var(--oa-t-14)}
+.aia.is-wide{grid-template-columns:214px minmax(0,1fr)}
+.aia.is-wide>.aiPreview{display:none}
+.aia.is-wide .aiKeysView{max-width:640px}
+.aiList>.aiStore+.oa-btn{justify-self:start;width:auto}
+.aia.is-locked>.aiList{grid-column:1/-1;max-width:640px}
+.aia.is-locked>.aiMain{display:none}
+.aia label{display:block;margin:0;font-size:12.5px;font-weight:500;color:var(--oa-ink2);letter-spacing:0;text-transform:none}
+.aia p{margin:0}
+.aia :is(.icon,svg){width:16px;height:16px;flex:none}
+.aia input:not([type=checkbox]):not([type=radio]),.aia select{height:36px;min-height:36px;margin:0;padding:0 10px;font-size:13.5px;color:var(--oa-ink)}
+.aia input[type=number]{font-variant-numeric:tabular-nums}
+.aia input[aria-invalid=true],.aia select[aria-invalid=true]{box-shadow:inset 0 0 0 1px var(--oa-edge)}
+.aia input#aiName[aria-invalid=true]{box-shadow:inset 0 0 0 2px var(--oa-attn)}
+.aia .oa-btn{flex:none}
+.aia .oa-btn .icon{width:16px;height:16px}
+.aia .oa-btn--sm .icon{width:14px;height:14px}
+/* Segments are <button>s: drop the base button chrome without outranking
+   onair.css's checked/hover fills (:where keeps this at .oa-seg>button). */
+:where(.aia,#aiPop) .oa-seg>button{border:0;line-height:1.3}
+:where(.aia,#aiPop) .oa-seg>button:where(:not([aria-checked=true]):not(:hover)){background:none}
+.aia .oa-seg>button:disabled{opacity:.45;cursor:default}
+.aia .oa-seg>button:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:1px}
+.aia .oa-switch{padding:0;border:0;margin-top:1px}
+.aia .oa-switch:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+.aia .oa-hint{font-size:12.5px;color:var(--oa-ink3);line-height:1.45}
+.aia .oa-err,.aia .oa-ok{margin-top:2px}
+.aia .oa-err .icon,.aia .oa-ok .icon{width:14px;height:14px;margin-top:1px}
+.aia .oa-note .icon{width:16px;height:16px}
+
+/* ---------- Agent list ---------- */
+.aiList{display:grid;gap:8px;min-width:0}
+.aiRows{display:grid;gap:4px;min-width:0}
+.aiRow{display:grid;grid-template-columns:44px minmax(0,1fr) auto;align-items:center;gap:10px;height:52px;padding:0 10px 0 0;border:0;border-radius:var(--oa-r-bug);background:var(--oa-s2);color:var(--oa-ink);text-align:start;overflow:hidden;font-weight:500}
+.aiRow:hover{background:var(--oa-s3)}
+.aiRow[aria-selected=true]{background:var(--oa-s3);box-shadow:inset 0 0 0 1.5px var(--oa-ink)}
+.aiRow:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+.aiRowText{display:grid;min-width:0;line-height:1.2}
+.aiRowText b{font-size:var(--oa-t-17);font-stretch:var(--oa-w-cnd);font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.aiRowText small{display:block;text-align:start;font-size:var(--oa-t-12);color:var(--oa-ink3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.aiMono{display:grid;place-items:center;align-self:stretch;width:44px;background:var(--oa-id6);color:var(--oa-id-ink);font-size:var(--oa-t-17);font-stretch:var(--oa-w-cnd);font-weight:700;flex:none}
+.aiMono.t1{background:var(--oa-id1)}.aiMono.t2{background:var(--oa-id2)}.aiMono.t3{background:var(--oa-id3)}.aiMono.t4{background:var(--oa-id4)}.aiMono.t5{background:var(--oa-id5)}.aiMono.t6{background:var(--oa-id6)}
+.aiAdd,.aiKeysBtn{width:100%}
+.aiAdd{height:44px}
+.aiKeysBtn{justify-content:flex-start}
+.aiKeysBtn[aria-pressed=true]{background:var(--oa-s3);color:var(--oa-ink)}
+.aiStore{margin-top:4px}
+.aiProviders{font-size:var(--oa-t-13);color:var(--oa-ink3);line-height:1.45;margin-top:8px!important}
+
+/* ---------- Editor ---------- */
+.aiMain{min-width:0}
+.aiEditor{display:grid;gap:14px;min-width:0}
+.aiGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px;min-width:0}
+.aiGrid>.is-wide,.aiField.is-wide{grid-column:1/-1}
+.aiGrid{align-items:start}
+.aiField{min-width:0}
+.aiField .oa-seg{width:max-content;max-width:100%;flex-wrap:wrap}
+/* Choices (segments), the name, provider and key pickers take a full row;
+   a segment sits on the same line as its label. */
+.aiGrid>.aiField:is(:has(>.oa-seg),:has(>.aiKey),:has(#aiName),:has(#aiVoiceProvider)){grid-column:1/-1}
+.aiGrid>.aiField:has(>.oa-seg){display:grid;grid-template-columns:96px auto;align-items:center;column-gap:12px;justify-content:start}
+.aiGrid>.aiField:has(>.oa-seg)>:not(label,.oa-seg){grid-column:1/-1}
+.aiField>#aiName,.aiField>#aiVoiceProvider{max-width:340px}
+.aiInline{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
+.aiInline>input{flex:1 1 100%;min-width:0}
+.aiInline>.oa-btn{height:28px}
+.aiSec{display:grid;gap:12px;padding-top:14px;box-shadow:inset 0 1px 0 var(--oa-rule);min-width:0}
+.aiSecHead,.aia h4.aiSecHead{margin:0;font-size:var(--oa-t-17);font-stretch:var(--oa-w-cnd);font-weight:700;color:var(--oa-ink);letter-spacing:.005em}
+.aiKey{display:grid;gap:4px;min-width:0}
+.aiKeyRow{display:flex;gap:6px;min-width:0}
+.aiKeyRow>select{flex:1;min-width:0}
+.aiKeyRow .oa-btn{height:36px}
+.aiSaved{font-size:13px;color:var(--oa-ink2)}
+.aiKeyStatus:empty,.aiNote:empty{display:none}
+.aiKeyStatus,.aiNote{display:grid;gap:4px}
+.aiKeyStatus .oa-load,.aiNote .oa-load{max-width:220px}
+.aiEleven{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.oa-ta.aiTa,.aia textarea.oa-ta{display:block;width:100%;min-height:96px;resize:vertical;border:0;margin:0;font-family:var(--oa-font)}
+.aia textarea.oa-ta:focus{outline:none;box-shadow:inset 0 0 0 2px var(--oa-focus)}
+.aiRowEnd{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:4px}
+.aiCount{font-variant-numeric:tabular-nums}
+.aiAnswers{margin-top:-4px}
+.aiToggles{display:grid;gap:2px}
+.aiToggle{display:flex;align-items:flex-start;gap:10px;padding:6px 0}
+.aiToggleLbl{font-size:13.5px;font-weight:500;color:var(--oa-ink)}
+.aiSub{padding-inline-start:46px}
+.aiSub>input{max-width:240px}
+.aiSub .aiField{max-width:240px}
+.aiAskRow{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.aiAskKey[aria-pressed=true]{background:var(--oa-plate);color:var(--oa-plate-ink)}
+.aiAllow{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 12px;max-height:180px;overflow:auto;padding:4px 0;scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent}
+.aiCheck{display:flex;align-items:center;gap:8px;height:30px;padding:0 6px;border:0;border-radius:var(--oa-r-ctl);background:none;color:var(--oa-ink2);font-weight:500;font-size:13.5px;text-align:start;min-width:0}
+.aiCheck>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.aiCheck:hover{background:var(--oa-s3);color:var(--oa-ink)}
+.aiCheck .oa-check .icon{width:13px;height:13px}
+.aiLimits input{max-width:none}
+.aiIdRow{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap}
+.aiIdRow .aiField{width:140px}
+.aiLevel{font-size:13.5px;color:var(--oa-ink);font-weight:600;padding-bottom:8px;min-width:120px}
+.aiActions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px}
+.aiGrow{flex:1}
+.aiSaveErr{margin-top:2px}
+.aiConfirm{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;border-radius:var(--oa-r-bug);background:var(--oa-s2);font-size:13px;color:var(--oa-ink2)}
+.aiConfirm>span{flex:1 1 220px}
+.aiEmpty{margin-top:4px}
+
+/* API keys view */
+.aiKeysHead{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.aiKeyList{display:grid;gap:6px}
+.aiKeyItem{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;align-items:center;padding:10px 12px;border-radius:var(--oa-r-bug);background:var(--oa-s2)}
+.aiKeyItem>.aiKeyStatus{grid-column:1/-1}
+.aiKeyMeta{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;min-width:0}
+.aiKeyMeta b{font-size:var(--oa-t-14);font-weight:600;color:var(--oa-ink)}
+.aiKeyMeta>span{font-size:13px;color:var(--oa-ink2);overflow-wrap:anywhere}
+.aiKeyBtns{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.aiTyped{display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap}
+.aiTyped>.aiField{flex:1 1 260px}
+
+/* ---------- Preview: How <channel> sees <Name> ---------- */
+.aiPreview{display:grid;gap:12px;position:sticky;top:0;min-width:0}
+.aiPvHead,.aia h4.aiPvHead{margin:0;font-size:13.5px;font-weight:600;color:var(--oa-ink);letter-spacing:0}
+.aiPvWall{border-radius:var(--oa-r-bug);overflow:hidden}
+.aiPvTile{aspect-ratio:16/10;width:100%}
+.aiPvTile .oa-av{width:48px;height:48px;font-size:var(--oa-t-20);font-weight:700}
+.aiPvTile .oa-bug{height:var(--oa-bug)}
+.aiPvChyron p{font-size:12.5px}
+.aiPvStatus{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--oa-ink2)}
+.aiCost{display:grid;gap:8px;padding:12px;border-radius:var(--oa-r-bug);background:var(--oa-s2);font-size:13px;color:var(--oa-ink2)}
+.aiCostRow{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.aiCostRow b{color:var(--oa-ink);font-weight:700;white-space:nowrap}
+.aiCost .oa-meter{margin-bottom:4px}
+.aiReset{justify-self:start;margin-inline-start:-8px}
+
+/* Ash: cards sit on the s2 page, so they take s1 plus a hairline. */
+:root[data-theme=ash] :is(.aiRow,.aiCost,.aiKeyItem,.aiConfirm){background:var(--oa-s1);box-shadow:inset 0 0 0 1px var(--oa-rule)}
+:root[data-theme=ash] .aiRow:hover{background:var(--oa-s3)}
+:root[data-theme=ash] .aiRow[aria-selected=true]{background:var(--oa-s3);box-shadow:inset 0 0 0 1.5px var(--oa-ink)}
+/* Onyx: fill-only containers need a hairline on black (contract §2). */
+:root[data-theme=onyx] :is(.aiRow,.aiCost,.aiKeyItem,.aiConfirm,.aiPvWall){box-shadow:inset 0 0 0 1px var(--oa-rule)}
+:root[data-theme=onyx] .aiRow[aria-selected=true]{box-shadow:inset 0 0 0 1.5px var(--oa-ink)}
+
+/* Compact settings (contract §5): the list becomes a strip (name and bug
+   only) and the preview moves under the form. */
+@media (max-width:1000px),(max-height:640px){
+  .aia{grid-template-columns:minmax(0,1fr);gap:16px}
+  .aiList{grid-template-columns:minmax(0,1fr);align-items:center}
+  .aiRows{grid-auto-flow:column;grid-auto-columns:150px;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent}
+  .aiRow{height:44px;grid-template-columns:36px minmax(0,1fr) auto}
+  .aiRow .aiMono{width:36px}
+  .aiRowText small{display:none}
+  .aiList>.aiAdd{display:none}   /* the page head keeps the one New agent */
+  .aiKeysBtn{grid-column:1/-1;width:auto;justify-self:start}
+  .aiList>.aiStore{grid-column:1/-1}
+  .aiProviders{display:none}
+  .aiPreview{position:static;grid-template-columns:minmax(0,300px) minmax(0,1fr);align-items:start}
+  .aiPvHead,.aiPreview>.aiPvWall{grid-column:1}
+  .aiPreview>.oa-chyron,.aiPreview>.aiPvStatus,.aiPreview>.aiCost{grid-column:2}
+  .aiPvHead{grid-row:1}.aiPreview>.aiPvWall{grid-row:2/span 3}
+  #settingsAgents .settingsPageHead.aiHead{padding-inline-end:56px}
+}
+@media (max-width:760px){
+  .aiGrid,.aiAllow{grid-template-columns:minmax(0,1fr)}
+  .aiPreview{grid-template-columns:minmax(0,1fr)}
+  .aiPreview>*{grid-column:1!important;grid-row:auto!important}
+}
+
+/* ---------- Channel: openers ---------- */
+:is(#aiBtn,#callAiBtn)[aria-expanded=true]{background:var(--oa-plate);color:var(--oa-plate-ink)}
+
+/* ---------- Summon popover (#aiPop) ---------- */
+#aiPop{position:fixed;inset:auto;margin:0;padding:0;border:0;border-radius:var(--oa-r-pop);background:var(--oa-s1);color:var(--oa-ink);box-shadow:inset 0 0 0 1px var(--oa-edge);overflow:auto;font:400 var(--oa-t-14)/var(--oa-lh) var(--oa-font);scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent}
+@media (prefers-reduced-motion:no-preference){#aiPop:popover-open,#aiDrawer:popover-open{animation:oa-in var(--oa-dur-ui) var(--oa-ease) both}}
+:is(#aiPop,#aiDrawer) :is(.icon,svg){width:16px;height:16px;flex:none}
+:is(#aiPop,#aiDrawer) p{margin:0}
+:is(#aiPop,#aiDrawer) .oa-btn--sm .icon{width:14px;height:14px}
+:is(#aiPop,#aiDrawer) .oa-icbtn{padding:0;border:0}
+:is(#aiPop,#aiDrawer) .oa-icbtn .icon{width:18px;height:18px}
+:is(#aiPop,#aiDrawer) .oa-btn:focus-visible,:is(#aiPop,#aiDrawer) .oa-icbtn:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+.aiPopHead{display:flex;align-items:center;gap:8px;padding:12px 12px 10px 16px;box-shadow:inset 0 -1px 0 var(--oa-rule)}
+.aiPopHead>div{display:grid;flex:1;min-width:0}
+.aiPopTitle{font-size:var(--oa-t-17);font-stretch:var(--oa-w-cnd);font-weight:700}
+.aiPopHead .oa-hint{font-size:12.5px;color:var(--oa-ink3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.aiPopBody{display:grid;gap:2px;padding:8px}
+.aiPopRow{display:grid;grid-template-columns:40px minmax(0,1fr) auto;align-items:center;column-gap:10px;row-gap:8px;padding:8px;border-radius:var(--oa-r-ctl)}
+.aiPopRow:hover{background:var(--oa-s2)}
+.aiPopRow .aiMono{width:40px;height:40px;align-self:center;border-radius:var(--oa-r-bug)}
+.aiPopText{display:grid;min-width:0;line-height:1.25}
+.aiPopName{font-size:var(--oa-t-14);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.aiPopState{font-size:12.5px;color:var(--oa-ink3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.aiPopActs{grid-column:2/-1;display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.aiPopActs .oa-hint{font-size:12px;color:var(--oa-ink3)}
+.aiProblem{grid-column:1/-1}
+.aiProblem>div{display:grid;gap:8px}
+.aiPopEmpty{max-width:none}
+.aiPopOthers{display:grid;gap:2px;padding:6px 0 0;margin-top:4px;box-shadow:inset 0 1px 0 var(--oa-rule)}
+.aiPopSub{padding:6px 8px 2px;font-size:12px;font-weight:600;color:var(--oa-ink3)}
+.aiPopOther{display:flex;align-items:center;gap:10px;height:36px;padding:0 8px}
+.aiPopOther .aiPopName{flex:1;min-width:0}
+.aiMono.aiRing{width:24px;height:24px;align-self:center;border-radius:50%;background:var(--oa-s1);color:var(--oa-ink);box-shadow:inset 0 0 0 1.5px var(--oa-ink2);font-size:12px}
+.aiPopFoot{padding:4px 8px 10px;display:flex}
+.aiPopFoot .oa-btn{color:var(--oa-ink2)}
+:root[data-theme=onyx] .aiPopRow:hover{background:var(--oa-s3)}
+
+/* ---------- Local Assistant private drawer (#aiDrawer) ---------- */
+#aiDrawer{position:fixed;inset:auto 16px 72px auto;margin:0;padding:0;border:0;width:min(380px,calc(100vw - 32px));max-height:min(560px,calc(100vh - 120px));border-radius:var(--oa-r-pop);background:var(--oa-s1);color:var(--oa-ink);box-shadow:inset 0 0 0 1px var(--oa-edge);font:400 var(--oa-t-14)/var(--oa-lh) var(--oa-font);overflow:hidden}
+#aiDrawer:popover-open{display:grid;grid-template-rows:auto auto minmax(80px,1fr) auto auto}
+.aiDrawerHead{display:flex;align-items:center;gap:10px;padding:10px 10px 10px 12px;box-shadow:inset 0 -1px 0 var(--oa-rule)}
+.aiDrawerHead .aiMono{width:32px;height:32px;border-radius:var(--oa-r-bug);font-size:15px}
+.aiDrawerTitle{display:grid;flex:1;min-width:0;line-height:1.25}
+.aiDrawerTitle b{font-size:var(--oa-t-17);font-stretch:var(--oa-w-cnd);font-weight:700}
+.aiDrawerTitle .oa-hint{font-size:12px;color:var(--oa-ink3)}
+.aiDrawerBar{display:flex;align-items:center;gap:8px;padding:6px 12px;font-size:12.5px;color:var(--oa-ink2)}
+.aiDrawerState{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.aiLog{overflow:auto;padding:4px 12px 8px;display:grid;align-content:start;gap:10px;scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent}
+.aiMsg{display:grid;gap:2px}
+.aiWho{font-size:12.5px;font-weight:700;color:var(--oa-ink)}
+.aiMsg.is-you .aiWho{color:var(--oa-ink2)}
+.aiLine{font-size:13.5px;color:var(--oa-ink);white-space:pre-wrap;overflow-wrap:anywhere}
+.aiPost{justify-self:start;margin-inline-start:-8px}
+.aiDrawer .aiAskRow{padding:8px 12px;box-shadow:inset 0 1px 0 var(--oa-rule);flex-wrap:nowrap}
+.aiDrawer .aiAskRow+.aiAskRow{box-shadow:none;padding-top:0}
+.aiDrawer .aiAskRow>input{flex:1;min-width:0;height:34px;min-height:34px;margin:0;padding:0 10px;font-size:13.5px}
+.aiDrawer .aiAskRow .oa-hint{font-size:12px;color:var(--oa-ink3);line-height:1.35}
+.aiHold{flex:none}
+.aiHold[aria-pressed=true]{background:var(--oa-rec);color:var(--oa-rec-ink)}
+
+/* ---------- Roster rows and stage tiles ---------- */
+.oa-bug.aiBug{height:var(--oa-bug);padding:0 5px;font-size:var(--oa-t-12)}
+#channels .participant .aiBug,#people .item .aiBug{margin-inline-start:auto}
+#channels .participant .aiBug~.icon,#people .item .aiBug~.icon{margin-inline-start:4px}
+.avatar.aiAvatar{background:var(--oa-s1);color:var(--oa-ink);box-shadow:inset 0 0 0 1.5px var(--oa-ink2)}
+.voicePeer.aiOwnPeer{display:flex;align-items:center;gap:2px}
+.voicePeer.aiOwnPeer>.participant{flex:1;min-width:0}
+.aiOwn{display:flex;gap:2px;max-width:0;overflow:hidden;flex:none}
+.aiOwnPeer:is(:hover,:focus-within) .aiOwn{max-width:84px}
+#channels .aiOwn .aiCtl{width:26px;height:26px;padding:0;border:0;border-radius:var(--oa-r-ctl);background:none;color:var(--oa-ink2)}
+#channels .aiOwn .aiCtl:hover{background:var(--oa-s3);color:var(--oa-ink)}
+#channels .aiOwn .aiCtl .icon{width:14px;height:14px}
+#stage .tile .avatar.aiAvatar{background:var(--oa-wall-tile);color:var(--oa-wall-ink);box-shadow:inset 0 0 0 1.5px var(--oa-wall-ink2)}
+.tile .aiTr{position:absolute;top:8px;right:8px;display:flex;gap:4px}
+.tile .aiTr .oa-bug.is-plate{background:var(--oa-lt);color:var(--oa-lt-ink)}
+.tile b .aiTileSub{margin-inline-start:8px;font-size:var(--oa-t-12);font-weight:400;font-stretch:100%;color:var(--oa-wall-ink2)}
+.tile.talking b .aiTileSub{color:var(--oa-lt-ink)}
+.tile .aiHud{position:absolute;top:8px;left:8px;display:flex;gap:2px;padding:2px;border-radius:var(--oa-r-ctl);background:var(--oa-scrim);visibility:hidden}
+.tile:is(:hover,:focus-within) .aiHud{visibility:visible}
+#stage .tile .aiHud .aiCtl{width:30px;height:28px;padding:0;border:0;border-radius:3px;background:none;color:var(--oa-wall-ink)}
+#stage .tile .aiHud .aiCtl:hover{background:var(--oa-hud-hover)}
+#stage .tile .aiHud .aiCtl .icon{width:16px;height:16px}
+
+/* ---------- Chat: AI join / leave notice as a chyron (§6.8) ---------- */
+.message .richMessage.aiChyron{display:block;margin:4px 0 0;padding:8px 10px 8px 14px;background:var(--oa-s0);box-shadow:inset 4px 0 0 var(--oa-rec);font-size:12.5px;line-height:1.45;color:var(--oa-ink2)}
+.message .richMessage.aiChyron b{color:var(--oa-ink);font-weight:600}
+.message .richMessage.aiChyron.is-neutral{box-shadow:inset 4px 0 0 var(--oa-ink3)}
+:root[data-theme=onyx] .message .richMessage.aiChyron{box-shadow:inset 4px 0 0 var(--oa-rec),inset 0 0 0 1px var(--oa-rule)}
+:root[data-theme=onyx] .message .richMessage.aiChyron.is-neutral{box-shadow:inset 4px 0 0 var(--oa-ink3),inset 0 0 0 1px var(--oa-rule)}

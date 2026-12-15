@@ -3,36 +3,149 @@
   "productName": "Soundstage",
   "desktopName": "io.github.soundstage_ts6.Soundstage.desktop",
   "description": "An independent desktop client for TeamSpeak 6 servers",
-  "version": "0.1.2-alpha.3",
+  "version": "0.1.2-alpha.4",
   "author": "Soundstage contributors",
   "license": "MIT",
-  "engines": { "node": ">=22.12.0" },
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "private": true,
   "type": "module",
   "main": "main.mjs",
   "scripts": {
     "start": "electron .",
     "windows": "electron-builder --win nsis portable --x64 --publish never",
-    "linux": "node scripts/linux.mjs"
+    "linux": "node scripts/linux.mjs",
+    "test": "node scripts/privacy-guard.cjs --git && node scripts/test-privacy-guard.cjs",
+    "guard": "node scripts/privacy-guard.cjs --git --staged"
   },
-  "dependencies": { "@honeybbq/teamspeak": "1.0.0-beta.33" },
-  "devDependencies": { "electron": "45.7.0", "electron-builder": "26.18.0", "fastenhancer-web": "0.1.1" },
+  "dependencies": {
+    "@honeybbq/teamspeak": "1.0.0-beta.33"
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0",
+    "fastenhancer-web": "0.1.1",
+    "uiohook-napi": "1.5.5"
+  },
   "build": {
     "appId": "io.github.soundstage_ts6.Soundstage",
-
-    "directories": { "output": "release" },
-    "files": ["main.mjs", "preload.cjs", "session.mjs", "streams.mjs", "capture-policy.mjs", "detached.mjs", "browser-viewer.mjs", "channel-files.mjs", "identity-store.mjs", "moderation.mjs", "server-admin.mjs", "avatars.mjs", "offline-messages.mjs", "updater.mjs", "overlay.mjs", "overlay-preload.cjs", "tray-hotkeys.mjs", "idle.mjs", "recording.mjs", "snapshot.mjs", "ui/**/*"],
+    "npmRebuild": false,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.mjs",
+      "preload.cjs",
+      "session.mjs",
+      "streams.mjs",
+      "capture-policy.mjs",
+      "detached.mjs",
+      "browser-viewer.mjs",
+      "channel-files.mjs",
+      "identity-store.mjs",
+      "moderation.mjs",
+      "server-admin.mjs",
+      "avatars.mjs",
+      "offline-messages.mjs",
+      "updater.mjs",
+      "overlay.mjs",
+      "overlay-preload.cjs",
+      "tray-hotkeys.mjs",
+      "idle.mjs",
+      "recording.mjs",
+      "snapshot.mjs",
+      "sounds.mjs",
+      "soundboard.mjs",
+      "native.mjs",
+      "stream-audio.mjs",
+      "stream-audio-worker.mjs",
+      "hotkeys.mjs",
+      "input-hook-worker.mjs",
+      "portal-shortcuts.mjs",
+      "dbus-lite.mjs",
+      "invites.mjs",
+      "protocol-handler.mjs",
+      "icons.mjs",
+      "server-branding.mjs",
+      "streamer.mjs",
+      "ai-agents-store.mjs",
+      "ai-runtime.mjs",
+      "ai-companion.mjs",
+      "ai-audio-bridge.mjs",
+      "clips.mjs",
+      "media-io.mjs",
+      "media-library.mjs",
+      "server-clips-admin.mjs",
+      "ai-providers/**/*",
+      "ui/**/*",
+      "!**/*.md",
+      "node_modules/@honeybbq/teamspeak/THIRD_PARTY_NOTICES.md"
+    ],
     "linux": {
       "category": "Network;Chat",
       "icon": "assets/icon.png",
       "syncDesktopName": true,
       "executableArgs": [],
-      "extraFiles": [{ "from": "scripts/AppRun", "to": "AppRun" }],
-      "extraResources": [{ "from": "assets/icon.png", "to": "icon.png" }]
+      "extraFiles": [
+        {
+          "from": "scripts/AppRun",
+          "to": "AppRun"
+        }
+      ],
+      "extraResources": [
+        {
+          "from": "assets/icon.png",
+          "to": "icon.png"
+        },
+        {
+          "from": "build/native/linux-x64/venmic.node",
+          "to": "native/venmic.node"
+        },
+        {
+          "from": "node_modules/uiohook-napi/prebuilds/linux-x64/uiohook-napi.node",
+          "to": "native/uiohook.node"
+        },
+        {
+          "from": "native/LICENSES",
+          "to": "native/LICENSES"
+        }
+      ]
     },
     "afterPack": "./scripts/windows-payload.cjs",
-    "win": { "signExecutable": false, "icon": "assets/icon.ico", "publish": null, "extraResources": [{ "from": "assets/icon.png", "to": "icon.png" }] },
-    "nsis": { "script": "installer.nsi", "artifactName": "Soundstage-${version}-Setup-${arch}.${ext}", "oneClick": false, "perMachine": false, "packElevateHelper": false },
-    "portable": { "artifactName": "Soundstage-${version}-Portable-${arch}.${ext}", "unpackDirName": true }
+    "win": {
+      "signExecutable": false,
+      "icon": "assets/icon.ico",
+      "publish": null,
+      "extraResources": [
+        {
+          "from": "assets/icon.png",
+          "to": "icon.png"
+        },
+        {
+          "from": "build/native/win32-x64/soundstage-loopback.exe",
+          "to": "native/soundstage-loopback.exe"
+        },
+        {
+          "from": "node_modules/uiohook-napi/prebuilds/win32-x64/uiohook-napi.node",
+          "to": "native/uiohook.node"
+        },
+        {
+          "from": "native/LICENSES",
+          "to": "native/LICENSES"
+        }
+      ]
+    },
+    "nsis": {
+      "script": "installer.nsi",
+      "artifactName": "Soundstage-${version}-Setup-${arch}.${ext}",
+      "oneClick": false,
+      "perMachine": false,
+      "packElevateHelper": false
+    },
+    "portable": {
+      "artifactName": "Soundstage-${version}-Portable-${arch}.${ext}",
+      "unpackDirName": true
+    }
   }
 }

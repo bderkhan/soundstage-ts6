@@ -1,4 +1,7 @@
 import {icon} from './icons.js'
+import {userNotes} from './user-notes.js'
+// Channel icons (TeamSpeak built-in or the server's own; the lock wins).
+import {channelGlyph} from './ts-icons.js'
 
 const el=(tag,cls,text='')=>{
   const node=document.createElement(tag)
@@ -111,7 +114,9 @@ export function createChannelTree({choose,renderPeer,openChat,drop}){
     rowOf(target)?.classList.add('treeDropTarget')
     d.target=target
     const name=target && byId.get(target).channel.name
-    d.ghost.textContent=name ? `Move ${d.person.name} to ${name}` : d.person.name
+    // Your local nickname for them, as on their row (ui/user-notes.js).
+    const who=userNotes.displayName(d.person)
+    d.ghost.textContent=name ? `Move ${who} to ${name}` : who
     d.ghost.classList.toggle('invalid',!target)
     d.ghost.style.transform=`translate(${Math.round(x+14)}px,${Math.round(y+10)}px)`
   }
@@ -159,7 +164,7 @@ export function createChannelTree({choose,renderPeer,openChat,drop}){
     if(e.button!==0 || !e.isPrimary || drag || !drop) return
     const row=e.target.closest?.('#channels .participant'), p=row && people.get(Number(row.id.replace(/^participant/,'')))
     if(!p) return
-    drag={person:{id:p.id,ref:p.ref,name:p.name,channel:p.channel},pointer:e.pointerId,startX:e.clientX,startY:e.clientY,active:false,target:null}
+    drag={person:{id:p.id,ref:p.ref,uid:p.uid,name:p.name,channel:p.channel},pointer:e.pointerId,startX:e.clientX,startY:e.clientY,active:false,target:null}
     addEventListener('pointermove',move,true); addEventListener('pointerup',up,true)
     addEventListener('pointercancel',finish,true); addEventListener('keydown',key,true); addEventListener('blur',finish)
   })
@@ -220,7 +225,7 @@ export function createChannelTree({choose,renderPeer,openChat,drop}){
       if(query) label.append(c.name.slice(0,index),el('mark','',c.name.slice(index,index+query.length)),c.name.slice(index+query.length))
       else label.textContent=c.name
       if(path.length) label.append(el('small','',path.join(' › ')))
-      option.append(icon(c.locked?'lock':'speaker'),label)
+      option.append(channelGlyph(c),label)
       if(c.id===current) option.setAttribute('aria-current','true')
       if(unread) option.classList.add('unread')
       if(c.id===selected) active=option
@@ -300,7 +305,7 @@ export function createChannelTree({choose,renderPeer,openChat,drop}){
       const row=el('button','item')
       branch.row=row
       row.title=c.name
-      row.append(icon(c.locked?'lock':'speaker'),el('span','channelName',c.name))
+      row.append(channelGlyph(c),el('span','channelName',c.name))
       if(people.length) row.append(el('span','occupancy',people.length))
       // The app marks your voice row active while its call is showing.
       if(c.id===current) row.setAttribute('aria-current','true')

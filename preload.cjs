@@ -54,6 +54,75 @@ function snapshot(op,png,streamer) {
   snapshotArmed=-Infinity
   return ipcRenderer.invoke('snapshot',op,png,typeof streamer==='string' ? streamer : '',gesture)
 }
+// Custom sounds: the page names a sound event and an operation, never a path.
+// Choosing, resetting and resetting all need a live user gesture; a file the
+// page could not decode right after it was chosen may be withdrawn without one.
+function sounds(op,event,options) {
+  if (!['list','pick','load','clear','clear-all'].includes(op)) return Promise.resolve({error:'Unavailable'})
+  const rejected=op==='clear' && options?.rejected===true
+  if ((op==='pick' || op==='clear-all' || (op==='clear' && !rejected)) && !navigator.userActivation.isActive) return Promise.resolve({error:'Select the button again to continue.'})
+  return ipcRenderer.invoke('sounds',op,typeof event==='string' ? event : undefined,rejected ? {rejected:true} : undefined)
+}
+// Wave 026 feature namespaces. The page names an operation from a fixed list
+// (anything else is refused here, without IPC). Operations that change
+// state, open a dialog or a shell/OS integration, or may reach the network
+// need a live user gesture; reads and stop/release/dismiss do not.
+const GESTURE = 'Select the button again to continue.'
+const unavailable = () => Promise.resolve({error:'Unavailable'})
+function gated(channel, ops, gesture) {
+  return (op,arg) => {
+    if (typeof op!=='string' || !ops.includes(op)) return unavailable()
+    if (gesture.includes(op) && !navigator.userActivation.isActive) return Promise.resolve({error:GESTURE})
+    return ipcRenderer.invoke(channel,op,arg)
+  }
+}
+// Invites: copy actions run in main (clipboard), never echo secrets.
+const invite = gated('invite', ['state','copy','copyPassword','copyWithPassword','createTemp','join','dismiss'], ['copy','copyPassword','copyWithPassword','createTemp','join'])
+// ts3server:// link handler registration (opt-in, user level only).
+const protocol = gated('protocol', ['status','register','unregister'], ['register','unregister'])
+// Server/channel/group icons: data: URLs; the picker and changes need a gesture.
+const icon = gated('icon', ['get','pick','set','clearCache'], ['pick','set','clearCache'])
+// Host banner/button: addresses only until the user loads or allows them.
+const branding = gated('branding', ['state','load','allow','forget'], ['load','allow','forget'])
+// Streamer-Safe Mode: arming never needs a gesture; disarming and settings do.
+const streamer = gated('streamer', ['state','arm','disarm','set'], ['disarm','set'])
+// Global hold keys: bound actions only. The compositor dialog and the key
+// test need a gesture; config restores the saved bindings.
+const hotkeys = gated('hotkeys', ['status','config','portal-setup','test','suspend'], ['portal-setup','test'])
+// Per-app stream audio: lists and releases for a picker/stream id main issued.
+const streamAudio = gated('stream-audio', ['apps','release','state'], [])
+// Soundboard: clips are read by id; the page never names a path.
+const soundboardOps = gated('soundboard', ['list','read','import','update','delete','export','reveal'], ['import','update','delete','export','reveal'])
+function soundboard(op,arg) {
+  if (op!=='drop') return soundboardOps(op,arg)
+  const {path,error}=droppedPath()
+  return error ? Promise.resolve({error}) : ipcRenderer.invoke('soundboard','drop',path)
+}
+// Clip That: save comes from the replay buffer (also from a hotkey); opening
+// the folder, sharing (upload) and choosing the folder need a gesture.
+const clips = gated('clips', ['state','save','play','open','share','folder'], ['open','share','folder'])
+// Media Studio. Server media (Space Manager): listing never downloads;
+// opening a preview, saving, deleting, scanning and a channel password
+// need a gesture. Refs are opaque; the page never names a server path.
+const mediaLibrary = gated('media-library', ['state','channels','scan','cancel','info','preview','read','close','password','forget','remove','save'], ['scan','preview','password','remove','save'])
+// Local media for the editor: opaque handles, ≤ 4 MB reads and export
+// writes. Opening files, choosing where to export and deleting a project
+// need a gesture; a drop hands over only the trusted OS drop's file (the
+// drop itself is the user's act, as for channel files and the soundboard).
+const mediaOps = gated('media', ['open','stat','read','release','export.begin','export.write','export.commit','export.abort','project.list','project.load','project.save','project.delete'], ['open','export.begin','project.delete'])
+function media(op,arg) {
+  if (op!=='drop') return mediaOps(op,arg)
+  const {path,error}=droppedPath()
+  return error ? Promise.resolve({error}) : ipcRenderer.invoke('media','drop',path)
+}
+// Admin clip sharing: reading is free, every change is one admin click.
+const serverClips = gated('server-clips', ['state','enable','disable','setDelete','setQuota','dismiss'], ['enable','disable','setDelete','setQuota','dismiss'])
+// BYOK AI agents (pattern of updater/sounds). Only summon/test/models/voices/
+// syncEleven reach the network, all behind a gesture.
+const AI_GESTURE = ['save','delete','setKey','pasteKey','removeKey','test','models','voices','summon','syncEleven','resetUsage','identityUpgrade']
+const ai = gated('ai', [...AI_GESTURE,'state','dismiss','control','ask','limits'], AI_GESTURE)
+// Main -> page events for these namespaces (trusted page only, sent by main).
+const events = (channel, fn) => { if (typeof fn==='function') ipcRenderer.on(channel,(_,...values) => fn(...values)) }
 function confirmedLink(href) {
   const link=confirmed
   confirmed=undefined
@@ -72,9 +141,9 @@ if (main) contextBridge.exposeInMainWorld('stage', {
     if ((op==='upload' || op==='download') && !navigator.userActivation.isActive) return Promise.resolve({error:'Select a file action to continue.'})
     return ipcRenderer.invoke('channel-files',op,scope,ref,password)
   },
-  // Metadata only. File dialogs and identity replacement need a live user gesture.
+  // Metadata only. File dialogs and every identity change need a live user gesture.
   identity: (op,arg) => {
-    if (['export','import','import-confirm','reset'].includes(op) && !navigator.userActivation.isActive) return Promise.resolve({error:'Select the button again to continue.'})
+    if (['export','import','import-confirm','reset','create','rename','set-default','delete','upgrade'].includes(op) && !navigator.userActivation.isActive) return Promise.resolve({error:'Select the button again to continue.'})
     return ipcRenderer.invoke('identity',op,arg)
   },
   // Avatars: images arrive as checked data: URLs. Upload (native picker in the
@@ -88,6 +157,7 @@ if (main) contextBridge.exposeInMainWorld('stage', {
   stream: request => ipcRenderer.invoke('stream',request),
   recording: (op,arg) => recording(op,arg),
   snapshot: (op,png,streamer) => snapshot(op,png,streamer),
+  sounds: (op,event,options) => sounds(op,event,options),
   updater: (op,disconnect) => updater(op,disconnect),
   updates: fn => { ipcRenderer.on('updater',(_,view) => fn(view)) },
   // Desktop overlay: settings, then roster/toast pushes that main forwards
@@ -105,6 +175,25 @@ if (main) contextBridge.exposeInMainWorld('stage', {
   idle: (op,arg) => ipcRenderer.invoke('idle',op,arg),
   idleEvents: fn => {ipcRenderer.on('idle-event',(_,value) => fn(value))},
   openExternal: href => confirmedLink(href) ? ipcRenderer.invoke('open-external',href) : Promise.resolve('Select Open in browser to open the link.'),
+  // Wave 026 seams (main answers {error:'Unavailable'} or an empty state
+  // until each feature lands).
+  invite: (op,arg) => invite(op,arg),
+  protocol: (op,arg) => protocol(op,arg),
+  icon: (op,arg) => icon(op,arg),
+  branding: (op,arg) => branding(op,arg),
+  streamer: (op,arg) => streamer(op,arg),
+  streamerEvents: fn => events('streamer-event',fn),
+  hotkeys: (op,arg) => hotkeys(op,arg),
+  hotkeyEvents: fn => events('hotkey',fn),
+  streamAudio: (op,arg) => streamAudio(op,arg),
+  streamAudioEvents: fn => { if (typeof fn==='function') { events('stream-audio-state',value => fn('state',value)); events('stream-pcm',value => fn('pcm',value)) } },
+  soundboard: (op,arg) => soundboard(op,arg),
+  clips: (op,arg) => clips(op,arg),
+  mediaLibrary: (op,arg) => mediaLibrary(op,arg),
+  media: (op,arg) => media(op,arg),
+  serverClips: (op,arg) => serverClips(op,arg),
+  ai: (op,arg) => ai(op,arg),
+  aiEvents: fn => events('ai-event',fn),
   subscribe: fn => {
     const listener=(_,kind,value)=>{if(kind==='stream') fn(value)}
     ipcRenderer.on('update',listener)

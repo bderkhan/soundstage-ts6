@@ -1,91 +1,36 @@
 /* Appearance & personalization (appearance.js sets the html attributes before
-   first paint). Theme tokens: dark (:root) carries the seed palette exactly, so
-   the default renders as before; onyx and ash only swap token values. */
-:root,.apPreview[data-preview=dark]{--ap-rail:#1e1f22;--ap-sidebar:#2b2d31;--ap-surface:#313338;--ap-card:#383a40;--ap-card-hover:#4e5058;--ap-panel:#232428;
-  --ap-shelf:#282a2f;--ap-hover:#35373c;--ap-active:#404249;--ap-msg-hover:#2e3035;--ap-line:#3f4147;--ap-split:#393b40;--ap-input:#1e1f22;
-  --ap-stage:#101113;--ap-chip:#41434a;--ap-scroll:#1a1b1e;--ap-text:#f2f3f5;--ap-muted:#b5bac1}
-/* Onyx: true black for OLED. Near-black layers, separated by crisp 1 px edges. */
-:root[data-theme=onyx],.apPreview[data-preview=onyx]{--ap-rail:#06070a;--ap-sidebar:#0c0e13;--ap-surface:#111319;--ap-card:#191c25;--ap-card-hover:#272b37;--ap-panel:#08090d;
-  --ap-shelf:#0c0e13;--ap-hover:#171a22;--ap-active:#222632;--ap-msg-hover:#161921;--ap-line:#232733;--ap-split:#1b1e27;--ap-input:#06070a;
-  --ap-stage:#000;--ap-chip:#1f2330;--ap-scroll:#2c313d;--ap-edge:#1c1f28;--ap-text:#f2f3f5;--ap-muted:#b5bac1}
-/* Ash: a softer mid-slate dark for bright rooms. */
-:root[data-theme=ash],.apPreview[data-preview=ash]{--ap-rail:#1c1e24;--ap-sidebar:#262932;--ap-surface:#2f333e;--ap-card:#393e4c;--ap-card-hover:#4a5062;--ap-panel:#21242b;
-  --ap-shelf:#262932;--ap-hover:#343845;--ap-active:#414657;--ap-msg-hover:#343844;--ap-line:#474d5d;--ap-split:#3a3f4c;--ap-input:#1c1e24;
-  --ap-stage:#1c1e24;--ap-chip:#434859;--ap-scroll:#4d5363;--ap-edge:#3a3f4c;--ap-text:#f4f5f7;--ap-muted:#c3c7cf}
-
+   first paint). Theme colours live in onair-tokens.css (:root = Dark,
+   [data-theme=onyx|ash]); the --ap-* names below are aliases of --oa-* kept
+   for one release so stylesheets not yet migrated keep rendering (§9.2). */
+:root{--ap-rail:var(--oa-s0);--ap-sidebar:var(--oa-s1);--ap-surface:var(--oa-s2);--ap-card:var(--oa-s3);--ap-card-hover:var(--oa-s4);--ap-panel:var(--oa-s0);
+  --ap-shelf:var(--oa-s1);--ap-hover:var(--oa-s3);--ap-active:var(--oa-s3);--ap-msg-hover:var(--oa-s3);--ap-line:var(--oa-rule);--ap-split:var(--oa-rule);
+  --ap-input:var(--oa-s2);--ap-stage:var(--oa-wall);--ap-chip:var(--oa-s4);--ap-scroll:var(--oa-s4);--ap-edge:var(--oa-rule);--ap-text:var(--oa-ink);--ap-muted:var(--oa-ink2)}
 /* Shell surfaces read the tokens. */
-html main{--rail:var(--ap-rail);--sidebar:var(--ap-sidebar);--surface:var(--ap-surface);--muted:var(--ap-muted);color:var(--ap-text)}
-:root main :is(.stack,#people,#messages),:root .settingsPanes{scrollbar-color:var(--ap-scroll) transparent}
-:root nav hr{background:var(--ap-card)}
-:root footer{background:var(--ap-panel)}
-:root #me .avatar:after{border-color:var(--ap-panel)}
-:root .row{border-bottom-color:var(--ap-split)}
-:root #sidebar .item:hover{background:var(--ap-hover)}
-:root .item.active,:root #sidebar .item.active{background:var(--ap-active)}
-:root #serverNotices{border-top-color:var(--ap-line)}
-:root #channels .channelChildren{border-inline-start-color:var(--ap-line)}
-:root .channelResult:hover{background:var(--ap-card)}
-:root #composer{background:var(--ap-card)}
-:root #attach .icon{color:var(--ap-card)}
-:root .message:not(.mentioned):is(:hover,:focus-within){background:var(--ap-msg-hover)}
-:root .date:after,:root .date:before{background:var(--ap-line)}
-:root .date span{background:var(--ap-sidebar);border-color:var(--ap-line)}
-:root .threadIntro .icon{background:var(--ap-chip)}
-:root .msgActions{background:var(--ap-surface)}
-:root .richMessage code{background:var(--ap-input)}
-:root .richMessage .richBlock{background:var(--ap-sidebar);border-color:var(--ap-input)}
-:root #stage,:root #callBar,:root .inCall article{background:var(--ap-stage)}
-:root #callBar button:not(.off){background:var(--ap-card)}
-:root #callBar button:not(.off):hover{background:var(--ap-card-hover)}
-:root #theater .ss-theater{--ss-base:var(--ap-stage);--ss-panel:var(--ap-panel)}
-:root #catalog button{background:var(--ap-sidebar)}
-:root #catalog button:hover{background:var(--ap-chip)}
-/* Start screen and Settings follow the theme too. */
-:root #welcome{background:var(--ap-rail)}
-:root .serverShelf{background:var(--ap-shelf)}
-:root #login{background:var(--ap-surface)}
-:root #login input:not([type=checkbox]){background:var(--ap-input)}
-:root dialog#settings{background:var(--ap-surface);border-color:var(--ap-rail)}
-:root .settingsNav{background:var(--ap-sidebar)}
-:root #settingsTabs [role=tab]:hover{background:var(--ap-hover)}
-:root #settingsTabs [aria-selected=true]{background:var(--ap-active)}
-:root #settings select{background:var(--ap-input);border-color:var(--ap-input)}
-:root .settingsCard{background:var(--ap-sidebar)}
-:root .settingsGroup:has(~.settingsGroup){border-bottom-color:var(--ap-line)}
-:root .settingsFoot{border-top-color:var(--ap-line)}
-:root .settingsFoot kbd{background:var(--ap-input)}
-:root .emojiPicker{background:var(--ap-sidebar);border-color:var(--ap-input)}
-/* Onyx and Ash: separate flat layers with 1 px edges instead of soft shadows. */
-:root:is([data-theme=onyx],[data-theme=ash]){background:var(--ap-rail)}
-:root:is([data-theme=onyx],[data-theme=ash]) nav{box-shadow:inset -1px 0 var(--ap-edge)}
-:root:is([data-theme=onyx],[data-theme=ash]) #sidebar{box-shadow:inset -1px 0 var(--ap-edge)}
-:root:is([data-theme=onyx],[data-theme=ash]) .members{box-shadow:inset 1px 0 var(--ap-edge)}
-:root:is([data-theme=onyx],[data-theme=ash]) :is(#server,#sideHeading,main:not(.inCall) #online),:root:is([data-theme=onyx],[data-theme=ash]) main:not(.inCall) article{box-shadow:0 1px 0 var(--ap-edge)}
-:root:is([data-theme=onyx],[data-theme=ash]) footer{border-top:1px solid var(--ap-edge)}
-:root:is([data-theme=onyx],[data-theme=ash]) #composer:not(:focus-within){box-shadow:0 0 0 1px var(--ap-edge)}
-:root:is([data-theme=onyx],[data-theme=ash]) .withChat #conversation{box-shadow:-1px 0 var(--ap-edge)}
-:root:is([data-theme=onyx],[data-theme=ash]) .msgActions{border-color:var(--ap-line)}
-:root:is([data-theme=onyx],[data-theme=ash]) .settingsCard{box-shadow:inset 0 0 0 1px var(--ap-edge)}
-:root:is([data-theme=onyx],[data-theme=ash]) .settingsNav{box-shadow:inset -1px 0 var(--ap-edge)}
-:root[data-theme=onyx] #filter{box-shadow:inset 0 0 0 1px var(--ap-line)}
-/* Switching themes repaints in one frame: no colour transitions mid-switch. */
-:root.apSwitching *,:root.apSwitching *::before,:root.apSwitching *::after{transition:none!important}
-
-/* Density and chat font scale. At Default + 100% every value below equals the
-   seed's (34 px rows, 17 px message gap, 16 px text). */
-:root{--chat-scale:1;--ap-row:34px;--ap-peer:30px;--ap-dm:42px;--ap-member:43px;--ap-gap:17px;--ap-side-gap:8px;
+html main{--rail:var(--oa-s0);--sidebar:var(--oa-s1);--surface:var(--oa-s2);--muted:var(--oa-ink2);color:var(--oa-ink)}
+:root .settingsPanes{scrollbar-color:var(--oa-s4) transparent}
+/* Onyx: every layer is black, so containers that exist only as a fill get a
+   1 px rule (contract §2, Onyx structure rule). */
+:root[data-theme=onyx] nav,:root[data-theme=onyx] #sidebar{box-shadow:inset -1px 0 var(--oa-rule)}
+:root[data-theme=onyx] .withChat #conversation{box-shadow:inset 1px 0 var(--oa-rule)}
+:root[data-theme=onyx] #filter{box-shadow:inset 0 0 0 1px var(--oa-rule)}
+:root[data-theme=onyx] #composer:not(:focus-within){box-shadow:inset 0 0 0 1px var(--oa-rule)}
+/* Density and chat font scale. Default + 100% = On Air geometry: 32 px channel
+   rows, 30 px participant rows (contract §2), 15 px main chat. */
+:root{--chat-scale:1;--ap-row:32px;--ap-peer:30px;--ap-dm:42px;--ap-member:43px;--ap-gap:17px;--ap-side-gap:8px;
   --ap-grow:calc((var(--chat-scale) - 1) * 30px);--ap-row-h:calc(var(--ap-row) + var(--ap-grow))}
-:root[data-font-scale="90"]{--chat-scale:.9}:root[data-font-scale="110"]{--chat-scale:1.1}:root[data-font-scale="120"]{--chat-scale:1.2}
+:root[data-font-scale="90"]{--chat-scale:.9}
+:root[data-font-scale="110"]{--chat-scale:1.1}
+:root[data-font-scale="120"]{--chat-scale:1.2}
 :root[data-density=compact]{--ap-row:28px;--ap-peer:26px;--ap-dm:36px;--ap-member:36px;--ap-gap:4px;--ap-side-gap:4px}
-:root[data-density=spacious]{--ap-row:40px;--ap-peer:34px;--ap-dm:48px;--ap-member:50px;--ap-gap:26px;--ap-side-gap:14px}
+:root[data-density=spacious]{--ap-row:38px;--ap-peer:34px;--ap-dm:48px;--ap-member:50px;--ap-gap:26px;--ap-side-gap:14px}
 :root .message{margin-top:var(--ap-gap)}
 :root .withChat .message{margin-top:var(--ap-side-gap)}
 :root .message.follow{margin-top:0}
-:root .message p,:root .message b{font-size:calc(16px * var(--chat-scale))}
-:root .withChat .message p,:root .withChat .message b{font-size:calc(14px * var(--chat-scale))}
+:root .message p,:root .message b{font-size:calc(var(--oa-t-15) * var(--chat-scale))}
+:root .withChat .message p,:root .withChat .message b{font-size:calc(var(--oa-t-14) * var(--chat-scale))}
 :root .message time{font-size:calc(12px * var(--chat-scale))}
-:root #text{font-size:calc(16px * var(--chat-scale))}
-:root .withChat #text{font-size:calc(14px * var(--chat-scale))}
+:root #text{font-size:calc(var(--oa-t-15) * var(--chat-scale))}
+:root .withChat #text{font-size:calc(var(--oa-t-14) * var(--chat-scale))}
 :root #sidebar .item>:is(.channelName,span:not([class])){font-size:calc(1em * var(--chat-scale))}
 :root #sidebar .item{height:var(--ap-row-h)}
 :root #sidebar .dm{height:calc(var(--ap-dm) + var(--ap-grow))}
@@ -94,13 +39,13 @@ html main{--rail:var(--ap-rail);--sidebar:var(--ap-sidebar);--surface:var(--ap-s
 /* Row tools re-centre only when rows change height. */
 :root:not([data-density=default][data-font-scale="100"]){--ap-tool:min(28px,calc(var(--ap-row-h) - 4px))}
 :root:not([data-density=default][data-font-scale="100"]) #channels .branchToggle{inset-block-start:calc((var(--ap-row-h) - var(--ap-tool)) / 2);height:var(--ap-tool)}
-:root:not([data-density=default][data-font-scale="100"]) main .rowChat{inset-block-start:calc((var(--ap-row-h) - var(--ap-tool)) / 2);width:var(--ap-tool);height:var(--ap-tool);padding:calc((var(--ap-tool) - 18px) / 2)}
+:root:not([data-density=default][data-font-scale="100"]) main .rowChat{inset-block-start:calc((var(--ap-row-h) - var(--ap-tool)) / 2);width:var(--ap-tool);height:var(--ap-tool);padding:calc((var(--ap-tool) - 16px) / 2)}
 :root:not([data-density=default][data-font-scale="100"]) .dmClose{inset-block-start:calc((var(--ap-dm) + var(--ap-grow) - 24px) / 2)}
 :root[data-density=compact] #sidebar .item{padding-block:3px}
 :root[data-density=compact] #sidebar .dm .avatar{width:26px;height:26px;font-size:10px}
 :root[data-density=compact] #sidebar .participant .avatar{width:20px;height:20px;font-size:9px}
-:root[data-density=compact] .navSection{margin-top:8px}
-:root[data-density=compact] #category{margin-top:8px;padding-block:4px}
+:root[data-density=compact] .navSection{margin-top:2px}
+:root[data-density=compact] #category{padding-top:8px}
 :root[data-density=compact] .stack{padding-block:8px}
 :root[data-density=compact] .message .avatar{width:32px;height:32px;font-size:13px}
 :root[data-density=compact] .message.follow{padding-inline-start:64px}
@@ -108,78 +53,73 @@ html main{--rail:var(--ap-rail);--sidebar:var(--ap-sidebar);--surface:var(--ap-s
 :root[data-density=compact] .message{padding-block:1px}
 :root[data-density=compact] #people .avatar{width:28px;height:28px;font-size:11px}
 :root[data-density=spacious] .stack{padding:16px 10px}
-:root[data-density=spacious] .navSection{margin-top:20px}
-:root[data-density=spacious] #category{margin-top:18px}
+:root[data-density=spacious] .navSection{margin-top:12px}
+:root[data-density=spacious] #category{padding-top:18px}
 :root[data-density=spacious] .message{padding-block:4px}
 :root[data-density=spacious] .message p{line-height:1.5}
 :root[data-density=spacious] .message.follow{padding-block:3px}
-:root[data-density=spacious] #composer{margin-block:10px 26px}
-
+:root[data-density=spacious] #composer{margin-block:10px 24px}
 /* Channel list width: the user's width, never more than leaves the chat
    (and any member list or side chat) 480 px. */
 main:not(.wideCall){--channels:clamp(196px,var(--ap-sidebar-w,240px),max(196px,100vw - var(--servers) - var(--side) - 480px))}
 #sidebarResizer{grid-column:2;grid-row:1/-1;justify-self:end;z-index:3;width:4px;margin-inline-end:-2px;cursor:col-resize;touch-action:none;background:transparent;border-radius:2px}
-#sidebarResizer:hover{background:color-mix(in srgb,var(--blurple) 55%,transparent)}
-#sidebarResizer:focus-visible{outline:none;background:var(--blurple)}
-#sidebarResizer.dragging{background:var(--blurple)}
+#sidebarResizer:hover{background:color-mix(in srgb,var(--oa-focus) 55%,transparent)}
+#sidebarResizer:focus-visible{outline:none;background:var(--oa-focus)}
+#sidebarResizer.dragging{background:var(--oa-focus)}
 .wideCall #sidebarResizer{display:none}
 /* Narrow list (196-221 px): a tighter voice panel so the status and your name keep their room. */
-#sidebar.apNarrow .row,#sidebar.apNarrow .controls{padding-inline:6px;gap:0}
+#sidebar.apNarrow .row,#sidebar.apNarrow .controls{padding-inline:6px;column-gap:0}
 #sidebar.apNarrow #me{padding-inline-start:0}
 #sidebar.apNarrow #ping{font-size:13px;white-space:nowrap}
-#sidebar.apNarrow #ping .icon{display:none}
-#sidebar.apNarrow :is(#connectionInfo,#leave),#sidebar.apNarrow .controls button{width:28px;height:28px;padding:4px}
+#sidebar.apNarrow :is(#connectionInfo,#leave),#sidebar.apNarrow .controls button{width:28px;height:28px;padding:5px}
 #sidebar.apNarrow #me{gap:6px}
 #sidebar.apNarrow #me .avatar{width:28px;height:28px;font-size:11px}
 :root.apResizing,:root.apResizing *{cursor:col-resize!important;user-select:none}
-@media(prefers-reduced-motion:no-preference){#sidebarResizer{transition:background-color .12s}}
-
+@media(prefers-reduced-motion:no-preference){#sidebarResizer{transition:background-color var(--oa-dur-hover) linear}
+}
 /* Settings › Appearance */
-#settingsAppearance .apSection{margin:0 0 14px;padding:0;border:0;min-width:0}
-#settingsAppearance legend,#settingsAppearance .apLabel{display:flex;align-items:baseline;gap:8px;padding:0;margin:0 0 8px;font-size:12px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;color:#b5bac1}
-#settingsAppearance output{margin-inline-start:auto;font-size:13px;font-weight:600;letter-spacing:0;text-transform:none;color:#dbdee1;font-variant-numeric:tabular-nums}
+#settingsAppearance .apSection{margin:0 0 16px;padding:0;border:0;min-width:0}
+#settingsAppearance legend,#settingsAppearance .apLabel{display:flex;align-items:baseline;gap:8px;padding:0;margin:0 0 8px;font-size:var(--oa-t-17);font-stretch:var(--oa-w-cnd);font-weight:700;letter-spacing:.005em;text-transform:none;color:var(--oa-ink)}
+#settingsAppearance output{margin-inline-start:auto;font-size:13px;font-weight:600;font-stretch:100%;color:var(--oa-ink2);font-variant-numeric:tabular-nums}
 .apThemes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
-#settings .apTheme{position:relative;display:flex;flex-direction:column;gap:2px;margin:0;padding:8px 8px 10px;border-radius:10px;background:var(--ap-input);box-shadow:inset 0 0 0 1px var(--ap-line);cursor:pointer;font-size:14px;color:#f2f3f5}
-#settings .apTheme:hover{box-shadow:inset 0 0 0 1px #6d7280}
-#settings .apTheme:has(input:checked){box-shadow:inset 0 0 0 2px var(--blurple,#5865f2)}
-#settings .apTheme:has(input:focus-visible){outline:2px solid var(--focus);outline-offset:2px}
-#settings .apTheme small{display:block;text-align:start;font-size:12px;font-weight:400;line-height:1.3;color:#b5bac1}
-.apTheme b{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:14px;font-weight:650}
-.apTheme b::after{content:'';margin-inline-start:auto;width:16px;height:16px;border-radius:50%;box-sizing:border-box;border:2px solid #80848e}
-.apTheme:has(input:checked) b::after{border:5px solid var(--blurple,#5865f2);background:white}
+/* Theme cards: name, one line, a radio dot; selected = 2 px plate ring. */
+#settings .apTheme{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:2px 10px;margin:0;padding:12px 14px;border-radius:var(--oa-r-ctl);background:var(--oa-s2);box-shadow:inset 0 0 0 1px var(--oa-edge);cursor:pointer;font-size:var(--oa-t-14);color:var(--oa-ink)}
+:root[data-theme=ash] #settings .apTheme{background:var(--oa-s1)}
+#settings .apTheme:hover{background:var(--oa-s3)}
+#settings .apTheme:has(input:checked){box-shadow:inset 0 0 0 2px var(--oa-plate)}
+#settings .apTheme:has(input:focus-visible){outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+#settings .apTheme small{grid-column:1;display:block;text-align:start;font-size:12.5px;font-weight:400;line-height:1.35;color:var(--oa-ink3)}
+.apTheme b{grid-column:1;display:block;font-size:var(--oa-t-17);font-stretch:var(--oa-w-cnd);font-weight:700}
+.apTheme b::after{display:none}
+.apTheme::after{content:'';grid-column:2;grid-row:1/3;width:16px;height:16px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--oa-edge)}
+.apTheme:has(input:checked)::after{box-shadow:inset 0 0 0 5px var(--oa-plate)}
 /* Native radios stay focusable and keyboard driven; the card is their face. */
 #settingsAppearance input[type=radio]{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;opacity:0;cursor:pointer}
-.apPreview{display:grid;grid-template-columns:11% 25% 1fr;height:56px;border-radius:6px;overflow:hidden;background:var(--ap-surface);box-shadow:0 0 0 1px #0000004d}
-.apPreview i{display:block}
-.apPreview .r{background:var(--ap-rail)}
-.apPreview .s{background:var(--ap-sidebar);padding:8px 5px;display:flex;flex-direction:column;gap:5px}
-.apPreview .s i{height:5px;border-radius:3px;background:var(--ap-hover)}.apPreview .s i:first-child{background:var(--ap-active)}
-.apPreview .m{display:flex;flex-direction:column;gap:5px;padding:9px 8px 6px}
-.apPreview .m i{height:5px;border-radius:3px;background:#dbdee1;opacity:.55}.apPreview .m i:nth-child(2){width:70%;opacity:.35}
-.apPreview .m .c{margin-top:auto;height:12px;width:auto;border-radius:4px;background:var(--ap-card);opacity:1}
+/* Mini previews of a theme other than the active one would need that theme's
+   token values outside onair-tokens.css; they stay hidden (see README). */
+.apPreview{display:none}
 .apGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 20px}
-.apSeg{display:flex;padding:3px;gap:2px;border-radius:8px;background:var(--ap-input)}
-#settings .apSeg label{position:relative;flex:1;display:grid;place-items:center;min-width:0;min-height:32px;margin:0;padding:4px 6px;border-radius:6px;font-size:13px;font-weight:600;color:#b5bac1;cursor:pointer;white-space:nowrap}
-#settings .apSeg label:hover{color:#f2f3f5;background:var(--ap-hover)}
-#settings .apSeg label:has(input:checked){color:white;background:var(--ap-active);box-shadow:inset 0 0 0 1px #ffffff14}
-#settings .apSeg label:has(input:focus-visible){outline:2px solid var(--focus);outline-offset:-2px}
+/* Segmented controls (.oa-seg look): the selected option is the plate. */
+.apSeg{display:flex;padding:3px;gap:0;border-radius:5px;background:var(--oa-s2);box-shadow:inset 0 0 0 1px var(--oa-edge)}
+#settings .apSeg label{position:relative;flex:1;display:grid;place-items:center;min-width:0;min-height:30px;margin:0;padding:4px 8px;border-radius:3px;font-size:13px;font-weight:500;color:var(--oa-ink2);cursor:pointer;white-space:nowrap}
+#settings .apSeg label:hover{color:var(--oa-ink);background:var(--oa-s3)}
+#settings .apSeg label:has(input:checked){color:var(--oa-plate-ink);background:var(--oa-plate);font-weight:700}
+#settings .apSeg label:has(input:focus-visible){outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:-2px}
 #settings .apSeg span{overflow:hidden;text-overflow:ellipsis;max-width:100%}
-#settingsAppearance .apHint{margin:6px 0 0;font-size:12px;line-height:1.4;color:#b5bac1}
+#settingsAppearance .apHint{margin:6px 0 0;font-size:12.5px;line-height:1.4;color:var(--oa-ink3)}
 .apWidth{display:flex;align-items:center;gap:10px}
-#settings #apWidth{flex:1;margin:0;padding:0;border:0;background:none;accent-color:var(--blurple,#5865f2)}
-#settings #apWidthReset{flex:none;padding:6px 10px;border-radius:6px;font-size:13px;background:var(--ap-input);color:#dbdee1}
-#settings #apWidthReset:hover{background:var(--ap-hover);color:white}
-.apSample{margin:2px 0 0;padding:6px 0 8px;border-radius:8px;background:var(--ap-surface);box-shadow:inset 0 0 0 1px var(--ap-line);pointer-events:none}
+#settings #apWidth{flex:1;margin:0;padding:0;border:0;background:none;accent-color:var(--oa-ink)}
+#settings #apWidthReset{flex:none;padding:0 10px;height:28px;border-radius:var(--oa-r-ctl);font-size:13px;background:var(--oa-s3);color:var(--oa-ink)}
+#settings #apWidthReset:hover{background:var(--oa-s4)}
+.apSample{margin:2px 0 0;padding:6px 0 8px;border-radius:var(--oa-r-bug);background:var(--oa-s2);box-shadow:inset 0 0 0 1px var(--oa-rule);pointer-events:none}
 .apSample .message{display:flex;margin-top:0}
-@media(max-width:900px),(max-height:640px){
+@media(max-width:1000px),(max-height:640px){
   .apThemes{gap:8px}
-  .apPreview{height:44px}
-  .apPreview .s{padding-block:6px}.apPreview .m{padding-block:7px 5px}
-  #settings .apTheme{padding:6px 6px 8px}
-  .apTheme b{margin-top:4px}
-  #settingsAppearance .apSection{margin-bottom:10px}
-  #settingsAppearance legend,#settingsAppearance .apLabel{margin-bottom:6px}
-  #settingsAppearance .apHint{margin-top:4px}
-  .apGrid{gap:2px 14px}
+#settings .apTheme{padding:9px 12px}
+#settingsAppearance .apSection{margin-bottom:10px}
+#settingsAppearance legend,#settingsAppearance .apLabel{margin-bottom:6px}
+#settingsAppearance .apHint{margin-top:4px}
+.apGrid{gap:2px 14px}
 }
-@media(max-width:640px){.apGrid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:640px){.apGrid,.apThemes{grid-template-columns:minmax(0,1fr)}
+}

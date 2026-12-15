@@ -93,6 +93,8 @@ FunctionEnd
   !insertmacro CheckDir "$INSTDIR"
   !insertmacro CheckDir "$INSTDIR\resources"
   !insertmacro CheckDir "$INSTDIR\locales"
+  !insertmacro CheckDir "$INSTDIR\resources\native"
+  !insertmacro CheckDir "$INSTDIR\resources\native\LICENSES"
   ReadRegStr $registered HKCU "${STAGE_KEY}" "UninstallString"
   ${If} $registered != '"$INSTDIR\Uninstall.exe"'
     !if "${mode}" == "remove"
@@ -110,6 +112,13 @@ FunctionEnd
   Delete "$work"
   CreateDirectory "$work\old\locales"
   CreateDirectory "$work\old\resources"
+  ; Native helpers (resources\native, flat, plus its LICENSES) when this build has them.
+  !ifdef SOUNDSTAGE_NATIVE
+    CreateDirectory "$work\old\resources\native"
+  !endif
+  !ifdef SOUNDSTAGE_NATIVE_LICENSES
+    CreateDirectory "$work\old\resources\native\LICENSES"
+  !endif
   IfErrors unsafe
 !macroend
 
@@ -179,6 +188,12 @@ Section "Install"
   StrCmp $0 "${ASAR_SHA256}" 0 restore
   CreateDirectory "$INSTDIR\locales"
   CreateDirectory "$INSTDIR\resources"
+  !ifdef SOUNDSTAGE_NATIVE
+    CreateDirectory "$INSTDIR\resources\native"
+  !endif
+  !ifdef SOUNDSTAGE_NATIVE_LICENSES
+    CreateDirectory "$INSTDIR\resources\native\LICENSES"
+  !endif
   IfErrors restore
   ; Take the launcher out first and publish it last. A failed move rolls back.
   !insertmacro CheckClosed
@@ -255,6 +270,30 @@ SectionEnd
   ${EndIf}
 !macroend
 
+; ts3server:// / tsserver:// handlers are registered only from Soundstage's
+; opt-in setting (protocol-handler.mjs). Remove a handler only when its open
+; command runs THIS installation's Soundstage.exe; another client's handler
+; (or a portable Soundstage elsewhere) is left exactly as it is.
+!macro RemoveLinkHandler scheme
+  ClearErrors
+  ReadRegStr $0 HKCU "Software\Classes\${scheme}\shell\open\command" ""
+  ${IfNot} ${Errors}
+    StrLen $1 "$INSTDIR\Soundstage.exe"
+    StrCpy $2 0
+    ${Do}
+      StrCpy $3 $0 $1 $2
+      ${If} $3 == ""
+        ${Break}
+      ${EndIf}
+      ${If} $3 == "$INSTDIR\Soundstage.exe"
+        DeleteRegKey HKCU "Software\Classes\${scheme}"
+        ${Break}
+      ${EndIf}
+      IntOp $2 $2 + 1
+    ${Loop}
+  ${EndIf}
+!macroend
+
 Section "Uninstall"
   !insertmacro BeginChange remove
   !insertmacro Backup "Soundstage.exe"
@@ -265,9 +304,14 @@ Section "Uninstall"
   ; Only after nothing can roll back: a restored installation keeps its shortcuts.
   !insertmacro RemoveLink "$SMPROGRAMS\Soundstage.lnk"
   !insertmacro RemoveLink "$DESKTOP\Soundstage.lnk"
+  !insertmacro RemoveLinkHandler "ts3server"
+  !insertmacro RemoveLinkHandler "tsserver"
   SetOutPath "$TEMP"
   RMDir /r "$work"
   RMDir "$INSTDIR\locales"
+  ; Only when empty (never recursive): resources\native\LICENSES, then resources\native.
+  RMDir "$INSTDIR\resources\native\LICENSES"
+  RMDir "$INSTDIR\resources\native"
   RMDir "$INSTDIR\resources"
   RMDir "$INSTDIR"
   Goto done

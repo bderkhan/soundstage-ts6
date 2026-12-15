@@ -141,11 +141,21 @@ export function createWhisper({api,warn,activity,voice,state,pttCode=()=>'Contro
     keyState(`Whisper key set to ${keyName(code)}.`); sync()
   }
   const editable=t=>t?.isContentEditable || t?.tagName==='TEXTAREA' || t?.tagName==='SELECT' || t?.tagName==='INPUT' && !['checkbox','radio','range','button','submit'].includes(t.type)
+  // Hold sources: 'app' (the whisper key in this window) and 'global' (a
+  // global hold key, ui/hotkeys.js). The whisper runs while either is held;
+  // blur, hiding the window or a lost key-up release only the in-app source.
+  const sources=new Set()
+  function hold(source,down){
+    if(source!=='app' && source!=='global') return
+    if(down){ sources.add(source); if(!held) void begin(); return }
+    if(!sources.delete(source)) return
+    if(!sources.size) end()
+  }
   // A key-up can be lost to a system grab without a blur. For a modifier
-  // key, any later input showing that modifier released ends the whisper.
+  // key, any later input showing that modifier released ends the in-app hold.
   function released(e){
-    const mod=held && /^(Alt|Control|Shift)(Left|Right)$/.exec(code)?.[1]
-    if(mod && !e.getModifierState(mod) && !(mod==='Alt' && e.getModifierState('AltGraph'))) end()
+    const mod=sources.has('app') && /^(Alt|Control|Shift)(Left|Right)$/.exec(code)?.[1]
+    if(mod && !e.getModifierState(mod) && !(mod==='Alt' && e.getModifierState('AltGraph'))) hold('app',false)
   }
   for(const type of ['pointerdown','pointermove']) window.addEventListener(type,released,true)
   window.addEventListener('keydown',e=>{
@@ -154,15 +164,15 @@ export function createWhisper({api,warn,activity,voice,state,pttCode=()=>'Contro
     if(!state() || editable(e.target)) return
     // Also keeps Alt from toggling the hidden menu bar.
     e.preventDefault()
-    if(!e.repeat) void begin()
+    if(!e.repeat) hold('app',true)
   },true)
   window.addEventListener('keyup',e=>{
     if(e.code!==code) return
     if(held || !editable(e.target)) e.preventDefault()
-    end()
+    hold('app',false)
   },true)
-  window.addEventListener('blur',()=>end())
-  document.addEventListener('visibilitychange',()=>{ if(document.hidden) end() })
+  window.addEventListener('blur',()=>hold('app',false))
+  document.addEventListener('visibilitychange',()=>{ if(document.hidden) hold('app',false) })
   async function begin(){
     if(held) return
     const v=voice(), mine=held={turn:++turn}
@@ -204,6 +214,8 @@ export function createWhisper({api,warn,activity,voice,state,pttCode=()=>'Contro
   // Release: stop encoding at once (queued frames are discarded), then tell
   // the server the whisper ended. Safe to call any time.
   function end(silent=false){
+    // Ended for any reason: every source has to press again.
+    sources.clear()
     const h=held
     if(!h) return
     held=null
@@ -267,5 +279,5 @@ export function createWhisper({api,warn,activity,voice,state,pttCode=()=>'Contro
     return has(p)
   }
   sync()
-  return {update,receive,reset,deafened,end,has,toggle,get key(){return code},get targets(){return targets}}
+  return {update,receive,reset,deafened,end,hold,has,toggle,get key(){return code},get targets(){return targets},get holds(){return [...sources]}}
 }

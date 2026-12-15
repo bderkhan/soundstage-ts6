@@ -4,243 +4,178 @@
 
 # Soundstage
 
-**An independent, Discord-style desktop client for TeamSpeak 6 servers — with simultaneous multi-stream viewing, a freeform drag-and-resize canvas, and native or browser pop-outs.**
+**An independent, open-source desktop client for TeamSpeak 6 servers — built with the broadcast-grade On Air interface, simultaneous 4K multi-streaming, a built-in RAM-only replay buffer & clip editor, a local soundboard, and bring-your-own-key AI agents.**
 
 Windows and Linux x64 · Open-source community alpha · MIT license
 
-[Download](#download) · [Features](#what-makes-soundstage-stand-out) · [Screenshots](#screenshots) · [Keyboard Shortcuts](#keyboard-shortcuts) · [Build from Source](#build-from-source) · [Privacy & Security](#privacy--security)
+[Download](#download) · [What's Inside](#what-makes-soundstage-stand-out) · [Screenshots](#screenshots) · [In-App Updates](#upgrading--in-app-updates) · [Keyboard Shortcuts](#keyboard-shortcuts) · [Privacy & Security](#privacy--security) · [Build from Source](#build-from-source)
 
 </div>
 
-![Soundstage in a voice call: Freeform Canvas with a large game stream, code-editor and music-studio streams side by side, a picture-in-picture visualizer with Stream info, the channel tree with speaking rings and channel chat](docs/screenshots/hero-canvas.png)
+![Soundstage On Air in a voice call: a game stream as the large program picture with a white name plate, a code editor and a music studio stream beside it, and the header tally rack showing a red Clip 3:00 bug for the replay buffer and a red NOVA bug because an AI agent hears the channel](docs/screenshots/hero-on-air.png)
 
 > [!NOTE]
 > Soundstage is an independent, open-source community project. It is not affiliated with or endorsed by TeamSpeak Systems or Discord. It is alpha software: read [Alpha status](#alpha-status) before you rely on it.
 
-Connect directly to any TeamSpeak 6 server you choose. You don't need a hosted gateway, an administrator account or the official desktop client.
+Connect directly to any TeamSpeak 6 server you choose. No account, no hosted gateway, no telemetry, and no official desktop client required.
+
+---
 
 ## Download
 
-**[Get the latest release](https://github.com/bderkhan/soundstage-ts6/releases/latest)**
+**[Get the latest release (`v0.1.2-alpha.4`)](https://github.com/bderkhan/soundstage-ts6/releases/latest)**
 
 | Platform | File | What it is |
 | --- | --- | --- |
-| Windows x64 | `Soundstage-0.1.2-alpha.3-Setup-x64.exe` | Per-user installer with Start menu and desktop shortcuts |
-| Windows x64 | `Soundstage-0.1.2-alpha.3-Portable-x64.exe` | No installer; unpacks to a temporary folder each time it starts |
-| Debian / Ubuntu x64 | `soundstage-ts6_0.1.2~alpha.3_amd64.deb` | System package with the setuid Chromium sandbox helper |
-| Linux x64 | `Soundstage-0.1.2-alpha.3.AppImage` | Single file; needs FUSE 2 and a working Chromium sandbox |
-| All | `SHA256SUMS.txt` | SHA-256 checksums for the files above |
+| Windows x64 | `Soundstage-0.1.2-alpha.4-Setup-x64.exe` | Per-user installer with safe atomic upgrades, Start menu & desktop shortcuts, and 1-click in-app updates |
+| Windows x64 | `Soundstage-0.1.2-alpha.4-Portable-x64.exe` | Standalone executable; no installer required |
+| Debian / Ubuntu x64 | `soundstage-ts6_0.1.2~alpha.4_amd64.deb` | System package with the root-owned setuid Chromium sandbox helper and desktop entry |
+| Linux x64 | `Soundstage-0.1.2-alpha.4.AppImage` | Single-file package with atomic self-replacing in-app updates (needs FUSE 2 & sandbox) |
+| All | `SHA256SUMS.txt` | SHA-256 checksums verified both manually and automatically by the in-app updater |
 
-Check your download before you run it: `sha256sum -c SHA256SUMS.txt --ignore-missing` on Linux, or `Get-FileHash <file> -Algorithm SHA256` in PowerShell, and compare the result with `SHA256SUMS.txt`.
+Verify your download before running it:
+- **Linux:** `sha256sum -c SHA256SUMS.txt --ignore-missing`
+- **Windows (PowerShell):** `Get-FileHash .\Soundstage-0.1.2-alpha.4-Setup-x64.exe -Algorithm SHA256`
 
-**Windows**
+### Upgrading & In-App Updates
 
-- The builds are not code-signed yet, so Microsoft Defender SmartScreen may warn that it doesn't recognize the app. Run it only if the checksum matches.
-- Setup installs Soundstage for your account in `%LOCALAPPDATA%\Programs\Soundstage`. Setup and the uninstaller change nothing while Soundstage is running: close it, then choose **Retry**. If an upgrade fails partway, Setup restores the previous version. Neither touches your profile (see [Local data](#local-data)), and the uninstaller only removes shortcuts that still point to Soundstage.
+- **Reinstalling or upgrading on Windows:** Run the new `Setup-x64.exe` directly over an older version. Setup verifies Soundstage is closed (waiting up to 15 s if launched by an update), stages the entire new build, verifies `app.asar`'s SHA-256 checksum, backs up the old files, atomically swaps in the new version, and removes the staging folder. If anything fails partway, it automatically restores the previous version. Your identities, saved servers, soundboard clips, and settings in `%APPDATA%\Soundstage` are never touched.
+- **Upgrading on Linux:** Install the new `.deb` with `sudo apt install ./soundstage-ts6_*.deb` to replace `/usr/lib/soundstage-ts6` cleanly in place, or replace your `.AppImage` file.
+- **In-app updates (TeamSpeak style):** Click **Updates** on the start screen or open **Settings → App → Updates** to check GitHub Releases on demand, or turn on **Check for updates on startup** (off by default so fresh launches make zero network requests). Every update downloads `SHA256SUMS.txt` first, verifies the streaming SHA-256 hash into a `0600` `.part` file, asks before disconnecting if you're in a voice call, and then:
+  - **Windows Setup:** runs the new installer silently (`/S /LAUNCH`) and relaunches Soundstage automatically.
+  - **Linux AppImage:** atomically swaps over your current `.AppImage` and relaunches.
+  - **Windows Portable & `.deb`:** saves verified files safely without clobbering and gives you a one-click launch / `apt install` copy command.
 
-**Linux**
+### Quick Start
 
-- Install the `.deb` with your package manager. It installs Soundstage in `/usr/lib/soundstage-ts6` with the Chromium sandbox helper, a `soundstage-ts6` command and a desktop entry.
-- The AppImage needs FUSE 2 for mounting and a working Chromium sandbox. If your distribution restricts user namespaces, use the Debian package instead.
-- Soundstage never turns the Chromium sandbox off: without one it refuses to start. Don't run it as root or with `--no-sandbox`.
+1. Enter your TeamSpeak 6 server's hostname or IP (with `:port` if non-default, e.g. `voice.example.org:12000`).
+2. Choose a nickname, enter the server password if needed, and click **Connect**. You join ready to talk on voice activity (enable **Join servers muted** in Voice settings if you prefer starting muted).
+3. Press **Ctrl+K** to jump channels, click **Voice Connected** to expand the stage, or open **Voice settings**, **Identity**, or **Clip editor** right from the start screen before connecting.
 
-### Connect to a server
-
-1. Enter the server's hostname or IP address. Include the voice port if it isn't the default, for example `voice.example.org:12000` or `[2001:db8::1]:12000`. Ask the server operator if you need access.
-2. Choose a nickname, enter the server password if there is one, and select **Connect**. You join ready to talk on voice activity; turn on **Join servers muted** in **Voice settings** to start muted instead. If the microphone is unavailable or access is refused, you stay connected and muted.
-3. Select a channel to join, a member to message them, or **Voice Connected** to open the call. Press **Ctrl+K** to find a channel.
-4. Choose devices, voice activity or push-to-talk in **Voice settings**, which you can open before you connect.
-
-## What makes Soundstage stand out
-
-### Freeform Canvas and multi-stream stage
-
-Watch and share several streams at once, side by side.
-
-- **Grid** shows every stream at the same size; drag a tile to reorder it.
-- **Spotlight** puts one stream up front with the others in a filmstrip.
-- **Canvas** lets you place streams anywhere. Drag a tile by its picture or title, resize it from all four corners and all four edges with 8 px magnetic snapping and alignment guides (hold **Shift** to place freely), overlap tiles as picture-in-picture, and raise any tile with a click.
-- **Fit / Fill** per tile: show the whole picture, or fill the tile edge to edge.
-- **Stream info** per tile shows the received resolution and measured frame rate. It's off by default.
-- **Watch** one stream, then **+ Watch too** for more. Extra streams start muted, and each has its own volume when the sender shares audio.
-
-### Pop-outs anywhere
-
-- Pop out one stream, the whole stage, or a subset you choose with **Choose streams to pop out** (three or more streams).
-- **Desktop window:** a native window with its own Grid, Spotlight and Canvas layouts, Fit / Fill, **Keep on top**, **Full screen** and **Reattach**.
-- **Browser view:** a one-time view in Chrome or Edge on the same computer, decoded with WebCodecs. Soundstage relays only the streams you chose over loopback, and the link works once and expires after 30 seconds.
-- Audio always stays in the main window.
-
-### Discord-grade desktop experience
-
-- Server rail with opt-in saved servers, a collapsible channel tree, a **Ctrl+K** quick switcher and compact drawers for small windows. Saved servers can have an optional **alias** (shown in the saved list and the rail instead of the address) and a **default channel** that you join automatically after connecting, if it exists and has no password. **Edit** changes a saved server without connecting.
-- **Ctrl+F** searches the open conversation (channel or private chat): matches are highlighted, **Enter** and **Shift+Enter** step through them, **Esc** closes the search first.
-- Select your name in the bottom-left corner for your profile card: set **Online** or **Away** with a message, **change your nickname** while connected, **copy your TS6 unique ID**, or open **Identity & Security**.
-- Rich chat: `**bold**`, `*italic*`, `~~strikethrough~~`, quotes, inline code and fenced code blocks with a **Copy** button. Copying a message keeps its formatting marks.
-- An offline emoji picker (**Ctrl+E**) with search and recents. It loads nothing from the internet.
-- Server chat, private messages with typing indicators, @-mention highlights and synthesized notification sounds with their own volume (0–100 %, default 70 %). **Quiet mode** (do not disturb) holds back notification sounds and overlay chat toasts; short, soft tones confirm **mute**, **unmute**, **deafen** and **undeafen** (**Mute & deafen sounds**, on by default).
-- Clickable web links are opt-in, and Soundstage asks before opening your browser. No link previews.
-- **Voice settings** and **Identity** are available on the connection screen, before you join anything.
-- **Appearance** (**Settings → Appearance**): **Dark**, **Onyx** (true black for OLED) and **Ash** themes applied before the first paint, **Compact / Default / Spacious** density, **90–120 %** chat font scale, **12-hour / 24-hour** timestamps (updates messages on screen immediately), and a **draggable channel list width** (196–340 px, double-click to reset).
-- An optional, off-by-default [desktop overlay](#desktop-overlay) that shows who is talking on top of games and apps, without hooking into them.
-- Optional, off-by-default [tray icon, minimize to tray, global Mute / Deafen / Away hotkeys and start on login](#tray-global-hotkeys-and-startup).
-
-### Native TeamSpeak 6 protocol, no gateway
-
-- Direct UDP voice and text through [teamspeak-js](https://github.com/HoneyBBQ/teamspeak-js), with Opus voice encoded and decoded through WebCodecs.
-- Voice activity detection or push-to-talk with a key you choose (while Soundstage is focused). A **push-to-talk release delay** (0–1000 ms, default 200 ms) keeps sending briefly after you let go so the end of a word isn't cut off; muting, deafening or disconnecting ends it at once.
-- **Microphone input gain** (0–200 %, default 100 %) in Voice settings, applied before noise suppression; the microphone test meter follows it.
-- Noise suppression you choose in **Voice settings**: **Off** or **Standard** (Chromium's WebRTC suppression) add no delay; **AI Fast** and **AI Clean** run the bundled [FastEnhancer](https://github.com/ryyr-ry/fastenhancer-web) Tiny or Base model on your device and add 18.7 ms. Standard is the default. If the AI engine can't start, Soundstage switches to Standard and says so; your microphone keeps working.
-- **Echo cancellation** and **Automatic gain control** switches, and **Test microphone** with a level meter and optional *Hear yourself* playback. The test opens the microphone only when you select it, never sends anything, and stops when Voice settings close.
-- Push-to-whisper: hold a separate key to talk only to the members and channels you pick, in any channel.
-- **Local voice recording:** opt-in **Record** button in the voice dock and call bar saves a single mixed Opus/WebM (`48 kHz`, `96 kbps`, `0600`) to the file you pick after setting the native TeamSpeak `client_is_recording` flag so everyone on the server sees you are recording; chunks flush every 1.5 s for crash safety, and recording stops cleanly on channel switch, disconnect or close.
-- Channel files: browse, upload, download, or drop a file onto the chat. Soundstage asks before every upload.
-- Channel and member actions from the right-click menu: create, edit, move or delete channels, read descriptions, and poke, move, kick or ban members. The server decides what you're allowed to do.
-- **User menu** on anyone in the channel tree, the member list or a call tile (right-click or **Shift+F10**): their own **volume from 0 to 200%** (applies while you drag, double-click for 100%, kept per person across reconnects), **Mute for me** (also asks the server to stop sending you their voice), **Send Message**, **Watch Stream** when they're live in your channel, **Add to / Remove from Whisper List**, **User Info** (client version and platform, connected and idle time, away message, server and channel groups, TS6 UID), **Manage Groups** for admins, **Copy Nickname**, **Copy TS6 UID**, and the moderation actions.
-- **Server tools:** ban list and unban, bans by unique ID, server and channel groups, privilege keys (create for a server group or a channel group in a channel, copy, delete), invite passwords (temporary server passwords for 1 hour, 24 hours or 7 days, with copy and delete), server info (version, platform, uptime, slots) with the server name and welcome message, and privilege key redemption.
-- **TeamSpeak avatars** on the channel tree, member list, chat and call tiles, downloaded only when someone has one. Set, replace or remove your own in **Settings → Account & App**.
-- **Offline messages:** the envelope beside the server name opens your TeamSpeak inbox on that server: read (marks it read), delete, and leave a message for someone on the server or by unique ID, even while they're offline.
-- On-demand **Connection info** with ping, packet loss and traffic. It polls only while open.
-- Away status with a message, a live nickname change (the server decides whether a name is free or allowed), and **per-member voice volume** from 0 to 200 % with **Mute locally**, in the member list (double-click the slider for 100 %) and in a member's right-click menu. It is saved for that person's TeamSpeak unique ID on this device, so it comes back when they rejoin or you reconnect, whatever client ID the server gives them.
-
-### Private by default
-
-A blank first run, no network connections until you select **Connect**, an encrypted local identity, an always-on Chromium sandbox and no saved passwords. See [Privacy & Security](#privacy--security).
+---
 
 ## Screenshots
 
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/screenshots/multistream-grid.png" alt="Four live streams in an equal 2x2 grid with Stream info on every tile and the member list showing speaking rings and an away badge">
-      <p><b>Multi-stream grid.</b> Four live streams with per-tile Stream info, controls and a member list with speaking and away indicators.</p>
+      <img src="docs/screenshots/soundboard-on-air.png" alt="Onyx true-black theme in a call with the Soundboard cart wall docked under the stage. The Countdown cart is playing to the channel in red with a countdown and progress bar, Stop all is red, and the header shows Board, Clip 3:00 and NOVA tally bugs">
+      <p><b>Soundboard, on air.</b> Your own sounds, stored on your PC and sorted into categories. A cart turns red while it plays to the channel, and the header tally shows Board. Channel and Just me levels are separate. Shown in Onyx, the true-black theme.</p>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/screenshots/popout-viewer.png" alt="Desktop pop-out window in Canvas layout: a full-size game stream with three overlapping picture-in-picture streams and Keep on top, Full screen and Reattach buttons">
-      <p><b>Desktop pop-out.</b> A detached window with its own Canvas, plus Keep on top, Full screen and Reattach.</p>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <img src="docs/screenshots/chat-and-tools.png" alt="Channel chat with bold, italic, strikethrough, quote, mention and a fenced code block with a Copy button, with the emoji picker open">
-      <p><b>Chat and tools.</b> Markdown, a code block with Copy, mentions and the offline emoji picker.</p>
-    </td>
-    <td width="50%" valign="top">
-      <img src="docs/screenshots/stream-presets.png" alt="Share dialog listing windows with thumbnails and the Resolution, Frame rate and Priority presets">
-      <p><b>Share presets.</b> Pick a window, screen or camera, then set resolution up to 4K, frame rate, bitrate and whether to favor motion or sharp text.</p>
+      <img src="docs/screenshots/media-files-viewer.png" alt="Files tab of the side column listing 681 MB of channel files, largest first, with a kind meter and filters, while a channel video plays on the stage with Back to live stream, Edit a copy, Save to this PC and Delete from server">
+      <p><b>Channel files and viewer.</b> See what takes space in a channel and sort it largest first. Play a file on the stage while the live stream keeps going in the multiview, one click from Back to live stream.</p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/screenshots/first-run.png" alt="Blank first-run connection screen with empty fields, an unchecked Remember option and Identity and Voice settings buttons">
-      <p><b>First run.</b> Empty fields, nothing remembered, and Identity and Voice settings before you connect.</p>
+      <img src="docs/screenshots/editor-rundown.png" alt="Clip editor building a six-section montage from two recordings: program monitor, overview waveform with In and Out, a Rundown list with thumbnails and a proportional program strip">
+      <p><b>Clip editor.</b> Mark In and Out, press Enter, and build a montage in the Rundown from several recordings. Reorder with drag or Alt+arrow keys, then save as H.265 where the PC supports it.</p>
     </td>
     <td width="50%" valign="top">
-      <p>All screenshots come from the real app on Linux, connected to a disposable local test server. Names, channels, saved servers and messages are fictional, and the streams are generated test videos.</p>
+      <img src="docs/screenshots/ai-agents-studio.png" alt="Settings, AI agents: an agent named Nova with voice and text, a tested key, and a preview of how the channel sees it, with HEARS and AI bugs and the plain-text join notice">
+      <p><b>AI agents, bring your own key.</b> Set up an agent with your own provider or a local server. The preview shows exactly what the channel will see: an AI label, a Hears bug while it listens, and a plain join notice.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/clip-that-ash.png" alt="Ash light theme, Settings, Clip That turned on: a 3:00 replay length, a full level meter, Voice and video from the stream you watch with party chat included, and a memory meter at 37 MB of a 1 GB limit">
+      <p><b>Clip That, in memory only.</b> Keep the last 15 seconds to 8 minutes and save a clip after the moment happens. The buffer never touches your SSD. Shown in Ash, the light theme for bright rooms.</p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/first-run.png" alt="Blank first-run connection screen with empty fields, an unchecked Remember option, and Identity, Voice settings, Updates and Clip editor buttons">
+      <p><b>First run.</b> Empty fields and nothing remembered. Nothing connects until you press Connect.</p>
     </td>
   </tr>
 </table>
 
+All screenshots come from the real packaged app on Linux connected to a disposable local test server. Names, channels, files, sounds, and messages are fictional; streams, clips, and sounds are generated test media, and the AI agent answers from a local test endpoint.
+
+---
+
+## What makes Soundstage stand out
+
+### Broadcast-grade "On Air" interface
+- **Three purpose-built themes:** **Dark** (broadcast navy), **Onyx** (true black for OLED), and **Ash** (a crisp light daylight-studio theme with a dark video wall — updated in `alpha.4`), plus Compact / Default / Spacious density, 90–120% chat font scaling, 12h/24h timestamps, and a resizable channel sidebar (196–340 px).
+- **Honest header tally rack:** Live state is always visible at a glance with strict broadcast colour semantics — **red** only when recording, broadcasting, or sending audio to an AI agent; **green** when voice is live/speaking; **amber** when something needs your attention (muted, deafened, mic lost, errors). Zero glow, blur, emoji UI tells, or pulsing clutter.
+
+### Simultaneous 4K multi-streaming, Freeform Canvas & Pop-Outs
+- **Watch multiple streams at once:** **Grid** (equal tiles, drag-to-reorder), **Spotlight** (large program feed + filmstrip), or **Freeform Canvas** (drag anywhere, resize from all 4 corners/4 edges with 8 px magnetic snapping, picture-in-picture overlap, per-tile Fit/Fill).
+- **1080p / 1440p / 4K up to 60 fps:** Low / Medium / High bitrate presets (up to 20 Mbps video + 256 kbps stereo Opus audio), priority modes (Balanced / Smooth motion / Sharp text), per-tile Stream Info, and native-resolution 4K **Snapshot** (click to save PNG, Shift+click to copy).
+- **Per-app stream audio & echo fix:** Share just one app or game's audio without capturing your friends' voices — powered by a dedicated Windows WASAPI process-loopback helper (`soundstage-loopback.exe` + `restrictOwnAudio` echo guard) on Windows and PipeWire (`venmic`) on Linux, with a live audio level meter right in the Share dialog.
+- **Pop-outs anywhere:** Detach one stream, a chosen subset, or the full stage into a native OS window (with its own Canvas/Grid/Spotlight, Keep on top, Full screen, Reattach) **or** a local loopback browser view in Chrome/Edge (one-time 30 s ticket, zero network exposure, single audio owner in the main window).
+
+### "Clip That" — 8-minute RAM-only replay buffer
+- **Zero SSD wear:** Keeps the last **15 seconds to 8 minutes** strictly in RAM (configurable `512 MB` / `1 GB` / `2 GB` cap, oldest chunks roll off automatically). Nothing is written to disk while armed, and leaving the channel or disconnecting wipes the buffer immediately.
+- **Include party chat (default ON):** Mixes everyone in your voice channel plus your mic into video clips so reactions are always captured, with a single toggle in **Settings → Clip That** to switch it off for clean game-only video (automatically clearing the server recording indicator when buffering only your own game).
+- **H.265 where supported:** Uses hardware GPU H.265 (`hvc1`) on supported Windows GPUs for small, crisp files (~32% smaller than H.264), falling back cleanly to AV1/VP9/H.264 on software hosts.
+- **Save, auto-share, or jump straight to the editor:** Pick once after your first clip whether to save locally or auto-post to channel chat (changeable anytime in Settings), with clean `.oa-clip` cards in chat that never download until someone presses **Play**.
+
+### Built-in Clip Editor ("Rundown")
+- **Simple trimming & multi-clip montages:** Open recordings directly from Clip That, Channel Files (**Edit a copy**), local files, or drag-and-drop — even before connecting to a server.
+- **Source & Program monitors:** Mark **In** (`I`) and **Out** (`O`), scrub waveforms, press **Enter** to add sections to the **Rundown**, split (`S`), duplicate, mute individual sections, and reorder with drag-and-drop or `Alt+Up/Down` with unlimited Undo/Redo and automatic project saving.
+- **Hardware-accelerated saving:** Exports fast-start MP4s using GPU H.265 (`hvc1`) on Windows GPUs, AV1 fallback on Linux/CPU, or **Plays everywhere (H.264)**, with honest per-PC encoder info, live cancel, and inline H.265 decoding on *every* Soundstage client via the bundled `@hevcjs` WASM decoder.
+
+### Channel Files, Space Manager & On-Stage Media Viewer
+- **See what's eating server space:** The widened **Files** tab lists per-channel or server-wide files (`0` bytes downloaded on scan), breaks down space by Video / Clips / Images / Other, sorts **Largest first**, and supports multi-select batch deletion with honest reconciliation and folder-contents confirmation.
+- **Play on the stage without leaving the call:** Videos (including H.265 via `@hevcjs` on Linux/non-HEVC PCs) and images play right on the stage on demand while live streams continue muted underneath — click **Back to live stream** to snap straight back, or **Edit a copy** to open the clip in the editor. Files >64 MB ask first and stream through an AES-256-CTR RAM-keyed encrypted cache (`ssmedia://`) wiped on close or disconnect.
+- **One-click Admin Clip Permissions:** Server Tools includes **Clips and files** (plus a one-time first-connect prompt for admins) to let members upload clips without manually hunting TeamSpeak permission IDs — keeping delete off by default and restoring prior group permissions byte-for-byte if turned off.
+
+### Local Soundboard Cart Wall
+- **Broadcast-style cart wall:** Docked cleanly under the stage (`Ctrl+Shift+B`, dock button, or header `Board` tally) — never covering live video.
+- **Up to 256 local sounds (2 GB total) on your PC:** Import `.wav`, `.ogg`, `.opus`, `.mp3`, `.flac`, or `.m4a` via picker or drag-and-drop, organize by colour-coded categories, trim start/end, set per-clip volume, and bind global slot hotkeys (`sb:1`..`sb:24` + **Stop all**).
+- **Clean audio & honest gating:** Automatic `-16 LUFS` (BS.1770-4) loudness levelling, mixed *after* AI noise suppression so sound clips are never distorted by voice denoisers, separate Channel & Just me faders, and automatic local-only preview while muted or lacking channel talk power.
+
+### Bring-Your-Own-Key (BYOK) AI Agents
+- **Your keys, your providers:** Configure voice or text AI companions using your own API keys for **OpenAI**, **xAI**, **ElevenLabs**, **Anthropic**, or any **local/custom OpenAI-compatible server** (like Ollama). Keys are encrypted at rest via OS secure storage (`safeStorage`), pasted directly in the main process, and never exposed to renderer DOM or logs.
+- **Transparent in every channel:** Summoned companions join as real TeamSpeak clients (`<Name> [AI]`) with an `AI` badge, native `client_is_recording=1` while listening, a red `<Name> hears` tally bug, a plain-text join notice visible to official TS6 clients too, owner **Stop / Mute / Dismiss** controls, and a live **"How #channel sees Agent"** preview + spend estimate in Settings.
+- **Private Local Assistant:** Prefer not to summon a bot into the room? Use **Just me** for a private drawer with typed or Push-to-Ask answers played only to you, with an optional **Post to #channel** button per reply.
+
+### Native TeamSpeak 6 protocol, Global Hotkeys & Streamer Mode
+- **Direct native protocol:** Voice, channels, permissions, chat, file transfers, avatars, offline messages, whispers, and server administration directly over [teamspeak-js](https://github.com/HoneyBBQ/teamspeak-js) with WebCodecs Opus.
+- **Global hold & Mouse 4/5 hotkeys:** System-wide Push-to-Talk, Push-to-Whisper, Clip That, Soundboard slots, and Mute/Deafen/Away — powered by an isolated input-hook utility process (`libuiohook`) on Windows/X11 and native `org.freedesktop.portal.GlobalShortcuts` on Wayland, with an interactive **Keybinds** tab and live **Test bind**.
+- **Streamer Mode (`Ctrl+Alt+S`):** Automatically arms on whole-screen capture (opt-in), redacts server addresses, DMs, invite passwords, and API keys to clean dots, hides server banners, mutes notification chimes, and applies OS capture-exclusion where supported.
+- **TS6 platform depth:** 1-click temporary invite links & `ts3server://` / `tsserver://` protocol handling (with 60 s clipboard auto-clear), built-in & custom TS6 channel/server/group icons & badges, opt-in server banners & host messages, phonetic nicknames/descriptions/complaints, multi-identity manager (up to 16 encrypted identities, selectable per saved server), local per-user aliases & private notes, customizable sound packs (Soundstage / Classic / Minimal + custom `.wav`/`.ogg`/`.mp3` per event), right-click user menu (0–200% UID-persistent volume + Mute for me + Manage Groups), AI voice noise suppression (`FastEnhancer` Tiny/Base), live mic test & soft-limiter, local voice recording, Auto-Away, desktop overlay, and system tray.
+
+---
+
 ## Keyboard shortcuts
 
-Shortcuts work while a Soundstage window is focused, except the overlay lock key, which is system-wide while the overlay is shown, and the optional global Mute / Deafen / Away hotkeys you set in Settings. System-wide push-to-talk isn't available yet. Press **Ctrl+/** or **?** in the app for the full list.
+Press **Ctrl+/** or **?** inside Soundstage for the complete interactive shortcut sheet.
 
 | Where | Keys | Action |
 | --- | --- | --- |
 | Anywhere | **Ctrl+K** | Quick channel switcher |
 | Anywhere | **Ctrl+/** or **?** | Show keyboard shortcuts |
-| Anywhere | **Esc** | Close the nearest menu, panel or dialog. Never disconnects |
-| Voice | **Right Ctrl** (hold, rebindable) | Push to talk, when Transmit is set to push-to-talk |
-| Voice | **Right Alt** (hold, rebindable) | Push to whisper to your whisper list |
-| Chat | **Enter** · **Shift+Enter** | Send · new line |
-| Chat | **Ctrl+E** | Open or close the emoji picker |
-| Chat (conversation visible) | **Ctrl+F** · **Enter** · **Shift+Enter** · **Esc** | Search this conversation · next match · previous match · close the search |
-| Members, channels and call tiles | **Shift+F10** | Open the actions menu (same as right-click) |
-| Channel tree (while dragging a member) | **Esc** | Cancel the move |
-| User menu | **↑** · **↓** · **Home** · **End** | Move between items (Home reaches the volume slider) |
-| User menu volume | **←** · **→** · **Page Up** · **Page Down** | Lower or raise their volume |
-| Canvas (tile focused) | **Arrow keys** | Move the tile 10 px |
-| Canvas (tile focused) | **Shift+Arrow keys** | Resize the tile 10 px |
-| Canvas (tile focused) | **Page Up** · **Page Down** | Bring to front · send to back |
-| Canvas (while dragging) | **Shift** · **Esc** | Place without snapping · cancel the move or resize |
-| Desktop pop-out | **F11** · **Esc** | Enter · leave full screen |
-| Desktop pop-out | **Ctrl+Shift+T** | Keep on top (Windows and X11; on Wayland use your desktop's window menu) |
-| Desktop pop-out | **Ctrl+W** | Reattach to the main window |
-| Desktop pop-out | **Shift+F10** or **Menu** | Open the pop-out window menu |
-| Browser view | **1–9** · **0** or **Esc** | Spotlight that stream · back to the grid |
-| Browser view | **F** · **I** | Full screen · show resolution and frame rate |
-| System-wide, overlay on and connected | **Ctrl+Shift+O** (rebindable) | Unlock the overlay to drag it · lock it again |
-| System-wide, global hotkeys on and connected | none by default (you record them) | Toggle mute · toggle deafen · toggle Away |
+| Anywhere | **Ctrl+Alt+S** | Toggle Streamer Mode |
+| Anywhere (in call) | **Ctrl+Shift+B** | Open or close the Soundboard cart wall |
+| Anywhere | **Esc** | Close the nearest menu, sheet, viewer, or panel (never disconnects) |
+| Voice | **Right Ctrl** (rebindable, in-app or global) | Push to talk (supports Mouse 3/4/5 with Global hold keys) |
+| Voice | **Right Alt** (rebindable, in-app or global) | Push to whisper to your whisper list |
+| Chat | **Enter** · **Shift+Enter** · **Ctrl+E** · **Ctrl+F** | Send · new line · offline emoji picker · search conversation |
+| Members, channels, tiles | **Shift+F10** | Open context menu (same as right-click; Home jumps to volume slider) |
+| Canvas (tile focused) | **Arrows** · **Shift+Arrows** · **PgUp/PgDn** | Move 10 px · resize 10 px · reorder z-stack |
+| Clip Editor | **Space** · **J/K/L** · **I/O** · **Enter** · **S** · **Q** | Play/pause · shuttle · mark In/Out · add section · split · Source/Program |
+| Clip Editor | **Alt+Up/Down** · **Ctrl+Z / Shift+Z** · **Ctrl+S** | Reorder rundown · undo/redo · open Save sheet |
+| Desktop pop-out | **F11** · **Ctrl+Shift+T** · **Ctrl+W** | Full screen · keep on top (Win/X11) · reattach |
+| System-wide (opt-in) | **Ctrl+Shift+O** + custom binds in Keybinds | Unlock overlay · global PTT / Whisper / Clip That / Soundboard / Mute / Deafen / Away |
 
-## Desktop overlay
-
-Turn it on in **Voice settings → Overlay**. It is off by default; until you enable it and connect, no overlay window, process or shortcut exists.
-
-- **Speaking only** (default) shows members as they talk and nothing when the channel is quiet. **All voice members** shows your channel (up to 8, then "+N more").
-- Pills show initials, name, a green ring while speaking, and mute, deafen and LIVE badges. Optional 4-second toasts for new channel messages and DMs, with **Hide message text** to show only the sender.
-- Pick a corner or select **Unlock & drag position** (or press **Ctrl+Shift+O**), drag the overlay anywhere and drop it; it locks again and remembers the spot and its display, kept inside the screen when displays change. Opacity 40–100 %, Compact size and the display are in the same section.
-- It is an ordinary transparent window that clicks pass through. Nothing is injected into games, so there is no graphics hook for anti-cheat to flag. It works over **borderless / windowed full screen** games and desktop apps. Classic exclusive full-screen games own the display and may hide it. The page is event-driven (no animation loop or polling) and the window unmaps itself when it has nothing to show.
-- Windows and Linux X11. Wayland compositors decide stacking and global shortcuts themselves, so the overlay may not stay on top or the shortcut may not work there.
-
-## Tray, global hotkeys and startup
-
-All in **Settings → Account & App → Desktop & Hotkeys**, and all off by default: until you turn something on, Soundstage creates no tray icon, registers no system-wide shortcut, never changes your login items, and closing the window quits.
-
-- **Show system tray icon.** The menu has **Open / Hide Soundstage**; while connected also **Mute / Unmute microphone**, **Deafen / Undeafen**, **Toggle Away** and **Disconnect**; and **Quit Soundstage**. The tooltip shows *Connected*, *Muted* or *Deafened*. On Linux your desktop needs a system tray (StatusNotifier / AppIndicator).
-- **Minimize to tray on close.** Closing the window hides it and keeps you connected (voice keeps working). Click the tray icon or choose **Open Soundstage** to bring it back; **Quit Soundstage** disconnects, then quits. This keeps the tray icon on.
-- **Global hotkeys.** Record **Global Toggle Mute**, **Global Toggle Deafen** and **Global Toggle Away** (none are set until you record them; **Clear** removes one). Use Ctrl, Alt or Super with a letter, digit or F-key, or an F-key alone (F1–F24). Bare keys, Shift+letter, Ctrl+A/C/V/X/Y/Z, Alt+F4, Super+L, duplicates and the overlay lock key are refused; a key another app already holds shows *Shortcut already in use by another app.* They are registered only while you are connected, released when you disconnect, clear them, turn them off or quit, and press the same Mute, Deafen and Away controls as the app, with the same safeguards. Global hotkeys work system-wide on Windows and X11; on Wayland the desktop compositor controls global shortcuts.
-- **Start Soundstage when I log in.** Installed Windows builds only (it adds or removes Soundstage in Windows' startup apps); elsewhere the setting says *Available in installed Windows builds*.
-
-## Auto-Away, mic clicks and the channel tree
-
-- **Auto-Away** (**Voice settings → Notifications & Chat**, off by default): after 5, 10, 15 or 30 idle minutes Soundstage sets your TeamSpeak status to Away ("Idle"), and clears it as soon as you are back. Optionally also when your screen locks (Windows and macOS report this; on Linux it works where the desktop reports a locked session) and **Also mute mic on Auto-Away** (your microphone stays muted when you return, so it never goes live by itself). An Away you set yourself is never changed, and talking counts as activity. Idle time comes from your system; on Wayland desktops that don't report it, Soundstage uses your mouse and keyboard in its own window instead. Nothing is checked unless you are connected and the option is on.
-- **Push-to-talk / Whisper mic clicks** (**Voice settings → Voice & Audio**, on by default): a short click (under 60 ms) when your push-to-talk or whisper key really opens your microphone and another when it closes, with different sounds for push to talk and whisper. Only you hear them, on your voice speakers; they are silent while deafened or muted. **Preview click** plays them.
-- **Drag to move**: drag a member in the channel tree onto another channel. Dragging yourself switches channel (asking for the password of a protected channel). Dragging someone else asks the server to move them; it does so only if you have permission. A short drag is still a click, and **Esc** or dropping outside a channel cancels.
-- **Collapsed channels are remembered** per server on this device and come back when you reconnect.
-
-## Watching and sharing
-
-Open the call and choose **Share** to select a window, screen or camera, then pick a resolution (1080p, 1440p or 4K), frame rate (15, 30 or 60 fps), a **Low**, **Medium** or **High** bitrate and a priority: **Balanced**, **Smooth motion** or **Sharp text**. The dialog shows the targets, for example `4K · 60 fps · High — up to 20 Mbps video · 256 kbps stereo audio`. At 60 fps, Low/Medium/High allow 2.5/5/10 Mbps at 1080p, 4/8/14 Mbps at 1440p and 6/12/20 Mbps at 4K; lower frame rates use less (never under 2 Mbps, and High keeps at least 10 Mbps, or 15 Mbps at 4K). Shared system audio is stereo Opus at 96–128 kbps (Low), 128–192 kbps (Medium) or 256 kbps (High). Presets only cap quality; they never upscale. Each viewer needs your approval.
-
-**Lower stream audio while others talk** (Voice settings, 0–80 %, off by default) turns every watched stream down by that amount while someone you can hear is speaking and brings it back smoothly about 0.4 s after they stop. Each stream's own volume slider keeps its value; members you muted locally don't trigger it.
-
-Every stream tile (in the main window and desktop pop-outs) also has a **Snapshot** camera button: click to save a native-resolution PNG (up to 4K `3840×2160`, encoded off the main thread in a Web Worker, never overwriting existing files) to `Downloads`, or **Shift+click** to copy it straight to your clipboard.
-
-Streams travel over direct peer connections, which can reveal your IP address to the other party, so only share with people you trust. No external relay is configured, and some networks block direct connections.
-
-On Wayland, choose one window or screen in your desktop's share dialog, then confirm its live preview in Soundstage. This needs PipeWire and a working desktop portal. Linux sharing currently sends video only. On Windows, optional system audio includes **all** desktop sounds, not just the chosen window.
-
-Interoperability with streams from the official TeamSpeak 6 client is experimental and not verified.
-
-## Channel files
-
-Open the folder button in your current channel to browse its top-level files, upload a file or choose **Save as…**. You can also drop one file onto the channel chat or Files; Soundstage asks you to confirm before it uploads. Files are shared through the TeamSpeak server, not attached to private messages. Your server must allow file transfers, and protected channels can ask for the channel password again for each action.
-
-Downloads go to a new local filename on a filesystem that supports hard links; Soundstage won't overwrite existing files. A cancelled upload can leave a partial file on the server. Refresh the list and ask a channel administrator to remove it if necessary.
+---
 
 ## Privacy & Security
 
-- **Blank first run.** No preselected server, empty fields and nothing remembered unless you turn on **Remember this server and nickname on this device**.
-- **Nothing on the network before you connect.** The automated smoke test records a Chromium NetLog and the process's sockets on a fresh profile and fails on any network activity.
-- **Encrypted identity.** Your TeamSpeak identity is encrypted with Windows data protection or your Linux keyring when available. Exported identity files are readable only by your account (`0600`).
-- **Sandbox always on.** Renderers run in the Chromium sandbox with context isolation. Soundstage refuses to start without a working sandbox.
-- **No saved passwords** and no saved chat history.
-- **No accounts, telemetry or built-in servers.** Soundstage connects only to the server you enter.
-- **Local-only browser view.** The browser pop-out listens on loopback only and uses a one-use ticket that expires after 30 seconds.
+- **Blank first run & zero startup network:** Empty connection form, nothing remembered unless opted in, and the automated smoke test enforces **0 network sockets and an empty Chromium NetLog** on fresh profiles.
+- **No accounts, no telemetry, no saved passwords:** Soundstage connects only to the TeamSpeak 6 server you type (and only to AI providers you explicitly configure with your own key, or GitHub Releases when you ask to check for updates).
+- **Encrypted local stores (`0600`):** Identities (`identities.bin`) and AI keys (`ai-agents.bin`) are encrypted via Windows DPAPI or your Linux keyring (`safeStorage`), falling back honestly to memory-only when no keyring is unlocked.
+- **Strict Chromium sandbox:** Always on with context isolation and strict Content Security Policy; Soundstage refuses to run without a working sandbox.
+- **Ephemeral media caches:** Clip That buffers strictly in RAM (0 SSD writes); large >64 MB server previews use AES-256-CTR ciphertext with a RAM-only key swept on close, disconnect, crash, or startup.
+- **Local data location:** `%APPDATA%\Soundstage` on Windows and `~/.config/Soundstage` on Linux. Upgrading, reinstalling, and uninstalling preserve your profile; delete the folder yourself to wipe all local data.
 
-### Local data
-
-Saved servers store an address and nickname, plus the optional alias and default channel name from **More options**, only after a successful connection, and only if you opted in. Never a server or channel password. Use **Edit** to change one and **Forget** to remove one. Collapsed channels are remembered under a salted hash of the server address, never the address itself, and only after you collapse or expand a channel. A default channel is joined once per connection and only when it exists, has no password and isn't already your channel; otherwise you stay where the server put you. Selecting a different server in the rail asks before disconnecting and opens the connection form; it never joins automatically. Disconnecting clears drafts. Treat sent messages as visible to recipients and potentially logged by the server.
-
-A local TeamSpeak identity is created on first launch. Select **Identity** on the connection screen or in **Voice settings** to see its unique ID and security level, raise the level, export it, import one or start a new identity. Disconnect first to export, import or replace it. An exported file contains your private key: anyone who has it can use your identity, so keep it private.
-
-When secure storage isn't available, the identity is kept in memory only and changes after a restart, which can affect your permissions on a server. If a saved identity can't be decrypted, for example because the keyring is locked, Soundstage leaves the file alone and explains how to recover.
-
-Your profile is `%APPDATA%\Soundstage` on Windows and `~/.config/Soundstage` on Linux. It holds `identity.bin` and your saved servers and preferences, including per-member volumes keyed by unique ID (only the ones you changed, at most 200). Upgrading, reinstalling and uninstalling leave it in place; delete the folder yourself to remove all local data. The portable build uses the same profile: portable means no installer, not a portable identity. Don't share your profile folder.
+---
 
 ## Build from source
 
-Use a recent Node.js LTS (22.12 or later), npm and a graphical desktop. Linux needs the normal Electron runtime libraries and Chromium sandbox support. From the repository root:
+Requires Node.js LTS (`22.12+`), npm, and a graphical desktop.
 
 ```sh
 npm ci --ignore-scripts
@@ -248,32 +183,36 @@ node node_modules/electron/install.js
 npm start
 ```
 
-For distribution builds, run `npm run windows` for the x64 NSIS installer and portable executable, or `npm run linux` on Linux x64 with `dpkg-deb` and `desktop-file-validate` (from `desktop-file-utils`) for the AppImage and Debian package. The Linux build checks the finished packages: desktop entries, root ownership, the setuid sandbox helper and no stray files. Output goes to `release/`. The first build downloads Electron and packaging tools. For an offline Linux build, set `ELECTRON_DIST_ZIP` to the pinned Linux x64 archive, `APPIMAGE_TOOLS_PATH` to the extracted AppImage tool directory and `ELECTRON_BUILDER_7ZIP_PATH` to the 7-Zip executable. No publishing credentials are required.
+- **Windows packages (NSIS Setup + Portable x64):** `npm run windows` (build the loopback helper first with `node scripts/build-native.mjs --win` if packaging from a fresh checkout).
+- **Linux packages (AppImage + `.deb` x64):** requires `dpkg-deb`, `desktop-file-utils`, and `gcc-mingw-w64-x86-64` for cross-native verification:
+  ```sh
+  node scripts/build-native.mjs --venmic
+  npm run linux
+  ```
+- **Automated checks:** `npm test` (privacy guard + ASAR checks), `node scripts/vendor-fastenhancer.mjs --check`, `node scripts/vendor-mediabunny.mjs --check`, and `npx electron scripts/smoke.cjs --password-store=basic` (source) or `node scripts/smoke.cjs --app=<executable>` (packaged). Every push runs cross-OS smoke, install, launch, and uninstall checks on Windows and Ubuntu in GitHub Actions.
 
-## Smoke testing
-
-`npx electron scripts/smoke.cjs` opens the real window with a new temporary profile and never connects to a server. It checks the blank first-run screen, renderer isolation and sandboxing, WebCodecs Opus and VP8, and opens and closes **Identity** and **Voice settings** without touching the microphone. It runs the bundled noise filter on generated audio under the app's Content Security Policy and checks its delay and noise reduction. It also confirms that the page, IPC replies and profile files never contain the private key, and that nothing goes over the network. To check a built or installed copy the same way, run `node scripts/smoke.cjs --app=<path to the Soundstage executable>`. On Linux, run it under a display, for example with `xvfb-run -a`. A pass does not test audio hardware or a server connection.
-
-For every push to `main` and every pull request, GitHub Actions runs the smoke test on Windows and Ubuntu, installs, opens and removes the Windows Setup build and the Debian package, and opens the AppImage. On a clean, disposable Windows x64 account, `scripts/windows-acceptance.ps1` also checks upgrade, rollback of a failed upgrade, Setup refusing to run while Soundstage is open, uninstall, and that the profile and unrelated files survive.
+---
 
 ## Alpha status
 
-Soundstage is an early community alpha. Server versions, permissions and audio hardware can affect compatibility.
+Soundstage is an active community alpha:
+- **Linux x64:** Packaged builds pass end-to-end live testing against TeamSpeak Server 6.0.0-beta15 (voice, multi-stream, Soundboard, Clip That RAM-only + party chat, Media A + inline H.265 via `@hevcjs`, Editor B export, BYOK AI mock, Streamer Mode, and sandboxed smoke).
+- **Windows x64:** Packages build, install, launch, pass smoke, and uninstall cleanly in Windows CI. Real-hardware testing on native Windows (GPU H.265 encoding, WASAPI per-app loopback audio, global Mouse 4/5 hooks, 125–150% DirectWrite DPI, and physical headsets) is actively in progress.
+- **Unsigned builds:** Expect Microsoft Defender SmartScreen warnings on Windows until code signing is in place — verify `SHA256SUMS.txt` before running.
+- **Official TS6 client stream interop:** Voice, chat, files, moderation, and AI join notices interoperate natively; video stream interop with the official TeamSpeak 6 client remains experimental.
 
-- **Linux x64:** the source tree and the extracted AppImage and Debian package pass the smoke test with the sandbox on.
-- **Windows x64:** packages build, install and launch in CI. Hands-on testing on native Windows machines (installer upgrades, audio devices and sharing) is in progress.
-- **Unsigned builds:** expect SmartScreen warnings on Windows until code signing is in place.
-- **Official client interop:** watching streams from, or sharing streams to, the official TeamSpeak 6 client is experimental and unverified.
-- **Push-to-talk** works only while Soundstage is focused.
+---
 
-If a device disappears mid-call, Soundstage mutes you and shows **Microphone lost**, or shows **Speakers paused** until you pick an output again. Your operating system may briefly redirect audio to the default device before Soundstage notices, so mute and deafen before unplugging a headset during a private call.
+## License & Third-Party Notices
 
-## Contributing
+[MIT](LICENSE) for Soundstage code and artwork. Bundled third-party components keep their own licenses:
+- [`@honeybbq/teamspeak`](node_modules/@honeybbq/teamspeak/THIRD_PARTY_NOTICES.md) — native TeamSpeak protocol client
+- [`fastenhancer-web`](ui/vendor/fastenhancer/LICENSE) `0.1.1` — MIT (bundled offline neural noise suppression)
+- [`mediabunny`](ui/vendor/mediabunny/LICENSE) `1.66.7` & `@mediabunny/aac-encoder` `1.66.7` — MPL-2.0 wrapper + FFmpeg AAC WASM (`LGPL-2.1-or-later`, [`ui/vendor/mediabunny/licenses/ffmpeg/`](ui/vendor/mediabunny/licenses/ffmpeg/COPYING.LGPLv2.1))
+- [`@hevcjs/core`](ui/vendor/hevcjs/core/LICENSE) `1.9.3` & [`@hevcjs/mediabunny-plugin`](ui/vendor/hevcjs/LICENSE) `0.2.0` — MIT (inline H.265 WASM decoder)
+- [`uiohook-napi`](native/LICENSES/uiohook-napi.MIT.txt) `1.5.5` (MIT) & [`libuiohook`](native/LICENSES/libuiohook.LGPL-3.0.txt) (`LGPL-3.0-or-later`, [`GPL-3.0`](native/LICENSES/GPL-3.0.txt))
+- [`venmic`](native/LICENSES/venmic.MPL-2.0.txt) `7.2.5` — MPL-2.0 (Linux PipeWire per-app audio capture)
+- [`soundstage-loopback`](native/LICENSES/soundstage-loopback.txt) — MIT (Windows WASAPI process-loopback helper)
+- **Archivo** variable font by Omnibus-Type — SIL Open Font License 1.1 ([`ui/fonts/OFL.txt`](ui/fonts/OFL.txt))
 
-`main.mjs` owns the Electron window and `identity-store.mjs` the local identity. `session.mjs` connects through [teamspeak-js](https://github.com/HoneyBBQ/teamspeak-js), `streams.mjs` carries stream signalling, and `preload.cjs` provides the renderer bridge. `ui/` contains the interface, including the AudioWorklet and WebCodecs Opus pipeline, the noise filter (`noise-filter.js`, with fastenhancer-web files copied unchanged into `ui/vendor/fastenhancer` by `scripts/vendor-fastenhancer.mjs`), the microphone test (`mic-test.js`), the stage (`theater.js`, `canvas-layout.js`) and pop-outs (`detached*`, `browser*`).
-
-Please include your operating system, server version and steps to reproduce in issues. Remove addresses, names, credentials and personal media first. For voice changes, test with consenting peers on an isolated server and verify both transmission and playback. For UI changes, check normal and compact windows. Keep server and device choices configurable, and don't add a default service endpoint.
-
-## License
-
-[MIT](LICENSE) for Soundstage code and artwork. Third-party dependencies keep their own licenses; the bundled fastenhancer-web 0.1.1 files are MIT ([`ui/vendor/fastenhancer/LICENSE`](ui/vendor/fastenhancer/LICENSE)). TeamSpeak and Discord are trademarks of their respective owners; Soundstage is not affiliated with either.
+TeamSpeak and Discord are trademarks of their respective owners; Soundstage is not affiliated with either.

@@ -1,20 +1,21 @@
 /* Desktop & Hotkeys section of Settings → Account & App (ui/tray-hotkeys.js). */
 /* #settings fieldset.settingsGroup (desktop.css) zeroes fieldset spacing: outrank it. */
-#settings #desktopPrefs{border:0;border-bottom:1px solid #3f4147;padding:0 0 18px;margin:18px 0 18px}
-#desktopPrefs legend{font-size:12px;font-weight:650;color:#c9cedd;padding:0;margin-bottom:4px}
+#settings #desktopPrefs{border:0;border-bottom:1px solid var(--oa-rule);padding:0 0 18px;margin:18px 0 18px}
+#desktopPrefs legend{font-size:12px;font-weight:600;color:var(--oa-ink2);padding:0;margin-bottom:4px}
 #desktopPrefs .dkCheck{display:grid;grid-template-columns:auto 1fr;gap:2px 9px;align-items:center;margin:10px 0 0;font-weight:500;cursor:pointer}
-#desktopPrefs .dkCheck input{inline-size:17px;block-size:17px;margin:0;padding:0;accent-color:#5865f2;cursor:pointer}
+#desktopPrefs .dkCheck input{inline-size:17px;block-size:17px;margin:0;padding:0;cursor:pointer}
 #desktopPrefs .dkCheck input:disabled,#desktopPrefs .dkCheck input:disabled+*{cursor:default}
-#desktopPrefs .dkCheck small{grid-column:2;text-align:start;color:#a7adbf;font-weight:400}
+#desktopPrefs .dkCheck small{grid-column:2;text-align:start;color:var(--oa-ink2);font-weight:400}
 #desktopPrefs .dkKeys{margin:4px 0 0 26px}
-#desktopPrefs .dkRow{display:grid;grid-template-columns:1fr auto auto;align-items:center;gap:8px;margin:10px 0 0;font-size:12px;font-weight:650;color:#c9cedd}
+#desktopPrefs .dkRow{display:grid;grid-template-columns:1fr auto auto;align-items:center;gap:8px;margin:10px 0 0;font-size:12px;font-weight:600;color:var(--oa-ink2)}
 #desktopPrefs .dkRow button{padding:7px 12px;font-size:13px}
 #desktopPrefs .dkKey{min-inline-size:118px;font-variant-numeric:tabular-nums}
-#desktopPrefs .dkKey.unset{color:#a7adbf;font-weight:500}
-#desktopPrefs .dkKey[aria-pressed=true]{background:#5865f2;color:#fff}
+#desktopPrefs .dkKey.unset{color:var(--oa-ink2);font-weight:500}
+#desktopPrefs .dkKey[aria-pressed=true]{background:var(--oa-plate);color:var(--oa-plate-ink)}
 #desktopPrefs .dkRow button:disabled{opacity:.5;cursor:default}
 #desktopPrefs .dkState:empty,#dkStatus:empty{display:none}
-#desktopPrefs .dkState{margin:4px 0 0;font-size:12px;color:#a7adbf}
-#desktopPrefs .dkState.error{color:#f0717a}
-#dkStatus{margin:10px 0 0;font-size:12px;color:#a7adbf}
-#dkNote{margin:8px 0 0;font-size:11.5px;line-height:1.4;color:#949ba8}
+#desktopPrefs .dkState{margin:4px 0 0;font-size:12px;color:var(--oa-ink2)}
+#desktopPrefs .dkState.error{color:var(--oa-attn-text)}
+#desktopPrefs .dkState.error:not(:empty)::before{content:'';display:inline-block;flex:none;width:14px;height:14px;margin-inline-end:6px;vertical-align:-2px;background:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M12 8L12 12M12 16L12.01 16'/%3E%3C/svg%3E") center/contain no-repeat}
+#dkStatus{margin:10px 0 0;font-size:12px;color:var(--oa-ink2)}
+#dkNote{margin:8px 0 0;font-size:12px;line-height:1.4;color:var(--oa-ink3)}

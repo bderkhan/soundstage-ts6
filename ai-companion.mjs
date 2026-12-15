@@ -1,0 +1,254 @@
+// An AI agent's own TeamSpeak connection (the "companion"), main process.
+// It is a real participant with its own identity: nickname "<Name> [AI]",
+// client_meta_data "soundstage-ai/1", recording flag on while it hears voice,
+// a plain join notice, rate-limited chat, and 20 ms paced Opus voice. It
+// joins only the server and channel its owner is in, with the passwords the
+// owner's own session already used (RAM only, never stored or logged).
+import {Client, MAX_VOICE_FRAME_SIZE} from '@honeybbq/teamspeak/client'
+import {ErrorCode, editClient, floodWaitMs, moveClient, sendChannelMessage, sendPrivateMessage, updateClient} from '@honeybbq/teamspeak'
+import {setTimeout as delay} from 'node:timers/promises'
+
+export const AI_MARKER = 'soundstage-ai/1'
+const SETUP_BUDGET = 18000
+const FLOOD_MARGIN = 250
+const CHAT_BYTES = 1024
+const CHAT_PARTS = 3
+const FRAME_MS = 20
+
+// Plain messages for the renderer (plan §3.7).
+export function joinError(error, what = 'join') {
+  const code = error?.code
+  if (code === ErrorCode.ConnectFailedBanned) return {message: 'This server is temporarily limiting connections from your network. Wait about a minute before summoning again, or use the agent privately (Local Assistant).', suggestLocal: true, flood: true}
+  if (floodWaitMs(error) !== undefined) return {message: `TeamSpeak is limiting requests from the AI agent. Try again in ${Math.max(1, Math.ceil(floodWaitMs(error) / 1000))} s.`}
+  if (code === ErrorCode.ClientTooManyClonesConnected) return {message: 'The agent’s identity is already connected to this server.'}
+  if (code === ErrorCode.ChannelMaxClientsReached) return {message: 'The channel is full.', suggestLocal: true}
+  if (code === ErrorCode.ServerMaxClientsReached) return {message: 'The server is full.', suggestLocal: true}
+  if (code === ErrorCode.ChannelInvalidPassword) return {message: 'The AI agent could not join: incorrect channel password.'}
+  if (code === ErrorCode.ServerInvalidPassword) return {message: 'The AI agent could not join: incorrect server password.'}
+  if (code === ErrorCode.PermissionsClientInsufficient) return {message: `This server’s permissions don’t allow the AI agent to ${what}.`, suggestLocal: true}
+  if (code === ErrorCode.ClientCouldNotValidateIdentity) return {message: 'The server needs a higher identity security level for the AI agent. Upgrade it in AI Agents, then summon it again.', upgrade: true}
+  if (code === ErrorCode.ClientNicknameInUse) return {message: 'Another client already uses the agent’s name here.'}
+  if (error?.name === 'AbortError' || error?.name === 'TimeoutError' || /timed? ?out|stalled/i.test(String(error?.name) + String(error?.message))) return {message: 'The AI agent could not reach the server in time.', suggestLocal: true}
+  return {message: 'The AI agent could not join this server.', suggestLocal: true}
+}
+
+// BBCode tags TeamSpeak clients render (links, images, colours, layout).
+const BBCODE = /\[\/?(?:b|i|u|s|url|img|color|size|quote|code|list|\*|left|right|center|justify|hr|table|tr|td|th|time|spoiler|h\d)(?:=[^\]]*)?\]/gi
+// Plain text, at most CHAT_PARTS messages of ≤ 1024 bytes. Model output can
+// carry no markup: BBCode tags are removed (TeamSpeak has no escape for
+// them), while plain brackets such as "[AI]" stay as they are.
+export function chatParts(text, {allowLinks = false} = {}) {
+  let clean = String(text ?? '').replace(/[\p{Cc}\p{Bidi_Control}\u2028\u2029]/gu, c => c === '\n' ? '\n' : ' ').replace(BBCODE, '').trim()
+  if (!allowLinks) clean = clean.replace(/\b(?:https?|ftp):\/\/\S+/gi, '(link removed)')
+  const parts = []
+  let rest = clean
+  while (rest && parts.length < CHAT_PARTS) {
+    let cut = rest.length
+    while (Buffer.byteLength(rest.slice(0, cut)) > CHAT_BYTES) cut = Math.floor(cut * 0.9)
+    if (cut < rest.length) { const space = rest.lastIndexOf(' ', cut); if (space > cut * 0.6) cut = space }
+    let part = rest.slice(0, cut).trim()
+    rest = rest.slice(cut).trim()
+    if (rest && parts.length === CHAT_PARTS - 1) { while (Buffer.byteLength(part + '…') > CHAT_BYTES) part = part.slice(0, -8); part += '…'; rest = '' }
+    if (part) parts.push(part)
+  }
+  return parts
+}
+
+// Token bucket for the companion's own command lines (SDK flood-control
+// recipe): 5 points/s, burst 50; a chat line costs 15, anything else 5.
+function bucket() {
+  let tokens = 50, at = performance.now()
+  return next => async (line, options) => {
+    const cost = /^sendtextmessage\b/.test(line.text) ? 15 : 5
+    for (;;) {
+      const now = performance.now()
+      tokens = Math.min(50, tokens + (now - at) * 0.005); at = now
+      if (tokens >= cost) { tokens -= cost; break }
+      await delay(Math.ceil((cost - tokens) / 0.005), undefined, {signal: options.signal})
+    }
+    return next(line, options)
+  }
+}
+
+export class Companion {
+  constructor({agent, identity, address, ownerNick, providerName, voice, emit}) {
+    this.agent = agent
+    this.voice = !!voice
+    this.emit = emit
+    this.ownerNick = ownerNick
+    this.providerName = providerName
+    this.abort = new AbortController()
+    this.queue = []
+    this.sending = false
+    this.framesSent = 0
+    this.recording = false
+    this.chatAllowed = true
+    this.left = false
+    const base = agent.name
+    this.nickname = agent.companion.nickFormat === 'prefix' ? `[AI] ${base}` : `${base} [AI]`
+    this.identity = identity
+    this.address = address
+  }
+  get client() { return this.c }
+  get clientID() { return this.c?.clientID }
+  get live() { return !!this.c && this.c.status === 'connected' && !this.left }
+
+  // Connect into `channelID` of the owner's server. Throws the SDK error on
+  // refusal (the caller maps it with joinError).
+  async join({serverPassword, channelID, channelPassword, path}) {
+    const signal = AbortSignal.any([this.abort.signal, AbortSignal.timeout(SETUP_BUDGET)])
+    const deadline = Date.now() + SETUP_BUDGET
+    const make = nickname => new Client(this.identity, this.address, nickname, {
+      serverPassword, defaultChannel: path, defaultChannelPassword: channelPassword || undefined,
+      metaData: AI_MARKER, nicknameLookup: false, lineMiddleware: [bucket()]})
+    this.c = make(this.nickname)
+    this.wire()
+    await this.c.connect({signal})
+    await this.c.view.whenReady({signal})
+    const paced = async task => {
+      for (;;) {
+        try { return await task() } catch (error) {
+          const wait = floodWaitMs(error)
+          if (wait === undefined || Date.now() + wait + FLOOD_MARGIN >= deadline) throw error
+          this.emit('joining', {seconds: Math.ceil((wait + FLOOD_MARGIN) / 1000)})
+          await delay(wait + FLOOD_MARGIN, undefined, {signal})
+        }
+      }
+    }
+    // The name path did not land us in the owner's channel: move once.
+    if (this.c.channelID !== channelID) await paced(() => moveClient(this.c, this.c.clientID, channelID, {password: channelPassword || undefined, signal}))
+    this.paced = paced
+    // Voice modes announce working input hardware (voice is only relayed
+    // then); text agents join input-muted. One update, then the flag.
+    await paced(() => updateClient(this.c, {isInputMuted: !this.voice, hasInputHardware: this.voice, isOutputMuted: false, hasOutputHardware: true, nicknamePhonetic: this.agent.name.slice(0, 30)}, {signal}))
+    // Best effort: guests often may not edit their own description (2568).
+    editClient(this.c, this.c.clientID, {description: `AI agent of ${this.ownerNick}, provider: ${this.providerName}. ${this.voice ? 'Voice and chat' : 'Chat addressed to it'} in this channel is processed by ${this.providerName} while it is here.`}, {signal}).catch(() => {})
+    return this.c
+  }
+  wire() {
+    const c = this.c
+    c.on('textMessage', m => { if (!this.left) this.emit('text', m) })
+    c.on('voiceData', v => { if (!this.left) this.emit('voice', v) })
+    c.on('kicked', k => { if (!this.left) this.emit('kicked', {reason: k.reason, by: String(k.invokerName ?? '').slice(0, 30), message: String(k.reasonMessage ?? '').slice(0, 120)}) })
+    c.on('clientMoved', m => { if (!this.left && m.clientID === c.clientID && m.reason !== 4) this.emit('moved', {channelID: m.targetChannelID, by: String(m.invokerName ?? '').slice(0, 30), self: !m.invokerName || m.invokerUID === c.uid}) })
+    c.on('disconnected', () => { if (!this.left) { this.left = true; this.stopVoice(); this.emit('gone', null) } })
+  }
+  // Recording flag: on before any audio is forwarded, off on pause/leave.
+  async setRecording(on) {
+    if (!this.live || this.recording === on) return
+    await this.paced(() => updateClient(this.c, {isRecording: on}, {signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(4000)])}))
+    this.recording = on
+  }
+  talkPowerOk() {
+    const v = this.c.view, self = v.client(this.c.clientID), ch = v.channel(this.c.channelID)
+    const needed = Number.isFinite(ch?.neededTalkPower) ? ch.neededTalkPower : 0
+    return needed <= (self?.talkPower ?? 0) || !!self?.isTalker
+  }
+  async requestTalk() {
+    await updateClient(this.c, {isRequestingTalk: true, talkRequestMessage: `AI agent ${this.agent.name} (owner: ${this.ownerNick}) requests talk power`.slice(0, 120)}).catch(() => {})
+  }
+  async say(text, {to} = {}) {
+    if (!this.live || !this.chatAllowed) return 0
+    const parts = chatParts(text, {allowLinks: this.agent.allowLinks})
+    let sent = 0
+    for (const part of parts) {
+      try {
+        if (to !== undefined) await sendPrivateMessage(this.c, to, part)
+        else await sendChannelMessage(this.c, part)
+        sent++
+      } catch (error) {
+        if (error?.code === ErrorCode.PermissionsClientInsufficient) { this.chatAllowed = false; this.emit('notice', 'This server’s permissions don’t allow the AI agent to send messages.') }
+        break
+      }
+    }
+    return sent
+  }
+  async announce(owner, provider) {
+    const n = this.agent.name, nick = this.nickname
+    const text = this.voice
+      ? `${nick} joined (owner: ${owner}). While present, what it hears in this channel is sent to ${provider}. Say "${n}" or type @${n}. Only ${owner} can dismiss it.`
+      : `${nick} joined (owner: ${owner}). While present, messages that mention @${n} are sent to ${provider}. Type @${n} to ask. Only ${owner} can dismiss it.`
+    return this.say(text)
+  }
+  async moveTo(channelID, password) {
+    await this.paced(() => moveClient(this.c, this.c.clientID, channelID, {password: password || undefined}))
+  }
+  // ---- voice out: FIFO of Opus frames, one every 20 ms (drift-corrected) ----
+  codec() { const codec = this.c?.view.channel(this.c.channelID)?.codec; return codec === 4 || codec === 5 ? codec : null }
+  queueFrame(frame) {
+    if (!this.live || !(frame instanceof Uint8Array) || !frame.length) return
+    if (frame.length > MAX_VOICE_FRAME_SIZE) { this.oversize = (this.oversize ?? 0) + 1; return }
+    this.queue.push(frame)
+    if (this.queue.length > 750) this.queue.splice(0, this.queue.length - 750)   // ≤ 15 s buffered
+    this.maxFrame = Math.max(this.maxFrame ?? 0, frame.length)
+    if (!this.sending) this.startClock()
+  }
+  // The reply's last frame is queued: send the end-of-speech marker after it.
+  endSpeech() { this.ending = true; if (!this.sending) this.finish() }
+  startClock() {
+    // A reply that follows at once continues the talk spurt: no marker between.
+    clearTimeout(this.timer)
+    this.markerPending = false
+    this.sending = true
+    this.clockStart = performance.now()
+    this.clockFrames = 0
+    const tick = () => {
+      if (!this.sending) return
+      const due = Math.floor((performance.now() - this.clockStart) / FRAME_MS) + 1
+      let sent = 0
+      // Catch up at most two frames per tick; drop anything further behind.
+      if (due - this.clockFrames > 3) this.clockFrames = due - 3
+      while (this.clockFrames < due && this.queue.length && sent < 3) {
+        const frame = this.queue.shift()
+        const codec = this.codec()
+        try { if (codec && this.live) this.c.sendVoice(frame, codec) } catch { /* dropped while leaving */ }
+        this.clockFrames++; this.framesSent++; sent++
+      }
+      if (!this.queue.length) {
+        if (this.ending) return this.finish()
+        // Underrun: keep the clock alive briefly for more frames.
+        if (performance.now() - (this.lastFrameAt ?? 0) > 400 && this.clockFrames >= due) { this.idleClock() ; return }
+      } else this.lastFrameAt = performance.now()
+      this.timer = setTimeout(tick, Math.max(1, this.clockStart + (this.clockFrames + 1) * FRAME_MS - performance.now()))
+    }
+    this.lastFrameAt = performance.now()
+    this.timer = setTimeout(tick, 0)
+  }
+  idleClock() { this.sending = false; clearTimeout(this.timer) }
+  // The end-of-speech marker goes out in the next 20 ms slot, after the last
+  // frame, so listeners do not receive it ahead of that frame.
+  finish() {
+    this.sending = false
+    this.ending = false
+    clearTimeout(this.timer)
+    this.markerPending = true
+    this.timer = setTimeout(() => {
+      this.markerPending = false
+      if (this.sending || this.queue.length) return
+      try { const codec = this.codec(); if (codec && this.live) this.c.sendVoice(new Uint8Array(), codec) } catch {}
+      this.emit('spoken', {framesSent: this.framesSent})
+    }, FRAME_MS)
+  }
+  // Barge-in / stop: nothing queued goes out, the listener hears the end now.
+  stopVoice() {
+    const had = this.sending || this.queue.length > 0 || this.markerPending
+    this.markerPending = false
+    this.queue = []
+    this.ending = false
+    clearTimeout(this.timer)
+    if (this.sending || had) { this.sending = false; try { const codec = this.codec(); if (codec && this.live) this.c.sendVoice(new Uint8Array(), codec) } catch {} }
+    return had
+  }
+  // Bounded: recording flag off (≤ 1.2 s), then the goodbye (≤ 1.2 s).
+  async leave(reason = 'AI agent left with its owner') {
+    if (this.left && !this.c) return
+    const wasLeft = this.left
+    this.left = true
+    this.stopVoice()
+    this.abort.abort()
+    const c = this.c
+    if (!c || wasLeft) return
+    if (this.recording) { this.recording = false; await updateClient(c, {isRecording: false}, {signal: AbortSignal.timeout(1200)}).catch(() => {}) }
+    await c.disconnect({reasonMessage: reason.slice(0, 80), signal: AbortSignal.timeout(1200)}).catch(() => {})
+  }
+}

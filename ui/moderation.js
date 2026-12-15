@@ -6,7 +6,14 @@
 // The user menu (tree participants, member list, call tiles) also carries the
 // person's own volume (0-200 %, kept by UID in ui/user-audio.js), Mute for me,
 // direct message, Watch, whisper list, User Info, Manage Groups and copy.
+// Local nicknames and private notes (ui/user-notes.js) are edited in the User
+// Info card; everything sent to the server and Copy Nickname keep the real
+// server nickname.
 import {userAudio} from './user-audio.js'
+import {userNotes} from './user-notes.js'
+// Wave 026: group badges / icon admin, profile depth and complaints.
+import {allBadges,openIconPicker,openGroupIcons} from './ts-icons.js'
+import {aboutRows,userInfoActions,openReport,openComplaints} from './profile-depth.js'
 const $=id=>document.getElementById(id)
 function el(tag,props={},...kids){
   const node=document.createElement(tag)
@@ -115,13 +122,15 @@ export function createModeration({api,select,onPoke,user={}}){
     if(t.channel){
       const c=t.channel, parent=parents().get(c.id)
       return [
-        ['Channel info',()=>info(c)],null,
+        ['Channel info',()=>info(c)],
+        user.invite && ['Invite to this channel…',()=>user.invite(c.id)],null,
         ['Create channel…',()=>create(parent)],
         ['Create sub-channel…',()=>create(c.id)],
         ['Edit channel…',()=>edit(c)],
+        ['Channel icon…',()=>openIconPicker({kind:'channel',id:c.id,name:c.name,icon:c.icon})],
         ['Move channel…',()=>relocate(c)],null,
         ['Delete channel…',()=>remove(c),'danger'],
-      ]
+      ].filter(x=>x!==false && x!==undefined)
     }
     if(t.person){
       const p=t.person
@@ -133,7 +142,13 @@ export function createModeration({api,select,onPoke,user={}}){
         ['Ban…',()=>ban(p),'danger'],
       ]
     }
-    if(t.server) return [['Create channel…',()=>create('0')]]
+    if(t.server) return [
+      user.invite && ['Invite people…',()=>user.invite()],
+      ['Create channel…',()=>create('0')],null,
+      ['Server icon…',()=>openIconPicker({kind:'server',name:state.server,icon:state.serverIcon})],
+      ['Group icons…',()=>openGroupIcons()],
+      ['Complaints…',()=>openComplaints()],
+    ].filter(x=>x!==false && x!==undefined)
     return []
   }
 
@@ -145,7 +160,9 @@ export function createModeration({api,select,onPoke,user={}}){
     const pills=el('span',{class:'umPills'})
     const headAvatar=user.avatar?.(p.name,livePerson(p) ?? p) ?? avatar(p.name,'umAvatar')
     headAvatar.classList.add('umAvatar')
-    menu.append(el('div',{class:'umHead'},headAvatar,el('div',{class:'umWho'},el('bdi',{class:'umName',text:p.name,title:p.name}),pills)),sep())
+    // Your local nickname for them (if any), with their real one under it.
+    const headName=el('bdi',{class:'umName'}), headReal=el('bdi',{class:'umReal'})
+    menu.append(el('div',{class:'umHead'},headAvatar,el('div',{class:'umWho'},headName,headReal,pills)),sep())
     // Volume: live while dragging, kept per UID. The menu stays open.
     const slider=el('input',{type:'range',min:'0',max:'200',step:'1',class:'umSlider',id:'umVolume'})
     slider.setAttribute('aria-label',`User volume for ${p.name}`)
@@ -182,13 +199,21 @@ export function createModeration({api,select,onPoke,user={}}){
     if(whisperItem){ whisperItem.onclick=()=>{whisper.toggle(p);refresh()}; menu.append(whisperItem) }
     menu.append(sep())
     add(['User Info…',()=>userInfo(p)])
+    if(validUid(p.uid)) add(['Edit Alias & Note…',()=>userInfo(p,{edit:true})])
     add(['Manage Groups…',()=>manageGroups(p)])
+    // Always the real server nickname, never a local alias.
     add(['Copy Nickname',()=>copied(p.name,'nickname')])
     if(p.uid) add(['Copy TS6 UID',()=>copied(p.uid,'TS6 UID')])
+    add(['Report to server admins…',()=>openReport(p)])
     menu.append(sep())
     for(const item of items(t)) add(item)
     function refresh(){
       const live=livePerson(p) ?? {}, gain=p.uid ? userAudio.gain(p.uid) : 1, pct=Math.round(gain*100)
+      const shown=userNotes.displayName(p)
+      headName.textContent=shown; headName.title=userNotes.title(p)
+      headReal.textContent=shown!==p.name?`Server nickname: ${p.name}`:''
+      headReal.hidden=shown===p.name
+      menu.setAttribute('aria-label',`Actions for ${shown}`)
       if(Number(slider.value)!==pct) slider.value=String(pct)
       slider.setAttribute('aria-valuetext',`${pct}%`)
       slider.style.setProperty('--fill',`${pct/2}%`)
@@ -237,6 +262,11 @@ export function createModeration({api,select,onPoke,user={}}){
     menu.append(b)
   }
   userAudio.watch(uid=>{ if(menu?.target.person?.uid===uid) menu.refresh?.() })
+  userNotes.subscribe(uid=>{
+    if(menu?.target.person?.uid===uid) menu.refresh?.()
+    if(shownUser?.person.uid===uid) shownUser.head?.()
+  })
+  const validUid=userNotes.validUid
 
   // ---- Menu
   // Roster updates can re-render the row that opened a menu or dialog; return
@@ -518,19 +548,97 @@ export function createModeration({api,select,onPoke,user={}}){
   // ---- User info card: live clientinfo and groups, refreshable.
   const userDialog=el('dialog',{id:'modUser','aria-labelledby':'modUserTitle'})
   let shownUser=null
-  userDialog.onclose=()=>{shownUser=null;userDialog.replaceChildren();refocus()}
-  function userInfo(p){
+  // Closing (Close, Esc) keeps an alias or note typed but not yet saved.
+  userDialog.onclose=()=>{shownUser?.flush?.();shownUser=null;userDialog.replaceChildren();refocus()}
+  // Local nickname + private note for one UID: saved on blur (change), Enter
+  // in the nickname, Ctrl+Enter in the note, Save, or closing the card.
+  function notesEditor(p){
+    const uid=p.uid, stored=()=>userNotes.get(uid) ?? {alias:'',note:''}
+    const alias=el('input',{id:'unAlias',type:'text',maxLength:userNotes.ALIAS_MAX,autocomplete:'off',spellcheck:'false',placeholder:'Add a local nickname (only you see this)'})
+    const note=el('textarea',{id:'unNote',rows:3,maxLength:userNotes.NOTE_MAX,placeholder:'Click to add a private note…','aria-describedby':'unNoteCount unHint'})
+    const count=el('span',{class:'unCount',id:'unNoteCount'})
+    const said=el('span',{class:'unStatus',id:'unStatus',role:'status'})
+    const save=el('button',{type:'button',class:'unSave',id:'unSave',text:'Save'})
+    const clear=el('button',{type:'button',class:'unClear',id:'unClear',text:'Clear'})
+    alias.value=stored().alias; note.value=stored().note
+    let timer
+    function tell(text){ said.textContent=text; clearTimeout(timer); if(text) timer=setTimeout(()=>{said.textContent=''},4000) }
+    function sync(){
+      count.textContent=`${note.value.length}/${userNotes.NOTE_MAX}`
+      count.classList.toggle('full',note.value.length>=userNotes.NOTE_MAX)
+      const any=userNotes.hasCustom(uid) || !!alias.value || !!note.value
+      if(!any && clear===document.activeElement) alias.focus()
+      clear.hidden=!any
+    }
+    // Saves what the fields hold now; true when something changed.
+    function commit(){
+      const now=stored(), next={alias:userNotes.cleanAlias(alias.value),note:userNotes.cleanNote(note.value)}
+      if(next.alias===now.alias && next.note===now.note){
+        // Spaces or stripped characters only: show what is kept.
+        if(alias.value!==now.alias) alias.value=now.alias
+        if(note.value!==now.note) note.value=now.note
+        sync(); return false
+      }
+      const r=userNotes.set(uid,next)
+      alias.value=r?.alias ?? ''; note.value=r?.note ?? ''
+      tell(r?'Saved':'Cleared'); sync()
+      return true
+    }
+    alias.addEventListener('change',commit)
+    note.addEventListener('change',commit)
+    alias.addEventListener('keydown',e=>{ if(e.key==='Enter' && !e.isComposing){ e.preventDefault(); commit() } })
+    note.addEventListener('keydown',e=>{ if(e.key==='Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing){ e.preventDefault(); commit() } })
+    for(const field of [alias,note]) field.addEventListener('input',()=>{ tell(''); sync() })
+    save.onclick=()=>{ if(!commit()) tell(userNotes.hasCustom(uid)?'Saved':'Nothing to save') }
+    clear.onclick=()=>{
+      const had=userNotes.hasCustom(uid)
+      alias.value=''; note.value=''
+      alias.focus()
+      userNotes.clear(uid)
+      tell(had?'Cleared':''); sync()
+    }
+    sync()
+    const node=el('section',{class:'unEditor','aria-label':'Local nickname and private note'},
+      el('label',{class:'unLabel',for:'unAlias',text:'Local nickname'}),alias,
+      el('div',{class:'unNoteHead'},el('label',{class:'unLabel',for:'unNote',text:'Private note'}),count),note,
+      el('div',{class:'unActions'},el('small',{class:'unHint',id:'unHint',text:'Only on this device. Never sent to the server.'}),said,clear,save))
+    // Another view changed them (or cleared them): show it unless typing here.
+    function external(){
+      const e=stored()
+      if(document.activeElement!==alias) alias.value=e.alias
+      if(document.activeElement!==note) note.value=e.note
+      sync()
+    }
+    return {node,flush:()=>{ if(alias.isConnected) commit() },focus:()=>alias.focus(),external}
+  }
+  function userInfo(p,{edit=false}={}){
     if(main.hidden || !state) return
+    shownUser?.flush?.()
     const mine=shownUser={person:p}
     const body=el('div',{class:'modInfoBody',role:'document','aria-busy':'true'},el('p',{text:'Loading…'}))
     const close=el('button',{type:'button',text:'Close'}), again=el('button',{type:'button',text:'Refresh'})
     const status=el('p',{class:'modError',role:'alert'})
     close.onclick=()=>userDialog.close()
+    // The person's TeamSpeak avatar (as in the menu header), else initials.
+    const cardAvatar=user.avatar?.(p.name,livePerson(p) ?? p) ?? avatar(p.name,'umCardAvatar')
+    cardAvatar.classList.add('umCardAvatar')
+    // Title: your local nickname if set, with the real server nickname under it.
+    const titleName=el('bdi'), real=el('p',{class:'umCardReal',id:'unServerName'})
+    const notes=validUid(p.uid) ? notesEditor(p) : null
+    mine.head=()=>{
+      const shown=userNotes.displayName(p)
+      titleName.textContent=shown; titleName.title=userNotes.title(p)
+      real.hidden=shown===p.name
+      real.replaceChildren('Server nickname: ',el('bdi',{text:p.name}))
+      notes?.external()
+    }
+    mine.flush=notes?.flush
+    mine.head()
     userDialog.replaceChildren(
-      el('div',{class:'umCard'},avatar(p.name,'umCardAvatar'),el('div',{class:'umCardWho'},el('h2',{id:'modUserTitle'},el('bdi',{text:p.name})),el('p',{class:'umCardSub',text:'User info · live from the server'}))),
-      body,status,el('div',{class:'modButtons'},again,close))
+      el('div',{class:'umCard'},cardAvatar,el('div',{class:'umCardWho'},el('h2',{id:'modUserTitle'},titleName),real,el('p',{class:'umCardSub',text:'User info · live from the server'}))),
+      ...(notes?[notes.node]:[]),body,status,el('div',{class:'modButtons'},again,close))
     if(!userDialog.open) userDialog.showModal()
-    close.focus()
+    if(edit && notes) notes.focus(); else close.focus()
     async function load(){
       body.setAttribute('aria-busy','true'); again.disabled=true; status.textContent=''
       const r=await request({op:'userInfo',client:p.id,ref:p.ref})
@@ -541,16 +649,20 @@ export function createModeration({api,select,onPoke,user={}}){
       copy.onclick=async()=>{copy.textContent=await copyText(d.uid)?'Copied':'Copy failed';setTimeout(()=>{copy.textContent='Copy'},1600)}
       const row=(term,...value)=>[el('dt',{text:term}),el('dd',{},...value)]
       const groups=d.serverGroups.map(g=>el('span',{class:'umGroup',text:g.name}))
+      // Group badges with their icons (from the roster's group table).
+      const badges=allBadges(livePerson(p) ?? p).map(b=>el('span',{class:'tsGroupLine'},b.node,el('span',{text:b.name})))
       body.replaceChildren(el('dl',{},
         ...row('Nickname',el('bdi',{text:d.name})),
-        ...row('TS6 UID',el('code',{class:'umUid',text:d.uid||'Unknown'}),d.uid && copy),
+        ...aboutRows(p,d),
+        ...(badges.length?row('Badges',...badges):[]),
+        ...row('TS6 UID',el('code',{class:'umUid','data-sensitive':'uid',text:d.uid||'Unknown'}),d.uid && copy),
         ...row('Client',`${d.version||'Unknown version'}${d.platform?` · ${d.platform}`:''}`),
         ...row('Connected',duration(d.connectedMs)),
         ...row('Idle',duration(d.idleMs)),
         ...row('Away',d.away?(d.awayMessage?`Yes · ${d.awayMessage}`:'Yes'):'No'),
         ...row('Server groups',...(groups.length?groups:['None']),d.groupsError && el('small',{class:'modHint',text:` (live list unavailable: ${d.groupsError})`})),
-        ...row('Channel group',d.channelGroup?`${d.channelGroup.name}${d.channel.name?` · in ${d.channel.name}`:''}`:'Unknown'),
-        ...(d.description?row('Description',d.description):[])))
+        ...row('Channel group',d.channelGroup?`${d.channelGroup.name}${d.channel.name?` · in ${d.channel.name}`:''}`:'Unknown')),
+        userInfoActions(p))
     }
     again.onclick=()=>void load()
     void load()

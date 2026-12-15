@@ -1,0 +1,68 @@
+/* Streamer-Safe Mode: redaction rules only (see ui/streamer-mode.js). Every
+   selector requires html[data-streamer-mode="1"], so nothing here applies
+   until Streamer Mode is armed. Text turns transparent under a dotted
+   placeholder, inputs show discs, remote images and media are hidden. */
+html[data-streamer-mode="1"][data-sm-address="1"] [data-sensitive~="address"]:not(input,textarea,img,video,canvas),
+html[data-streamer-mode="1"][data-sm-uid="1"] [data-sensitive~="uid"]:not(input,textarea,img,video,canvas),
+html[data-streamer-mode="1"][data-sm-ip="1"] [data-sensitive~="ip"]:not(input,textarea,img,video,canvas),
+html[data-streamer-mode="1"][data-sm-invite="1"] [data-sensitive~="invite"]:not(input,textarea,img,video,canvas),
+html[data-streamer-mode="1"] [data-sensitive~="password"]:not(input,textarea,img,video,canvas),
+html[data-streamer-mode="1"][data-sm-dm="1"] [data-sensitive~="dm"]:not(input,textarea,img,video,canvas),
+html[data-streamer-mode="1"][data-sm-ai-key="1"] [data-sensitive~="ai-key"]:not(input,textarea,img,video,canvas) {
+  position: relative;
+  color: transparent !important;
+  text-shadow: none !important;
+  -webkit-user-select: none;
+  user-select: none;
+}
+html[data-streamer-mode="1"][data-sm-address="1"] [data-sensitive~="address"]:not(input,textarea,img,video,canvas) *,
+html[data-streamer-mode="1"][data-sm-uid="1"] [data-sensitive~="uid"]:not(input,textarea,img,video,canvas) *,
+html[data-streamer-mode="1"][data-sm-ip="1"] [data-sensitive~="ip"]:not(input,textarea,img,video,canvas) *,
+html[data-streamer-mode="1"][data-sm-invite="1"] [data-sensitive~="invite"]:not(input,textarea,img,video,canvas) *,
+html[data-streamer-mode="1"] [data-sensitive~="password"]:not(input,textarea,img,video,canvas) *,
+html[data-streamer-mode="1"][data-sm-dm="1"] [data-sensitive~="dm"]:not(input,textarea,img,video,canvas) *,
+html[data-streamer-mode="1"][data-sm-ai-key="1"] [data-sensitive~="ai-key"]:not(input,textarea,img,video,canvas) * {
+  color: transparent !important;
+  text-shadow: none !important;
+}
+html[data-streamer-mode="1"][data-sm-address="1"] [data-sensitive~="address"]:not(input,textarea,img,video,canvas)::after,
+html[data-streamer-mode="1"][data-sm-uid="1"] [data-sensitive~="uid"]:not(input,textarea,img,video,canvas)::after,
+html[data-streamer-mode="1"][data-sm-ip="1"] [data-sensitive~="ip"]:not(input,textarea,img,video,canvas)::after,
+html[data-streamer-mode="1"][data-sm-invite="1"] [data-sensitive~="invite"]:not(input,textarea,img,video,canvas)::after,
+html[data-streamer-mode="1"] [data-sensitive~="password"]:not(input,textarea,img,video,canvas)::after,
+html[data-streamer-mode="1"][data-sm-dm="1"] [data-sensitive~="dm"]:not(input,textarea,img,video,canvas)::after,
+html[data-streamer-mode="1"][data-sm-ai-key="1"] [data-sensitive~="ai-key"]:not(input,textarea,img,video,canvas)::after {
+  content: "••••••";
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  color: var(--oa-ink3);
+  letter-spacing: 0.12em;
+  white-space: nowrap;
+  pointer-events: none;
+}
+html[data-streamer-mode="1"][data-sm-address="1"] :is(input,textarea)[data-sensitive~="address"],
+html[data-streamer-mode="1"][data-sm-uid="1"] :is(input,textarea)[data-sensitive~="uid"],
+html[data-streamer-mode="1"][data-sm-ip="1"] :is(input,textarea)[data-sensitive~="ip"],
+html[data-streamer-mode="1"][data-sm-invite="1"] :is(input,textarea)[data-sensitive~="invite"],
+html[data-streamer-mode="1"] :is(input,textarea)[data-sensitive~="password"],
+html[data-streamer-mode="1"][data-sm-dm="1"] :is(input,textarea)[data-sensitive~="dm"],
+html[data-streamer-mode="1"][data-sm-ai-key="1"] :is(input,textarea)[data-sensitive~="ai-key"] {
+  -webkit-text-security: disc;
+}
+html[data-streamer-mode="1"][data-sm-banner="1"] [data-sensitive~="banner"]:not(img,video),
+html[data-streamer-mode="1"][data-sm-dm="1"] canvas[data-sensitive~="dm"],
+html[data-streamer-mode="1"][data-sm-address="1"] canvas[data-sensitive~="address"] {
+  visibility: hidden !important;
+}
+/* Hidden pictures keep their box as a flat --oa-s3 block (never empty space,
+   never blur, contract D8 / §7.5): the picture itself is moved out of its
+   own content box, which clips it, so only the background paints. */
+html[data-streamer-mode="1"][data-sm-banner="1"] :is(img,video)[data-sensitive~="banner"],
+html[data-streamer-mode="1"][data-sm-dm="1"] :is(img,video)[data-sensitive~="dm"],
+html[data-streamer-mode="1"][data-sm-address="1"] :is(img,video)[data-sensitive~="address"] {
+  object-position: -100000px -100000px !important;
+  overflow: clip !important;
+  overflow-clip-margin: content-box !important;
+  background: var(--oa-s3) !important;
+}

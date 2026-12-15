@@ -13,9 +13,19 @@ import {qolPrefs} from './prefs.js'
 export const AWAY_MESSAGE='Idle'
 // An Away request whose roster echo has not arrived yet.
 const CONFIRM_MS=8000
+// A Toggle Away this soon after activity ended Auto-Away belongs to the same
+// return (the hotkey's own key presses, or a move to the tray, ended it).
+const RETURN_MS=1500
+// Pressing only a modifier is not activity: it is the start of a global
+// hotkey (Ctrl+Shift+Y) whose own action must not race Auto-Away's return.
+const MODIFIERS=new Set(['Control','Shift','Alt','AltGraph','Meta','OS'])
 
 export function createIdle({api,$,warn,state,voice,mute}){
   let owned=null, pending=false, armed=true, locked=false, configured=null
+  // returned: performance.now() when activity last ended Auto-Away.
+  // cancel: Toggle Away came while Auto-Away was still being set, so it
+  // returns to Online as soon as that Away is in place.
+  let returned=-Infinity, cancel=false
   // performance.now() of the last in-app input and of the last voice frame sent.
   let input=performance.now(), spoke=-Infinity
   const self=()=>{ const s=state(); return s?.people.find(p=>p.id===s.self) }
@@ -79,7 +89,9 @@ export function createIdle({api,$,warn,state,voice,mute}){
     else input=now
     if(owned && !locked && !pending) void back()
   }
-  for(const type of ['pointerdown','keydown','wheel']) addEventListener(type,e=>{ if(e.isTrusted) activity('input') },{capture:true,passive:true})
+  for(const type of ['pointerdown','keydown','wheel']) addEventListener(type,e=>{
+    if(e.isTrusted && !(type==='keydown' && MODIFIERS.has(e.key))) activity('input')
+  },{capture:true,passive:true})
   // Pointer movement: at most once a second.
   let moved=0
   addEventListener('pointermove',e=>{ if(e.isTrusted && e.timeStamp-moved>1000){ moved=e.timeStamp; activity('input') } },{capture:true,passive:true})
@@ -89,27 +101,32 @@ export function createIdle({api,$,warn,state,voice,mute}){
     const me=self()
     // Never over an Away you set yourself (or one already in place).
     if(!me || me.isAway || owned || pending) return
-    pending=true; armed=false
+    pending='away'; armed=false; cancel=false
     let error
     try { error=await api.request('away',{away:true,message:AWAY_MESSAGE}) } catch { error='Request failed.' }
     pending=false
-    if(!state()) return
-    if(error){ warn(`Auto-Away could not set Away: ${error}`,true); return }
+    if(!state()){ cancel=false; return }
+    if(error){ cancel=false; warn(`Auto-Away could not set Away: ${error}`,true); return }
     owned={reason,at:performance.now(),confirmed:false,muted:false}
+    // Toggle Away pressed while this was being set: straight back to Online.
+    if(cancel){ cancel=false; return void back(true) }
     if(settings().awayMute){
       const v=voice()
       if(v && !v.muted){ owned.muted=true; mute() }
     }
     show()
   }
-  async function back(){
+  // toggled: ended by Toggle Away itself, not by activity.
+  async function back(toggled=false){
     const mine=owned
     if(!mine || pending) return
     owned=null
+    if(!toggled) returned=performance.now()
     const me=self()
-    // Only an Away that is still ours: shown Away with our message.
-    if(me?.isAway && me.awayMessage===AWAY_MESSAGE){
-      pending=true
+    // Only an Away that is still ours: shown Away with our message, or set
+    // by us a moment ago with its roster echo still on the way.
+    if((me?.isAway && me.awayMessage===AWAY_MESSAGE) || (!mine.confirmed && !me?.isAway)){
+      pending='back'
       let error
       try { error=await api.request('away',{away:false}) } catch { error='Request failed.' }
       pending=false
@@ -130,8 +147,21 @@ export function createIdle({api,$,warn,state,voice,mute}){
   }
   function reset(){
     owned=null; pending=false; armed=true; locked=false; configured=null
+    returned=-Infinity; cancel=false
     input=performance.now(); spoke=-Infinity
     show()
   }
-  return {update,reset,activity,get owned(){return owned && {...owned}}}
+  // Auto-Away holds your Away now (set, or being set).
+  const isAutoAway=()=>!!owned || pending==='away'
+  // Toggle Away (tray or global hotkey): while Auto-Away holds the Away, or
+  // activity has just ended it, the toggle means "I am back": end Auto-Away
+  // to Online once instead of setting a manual Away. True when handled here;
+  // false leaves the toggle to the caller (a manual Away or Online).
+  function clearAutoAway(){
+    if(owned){ void back(true); return true }
+    if(pending==='away'){ cancel=true; return true }
+    if(pending==='back') return true
+    return performance.now()-returned<RETURN_MS
+  }
+  return {update,reset,activity,isAutoAway,clearAutoAway,get owned(){return owned && {...owned}}}
 }

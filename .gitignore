@@ -11,6 +11,7 @@ build/
 *.p12
 *.key
 identity.bin
+identities.bin
 *.sqlite*
 *.db
 .DS_Store
@@ -18,3 +19,30 @@ Thumbs.db
 .vscode/
 .idea/
 AGENTS.md
+# Agent docs, private notes and markers never belong in this repo.
+# scripts/privacy-guard.cjs enforces this case-insensitively, history included.
+SOUL.md
+CLAUDE.md
+PLAN.md
+STATUS.md
+DOCS.md
+MEMORY.md
+USER.md
+SETUP_STATE.md
+agents.md
+soul.md
+claude.md
+plan.md
+status.md
+docs.md
+memory.md
+user.md
+setup_state.md
+.cursorrules
+.cursor/
+.claude/
+.hermes/
+*.brief.md
+**/plans/**/plan.md
+ai-agents.bin
+privacy-markers.txt

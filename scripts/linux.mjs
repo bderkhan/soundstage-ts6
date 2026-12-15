@@ -6,6 +6,7 @@ import { chmodSync, copyFileSync, cpSync, lstatSync, mkdirSync, mkdtempSync, rea
 import { join, relative, resolve } from 'node:path'
 import pkg from '../package.json' with { type: 'json' }
 import checksums from 'electron/checksums.json' with { type: 'json' }
+import privacyGuard from './privacy-guard.cjs'
 
 if (process.platform !== 'linux' || process.arch !== 'x64') throw Error('Use a Linux x64 build host with dpkg-deb')
 // Paths as dpkg-deb lists them: "./dir/" for directories, "./file" otherwise.
@@ -64,15 +65,18 @@ const artifacts = await build({
     }
   }
 })
+// No agent docs, keys or private markers ship (throws on any finding).
+privacyGuard.checkAsar(join(output, 'linux-unpacked/resources/app.asar'))
 const image = artifacts.find(file => file.endsWith('.AppImage'))
 const temp = mkdtempSync(join(output, '.linux-'))
 try {
   // The stock builder launcher can silently turn off Chromium's sandbox.
   // Verify the override in the finished image, not just linux-unpacked.
   const app = join(temp, 'squashfs-root')
-  for (const path of ['AppRun', desktopName]) {
+  for (const path of ['AppRun', desktopName, 'resources/app.asar']) {
     execFileSync(image, ['--appimage-extract', path], { cwd: temp })
   }
+  privacyGuard.checkAsar(join(app, 'resources/app.asar'))
   const launcher = join(app, 'AppRun')
   const desktop = readFileSync(join(app, desktopName), 'utf8')
   if (!(lstatSync(launcher).mode & 0o111) || !readFileSync(launcher).equals(readFileSync('scripts/AppRun')) ||
@@ -94,6 +98,11 @@ try {
   mkdirSync(icons, { recursive: true })
   const icon = join(lib, 'resources/icon.png')
   chmodSync(icon, 0o644)
+  // Strip group/world write bits from extraResources regardless of build host umask.
+  for (const rel of walk(join(lib, 'resources'))) {
+    const p = join(lib, 'resources', rel), st = lstatSync(p)
+    if (!st.isSymbolicLink() && (st.mode & 0o022)) chmodSync(p, st.mode & 0o755)
+  }
   copyFileSync(icon, join(icons, `${name}.png`))
   writeFileSync(join(share, 'doc', name, 'copyright'), readFileSync('LICENSE'))
   writeFileSync(join(share, 'applications', desktopName), desktop
@@ -107,11 +116,12 @@ Section: net
 Priority: optional
 Maintainer: ${pkg.author} <packaging@example.invalid>
 Installed-Size: ${installed}
-Depends: libc6, libasound2, libatk-bridge2.0-0, libatk1.0-0, libatspi2.0-0, libcairo2, libcups2, libdbus-1-3, libexpat1, libgbm1, libglib2.0-0, libgtk-3-0, libnspr4, libnss3, libpango-1.0-0, libpulse0, libudev1, libx11-6, libxcb1, libxcomposite1, libxdamage1, libxext6, libxfixes3, libxkbcommon0, libxrandr2, xdg-utils
+Depends: libc6, libasound2, libatk-bridge2.0-0, libatk1.0-0, libatspi2.0-0, libcairo2, libcups2, libdbus-1-3, libexpat1, libgbm1, libglib2.0-0, libgtk-3-0, libnspr4, libnss3, libpango-1.0-0, libpulse0, libudev1, libx11-6, libxcb1, libxcomposite1, libxdamage1, libxext6, libxfixes3, libxkbcommon0, libxrandr2, libxtst6, libxt6t64 | libxt6, xdg-utils
 Recommends: libpipewire-0.3-0, xdg-desktop-portal, xdg-desktop-portal-backend
 Description: ${pkg.description}
  Voice, chat and multi-stream viewing on a server you choose.
 `)
+  privacyGuard.checkDir(root)
   execFileSync('dpkg-deb', ['--root-owner-group', '-Zxz', '-z2', '--build', root, output], { stdio: 'inherit' })
 
   // Check the finished package, not the staging tree: root-owned, no writable
