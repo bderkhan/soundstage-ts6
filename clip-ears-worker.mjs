@@ -12,7 +12,8 @@
 // AI agents (ai-runtime.mjs via clip-ears.mjs) add their own keywords while
 // a voice agent is in group mode: "hey/ok <name>", "<name>" (hybrid wake)
 // and "<name> stop", "stop <name>" (stop phrases), spotted on the audio that
-// agent's own TeamSpeak connection already received ("a<n>:<clid>" streams).
+// agent's own TeamSpeak connection already received ("a<n>:<clid>" streams),
+// the stop phrases by their own spotter (see "spotters" below).
 // Audio exists here only as a few hundred milliseconds of working memory per
 // speaker; nothing is stored, logged or sent anywhere. This process has no
 // network code: the modules that could open a socket are refused below,
@@ -52,7 +53,9 @@ const LEVELS = {low: {score: 1.0, threshold: 0.30}, medium: {score: 1.5, thresho
 const IDLE_MS = 30000
 // After a speaker's end-of-speech packet the spotter gets this much silence,
 // so a phrase said right before letting go of push-to-talk still completes.
-const TAIL = new Float32Array(RATE * 0.4)
+// 0.8 s: with 0.4 s a phrase ending a transmission ("…, stop.") was often
+// decided only when that person spoke again (qa-wave027 HIGH-1 replays).
+const TAIL = new Float32Array(RATE * 0.8)
 
 const port = process.parentPort
 const post = m => { try { port.postMessage(m) } catch { /* parent gone */ } }
@@ -121,52 +124,69 @@ function spell(phrase) {
   return [...out]
 }
 const AI_SCORE = 1.5, AI_THRESHOLD = 0.25
-function aiLines(list) {
+// One kind ('wake' | 'stop') of every agent's keyword lines.
+function aiLines(list, kind) {
   const lines = [], ok = [], failed = []
   for (const a of list) {
     let good = true
-    for (const [kind, phrases] of [['wake', a.wake], ['stop', a.stop]]) {
-      for (const phrase of phrases ?? []) {
-        const spelled = spell(phrase)
-        if (!spelled) { good = false; continue }
-        for (const s of spelled) lines.push(`${s} :${AI_SCORE} #${AI_THRESHOLD} @ai_${a.n}_${kind}`)
-      }
+    for (const phrase of a[kind] ?? []) {
+      const spelled = spell(phrase)
+      if (!spelled) { good = false; continue }
+      for (const s of spelled) lines.push(`${s} :${AI_SCORE} #${AI_THRESHOLD} @ai_${a.n}_${kind}`)
     }
     ;(good ? ok : failed).push(a.n)
   }
   return {lines, ok, failed}
 }
 
-// ---------------------------------------------------------------- spotter
-let kws = null, spotterKey = null, level = null
-function spotter(want, ai = []) {
-  const {lines, ok, failed} = aiLines(ai)
-  const key = want || lines.length ? JSON.stringify([want, lines]) : null
-  if (key === spotterKey && (kws || !key)) return true
-  for (const s of speakers.values()) { s.st?.free(); s.st = null }
-  try { kws?.free() } catch { /* freed */ }
-  kws = null; level = null; spotterKey = null
+// ---------------------------------------------------------------- spotters
+// A spotter reports the FIRST keyword that completes, then starts over. With
+// a hybrid agent's bare name ("Nova") in the same list as "Nova stop", every
+// "Nova, stop" ended as a wake at "Nova" and the stop never completed
+// (qa-wave027 HIGH-1). So two spotters share the one model:
+//   wake  "clip that" (Clip That) and hybrid agents' wake words;
+//   stop  only the agents' "<name> stop" / "stop <name>".
+// An agent's packets go through both (listen()); everyone else's only through
+// the wake spotter. A spotter exists only while it has keywords.
+const spot = {wake: {kws: null, key: null, field: 'st'}, stop: {kws: null, key: null, field: 'stopSt'}}
+let level = null
+// (Re)builds one spotter for `key` (null: none). True when it changed.
+function build(name, key, keywords, {score, threshold}) {
+  const sp = spot[name]
+  if (key === sp.key && (sp.kws || !key)) return false
+  for (const s of speakers.values()) { s[sp.field]?.free(); s[sp.field] = null }
+  try { sp.kws?.free() } catch { /* freed */ }
+  sp.kws = null; sp.key = null
   if (!key) return true
-  const {score, threshold} = LEVELS[want] ?? LEVELS.medium
+  sp.kws = sherpa.kws.createKws(sherpa.module, {
+    featConfig: {samplingRate: RATE, featureDim: 80},
+    modelConfig: {transducer: {encoder: MODEL.encoder, decoder: MODEL.decoder, joiner: MODEL.joiner},
+      tokens: MODEL.tokens, provider: 'cpu', modelType: '', numThreads: 1, debug: 0, modelingUnit: 'bpe', bpeVocab: ''},
+    maxActivePaths: 4, numTrailingBlanks: 1, keywordsScore: score, keywordsThreshold: threshold, keywords,
+  })
+  sp.key = key
+  return true
+}
+function spotter(want, ai = []) {
+  const wake = aiLines(ai, 'wake'), stop = aiLines(ai, 'stop')
+  const wakeLines = [...(want ? [`▁C LI P ▁THAT :${(LEVELS[want] ?? LEVELS.medium).score} #${(LEVELS[want] ?? LEVELS.medium).threshold} @clip_that`] : []), ...wake.lines]
   const started = performance.now()
+  let changed
   try {
-    kws = sherpa.kws.createKws(sherpa.module, {
-      featConfig: {samplingRate: RATE, featureDim: 80},
-      modelConfig: {transducer: {encoder: MODEL.encoder, decoder: MODEL.decoder, joiner: MODEL.joiner},
-        tokens: MODEL.tokens, provider: 'cpu', modelType: '', numThreads: 1, debug: 0, modelingUnit: 'bpe', bpeVocab: ''},
-      maxActivePaths: 4, numTrailingBlanks: 1, keywordsScore: score, keywordsThreshold: threshold,
-      keywords: [...(want ? [`▁C LI P ▁THAT :${score} #${threshold} @clip_that`] : []), ...lines].join('\n'),
-    })
-    level = want || 'medium'
-    spotterKey = key
-    post({t: 'spotter', level, ms: Math.round(performance.now() - started)})
-    if (ai.length) post({t: 'ai-keywords', ok, failed})
-    return true
+    changed = build('wake', wakeLines.length ? JSON.stringify([want, wakeLines]) : null, wakeLines.join('\n'), LEVELS[want] ?? LEVELS.medium)
+    changed = build('stop', stop.lines.length ? JSON.stringify(stop.lines) : null, stop.lines.join('\n'), LEVELS.medium) || changed
   } catch (e) {
-    kws = null
+    for (const name of ['wake', 'stop']) build(name, null, '', LEVELS.medium)
+    level = null
     post({t: 'failed', where: 'model', message: String(e?.message ?? e).slice(0, 200)})
     return false
   }
+  level = spot.wake.kws || spot.stop.kws ? want || 'medium' : null
+  if (changed && level) {
+    post({t: 'spotter', level, ms: Math.round(performance.now() - started)})
+    if (ai.length) { const failed = [...new Set([...wake.failed, ...stop.failed])]; post({t: 'ai-keywords', ok: ai.map(a => a.n).filter(n => !failed.includes(n)), failed}) }
+  }
+  return true
 }
 
 // ------------------------------------------------- big moments (own voice)
@@ -252,6 +272,7 @@ function drop(who) {
   if (!s) return
   speakers.delete(who)
   try { s.st?.free() } catch { /* freed */ }
+  try { s.stopSt?.free() } catch { /* freed */ }
   try { s.dec.free() } catch { /* freed */ }
 }
 // AI streams are "a<n>:<clid>" (agent n hearing a peer on its own
@@ -259,16 +280,23 @@ function drop(who) {
 // stream only "clip that".
 function listen(who, s, pcm, m) {
   const agent = /^a(\d+):/.exec(who)?.[1]
-  if (kws && (agent !== undefined || config.phrase)) {
-    s.st ??= kws.createStream()
-    s.st.acceptWaveform(RATE, pcm)
-    while (kws.isReady(s.st)) {
-      kws.decode(s.st)
-      const r = kws.getResult(s.st)
+  // Clip That's streams: the wake spotter ("clip that"). An agent's stream:
+  // both spotters, each on its own continuous stream (a stream fed only now
+  // and then hears much less), so "<name>, stop" completes even when the
+  // bare name, a wake word, completed first. ai-runtime.mjs acts on a stop
+  // only while the agent answers and on a wake only while it is quiet.
+  for (const sp of agent !== undefined ? [spot.wake, spot.stop] : config.phrase ? [spot.wake] : []) {
+    const kws = sp.kws
+    if (!kws) continue
+    const st = s[sp.field] ??= kws.createStream()
+    st.acceptWaveform(RATE, pcm)
+    while (kws.isReady(st)) {
+      kws.decode(st)
+      const r = kws.getResult(st)
       if (r.keyword) {
         const tag = /^ai_(\d+)_(wake|stop)$/.exec(r.keyword)
         if (agent !== undefined ? tag?.[1] === agent : r.keyword === 'clip_that') post({t: 'hit', who, keyword: r.keyword, at: Date.now(), sent: m.sent ?? null, level})
-        kws.reset(s.st)
+        kws.reset(st)
       }
     }
   }

@@ -179,8 +179,21 @@ export function createServers({el,disconnect,warn,identities,passwords}){
     // A saved password means Connect is one press: focus it.
     if(!$('welcome').inert) (record?(hasPassword(record)?$('connect'):password):address).focus()
   }
+  // The destination a typed password belongs to (normalized endpoint, or
+  // undefined while no address was valid when it was typed). A password is
+  // dropped only when the committed address names a different destination,
+  // so re-typing the same address keeps it.
+  let pwFor
+  password.addEventListener('input',()=>{ pwFor=endpoint(address.value.trim()) })
+  function commitAddress(){
+    const key=endpoint(address.value.trim())
+    if(!password.value) pwFor=key
+    else if(pwFor===undefined) pwFor=key
+    else if(key!==pwFor){ password.value=''; pwFor=key }
+  }
   function changeAddress(){
-    password.value=''
+    // Same destination (e.g. re-typed or re-pasted): nothing changes.
+    if(selected && endpoint(address.value.trim())===selected.key) return
     if(selected){
       if(nick.value===selected.nickname) nick.value=''
       if(alias.value===selected.label) alias.value=''
@@ -194,7 +207,7 @@ export function createServers({el,disconnect,warn,identities,passwords}){
     placeholder()
   }
   address.oninput=changeAddress
-  address.onchange=()=>{password.value=''}
+  address.onchange=commitAddress
   $('newServer').onclick=()=>choose(null)
   $('login').oninput=()=>{if(!unavailable) $('loginError').textContent=''}
   // "Remove saved password" beside the password field (saved servers only).
@@ -430,6 +443,9 @@ export function createServers({el,disconnect,warn,identities,passwords}){
       return next
     },
     read(){
+    // A password typed for another destination never goes to this one,
+    // even when Enter submits before the address field's change fires.
+    commitAddress()
     const key=endpoint(address.value.trim()), nickname=nick.value.trim()
     const label=optional(alias.value,LABEL_MAX), defaultChannel=optional(channel.value,CHANNEL_MAX)
     const leaveChannel=leaveTo ? optional(leaveTo.value,CHANNEL_MAX) : ''

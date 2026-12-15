@@ -14,13 +14,17 @@ export function createLayers(app){
   // Place `node` (already in app) at app-relative x,y; flip to fit.
   function place(node,x,y,{anchor=null,alignRight=false}={}){
     const box=app.getBoundingClientRect()
+    // never taller than the editor less the margins; the rest scrolls inside (CSS overflow-y:auto)
+    node.style.setProperty('max-height',`${Math.max(0,Math.floor(box.height-2*MARGIN))}px`)
     const w=node.offsetWidth, h=node.offsetHeight
     let left=x, top=y
     if(anchor){
       const a=anchor.getBoundingClientRect()
       left=(alignRight ? a.right-w : a.left)-box.left
       top=a.bottom+4-box.top
-      if(top+h>box.height-MARGIN && a.top-box.top-4-h>=MARGIN) top=a.top-box.top-4-h
+      // flip above when it doesn't fit below; if neither fits, take the roomier side (then clamp)
+      const below=box.height-MARGIN-(a.bottom+4-box.top), above=a.top-box.top-4-MARGIN
+      if(h>below && (h<=above || above>below)) top=a.top-box.top-4-h
     } else {
       if(left+w>box.width-MARGIN) left=Math.max(MARGIN,x-w)
       if(top+h>box.height-MARGIN) top=Math.max(MARGIN,y-h)
@@ -152,7 +156,22 @@ export function createLayers(app){
     return node
   }
   const popKey=()=>pop?.key ?? null
-  const reposition=()=>{ if(pop?.anchor?.isConnected) place(pop.node,0,0,{anchor:pop.anchor}) }
+  // Re-place under the anchor; with no visible anchor, keep the layer where it is but inside the editor.
+  const reposition=()=>{
+    if(pop) pop.anchor?.isConnected && pop.anchor.getClientRects().length ? place(pop.node,0,0,{anchor:pop.anchor}) : keepIn(pop.node)
+    if(menu) for(const n of [menu.root,...menu.subs]) keepIn(n)
+  }
+  function keepIn(node){
+    const box=app.getBoundingClientRect()
+    node.style.setProperty('max-height',`${Math.max(0,Math.floor(box.height-2*MARGIN))}px`)
+    const w=node.offsetWidth, h=node.offsetHeight
+    const left=Math.min(Math.max(MARGIN,parseFloat(node.style.left)||0),Math.max(MARGIN,box.width-w-MARGIN))
+    const top=Math.min(Math.max(MARGIN,parseFloat(node.style.top)||0),Math.max(MARGIN,box.height-h-MARGIN))
+    node.style.left=`${Math.round(left)}px`; node.style.top=`${Math.round(top)}px`
+  }
+  // The editor changes size under an open layer (window resize, the side column, a splitter):
+  // re-place it against #edApp so nothing ends up under .ei-app's overflow clip.
+  new ResizeObserver(()=>reposition()).observe(app)
 
   // ---------------- sheets ----------------
   // Modal: dim + sheet; focus is trapped; Esc closes unless `sticky` returns true.

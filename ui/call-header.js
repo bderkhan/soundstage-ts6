@@ -4,11 +4,14 @@
 //   item presses the feature's own (visually hidden) button, so every
 //   feature keeps its own opener logic. An item that can't be used here is
 //   disabled with the reason, never left out.
-// - Fit ladder: .fit1..fit5 classes step the bar down (topic, labels,
-//   compact rack, gaps, tight rack) until nothing overflows; #title keeps 96 px.
+// - Fit ladder: .fit1..fit9 classes step the bar down (topic, compact rack,
+//   labels, gaps, tight rack, tab/title width, icon-only other tab, tab
+//   icon, last tab/title width) until nothing
+//   overflows (desktop.css). The place and the tabs never shrink by flex, so
+//   a bar that does not fit overflows and is seen here; #title keeps 96 px.
 import {glyph, icon} from './icons.js'
 
-const LEVELS=['fit1','fit2','fit3','fit4','fit5']
+const LEVELS=['fit1','fit2','fit3','fit4','fit5','fit6','fit7','fit8','fit9']
 
 /** @param {{$:(id:string)=>HTMLElement|null, main:HTMLElement, connected?:()=>boolean}} o */
 export function mountCallHeader({$,main,connected=()=>true}){

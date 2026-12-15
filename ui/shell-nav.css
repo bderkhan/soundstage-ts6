@@ -11,7 +11,8 @@
 #server[role=button]{cursor:pointer}
 #server[role=button]:hover{background:var(--oa-s3)}
 #server[role=button]:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:-2px}
-#server .snChev{width:16px;height:16px;margin-inline-start:6px;vertical-align:-2px;color:var(--oa-ink2)}
+#server .snChev{display:inline-block;flex:none;width:16px;height:16px;color:var(--oa-ink2)}
+#server>.roleChip{align-self:start;margin:0;max-inline-size:100%}
 /* Two-line items (Leave voice, Disconnect): name, then what it does. */
 #modMenu [role=menuitem].is-two{display:flex;align-items:flex-start;gap:10px;padding:7px 10px;white-space:normal;flex:none}
 #modMenu [role=menuitem].is-two>.icon{flex:none;width:16px;height:16px;margin-top:2px;color:var(--oa-ink2)}
@@ -33,7 +34,11 @@
 .sn-vp[data-state=live] #ping{color:var(--oa-live-text)}
 .sn-vp[data-state=browse] #ping{color:var(--oa-ink2)}
 .sn-vp[data-state=joining] #ping{color:var(--oa-ink)}
-.sn-vp:not([data-state=live]) #ping .icon{display:block;width:14px;height:14px}
+.sn-vp:not([data-state=live]) #ping .icon{display:block;flex:none;width:14px;height:14px}
+.sn-vp #ping{white-space:nowrap}
+/* Browsing: the dock only says where you are; the channel tree and the
+   browse line are where you join (contract §3.5, VIS M6). */
+#voicePanel[data-state=browse] .sn-leave{display:none}
 /* Leave voice / Join voice: labelled, in the dock and the call bar. */
 #voicePanel .sn-leave{display:inline-flex;align-items:center;gap:6px;width:auto;height:30px;padding:0 10px;border-radius:var(--oa-r-ctl);background:var(--oa-s3);color:var(--oa-ink);font-size:13px;font-weight:600;white-space:nowrap;flex:none}
 #voicePanel .sn-leave:hover{background:var(--oa-s4);color:var(--oa-ink)}
@@ -48,15 +53,21 @@
 .sn-chtoggle{display:none}
 @media (max-width:1159px){.sn-bar>.sn-chtoggle{display:flex}}
 /* Where you are. One place = a title; a workspace open = two tabs. */
-.sn-place{display:flex;align-items:center;gap:8px;min-width:0;flex:0 1 auto;max-width:42%;padding:0 4px}
+/* The place and the tabs never shrink under the rack (VIS C1/H1): they keep
+   their width (title up to 42 %, tab labels up to 160 px, then ellipsis), so
+   a bar that can't fit really overflows and ui/call-header.js steps down its
+   fit ladder (topic, rack, labels, gaps) instead of painting over them. */
+.sn-place{display:flex;align-items:center;gap:8px;min-width:0;flex:none;max-width:42%;padding:0 4px}
 .sn-place[hidden]{display:none}
 .sn-topic{flex:0 1 auto;min-width:0;padding-left:6px}
 .sn-topic:not(:empty)::before{content:"·";margin-right:8px;color:var(--oa-ink3)}
-.sn-wtabs{display:flex;align-items:center;gap:4px;min-width:0;flex:0 1 auto}
+.sn-wtabs{display:flex;align-items:center;gap:4px;min-width:0;flex:none}
 .sn-wtabs[hidden]{display:none}
-.sn-wtab{display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 12px;border-radius:var(--oa-r-ctl);background:none;color:var(--oa-ink2);font-size:14px;font-weight:550;white-space:nowrap;min-width:0;flex:0 1 auto}
+/* Two tabs say where you are; the topic waits for the place alone. */
+.sn-wtabs:not([hidden])~.sn-topic{display:none}
+.sn-wtab{display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 12px;border-radius:var(--oa-r-ctl);background:none;color:var(--oa-ink2);font-size:14px;font-weight:550;white-space:nowrap;min-width:0;flex:none}
 .sn-wtab[hidden]{display:none}
-.sn-wtab .lbl{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.sn-wtab .lbl{overflow:hidden;text-overflow:ellipsis;min-width:0;max-width:160px}
 .sn-wtab>.icon{flex:none;width:18px;height:18px;color:var(--oa-ink3)}
 main .sn-wtab:hover{background:var(--oa-s3);color:var(--oa-ink)}
 main .sn-wtab[aria-selected=true]{background:var(--oa-s3);color:var(--oa-ink);font-weight:700}
@@ -133,6 +144,8 @@ main.withSounds{--side:clamp(300px,26vw,360px)}
 .sn-browse p b{color:var(--oa-ink);font-weight:650}
 .sn-browse .oa-btn{flex:none;gap:6px}
 .sn-browse .oa-btn .icon{width:16px;height:16px}
+/* A toast never covers the browse line: app.js sets --sn-toast-top below it. */
+#modStatus{top:var(--sn-toast-top,62px)}
 
 /* ---------- Fit rules ---------- */
 @container snbar (width < 720px){

@@ -36,7 +36,13 @@ nav hr{width:28px;height:2px;margin:0;border:0;border-radius:1px;background:var(
 aside{background:var(--oa-s1)}
 article{background:var(--oa-s2)}
 header{display:flex;align-items:center;min-height:var(--head);padding:0 16px;flex:none;font-size:15px;box-shadow:inset 0 -1px 0 var(--oa-rule);z-index:1}
-#server{display:block;line-height:var(--head);font-size:18px;font-stretch:var(--oa-w-cnd);font-weight:700}
+/* Server header (VIS M1): one 52 px row [icon] name… ⌄, then the role chip
+   on its own 22 px row; the name is the part that ellipsizes. */
+#server{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:var(--head);grid-auto-rows:22px;align-items:center;justify-items:start;line-height:normal;font-size:18px;font-stretch:var(--oa-w-cnd);font-weight:700}
+#server .snLine{display:flex;align-items:center;gap:6px;min-width:0;max-width:100%}
+#server .snName{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#server .snLine>.tsServerIcon{display:inline-grid;flex:none;width:18px;height:18px;margin:0 2px 0 0}
+#server .snLine>.tsServerIcon>img{width:18px;height:18px}
 /* One flex row owns the whole head (contract on-air §6.2): Channels, title,
    topic, rack, hairline + Layout + Pop out, view tools. Nothing is drawn over
    it; ui/call-header.js steps down the .fit1-.fit4 ladder until it fits. */
@@ -102,25 +108,38 @@ main:not(.inCall):not(.snInVoice) #tally,#tally:empty{display:none}
   #tally .oa-bug:not([data-slot=rec],[data-slot=clip]){padding:0 5px}
   #tally .oa-bug:not([data-slot=rec],[data-slot=clip]) .lbl{display:none}
 }
-/* Fit ladder (ui/call-header.js), one step at a time, title last:
-   1 the topic hides; 2 Channels, Layout and Full chat go icon-only;
-   3 the rack goes compact (as under 560 px); 4 gaps close up and the
-   channel-kind icon goes; 5 the rack goes tight (as under 420 px). */
+/* Fit ladder (ui/call-header.js), one step at a time, title and tabs last
+   (VIS C1/H1): 1 the topic hides; 2 the rack goes compact (as under 560 px:
+   Mic icon-only, "Nova hears" -> "Nova", "Clip 0:30" -> time); 3 Channels,
+   Layout and Full chat go icon-only; 4 gaps close up and the channel-kind
+   icon goes; 5 the rack goes tight (as under 420 px); 6 the tab labels and
+   the title give up width (tab labels keep >= 96 px); 7 the tab you are not
+   on goes icon-only (its name stays in its tooltip and accessible name);
+   8 the tab you are on drops its leading icon; 9 (a full rack beside a
+   column at 840 px) its label caps at 64 px and the place title gives up
+   its extra width down to the 96 px floor. */
 article header.fit1 #topic:not(.private){display:none}
-article header.fit2 :is(#toggleChannels .lbl,.ss-layout .ss-caption){display:none}
-article header.fit2 #toggleChannels{width:var(--oa-ctl);padding:0;gap:0}
-article header.fit2 .ss-layout{padding:7px}
-article header.fit3 #tally .oa-bug.is-off:not([data-slot=mic]){display:none}
-article header.fit3 #tally .long{display:none}
-article header.fit3 #tally .short{display:inline}
-article header.fit3 #tally .oa-bug:is([data-slot=mic],[data-slot=safe]){padding:0 5px}
-article header.fit3 #tally .oa-bug:is([data-slot=mic],[data-slot=safe]) .lbl{display:none}
+article header.fit2 #tally .oa-bug.is-off:not([data-slot=mic]){display:none}
+article header.fit2 #tally .long{display:none}
+article header.fit2 #tally .short{display:inline}
+article header.fit2 #tally .oa-bug:is([data-slot=mic],[data-slot=safe]){padding:0 5px}
+article header.fit2 #tally .oa-bug:is([data-slot=mic],[data-slot=safe]) .lbl{display:none}
+article header.fit3 :is(#toggleChannels .lbl,.ss-layout .ss-caption){display:none}
+article header.fit3 #toggleChannels{width:var(--oa-ctl);padding:0;gap:0}
+article header.fit3 .ss-layout{padding:7px}
 article header.fit4{gap:4px;padding-inline:8px 4px}
 article header.fit4 :is(.viewTools,#layoutTools){gap:2px}
 article header.fit4 #tally{gap:3px}
 article header.fit4 #kind{display:none}
 article header.fit5 #tally .oa-bug:not([data-slot=rec],[data-slot=clip]){padding:0 5px}
 article header.fit5 #tally .oa-bug:not([data-slot=rec],[data-slot=clip]) .lbl{display:none}
+article header.fit6 .sn-wtab{padding:0 8px;gap:6px}
+article header.fit6 .sn-wtab .lbl{max-width:96px}
+article header.fit6 .sn-place{max-width:30%}
+article header.fit7 .sn-wtab[aria-selected=false] .lbl{display:none}
+article header.fit8 .sn-wtab[aria-selected=true]>.icon:first-child{display:none}
+article header.fit9 .sn-wtab .lbl{max-width:64px}
+article header.fit9 .sn-place{max-width:none;flex:0 1 auto;min-width:96px}
 
 /* ---- Channel list ---- */
 .stack{padding:8px}

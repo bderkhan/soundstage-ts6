@@ -135,7 +135,10 @@ export function createSaveSheet(host){
     const change=button('oa-btn oa-btn--sm','','Change…'); change.id='edSaveWhere'
     change.title='Choose the folder and name. Nothing is ever replaced.'
     change.addEventListener('click',()=>void start(pic,enc,est))
-    bd.append(el('div','',el('p','ei-lbl','Where it goes'),el('div','ei-where',el('span','oa-input',icon('folder'),el('span','',path)),change)))
+    // one line, cut in the middle: the folder ellipsises, the file name stays whole
+    const file=`${host.sep()}${p.title} (edit).${ext}`, pathN=el('span','ei-path',el('span','ei-path__head',host.folder()),el('span','ei-path__tail',file))
+    pathN.title=path
+    bd.append(el('div','',el('p','ei-lbl','Where it goes'),el('div','ei-where',el('span','oa-input',icon('folder'),pathN),change)))
     // Format
     const choices=el('div','ei-choices'); attrs(choices,{role:'radiogroup','aria-label':'Format'})
     for(const [v,title,sub] of [['small','Small files, H.265','Recommended. About a third smaller than H.264 at the same quality.'],['compatible','Plays everywhere, H.264','Opens on any phone, PC or site. Bigger files.']]){

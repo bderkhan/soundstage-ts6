@@ -147,7 +147,8 @@ export function createSoundboard({api=window.stage,$=id=>document.getElementById
   const more=h('button',{type:'button',class:'sbTab sbMore','aria-haspopup':'menu','aria-expanded':'false',hidden:true},h('span',{text:'More'}),svg('down'))
   const search=h('input',{type:'search',id:'sbSearch',placeholder:'Search sounds','aria-label':'Search sounds',autocomplete:'off',spellcheck:'false',maxlength:'40'})
   const searchBox=h('label',{class:'oa-input sbSearch'},svg('search'),search)
-  const stopAll=h('button',{type:'button',class:'oa-stopall sbStopAll',id:'sbStopAll','aria-keyshortcuts':'Escape',title:'Stop all sounds (Esc)'},svg('square'),h('span',{text:'Stop all'}))
+  // Quiet (is-idle, aria-disabled) until a sound plays; red while on air.
+  const stopAll=h('button',{type:'button',class:'oa-stopall sbStopAll is-idle',id:'sbStopAll','aria-keyshortcuts':'Escape','aria-disabled':'true',title:'Stop all sounds (Esc)'},svg('square'),h('span',{text:'Stop all'}))
   const head=h('header',{class:'sn-colhd sbHead'},title,context,stopAll,closeBtn)
   const grid=h('div',{class:'sbGrid sn-carts',id:'sbGrid',role:'group','aria-label':'Sounds'})
   const addCart=h('button',{type:'button',class:'oa-cart is-add sbAdd',id:'sbAdd','aria-label':'Add sounds from your PC'},svg('plus'),h('span',{class:'sbAddText',text:'Add sounds'}))
@@ -344,8 +345,11 @@ export function createSoundboard({api=window.stage,$=id=>document.getElementById
   search.addEventListener('keydown',e=>{ if(e.key==='Escape' && search.value){ e.preventDefault(); e.stopPropagation(); search.value=''; query=''; renderGrid() } })
 
   function paintPlaying(){
+    const busy=playing.some(p=>!p.stopping)
     stopAll.classList.toggle('is-onair',onAir())
-    setAttr(stopAll,'aria-label',onAir()?'Stop all sounds, on air now':'Stop all sounds')
+    stopAll.classList.toggle('is-idle',!busy)
+    setAttr(stopAll,'aria-disabled',busy?null:'true')
+    setAttr(stopAll,'aria-label',onAir()?'Stop all sounds, on air now':busy?'Stop all sounds':'Stop all sounds (nothing is playing)')
     const p=prefs()
     for(const c of lib.clips){ const n=carts.get(c.id); if(n?.isConnected) paintCart(n,c,p) }
     paintButtons(); paintTally()

@@ -383,6 +383,36 @@ const browse={text:el('p'),join:el('button','','oa-btn oa-btn--primary oa-btn--s
 browse.join.type='button'; browse.join.id='browseJoin'
 browse.join.onclick=()=>void joinVoice()
 $('browseLine').append(icon('speakerOff'),browse.text,browse.join)
+// A <textarea> placeholder never draws text-overflow's ellipsis: cut it to the
+// composer's width with "…" here (VIS L9). Whoever sets the placeholder
+// (render, chat-extras' broadcast scope) sets the full text; the full text
+// stays in aria-placeholder.
+function fitPlaceholder(){
+  const t=$('text')
+  if(t.placeholder!==fitPlaceholder.shown) fitPlaceholder.full=t.placeholder
+  const full=fitPlaceholder.full ?? t.placeholder, cs=getComputedStyle(t)
+  const space=t.clientWidth-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight)
+  let text=full
+  if(space>0){
+    const c=fitPlaceholder.c ??= document.createElement('canvas').getContext('2d')
+    c.font=`${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`
+    if(c.measureText(full).width>space){
+      let lo=0, hi=full.length
+      while(lo<hi){ const mid=(lo+hi+1)>>1; if(c.measureText(full.slice(0,mid).trimEnd()+'…').width<=space) lo=mid; else hi=mid-1 }
+      text=full.slice(0,lo).trimEnd()+'…'
+    }
+  }
+  fitPlaceholder.shown=text
+  if(t.placeholder!==text) t.placeholder=text
+  if(t.getAttribute('aria-placeholder')!==full) t.setAttribute('aria-placeholder',full)
+}
+new ResizeObserver(()=>fitPlaceholder()).observe($('text'))
+// Toasts (#modStatus) sit below the browse line while it shows, never over it (VIS M5).
+new ResizeObserver(()=>{
+  const r=$('browseLine').getBoundingClientRect()
+  if($('browseLine').hidden || !r.height) document.documentElement.style.removeProperty('--sn-toast-top')
+  else document.documentElement.style.setProperty('--sn-toast-top',`${Math.round(r.bottom+8)}px`)
+}).observe($('browseLine'))
 function browseLine(){
   const show=!!state && !inVoice && view==='place' && room===state.channel && !onStage()
   $('browseLine').hidden=!show
@@ -529,8 +559,9 @@ async function openEditor(arg){
     const handoff=typeof arg?.handleId==='string' ? {handleId:arg.handleId,name} : typeof arg?.ref==='string' ? {channelFile:{ref:arg.ref,name}} : undefined
     return api.editor('open',handoff)
   }
-  // The right column closes while the editor shows and comes back after.
-  if(view!=='editor') panelBefore=panel
+  // The right column closes while the editor shows and comes back after
+  // (shell-nav-ux-027 §3.3); leaveEditorTab() restores panelBefore.
+  if(view!=='editor'){ panelBefore=panel; panel=null }
   editorTab=true; view='editor'
   // Under 1160 px the channel list folds for the editor (Channels shows it).
   if(singlePanel.matches) channelsOpen=false
@@ -614,6 +645,8 @@ function paintTabs(){
   tabsKey=key
   tabs.place.hidden=!state
   tabs.place.replaceChildren(icon(kind || 'hash'),el('span',label,'lbl'))
+  // Named even when a tight bar shows it icon-only (fit ladder, desktop.css).
+  tabs.place.title=label; tabs.place.setAttribute('aria-label',label)
   tabs.place.classList.toggle('is-voice',kind==='speaker')
   tabs.editor.replaceChildren(icon('clapperboard'),el('span',ed,'lbl'),tabs.x)
   tabs.editor.title=editorTitle ? `Clip editor: ${editorTitle}` : 'Clip editor'
@@ -788,7 +821,9 @@ async function start(record,save,send,{muted=false}={}){
     if(v!==voice) return error
     joinMutedOnce=!!muted
     if(prefs.get('connectMode')==='voice'){ joining=v; void autoVoice() }
-    else moderation.say('Connected with voice off. Pick a channel to join voice.')
+    // The browse line already says it on the channel page (VIS M5); only the
+    // Clip editor tab, which hides that page, needs the toast.
+    else if(view==='editor') moderation.say('Connected with voice off. Pick a channel to join voice.')
   }
   return error
 }
@@ -1169,9 +1204,13 @@ function channels(){
 function render(){
   $('welcome').hidden=true; main.hidden=false
   main.classList.remove('snSolo')
-  $('server').textContent=state.server; $('server').title=`${state.server} · ${state.version}. Server menu: Leave voice, Disconnect`
+  // Row 1: [server icon] name… ⌄ (one line, the name ellipsizes); row 2: the role chip (VIS M1).
+  const chev=icon('down'); chev.classList.add('snChev')
+  const serverLine=el('span','','snLine'); serverLine.append(el('span',state.server,'snName'),chev)
+  $('server').replaceChildren(serverLine); $('server').title=`${state.server} · ${state.version}. Server menu: Leave voice, Disconnect`
   serverHeader($('server'),state)
-  const chev=icon('down'); chev.classList.add('snChev'); $('server').append(chev)
+  const serverIcon=$('server').querySelector(':scope>.tsServerIcon')
+  if(serverIcon) serverLine.prepend(serverIcon)
   // Your role, always in view ("You: Guest"). Not an admin: it opens
   // Become admin; an admin: your profile.
   const role=roleOf(state)
@@ -1195,6 +1234,7 @@ function render(){
   $('topic').textContent=!room?'':room===state.channel?(ch?.topic==='Default Channel has no topic'?'':ch?.topic || ''):room==='server'?'Everyone on this server · usually admins only':'Private message'
   $('text').placeholder=room?'Message '+(room===state.channel?'#':'')+$('title').textContent:'Select a conversation to send'
   extras.scope()
+  fitPlaceholder()
   $('people').replaceChildren(); $('stage').replaceChildren()
   peopleHead.small.textContent=`${state.people.length} online`
   chatHead.small.textContent=room===state.channel?`#${ch?.name || 'channel'}`:roomLabel(room) || ''

@@ -5,7 +5,7 @@
 // / W / + Add to movie) to put it in the movie. Files dropped or opened from
 // elsewhere are listed under "Added" for this movie and are not copied.
 import {icon} from './icons.js'
-import {attrs,button,dayOf,el,grab,hide,lbl,mb,mss,pct,plural,setText} from './dom.js'
+import {attrs,button,dayOf,el,grab,hide,lbl,mb,mss,pct,plural,setText,tileName} from './dom.js'
 
 const SKIM_N=10
 export function createBrowser(ctx){
@@ -104,7 +104,9 @@ export function createBrowser(ctx){
     const bad=r.status==='bad'
     t.n.classList.toggle('is-bad',bad)
     t.n.classList.toggle('is-loading',!bad && !r.poster && r.meta?.video?.decodable!==false)
-    setText(t.name,r.label)
+    // "Dec 14 · 22:13" for Clip That files, else a middle cut keeping the last 8 characters
+    const tn=tileName(r.name)
+    if(t.name.dataset.k!==r.name){ t.name.dataset.k=r.name; t.name.replaceChildren(el('span','ei-tile__nh',tn.head),...(tn.tail ? [el('span','ei-tile__nt',tn.tail)] : [])) }
     t.name.title=r.name
     // poster / slate
     if(bad){
@@ -140,7 +142,7 @@ export function createBrowser(ctx){
     else if(r.lib && age<60000 && age>=-5000){ mk=`new${r.size}`; kids=[el('span','',`Just now, ${mb(r.size)}`)] }
     else { mk=`s${r.size}`; kids=[el('span','',mb(r.size))] }
     if(t.meta.dataset.k!==mk){ t.meta.dataset.k=mk; t.meta.replaceChildren(...kids) }
-    const words=[r.label]
+    const words=[tn.words]
     if(D) words.push(D>=60 ? `${Math.round(D/60)} minute${Math.round(D/60)===1?'':'s'}` : `${Math.round(D)} seconds`)
     if(parts.length) words.push('in movie')
     if(rg) words.push(`${mss(rg.b-rg.a)} picked`)

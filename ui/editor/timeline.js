@@ -82,7 +82,10 @@ export function createTimeline(ctx){
   function render(){
     const p=ctx.project
     if(!p) return
-    if(fitted) { pps=fitPps(); zoomV=zFromP(pps); zoom.set(zoomV) }
+    // Fit follows the movie length, but never mid-gesture: a trim/speed drag changes the length,
+    // and re-fitting under the pointer would slide the edge away and break snapping.
+    // The gesture's up/cancel render() re-fits once.
+    if(fitted && !gesture) { pps=fitPps(); zoomV=zFromP(pps); zoom.set(zoomV) }
     trackV=parseFloat(getComputedStyle(ctx.app).getPropertyValue('--ei-tr-v'))||72
     const {starts,ends,total:tot}=T.layout(p.clips)
     const n=p.clips.length
@@ -386,7 +389,9 @@ export function createTimeline(ctx){
   function capture(e,{move,up,cancel}){
     const target=e.currentTarget instanceof Element ? e.currentTarget : lanes
     grab(target,e.pointerId)
-    const onMove=ev=>move(ev), onUp=ev=>{ off(); up(ev) }, onCancel=()=>{ off(); cancel?.() }
+    // Esc (cancelGesture) ends the gesture early: later moves/ups of the same pointer are ignored.
+    const mine=gesture, alive=()=>gesture===mine
+    const onMove=ev=>{ if(alive()) move(ev); else off() }, onUp=ev=>{ off(); if(alive()) up(ev) }, onCancel=()=>{ off(); if(alive()) cancel?.() }
     function off(){ target.removeEventListener('pointermove',onMove); target.removeEventListener('pointerup',onUp); target.removeEventListener('pointercancel',onCancel) }
     target.addEventListener('pointermove',onMove); target.addEventListener('pointerup',onUp); target.addEventListener('pointercancel',onCancel)
     return off

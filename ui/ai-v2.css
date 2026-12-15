@@ -32,13 +32,17 @@
 [data-ai-state=switching] :is(.oa-av,.avatar.aiAvatar,.aiMono)::after{-webkit-mask-image:var(--av-switch);mask-image:var(--av-switch);inset:24%}
 /* Held needs you: the ring turns amber (text tone, so it reads on s0-s3 and in Ash). */
 [data-ai-state=held] :is(.oa-av.is-ai,.avatar.aiAvatar){color:var(--oa-attn-text);box-shadow:inset 0 0 0 1.5px var(--oa-attn-text)}
-.oa-wallzone [data-ai-state=held] .oa-av.is-ai,[data-ai-state=held].oa-tile .oa-av.is-ai{color:var(--oa-attn);box-shadow:inset 0 0 0 2px var(--oa-attn)}
+/* The plate's .oa-tile and the app's #stage .tile (whose own avatar ring rule is #stage-specific). */
+.oa-wallzone [data-ai-state=held] .oa-av.is-ai,[data-ai-state=held]:is(.oa-tile,#stage .tile) :is(.oa-av.is-ai,.avatar.aiAvatar){color:var(--oa-attn);box-shadow:inset 0 0 0 2px var(--oa-attn)}
 
 /* ---------- Row tails: tree row and member row ---------- */
 /* .av-state sits where the Hears bug sits; it is text, not a bug (D6: bugs are live states only). */
 .av-state{display:inline-flex;align-items:center;gap:4px;flex:none;font-size:var(--oa-t-12);font-weight:600;color:var(--oa-ink3);white-space:nowrap;line-height:1}
 .av-state .ic,.av-state .icon,.av-state svg{width:14px;height:14px;flex:none}
 [data-ai-state=held] .av-state{color:var(--oa-attn-text)}
+/* In a row the name wins: the tail gives way first (shrink 1000) and its text
+   wraps out of the 14 px line instead of cutting the name; the glyph stays. */
+:is(#channels .participant,#people .item)>.av-state{flex:0 1000 auto;min-width:14px;height:14px;flex-wrap:wrap;align-content:flex-start;overflow:hidden}
 /* The action cue: what a click will do. Only on your own agent, on hover or keyboard focus. */
 .av-act{display:none;place-items:center;flex:none;width:24px;height:24px;border-radius:var(--oa-r-ctl);background:var(--oa-s4);color:var(--oa-ink)}
 .av-act .ic,.av-act .icon,.av-act svg{width:14px;height:14px;fill:currentColor;stroke:none}
@@ -67,15 +71,16 @@
 
 /* ---------- Stage tile ---------- */
 .av-tilemid{display:grid;justify-items:center;gap:10px;max-width:calc(100% - 24px)}
-.av-tilenote{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:var(--oa-wall-ink2);text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+/* Block, not flex: text-overflow only cuts with an ellipsis in a block box. */
+.av-tilenote{display:block;min-width:0;font-size:13px;font-weight:600;color:var(--oa-wall-ink2);text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .av-tilenote:empty{display:none}
 [data-ai-state=held] .av-tilenote{color:var(--oa-attn)}
 /* Hover/focus cue on your own tile: a solid scrim key in the top-left HUD corner (no blur). */
 .av-cue{position:absolute;left:8px;top:8px;display:none;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:var(--oa-r-ctl);background:var(--oa-scrim);color:var(--oa-wall-ink);font-size:13px;font-weight:600;white-space:nowrap}
 .av-cue .ic,.av-cue .icon,.av-cue svg{width:14px;height:14px;fill:currentColor;stroke:none}
-.oa-tile[data-ai=own]:is(:hover,:focus-visible,.is-hover) .av-cue{display:inline-flex}
-.oa-tile[data-ai=own][data-ai-state=switching] .av-cue{display:none}
-.oa-tile[data-ai=own]:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:-2px}
+:is(.oa-tile,#stage .tile)[data-ai=own]:is(:hover,:focus-visible,.is-hover) .av-cue{display:inline-flex}
+:is(.oa-tile,#stage .tile)[data-ai=own][data-ai-state=switching] .av-cue{display:none}
+:is(.oa-tile,#stage .tile)[data-ai=own]:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:-2px}
 
 /* ---------- Local Assistant drawer header ---------- */
 .av-dhead{display:flex;align-items:center;gap:10px;padding:10px 10px 10px 12px;box-shadow:inset 0 -1px 0 var(--oa-rule)}

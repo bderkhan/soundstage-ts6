@@ -6,6 +6,8 @@ import {hideStreamSources} from './stream-audio.js'; hideStreamSources() // [lan
 const $ = id => document.getElementById(id)
 // Voice settings microphone input gain as a linear factor (0..2).
 const inputGain=()=>audioPro.get('inputGain')/100
+// Voice activity sends this many 20 ms frames from before its gate opened (100 ms).
+const PRE_ROLL=5
 // Member gains: 0 = muted locally, 1 = as sent, up to 2 (200%).
 export const MAX_GAIN=2
 const clampGain=value=>Number.isFinite(value) ? Math.min(MAX_GAIN,Math.max(0,value)) : 1
@@ -448,10 +450,11 @@ export class Voice {
     if (node!==this.capture?.node) return
     const mic=data instanceof Float32Array ? data : data?.mic, bus=data instanceof Float32Array ? null : data?.board
     if (!(mic instanceof Float32Array)) return
-    if (this.muted || this.deaf || this.closed || !encoder) { this.#txGates(false,false); return this.send(false) }
+    if (this.muted || this.deaf || this.closed || !encoder) { tx.pre=null; this.#txGates(false,false); return this.send(false) }
     const rms=Math.sqrt(mic.reduce((total,x)=>total+x*x,0)/mic.length)
     if (rms>Number($('threshold').value)/1000) tx.hang=14
-    const userOpen=!!($('mode').value==='ptt' ? this.pttOpen : tx.hang>0)
+    const vad=$('mode').value!=='ptt'
+    const userOpen=!!(vad ? tx.hang>0 : this.pttOpen)
     if (tx.hang>0) tx.hang--
     const b=this.#board, boardOpen=bus instanceof Float32Array && bus.length===mic.length && b?.active===true && b?.allowed===true
     const open=userOpen || boardOpen
@@ -463,15 +466,24 @@ export class Voice {
         else window.stage.transmit(new Uint8Array())
       }
       tx.talking=false
+      // Voice activity pre-roll: the last PRE_ROLL frames below the threshold,
+      // sent first when the gate opens, so a soft first sound ("s" of "stop",
+      // "N" of "Nova") is not cut off. Never with push to talk.
+      if (vad) { (tx.pre??=[]).push(mic.slice()); if (tx.pre.length>PRE_ROLL) tx.pre.shift() } else tx.pre=null
       return
     }
     tx.eosPending=false
     if (encoder.encodeQueueSize>4) return
+    if (!tx.talking && userOpen && vad && tx.pre?.length) for (const p of tx.pre) this.#encode(encoder,tx,p)
+    tx.pre=null
     let pcm=mic
     if (boardOpen) {
       pcm=new Float32Array(mic.length)
       for (let i=0;i<mic.length;i++) pcm[i]=limit((userOpen?mic[i]:0)+bus[i])
     }
+    this.#encode(encoder,tx,pcm)
+  }
+  #encode(encoder,tx,pcm) {
     const frame=new AudioData({format:'f32',sampleRate:48000,numberOfFrames:pcm.length,numberOfChannels:1,timestamp:tx.time,data:pcm})
     tx.time+=20000
     encoder.encode(frame); tx.inFlight++; frame.close(); tx.talking=true

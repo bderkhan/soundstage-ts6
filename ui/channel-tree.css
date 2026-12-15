@@ -13,6 +13,10 @@
 /* Current channel: green speaker icon (§6.5). */
 #sidebar :is(.item[aria-current=true]>.icon,.hasCurrent>.icon){color:var(--oa-live)}
 #channels .item[aria-current=true]{color:var(--oa-ink)}
+/* One filled row at a time (VIS L11): while the # chat row is the open
+   conversation (browsing, or chat as the main view), your channel's voice row
+   keeps its ink and green speaker but not the fill (desktop.css:148). */
+#sidebar:has(#channelChatBtn.active) #channels .channelGroup>.item[aria-current=true]:not(:hover){background:transparent}
 /* Unread = plate dot (D5). */
 #sidebar :is(.channelGroup>.item.unread,.hasUnread):after{content:'';flex:none;width:7px;height:7px;border-radius:50%;background:var(--oa-plate)}
 /* Your channel's unread count lives on its # row above, not twice. */

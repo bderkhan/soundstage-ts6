@@ -163,7 +163,10 @@ export function search(query, env = {os: 'windows', install: 'nsis', connected: 
       if (nt.length && nt.every((_, i) => titleHits.has(i))) score += 3                  // title fully matched
       if (r.f.a.some(a => a.join(' ') === p.norm)) score += 3                            // an alias said exactly
       if (strong && r.e.k === 'page') score += 3                                     // bonuses only for a title, synonym, option or tab match
-      if (strong) score += r.e.p || 0
+      // An entry's own priority counts only when its title shows the match: a
+      // synonym alone ("mute notifications") must not put "Quiet mode" above
+      // "Mute & deafen sounds" for "mute" (VIS L5).
+      if (strong && titleHits.size) score += r.e.p || 0
       const gate = gateOf(r.e, env)
       if (r.e.k === 'info') score *= 0.8
       else if (gate && gate.kind === 'os') score *= 0.92

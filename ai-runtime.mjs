@@ -256,7 +256,15 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
     if (isAiClient(p) || !audienceOk(inst, p.uid, isOwner)) return
     if (kind === 'stop') {
       const busy = speakingNow(inst) || inst.adapter?.busy
-      if (!busy) return
+      if (!busy) {
+        // "<name>, stop" while it is quiet (hybrid): the name already opened
+        // this person's floor; the stop takes that turn back, unanswered.
+        const f = inst.floor
+        if (f?.woke && f.clid === clid && performance.now() - f.startedAt < 5000) {
+          releaseFloor(inst); inst.adapter?.discard?.(); status(inst, 'live')
+        }
+        return
+      }
       inst.stops = (inst.stops ?? 0) + 1
       bargeIn(inst, false, true)
       status(inst, 'live', {stopped: 'voice', speaker: speakerLabel(p.nickname)})
@@ -382,7 +390,16 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
     // A Play starts a new session budget; daily/monthly caps still apply.
     inst.sessionUSD = 0; inst.startedAt = Date.now()
     const stop = budgetStop(inst)
-    if (stop) return {error: stop}
+    if (stop) {
+      // A blocked Play holds the agent (design-ai-v2-027 §4.1), as when the
+      // limit is hit while live: amber, why 'budget'; the page opens the menu.
+      if (inst.paused.why !== 'budget') {
+        inst.paused = {why: 'budget', since: Date.now(), message: stop}
+        status(inst, 'paused', {message: stop})
+        emit('agents', snapshot())
+      }
+      return {error: stop, held: 'budget'}
+    }
     const before = inst.paused
     inst.paused = null
     try {
@@ -542,11 +559,13 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
         if (!audienceOk(inst, p?.uid, isOwner)) return
         if (isAi && !aiTurnOk(inst, isAi)) return
         // Group mode: this PC's ears hear allowed people for "<name>, stop"
-        // (while it speaks) and, with hybrid gating, for its name.
+        // (acted on while it speaks) and, with hybrid gating, for its name.
         if (inst.group && inst.earsOn && !isAi) {
-          const hybrid = gateOf(inst) === 'hybrid'
-          if (hybrid) ring(inst, v.clientID, {t: Date.now(), key, seq: v.seq, data: v.data})
-          if (hybrid || speakingNow(inst) || inst.adapter?.busy) ears.feed(inst.agent.id, v.clientID, v.data.length ? v.data : null)
+          if (gateOf(inst) === 'hybrid') ring(inst, v.clientID, {t: Date.now(), key, seq: v.seq, data: v.data})
+          // Always, not only while it answers: the stop-word spotter keeps
+          // one continuous stream per person; started at "Nova, stop" itself
+          // it missed the phrase (qa-wave027 HIGH-1). earsHit() decides.
+          ears.feed(inst.agent.id, v.clientID, v.data.length ? v.data : null)
         }
         // The floor is held while it answers: laughs and cross-talk do nothing.
         if (inst.group && (speakingNow(inst) || inst.adapter?.busy)) return

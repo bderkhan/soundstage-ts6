@@ -369,7 +369,11 @@ export function createModeration({api,select,onPoke,user={}}){
     // Where they are, talk power, and a message for later.
     const here=livePerson(p)
     if(here && here.channel!==state.channel) add(['Move to my channel',()=>void moveHere(p)])
-    add([here?.isTalker?'Revoke talk power':'Give talk power',()=>void setTalker(p,!here?.isTalker)])
+    // Talk power only means something where the channel needs it (beta15
+    // refuses Give with 1538 where Needed talk power is 0); Revoke stays.
+    const needs=Number(state.channels.find(c=>c.id===here?.channel)?.neededTalkPower) > 0
+    if(here?.isTalker) add(['Revoke talk power',()=>void setTalker(p,false)])
+    else if(needs) add(['Give talk power',()=>void setTalker(p,true)])
     if(user.offline) add(['Send offline message…',()=>user.offline(p)])
     menu.append(sep())
     // Always the real server nickname, never a local alias.
@@ -516,7 +520,7 @@ export function createModeration({api,select,onPoke,user={}}){
   }
   async function setTalker(p,talker){
     const r=await request({op:'setTalker',client:p.id,ref:p.ref,talker})
-    if(r.error) alertBox('Talk power not changed',r.error)
+    if(r.error) alertBox('Talk power not changed',/\b1538\b/.test(r.error)?'Only in channels that need talk power.':r.error)
     else say(talker?`${r.value.name} can talk in any channel now.`:`${r.value.name}’s talk power override was removed.`)
   }
   // ---- Channel quick settings

@@ -81,6 +81,29 @@ export function midCut(text,max=30){
   return `${s.slice(0,max-tail-1)}…${s.slice(-tail)}`
 }
 export function isClipThat(fileName){ return CLIP_RE.test(stripExt(fileName)) }
+// Browser tile label. Every Clip That file starts "Soundstage_Clip_", so a plain
+// end-ellipsis hides the part that tells tiles apart. Clip That stamps
+// (<channel>_YYYYMMDD-HHMMSS[-n], also YYYY-MM-DD_HH-MM[-SS]; local time) read
+// "Dec 14 · 22:13"; any other name is cut in the middle by CSS: head
+// ellipsises, tail (the last 8 characters) stays. Returns {head, tail, words}.
+const STAMP_RE=/^Soundstage_Clip_(?:(.+?)_)?(\d{4})-?(\d{2})-?(\d{2})[-_](\d{2})-?(\d{2})(?:-?\d{2})?(?:-(\d+))?$/i
+export function tileName(fileName,now=new Date()){
+  const base=clean(stripExt(fileName),200) || 'Recording'
+  const m=STAMP_RE.exec(base)
+  if(m){
+    const [y,mo,d,h,mi]=m.slice(2,7).map(Number)
+    const at=new Date(y,mo-1,d,h,mi)
+    if(at.getMonth()===mo-1 && at.getDate()===d && h<24 && mi<60){
+      const opt={month:'short',day:'numeric',...(y!==now.getFullYear()?{year:'numeric'}:{})}
+      // a second clip in the same second gets "-2": keep them apart as "(2)"
+      const hm=`${m[5]}:${m[6]}${m[7] ? ` (${m[7]})` : ''}`, day=at.toLocaleDateString(undefined,opt)
+      const ch=m[1] ? clean(m[1].replace(/_+/g,' '),48) : ''
+      return {head:`${day} · ${hm}`,tail:'',words:`${ch ? `${ch}, ` : ''}${at.toLocaleDateString(undefined,{...opt,month:'long'})}, ${hm}`}
+    }
+  }
+  const cs=Array.from(base), cut=cs.length>12 ? cs.length-8 : cs.length
+  return {head:cs.slice(0,cut).join(''),tail:cs.slice(cut).join(''),words:base}
+}
 
 // ---- day groups ----
 export function dayOf(ms,now=new Date()){

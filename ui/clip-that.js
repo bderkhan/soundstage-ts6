@@ -1506,7 +1506,11 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
   function placePop() {
     const pop = hfs.pop, anchor = tally.slot('moments')
     if (!pop || !anchor) return
-    const a = anchor.getBoundingClientRect(), col = (document.querySelector('main') ?? document.body).getBoundingClientRect(), w = pop.offsetWidth
+    // The main column (main>article), not <main>: <main> also holds the rail
+    // and the sidebar, so the popover spilled over the channel list (§6.2).
+    const col = (document.querySelector('main>article') ?? document.querySelector('main') ?? document.body).getBoundingClientRect()
+    pop.style.setProperty('max-width', `${Math.max(240, Math.floor(col.width - 24))}px`)
+    const a = anchor.getBoundingClientRect(), w = pop.offsetWidth
     const left = Math.max(col.left + 12, Math.min(a.right - w, col.right - 12 - w))
     pop.style.left = `${Math.round(Math.max(12, left))}px`
     pop.style.top = `${Math.round(a.bottom + 6)}px`

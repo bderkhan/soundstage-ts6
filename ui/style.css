@@ -35,7 +35,10 @@ kbd{font:600 11.5px var(--oa-font);background:var(--oa-s3);color:var(--oa-ink2);
 /* Brand mark: three skewed bars, monochrome (the old mint/violet carried no meaning). */
 .brand{font-size:19px;font-stretch:var(--oa-w-cnd);font-weight:700;display:flex;align-items:center;gap:12px}
 .brand i{display:inline-block;background:currentColor;height:28px;width:6px;border-radius:2px;box-shadow:-9px 0 0 -1px currentColor,9px 0 0 -1px currentColor;transform:skew(-10deg);margin:0 11px;color:var(--oa-ink)}
-small{display:block;text-align:center}
+/* Hint lines are their own block; only the start card centres them (VIS M3:
+   a global centre leaked into popovers, sheets, menus and the Moments meta). */
+small{display:block}
+#welcome small{text-align:center}
 dialog{background:var(--oa-s1);color:var(--oa-ink);border:0;border-radius:var(--oa-r-pop);padding:28px;width:min(390px,47vw);box-shadow:0 0 0 1px var(--oa-edge)}
 dialog::backdrop{background:var(--oa-dim)}
 @media(prefers-reduced-motion:no-preference){dialog[open]{animation:oa-in var(--oa-dur-ui) var(--oa-ease) both}}

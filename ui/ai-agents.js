@@ -255,6 +255,8 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
         // The engine forgets the conversation on dismiss; so does the page.
         const was=live.get(id)
         live.delete(id); player.stop(id); lines.delete(id)
+        // Its held toast ("Nova paused: today's limit") leaves with it.
+        heldSeen.delete(id); toasts.drop('held-'+id)
         // Nobody was listening (design §5): no error, an Add back toast once
         // you listen again. Other dismissals keep their message.
         const empty=value.why==='empty' || value.reason==='empty' || /no one listening|nobody (in voice )?was listening/i.test(value.message||'')
@@ -1019,7 +1021,8 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     }
     function validate(){
       const n=d.name.trim()
-      if(!n || [...n].length>24 || BAD_NAME.test(n)) return 'Use 1 to 24 plain characters for the agent name, without [ ] or @.'
+      if(!n) return 'Enter a name for this agent (1 to 24 characters).'
+      if([...n].length>24 || BAD_NAME.test(n)) return 'Use 1 to 24 plain characters for the agent name, without [ ] or @.'
       if(d.instructions.length>max) return `Keep instructions under ${max} characters.`
       return null
     }
@@ -1600,8 +1603,10 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     if(!v || v.state==='switching') return null
     if(v.state==='live' || v.state==='speaking'){ player.stop(agentId); return act(agentId,'pause') }
     // Moved away by someone: Play brings it back to your channel (engine 'return').
-    const r=await act(agentId,v.why==='moved'?'return':'play',{quiet:v.state==='held'})
-    if(r?.error && v.state==='held') openAgentMenu(agentId,{anchor:from})
+    // A Play refused by a limit holds the agent (r.held): the menu opens with
+    // the Raise limit action instead of a generic notice.
+    const r=await act(agentId,v.why==='moved'?'return':'play',{quiet:true})
+    if(r?.error){ if(v.state==='held' || r.held) openAgentMenu(agentId,{anchor:from}); else warn(r.error) }
     return r
   }
   // The global key (Settings › Keybinds, "Pause/Play my AI agents"): your
@@ -2055,7 +2060,9 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       node.addEventListener('keydown',e=>{ if(e.key==='Escape'){ e.stopPropagation(); done() } })
       stack().append(node); arm()
     }
-    return {show}
+    // Closes a toast by key (e.g. the held toast once its agent left).
+    function drop(key){ for(const old of document.querySelectorAll('.ct-toasts [data-ai-toast]')) if(old.dataset.aiToast===key) old.remove() }
+    return {show,drop}
   })()
   // Held by today's limit: once per pause (role=alert).
   const heldSeen=new Map()
@@ -2064,32 +2071,59 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       const v=viewOf(l), key=v?.state==='held'?`${v.why}|${v.p?.since ?? ''}`:''
       const prev=heldSeen.get(id) ?? ''
       heldSeen.set(id,key)
+      // Played again (or held for another reason): the limit toast is stale.
+      if(prev && !key.startsWith('budget|')) toasts.drop('held-'+id)
       if(!key || key===prev || v.why!=='budget') continue
       const a=agentById(id), n=a?.name||'Your agent'
       toasts.show({key:'held-'+id,attn:true,ic:'circle-alert',title:`${n} paused: today's limit`,
         body:`${n} reached ${money(a?.limits?.dailyUSD ?? 0)}, your daily limit, and closed its connection. Nothing is sent until you play it again.`,
         actions:[[`Raise limit to ${money((+a?.limits?.dailyUSD||0)+1)} and play`,()=>void raiseAndPlay(id),true],['Change limit',()=>openStudio(id,'#aiLimdailyUSD')]]})
     }
-    for(const id of [...heldSeen.keys()]) if(!live.has(id)) heldSeen.delete(id)
+    // Dismissed or left: its held toast goes with it.
+    for(const id of [...heldSeen.keys()]) if(!live.has(id)){ heldSeen.delete(id); toasts.drop('held-'+id) }
   }
   // Left an empty channel: "Add <Name> back" once you listen there again.
   let leftPending=[]
-  function leftEmpty(id,was){
+  // When you stopped listening (Browse, Away, deafened): an empty leave right
+  // after that is yours, not "Everyone else left voice" (QA LOW-5).
+  let ownerOn=false, ownerOffAt=0
+  function ownerKind(){
     const s=state(), me=s?.people.find(p=>p.id===s.self), v=voice()
-    const cause=v?.deaf || me?.deaf?'deaf':me?.isAway?'away':'others'
-    leftPending=[...leftPending.filter(x=>x.agentId!==id),{agentId:id,mode:was.mode,channel:s?.channel,channelName:channelName(),cause,at:Date.now()}]
-    checkLeft()
+    return !s || !me ? 'gone' : s.browsing?'browse':v?.deaf || me.deaf?'deaf':me.isAway?'away':''
+  }
+  function trackOwner(){
+    const on=!ownerKind()
+    if(ownerOn && !on) ownerOffAt=Date.now()
+    ownerOn=on
+  }
+  function leftEmpty(id,was){
+    const s=state()
+    const x={agentId:id,mode:was.mode,channel:s?.channel,channelName:channelName(),cause:'',ownerOn,at:Date.now()}
+    leftPending=[...leftPending.filter(y=>y.agentId!==id),x]
+    // The roster can trail the engine's event a moment: name the cause after.
+    setTimeout(()=>{ x.cause=leaveCause(x); checkLeft() },800)
+  }
+  function leaveCause(x){
+    const kind=ownerKind()
+    if(!kind || kind==='gone') return 'others'
+    // A private agent hears only you; else yours if you stopped just before.
+    if(x.mode==='local' || x.ownerOn || ownerOffAt>=x.at-5000) return kind==='deaf'?'deaf':'you-'+kind
+    return kind==='away'?'away':kind==='deaf'?'deaf':'others'
   }
   function checkLeft(){
     if(!leftPending.length) return
     const s=state(), me=s?.people.find(p=>p.id===s.self), v=voice()
     if(!s || !v || v.closed || v.deaf || me?.deaf || me?.isAway) return
-    for(const x of leftPending.splice(0)){
+    const ready=leftPending.filter(x=>x.cause)
+    leftPending=leftPending.filter(x=>!x.cause)
+    for(const x of ready){
       const a=agentById(x.agentId)
       if(!a || x.channel!==s.channel || Date.now()-x.at>30*60e3) continue
       const n=a.name
       const body={deaf:`You were deafened and nobody else was in voice, so ${n} closed its connection and left. Nothing was sent after that.`,
         away:`Everyone here was away, so ${n} closed its connection and left. Nothing was sent after that.`,
+        'you-browse':`You left voice, so ${n} closed its connection and left. Nothing was sent after that.`,
+        'you-away':`You went Away, so ${n} closed its connection and left. Nothing was sent after that.`,
         others:`Everyone else left voice, so ${n} closed its connection and left. Nothing was sent after that.`}[x.cause]
       toasts.show({key:'left-'+x.agentId,ic:'door-open',title:`${n} left ${x.channelName||'the channel'}`,body,
         actions:[[`Add ${n} back`,()=>void summon(x.agentId,x.mode==='local'?'local':'companion'),true,'plus'],['Not now',null]]})
@@ -2099,6 +2133,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
   // ---------- tally rack + Settings nav bug ----------
   function update(){
     const s=state()
+    trackOwner()
     recheckChyrons()
     let hears=false
     for(const l of live.values()) if(hearing(l)) hears=true
@@ -2130,9 +2165,11 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     if(v.state==='paused') return {...common,tone:'off',className:'av-paused',icon:'pause',text:`${n} paused`,label:`${n} is paused. Click to play.`}
     if(v.state==='held'){ const why=heldReason(v,a); return {...common,tone:'attn',icon:'circle-pause',text:`${n} paused`,title:`Paused: ${why}`,label:`${n} paused: ${why}. Click for options.`} }
     if(v.state==='speaking') return {...common,tone:'rec',icon:'audio-lines',text:`${n} speaking`,label:`${n} is speaking. Click to pause.`}
-    const who=l.state==='listening' && l.speaker?` ${l.speaker}`:''
+    // The rack reads "Nova hears" (contract §3.1); who it is listening to
+    // goes in the tooltip and label, not the bar (keeps the rack short).
+    const who=l.state==='listening' && l.speaker?` Listening to ${l.speaker}.`:''
     const where=l.mode==='local'?' privately for you':''
-    return {...common,tone:'rec',icon:'bot',text:`${n} hears${who}`,label:`${n} hears this channel${where}. What it hears is sent to ${a?viaName(a):'an AI provider'}. Click to pause.`}
+    return {...common,tone:'rec',icon:'bot',text:`${n} hears`,title:`${n} hears this channel.${who}`,label:`${n} hears this channel${where}.${who} What it hears is sent to ${a?viaName(a):'an AI provider'}. Click to pause.`}
   }
   // Someone else's agent from its rack bug: its user menu, below the bug.
   function userMenu(p,anchor){

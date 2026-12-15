@@ -245,15 +245,9 @@
 .tile .aiTr .oa-bug.is-plate{background:var(--oa-lt);color:var(--oa-lt-ink)}
 .tile b .aiTileSub{margin-inline-start:8px;font-size:var(--oa-t-12);font-weight:400;font-stretch:100%;color:var(--oa-wall-ink2)}
 .tile.talking b .aiTileSub{color:var(--oa-lt-ink)}
-/* ai-v2.css targets the plate's .oa-tile; the app's stage tile is #stage .tile
-   (same cue, same focus ring). People rows keep the name and its second line. */
-#stage .tile[data-ai=own]:is(:hover,:focus-visible) .av-cue{display:inline-flex}
-#stage .tile[data-ai=own][data-ai-state=switching] .av-cue{display:none}
+/* People rows keep the name and its second line (tile cue + focus: ai-v2.css). */
 #people .item[data-ai] .av-sub-line{margin-top:1px}
 #people .item .av-botmark,#channels .participant .av-botmark{width:14px;height:14px;flex:none;color:var(--oa-ink3)}
-/* style.css centres every <small> (the plates do not load it): the AI menu,
-   its submenus and the v2 Settings rows read from the start edge. */
-:is(#modMenu,.av-sub,.av-list,.av-opts,.av-pick,.av-pv) small{text-align:start}
 
 /* ---------- Chat: AI join / leave notice as a chyron (§6.8) ---------- */
 .message .richMessage.aiChyron{display:block;margin:4px 0 0;position:relative;padding:8px 10px 8px 30px;background:var(--oa-s0);font-size:12.5px;line-height:1.45;color:var(--oa-ink2)}
