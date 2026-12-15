@@ -80,6 +80,7 @@ export function createEngine(api){
     thumbs:(handle,size,times,w,h)=>call('thumbs',{handle,size,times,w,h}),
     probe:args=>call('probe',args),
     export:(plan,exportId,progress)=>call('export',{plan,exportId},progress),
+    selftestStretch:()=>call('selftest-stretch'),
     cancel:id=>worker?.postMessage({type:'cancel',id}),
     stop(){ worker?.terminate(); worker=null; for(const c of calls.values()){ const e=new Error('cancelled'); e.cancelled=true; c.reject(e) } calls.clear() },
     get running(){ return !!worker },

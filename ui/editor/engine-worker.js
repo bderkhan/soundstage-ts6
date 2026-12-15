@@ -10,16 +10,27 @@
 //   - @mediabunny/aac-encoder (FFmpeg AAC in WASM) only when this PC has no
 //     native AAC encoder;
 //   - @hevcjs (H.265 decoder in WASM) only when a source is H.265 and this
-//     PC can't decode it natively.
+//     PC can't decode it natively;
+//   - signalsmith-stretch (pitch-preserving speed change, WASM embedded) only
+//     when a retimed clip keeps its pitch; it runs headless here, loaded
+//     from the vendored file (no blob:, see stretch.js).
+// Project v3 retiming (retime.js): speed, reverse and freeze frame. Plain
+// speed-1 parts pass decoded frames through unchanged (frame exact, variable
+// frame rate kept); retimed parts are sampled on the output frame grid:
+// slow motion repeats frames, fast motion drops them, Reverse decodes short
+// windows forward and emits them backwards, a freeze repeats one frame.
 import {ALL_FORMATS,AudioSample,AudioSampleSink,AudioSampleSource,CanvasSink,CustomSource,Input,Mp4OutputFormat,Output,
   StreamTarget,VideoSample,VideoSampleSink,VideoSampleSource,WebMOutputFormat,canEncodeAudio} from '../vendor/mediabunny/mediabunny.min.mjs'
+import {clampSpeed,clipLength,gridFrames,pieceSourceAt,pieces} from './retime.js'
+import {RATE,mixTimeline,resample} from './audio-render.js'
 
 const VENDOR=new URL('../vendor/',import.meta.url)
 globalThis[Symbol.for('mediabunny:workerUrl')]=new URL('mediabunny/mediabunny.worker.js',VENDOR).href
 globalThis[Symbol.for('@mediabunny/aac-encoder:workerUrl')]=new URL('mediabunny/mediabunny-aac-encoder.worker.js',VENDOR).href
 
 const CHUNK=4*1024*1024
-const RATE=48000
+// Reverse holds at most this many decoded pictures (at the output size).
+const REVERSE_HOLD=16
 class Cancelled extends Error {}
 class Notice extends Error {}
 
@@ -146,20 +157,38 @@ async function probe({w,h,fps,codecs}){
 }
 
 // ---------- export ----------
-// job.plan: {sections:[{handle,size,in,out,mute,gain}], container:'mp4'|'webm',
-//   video:{codec,string,hw,bitrate,w,h,fps}, audio:{codec,bitrate}}
+// job.plan (Project v3): {
+//   clips:[{handle,size,in,out,speed,reverse,preservePitch,volume,fadeIn,fadeOut,mute,audioDetached,freeze}]
+//          the primary track in play order (no gaps),
+//   lane: [{handle,size,in,out,start,speed,reverse,preservePitch,volume,fadeIn,fadeOut,mute}]
+//          connected audio, start = absolute timeline seconds (the page resolves anchors),
+//   container:'mp4'|'webm', video:{codec,string,hw,bitrate,w,h,fps}, audio:{codec,bitrate}}
+// Editor B's plan {sections:[{handle,size,in,out,mute,gain}]} still works.
+const CLIP_DEFAULTS={speed:1,reverse:false,preservePitch:true,volume:1,fadeIn:0,fadeOut:0,mute:false,audioDetached:false,freeze:null}
+const num=(v,d)=>Number.isFinite(v) ? v : d
+function normalize(plan){
+  const fix=(c,lane)=>{
+    const x={...CLIP_DEFAULTS,...c,speed:clampSpeed(c.speed),volume:Math.min(4,Math.max(0,num(c.volume,1))),fadeIn:Math.max(0,num(c.fadeIn,0)),fadeOut:Math.max(0,num(c.fadeOut,0))}
+    if(!(x.out>=x.in) || !Number.isFinite(x.in)) throw new Notice('This edit has a part with no length.')
+    if(lane){ x.freeze=null; x.audioDetached=false; x.start=num(c.start,0) }
+    else if(x.freeze && !(Number.isFinite(x.freeze.at) && x.freeze.dur>0)) x.freeze=null
+    if(!lane && x.out===x.in && !x.freeze) throw new Notice('This edit has a part with no length.')
+    return x
+  }
+  const clips=(plan.clips ?? (plan.sections ?? []).map(s=>({handle:s.handle,size:s.size,in:s.in,out:s.out,mute:!!s.mute,volume:s.gain ?? 1}))).map(c=>fix(c,false))
+  return {clips,lane:(plan.lane ?? []).map(x=>fix(x,true))}
+}
 async function exportMontage(job,plan,exportId){
-  const {sections,container,video,audio}=plan
+  const {container,video,audio}=plan
+  const {clips,lane}=normalize(plan)
+  if(!clips.length) throw new Notice('Nothing to save yet.')
   if(audio.codec==='aac' && !(await aacNative)){
     aac??=import('../vendor/mediabunny/mediabunny-aac-encoder.min.mjs').then(m=>m.registerAacEncoder())
     await aac
   }
   const opened=new Map()
-  for(const s of sections) if(!opened.has(s.handle)) opened.set(s.handle,await open(s.handle,s.size))
-  // Program positions: exact sample counts per section, so audio never drifts.
-  let t=0
-  const plan2=sections.map(s=>{ const start=t; t+=s.out-s.in; return {...s,start,len:s.out-s.in,a0:Math.round(start*RATE),a1:Math.round(t*RATE)} })
-  const total=t
+  for(const s of [...clips,...lane]) if(!opened.has(s.handle)) opened.set(s.handle,await open(s.handle,s.size))
+  const total=clips.reduce((t,c)=>t+clipLength(c),0)
   let maxFps=video.fps
   for(const s of opened.values()) if(s.info.video?.fps>maxFps) maxFps=s.info.video.fps
   let high=0, written=0
@@ -178,8 +207,8 @@ async function exportMontage(job,plan,exportId){
   const vsrc=new VideoSampleSource({codec:video.codec,bitrate:video.bitrate,keyFrameInterval:2,fullCodecString:video.string,hardwareAcceleration:video.hw,latencyMode:'quality',
     transform:{width:video.w,height:video.h,fit:'contain'},sizeChangeBehavior:'contain'})
   const asrc=new AudioSampleSource({codec:audio.codec,bitrate:audio.bitrate})
-  output.addVideoTrack(vsrc,{frameRate:video.fps,maximumPacketCount:Math.ceil(total*maxFps*1.1)+sections.length*4+32})
-  output.addAudioTrack(asrc,{maximumPacketCount:Math.ceil(total*RATE/960)+sections.length*4+64})
+  output.addVideoTrack(vsrc,{frameRate:video.fps,maximumPacketCount:Math.ceil(total*maxFps*1.1)+clips.length*8+32})
+  output.addAudioTrack(asrc,{maximumPacketCount:Math.ceil(total*RATE/960)+clips.length*4+64})
   let encoderError=null
   const started=performance.now()
   let lastPost=0, done=0
@@ -192,10 +221,7 @@ async function exportMontage(job,plan,exportId){
   }
   try {
     await output.start()
-    for(const sec of plan2){
-      if(job.cancel) throw new Cancelled()
-      await Promise.all([videoSection(job,opened.get(sec.handle),sec,vsrc,video,progress),audioSection(job,opened.get(sec.handle),sec,asrc)])
-    }
+    await Promise.all([videoTimeline(job,opened,clips,vsrc,video,progress),audioTimeline(job,opened,clips,lane,total,asrc)])
     await output.finalize()
   } catch(err) {
     encoderError=err
@@ -216,70 +242,163 @@ function blackFrame(w,h,timestamp,duration){
   if(!black || black.width!==w || black.height!==h){ black=new OffscreenCanvas(w,h); const c=black.getContext('2d'); c.fillStyle='black'; c.fillRect(0,0,w,h) }
   return new VideoSample(black,{timestamp,duration})
 }
-async function videoSection(job,src,sec,vsrc,video,progress){
-  const fpsOut=video.fps
+async function videoTimeline(job,opened,clips,vsrc,video,progress){
+  let T0=0
+  for(const c of clips){
+    if(job.cancel) throw new Cancelled()
+    await videoClip(job,opened.get(c.handle),c,T0,vsrc,video,progress)
+    T0+=clipLength(c)
+  }
+}
+async function videoClip(job,src,c,T0,vsrc,video,progress){
+  const fps=video.fps, dur=1/fps
+  const addBlack=async T=>{ const s=blackFrame(video.w,video.h,T,dur); await vsrc.add(s); s.close() }
+  const addAs=async(sample,T)=>{ const s=sample.clone(); s.setTimestamp(T); s.setDuration(dur); await vsrc.add(s); s.close() }
   if(!src.video || !src.info.video.decodable){
     // An audio-only (or undecodable) source still holds its place: black frames.
-    for(let k=0;k/fpsOut<sec.len-1e-6;k++){
-      if(job.cancel) throw new Cancelled()
-      const s=blackFrame(video.w,video.h,sec.start+k/fpsOut,1/fpsOut)
-      await vsrc.add(s); s.close(); progress(sec.start+k/fpsOut)
-    }
+    for(const k of gridFrames(T0,T0+clipLength(c),fps)){ if(job.cancel) throw new Cancelled(); await addBlack(k/fps); progress(k/fps) }
     return
   }
+  for(const p of pieces(c)){
+    if(job.cancel) throw new Cancelled()
+    const P0=T0+p.t0, P1=T0+p.t1
+    if(p.kind==='hold') await holdPiece(job,src,p,P0,P1,fps,addAs,addBlack,progress)
+    else if(p.speed===1 && !p.reverse) await passPiece(job,src,p,P0,P1,vsrc,progress)
+    else if(!p.reverse) await forwardGrid(job,src,p,P0,P1,fps,addAs,addBlack,progress)
+    else await reverseGrid(job,src,p,P0,P1,video,vsrc,addBlack,progress)
+  }
+}
+// Speed 1, forward: decoded frames pass through with shifted timestamps.
+async function passPiece(job,src,p,P0,P1,vsrc,progress){
+  const len=P1-P0
   let last=-1
-  for await (const s of new VideoSampleSink(src.video).samples(sec.in,sec.out)){
+  for await (const s of new VideoSampleSink(src.video).samples(p.a,p.b)){
     if(job.cancel){ s.close(); throw new Cancelled() }
-    const t=Math.max(s.timestamp,sec.in)-sec.in
-    if(t>=sec.len-1e-6){ s.close(); break }
+    const t=Math.max(s.timestamp,p.a)-p.a
+    if(t>=len-1e-6){ s.close(); break }
     if(t<=last+1e-6){ s.close(); continue }
-    const end=Math.min(s.timestamp+s.duration,sec.out)-sec.in
-    s.setTimestamp(sec.start+t)
-    s.setDuration(Math.max(end-t,0.001))
+    const end=Math.min(s.timestamp+s.duration,p.b)-p.a
+    s.setTimestamp(P0+t)
+    s.setDuration(Math.max(Math.min(end,len)-t,0.001))
     await vsrc.add(s)
     s.close()
     last=t
-    progress(sec.start+t)
+    progress(P0+t)
   }
 }
-async function audioSection(job,src,sec,asrc){
-  const need=sec.a1-sec.a0, fade=Math.min(240,Math.floor(need/2)) // 5 ms declick at each join
-  const gain=sec.mute ? 0 : sec.gain
-  let filled=0
-  const emit=(l,r,n)=>{
-    const data=new Float32Array(n*2)
-    for(let i=0;i<n;i++){
-      const k=filled+i, f=fade ? Math.min(1,k/fade,(need-1-k)/fade) : 1, g=gain*Math.max(0,f)
-      data[i]=(l?l[i]:0)*g; data[n+i]=(r?r[i]:0)*g
+// Slow / fast forward: output frame k shows the newest source frame whose
+// timestamp is <= its mapped source time (repeat when slow, drop when fast).
+async function forwardGrid(job,src,p,P0,P1,fps,addAs,addBlack,progress){
+  const ks=gridFrames(P0,P1,fps)
+  if(!ks.length) return
+  const it=new VideoSampleSink(src.video).samples(p.a,p.b)[Symbol.asyncIterator]()
+  let held=null, next=await it.next()
+  try {
+    for(const k of ks){
+      if(job.cancel) throw new Cancelled()
+      const T=k/fps, want=pieceSourceAt(p,P0,T)
+      while(!next.done && (held===null || next.value.timestamp<=want+1e-6)){ held?.close(); held=next.value; next=await it.next() }
+      if(held) await addAs(held,T); else await addBlack(T)
+      progress(T)
     }
-    const s=new AudioSample({data,format:'f32-planar',numberOfChannels:2,sampleRate:RATE,timestamp:(sec.a0+filled)/RATE})
-    filled+=n
-    return s
-  }
-  const silence=async n=>{ while(n>0){ const k=Math.min(n,4800); const s=emit(null,null,k); await asrc.add(s); s.close(); n-=k } }
-  if(gain>0 && src.audio && src.info.audio.decodable){
-    for await (const a of new AudioSampleSink(src.audio).samples(sec.in,sec.out)){
-      if(job.cancel){ a.close(); throw new Cancelled() }
-      const n=a.numberOfFrames, rate=a.sampleRate
-      let l=new Float32Array(n), r=l
-      a.copyTo(l,{planeIndex:0,format:'f32-planar'})
-      if(a.numberOfChannels>1){ r=new Float32Array(n); a.copyTo(r,{planeIndex:1,format:'f32-planar'}) }
-      const at=Math.round((a.timestamp-sec.in)*RATE)
-      a.close()
-      if(rate!==RATE){ l=resample(l,rate); r=r===l ? l : resample(r,rate) }
-      let from=0
-      if(at>filled) await silence(Math.min(at-filled,need-filled))
-      else from=filled-at
-      const n2=Math.min(l.length-from,need-filled)
-      if(n2>0){ const s=emit(l.subarray(from,from+n2),r.subarray(from,from+n2),n2); await asrc.add(s); s.close() }
-      if(filled>=need) break
-    }
-  }
-  if(filled<need) await silence(need-filled)
+  } finally { held?.close(); if(!next.done) next.value?.close(); await it.return?.() }
 }
-function resample(x,rate){
-  const n=Math.round(x.length*RATE/rate), out=new Float32Array(n), step=rate/RATE
-  for(let i=0;i<n;i++){ const p=i*step, k=Math.floor(p), f=p-k; out[i]=(x[k]??0)*(1-f)+(x[k+1]??x[k]??0)*f }
+// Reverse: decode a short window forward (<= REVERSE_HOLD pictures at the
+// output size), emit it backwards, step the window back; each window decodes
+// from its key frame, so Reverse costs more decoding than forward play.
+async function reverseGrid(job,src,p,P0,P1,video,vsrc,addBlack,progress){
+  const fps=video.fps, ks=gridFrames(P0,P1,fps)
+  if(!ks.length) return
+  const W=Math.max(0.05,(REVERSE_HOLD-1)/Math.max(1,src.info.video.fps||30))
+  const sink=new CanvasSink(src.video,{width:video.w,height:video.h,fit:'contain',poolSize:0})
+  let i=0, hi=p.b, previous=null
+  while(i<ks.length){
+    if(job.cancel) throw new Cancelled()
+    const lo=Math.max(p.a,hi-W), last=lo<=p.a+1e-9
+    const frames=[]
+    for await (const wc of sink.canvases(lo,Math.min(p.b,hi+1e-4))){ if(job.cancel) throw new Cancelled(); frames.push(wc) }
+    while(i<ks.length){
+      const T=ks[i]/fps, want=pieceSourceAt(p,P0,T)
+      if(!last && want<=lo+1e-9) break
+      let pick=null
+      for(const f of frames) if(f.timestamp<=want+1e-6) pick=f
+      pick??=frames[0] ?? previous
+      if(pick){ const s=new VideoSample(pick.canvas,{timestamp:T,duration:1/fps}); await vsrc.add(s); s.close() } else await addBlack(T)
+      progress(T)
+      i++
+    }
+    previous=frames[0] ?? previous
+    if(last) break
+    hi=lo
+  }
+}
+// Freeze frame: one source frame for the whole hold.
+async function holdPiece(job,src,p,P0,P1,fps,addAs,addBlack,progress){
+  const sink=new VideoSampleSink(src.video)
+  const s=await sink.getSample(p.at) ?? await sink.getSample(Math.max(0,p.at-0.05))
+  try {
+    for(const k of gridFrames(P0,P1,fps)){
+      if(job.cancel) throw new Cancelled()
+      if(s) await addAs(s,k/fps); else await addBlack(k/fps)
+      progress(k/fps)
+    }
+  } finally { s?.close() }
+}
+
+// Audio: every clip's own sound (unless muted or detached) and every lane
+// item, retimed and mixed in timeline order (audio-render.js).
+function pcmSource(src){
+  return {async *read(a,b){
+    for await (const x of new AudioSampleSink(src.audio).samples(a,b)){
+      try {
+        const n=x.numberOfFrames, rate=x.sampleRate, t=x.timestamp
+        let l=new Float32Array(n), r=l
+        x.copyTo(l,{planeIndex:0,format:'f32-planar'})
+        if(x.numberOfChannels>1){ r=new Float32Array(n); x.copyTo(r,{planeIndex:1,format:'f32-planar'}) }
+        const mono=r===l
+        if(rate!==RATE){ l=resample(l,rate); r=mono ? l : resample(r,rate) }
+        yield {t,planes:[l,r]}
+      } finally { x.close() }
+    }
+  }}
+}
+async function audioTimeline(job,opened,clips,lane,total,asrc){
+  const voices=[]
+  const playable=s=>s?.audio && s.info.audio?.decodable
+  let T0=0
+  for(const c of clips){
+    const s=opened.get(c.handle)
+    if(!c.audioDetached && !c.mute && playable(s)) voices.push({start:T0,spec:c,source:pcmSource(s)})
+    T0+=clipLength(c)
+  }
+  for(const x of lane){ const s=opened.get(x.handle); if(!x.mute && playable(s)) voices.push({start:x.start,spec:x,source:pcmSource(s)}) }
+  for await (const {at,L,R} of mixTimeline(voices,total,{cancelled:()=>job.cancel})){
+    if(job.cancel) throw new Cancelled()
+    const n=L.length, data=new Float32Array(n*2)
+    data.set(L); data.set(R,n)
+    const s=new AudioSample({data,format:'f32-planar',numberOfChannels:2,sampleRate:RATE,timestamp:at/RATE})
+    await asrc.add(s)
+    s.close()
+  }
+  if(job.cancel) throw new Cancelled()
+}
+
+// A self-check the page (or a QA run) can ask for: pitch-preserved stretch
+// of a 440 Hz tone inside this worker, under the app's CSP.
+async function selftestStretch(){
+  const {createOfflineStretch}=await import('./stretch.js')
+  const out={}
+  for(const rate of [0.5,0.25]){
+    const x=new Float32Array(RATE)
+    for(let i=0;i<x.length;i++) x[i]=0.5*Math.sin(2*Math.PI*440*i/RATE)
+    const t0=performance.now(), st=await createOfflineStretch({channels:2,rate})
+    st.push([x,x])
+    const n=Math.round(RATE/rate), [L]=st.render(n), ms=performance.now()-t0
+    const seg=L.subarray(Math.round(0.3*n),Math.round(0.7*n))
+    let zc=0
+    for(let i=1;i<seg.length;i++) if((seg[i-1]<0)!==(seg[i]<0)) zc++
+    out[rate]={seconds:n/RATE,hz:Math.round(zc/2/(seg.length/RATE)*10)/10,realtime:Math.round(n/RATE*1000/ms)}
+  }
   return out
 }
 
@@ -304,6 +423,7 @@ onmessage=async({data})=>{
       case 'thumbs': result=await thumbs(job,data.handle,data.size,data.times,data.w,data.h); break
       case 'probe': result=await probe(data); break
       case 'export': result=await exportMontage(job,data.plan,data.exportId); break
+      case 'selftest-stretch': result=await selftestStretch(); break
       default: throw new Notice('Unknown request.')
     }
     postMessage({type:'done',id:data.id,result})

@@ -51,6 +51,8 @@ import {createServerPasswords} from './server-passwords.mjs'
 import {endpoint} from './ui/endpoint.js'
 const passwords=createServerPasswords()
 let activeAddress=null
+import {installEditorWindow} from './editor-window.mjs' // [lane-editor-window]
+let editorWindow // [lane-editor-window]
 
 // [lane-A] One Soundstage per profile (userData; set --user-data-dir or
 // app.setPath('userData') before this module loads to run another). A second
@@ -90,6 +92,7 @@ const SEAMS={
   'media-library':{state:{connected:false,scanning:false,previews:0,locked:[],deleteDenied:[]}},
   media:{},
   'server-clips':{},
+  editor:{state:{open:false}},
 }
 const provided=new Map()
 function provide(channel,handler) {
@@ -470,6 +473,12 @@ async function openWindow() {
   // main writes only a saved clip (and clips.json once a choice is made).
   clips=installClips({win,trusted,session:()=>active,userData,mediaIO})
   provide('clips',clips.handle)
+  // [lane-editor-window] The Clip Editor opens in its own window (its own
+  // media-io instance); nothing is created until the page asks. Closing the
+  // main window closes it too, so quitting still follows.
+  editorWindow=installEditorWindow({main:()=>win,mainIO:()=>mediaIO,library:()=>mediaLibrary,userData})
+  provide('editor',editorWindow.handle)
+  win.on('closed',()=>editorWindow.close())
   // Updates never start by themselves. Installing while connected needs the
   // page's explicit "disconnect and install" choice; then this disconnects
   // cleanly (the page returns to the start screen) before the update starts.

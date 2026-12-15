@@ -408,5 +408,17 @@ export function installMediaLibrary({win,trusted,session,userData}) {
   // Your own server groups changed: delete refusals remembered per channel
   // no longer hold; the next attempt asks the server again.
   function groupsChanged(s){ if (scope?.session===s) scope.denied.clear() }
-  return {handle,reset,sweep,groupsChanged,activity:()=>({...activity,tokens:tokens.size,previews:scope?.previews.size ?? 0})}
+  // The Clip Editor's "Edit a copy": the whole preview, once it has
+  // fully arrived, as bytes main hands to the editor's media-io (≤ 256 MB).
+  async function copy(ref) {
+    const sc=scope && scope.session===session() && session()?.live ? scope : null
+    const p=sc && typeof ref==='string' && sc.previews.get(ref)
+    if (!p) throw new FileNotice('Open the preview first.')
+    if (p.size>256*1024*1024) throw new FileNotice('This file is too large to edit from the channel. Save it to this PC first.')
+    // In 16 MB parts (each waits for its bytes; disk-cached previews decrypt per part).
+    const bytes=new Uint8Array(p.size)
+    for (let at=0;at<p.size;at+=16*1024*1024) { const end=Math.min(p.size,at+16*1024*1024); bytes.set(await p.download.read(at,end),at) }
+    return bytes
+  }
+  return {handle,reset,sweep,groupsChanged,copy,activity:()=>({...activity,tokens:tokens.size,previews:scope?.previews.size ?? 0})}
 }

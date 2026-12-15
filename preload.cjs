@@ -20,6 +20,16 @@ function droppedPath() {
   try {path=webUtils.getPathForFile(files[0])} catch { /* not a native file */ }
   return path ? {path} : {error:'Drop a file saved on this computer.'}
 }
+// The editor takes every file of one drop (up to 32), not just the first.
+function droppedPaths(max) {
+  const files=dropped
+  dropped=undefined
+  if (!files?.length) return {error:'Drop a file onto the channel chat or Files.'}
+  if (files.length>max) return {error:`Drop at most ${max} files at a time.`}
+  const paths=[]
+  for (const file of files) { try { const p=webUtils.getPathForFile(file); if (p) paths.push(p) } catch { /* not a native file */ } }
+  return paths.length ? {paths} : {error:'Drop files saved on this computer.'}
+}
 // Link handoff: only the address shown in the open confirmation dialog when
 // the user (a trusted click or key press) activated its Open button.
 let confirmed
@@ -110,15 +120,21 @@ const clips = gated('clips', ['state','save','play','open','share','folder'], ['
 // need a gesture. Refs are opaque; the page never names a server path.
 const mediaLibrary = gated('media-library', ['state','channels','scan','cancel','info','preview','read','close','password','forget','remove','save'], ['scan','preview','password','remove','save'])
 // Local media for the editor: opaque handles, ≤ 4 MB reads and export
-// writes. Opening files, choosing where to export and deleting a project
-// need a gesture; a drop hands over only the trusted OS drop's file (the
-// drop itself is the user's act, as for channel files and the soundboard).
-const mediaOps = gated('media', ['open','stat','read','release','export.begin','export.write','export.commit','export.abort','project.list','project.load','project.save','project.delete'], ['open','export.begin','project.delete'])
+// writes, the clips folder listing (library.*). Opening files, choosing
+// where to export, deleting a project and showing a file in the OS file
+// manager need a gesture; a drop hands over only the trusted OS drop's
+// files, up to 32 (the drop itself is the user's act, as for channel files
+// and the soundboard).
+const mediaOps = gated('media', ['open','stat','read','release','library.list','library.watch','library.unwatch','library.reveal','export.begin','export.write','export.commit','export.abort','project.list','project.load','project.save','project.delete'], ['open','export.begin','project.delete','library.reveal'])
 function media(op,arg) {
   if (op!=='drop') return mediaOps(op,arg)
-  const {path,error}=droppedPath()
-  return error ? Promise.resolve({error}) : ipcRenderer.invoke('media','drop',path)
+  const {paths,error}=droppedPaths(32)
+  return error ? Promise.resolve({error}) : ipcRenderer.invoke('media','drop',paths)
 }
+// The Clip Editor's own window (editor-window.mjs): open it (raised if open)
+// with an optional hand-off {handleId,name} or {channelFile:{ref,name}};
+// feed it small live state (channel bug, rack mirror, speaker choice).
+const editorWindow = gated('editor', ['state','open','feed'], [])
 // Admin clip sharing: reading is free, every change is one admin click.
 const serverClips = gated('server-clips', ['state','enable','disable','setDelete','setQuota','dismiss'], ['enable','disable','setDelete','setQuota','dismiss'])
 // BYOK AI agents (pattern of updater/sounds). Only summon/test/models/voices/
@@ -205,6 +221,8 @@ if (main) contextBridge.exposeInMainWorld('stage', {
   clips: (op,arg) => clips(op,arg),
   mediaLibrary: (op,arg) => mediaLibrary(op,arg),
   media: (op,arg) => media(op,arg),
+  mediaEvents: fn => events('media:library-changed',() => fn('library-changed')),
+  editor: (op,arg) => editorWindow(op,arg),
   serverClips: (op,arg) => serverClips(op,arg),
   ai: (op,arg) => ai(op,arg),
   aiEvents: fn => events('ai-event',fn),

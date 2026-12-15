@@ -205,7 +205,7 @@ export function createSaveSheet(host){
     if(run) return
     const p=host.project()
     const container=enc.codec==='vp9' ? 'webm' : 'mp4'
-    const plan={sections:host.sections(),container,
+    const plan={clips:host.sections(),lane:host.lane?.() ?? [],container,
       video:{codec:enc.codec,string:codecStrings(pic.w,pic.h,pic.fps)[enc.codec],hw:enc.hw,bitrate:est.video,w:pic.w,h:pic.h,fps:pic.fps},
       audio:{codec:container==='mp4'?'aac':'opus',bitrate:est.audio}}
     // Save dialog first (needs this click), then the engine streams into the .part.

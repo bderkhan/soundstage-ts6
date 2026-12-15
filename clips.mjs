@@ -52,6 +52,24 @@ const EXT = new Set(['webm', 'mp4'])
 const activity = {saves: 0, committed: 0, aborted: 0, uploads: 0, announced: 0, fetched: 0, configWrites: 0}
 export const clipsActivity = () => ({...activity})
 
+// The clips folder for other main modules (media-io: the editor's media
+// browser, Open and Save dialogs): the custom folder chosen in Settings,
+// else Videos/Soundstage Clips. Read-only here: nothing is created or
+// written (the caller creates the folder when it needs it). 'change' fires
+// on clipsFolderEvents when the user picks another folder.
+export const clipsFolderEvents = new EventTarget()
+let installedFolder = null
+export async function clipsFolder({userData} = {}) {
+  if (installedFolder) return installedFolder()
+  try {
+    const raw = JSON.parse(await readFile(join(userData ?? app.getPath('userData'), CONFIG), 'utf8'))
+    if (typeof raw?.folder === 'string' && raw.folder) return raw.folder
+  } catch { /* no preference yet */ }
+  return join(app.getPath('videos'), 'Soundstage Clips')
+}
+// "Videos\Soundstage Clips": the last two parts only (no user name, no drive layout).
+export const shownFolder = path => path.split(/[\\/]+/).filter(Boolean).slice(-2).join(sep)
+
 // Magic bytes: EBML (WebM) or an ISO BMFF ftyp box (MP4).
 function magic(head, ext) {
   if (ext === 'webm') return head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3
@@ -116,8 +134,8 @@ export function installClips({win, trusted, session, userData, mediaIO}) {
   }
   const defaultFolder = () => join(app.getPath('videos'), 'Soundstage Clips')
   async function folderPath() { return (await loadConfig()).folder ?? defaultFolder() }
-  // "Videos\Soundstage Clips": the last two parts only (no user name, no drive layout).
-  const shown = path => path.split(/[\\/]+/).filter(Boolean).slice(-2).join(sep)
+  installedFolder = folderPath
+  const shown = shownFolder
   async function freeSpace(path) {
     for (let p = path; ; p = dirname(p)) {
       try { const s = await statfs(p); return Number(s.bavail) * Number(s.bsize) } catch { /* not there yet */ }
@@ -445,6 +463,7 @@ export function installClips({win, trusted, session, userData, mediaIO}) {
           await loadConfig()
           config.folder = dir
           await saveConfig()
+          clipsFolderEvents.dispatchEvent(new Event('change'))
           return {folder: {name: shown(dir), free: await freeSpace(dir), custom: true}}
         }
         default: return {error: 'Unavailable'}

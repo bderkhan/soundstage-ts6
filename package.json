@@ -78,6 +78,8 @@
       "clips.mjs",
       "media-io.mjs",
       "media-library.mjs",
+      "editor-window.mjs",
+      "editor-preload.cjs",
       "server-clips-admin.mjs",
       "ai-providers/**/*",
       "ui/**/*",

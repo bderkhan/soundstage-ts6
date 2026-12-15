@@ -1,0 +1,6 @@
+signalsmith-stretch: vendored by scripts/vendor-stretch.mjs
+  signalsmith-stretch 1.3.2 (MIT)  signalsmith-stretch-1.3.2.tgz  345e774c8d5f680bc0156d788ff0f3f08d47bd307a8a262a7c0d5d887b230909
+  LICENSE from github.com/Signalsmith-Audio/signalsmith-stretch@88061fd4eda56a2353c5d65c74aa3f4ccf76f9da:LICENSE.txt  ee2ef82481ffb445ecdd4b3a4c1f82c0cddb2da8fe39d8e8dc384fffb3e7f06f
+Copied unmodified. Loaded through ui/editor/stretch-worklet.js / stretch.js (moduleUrl, no blob: worklet). sha256  file  <- source
+97530b11d5bc01015af4cde40d6aa55ff10c40aa1294ca4c8c5762027d517a46  SignalsmithStretch.mjs  <- signalsmith-stretch-1.3.2.tgz:package/SignalsmithStretch.mjs
+ee2ef82481ffb445ecdd4b3a4c1f82c0cddb2da8fe39d8e8dc384fffb3e7f06f  LICENSE  <- upstream@88061fd4eda5:LICENSE.txt

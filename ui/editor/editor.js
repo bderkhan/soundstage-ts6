@@ -9,6 +9,8 @@
 // Nothing here writes markup as HTML: every node is built with the DOM.
 import {icon,retarget} from './icons.js'
 import * as M from './model.js'
+import * as R from './retime.js'
+import * as T from './timeline-ops.js'
 import {createEngine,registerLocalReader} from './media.js'
 import {createMediaSet,createPlayer} from './preview.js'
 import {createSaveSheet,mb} from './save.js'
@@ -51,7 +53,9 @@ const KEYS=[
 ]
 const keyNode=k=>k==='arrow-up'||k==='arrow-down' ? el('span','oa-kbd',icon(k)) : el('span','oa-kbd',k)
 
-export function createEditor({api,where=()=>null,share=null,openers=[]}){
+// standalone: the editor fills its own window (editor-window.mjs); Back
+// closes that window instead of returning to the app.
+export function createEditor({api,where=()=>null,share=null,openers=[],standalone=false}){
   const root=document.getElementById('editor')
   if(!root) return {open(){},close(){},get isOpen(){ return false }}
   const engine=createEngine(api), medias=createMediaSet(api)
@@ -147,8 +151,8 @@ export function createEditor({api,where=()=>null,share=null,openers=[]}){
   const inf=s=>{ let i=info.get(s.id); if(!i){ i={size:0,status:'reading',progress:0,error:null,peaks:null,media:null,thumbs:new Map(),srcTime:0}; info.set(s.id,i) } return i }
   const active=()=>project?.sources.find(s=>s.id===project.activeSource) || project?.sources[0] || null
   const srcOf=r=>project.sources.find(s=>s.id===r.src)
-  const rowIndex=id=>project.rundown.findIndex(r=>r.id===id)
-  const selected=()=>project?.rundown.find(r=>r.id===sel) || null
+  const rowIndex=id=>project.clips.findIndex(r=>r.id===id)
+  const selected=()=>project?.clips.find(r=>r.id===sel) || null
   const rowName=r=>r.title || srcOf(r)?.label || 'Section'
   const fpsOf=s=>s?.video?.fps || 30
   const trimMode=()=>{ const r=selected(), s=active(); return !!(r && s && r.src===s.id) }
@@ -182,6 +186,7 @@ export function createEditor({api,where=()=>null,share=null,openers=[]}){
     project=null; sel=null; history.clear(); loadedKey=''; lastSaved=''
     ui.player.load([])
     isOpen=false
+    if(standalone){ void api.editor('close'); return }
     root.hidden=true
     document.body.classList.remove('ed-open')
     for(const n of [document.querySelector('main'),document.getElementById('welcome')]) if(n) n.inert=false
@@ -233,9 +238,9 @@ export function createEditor({api,where=()=>null,share=null,openers=[]}){
     stopAll()
     await resetMedia()
     project=r.project
-    for(const k of ['sources','rundown']) if(!Array.isArray(project[k])) project[k]=[]
-    history.clear(); mode='source'; progTime=0; trimHintGone=project.rundown.length>1
-    sel=project.rundown[0]?.id ?? null
+    for(const k of ['sources','clips','audio']) if(!Array.isArray(project[k])) project[k]=[]
+    history.clear(); mode='source'; progTime=0; trimHintGone=project.clips.length>1
+    sel=project.clips[0]?.id ?? null
     lastSaved=JSON.stringify(M.toStored(project))
     for(const s of project.sources){
       const i=inf(s)
@@ -286,9 +291,9 @@ export function createEditor({api,where=()=>null,share=null,openers=[]}){
       await i.media
       i.status='ready'
       // Quick trim: the first recording becomes section 1, whole and selected.
-      if(project.rundown.length===0 && project.sources.length===1){
-        const row={id:M.newId(10),src:s.id,in:0,out:s.duration,title:'',mute:false,gain:1}
-        project.rundown.push(row); sel=row.id
+      if(project.clips.length===0 && project.sources.length===1){
+        const row=M.newClip({src:s.id,in:0,out:s.duration})
+        project.clips.push(row); sel=row.id
       }
       changed()
     } catch(err) {
@@ -309,19 +314,19 @@ export function createEditor({api,where=()=>null,share=null,openers=[]}){
 
   // ---------------- commands (undoable) ----------------
   function command(label,fn,{speak}={}){
-    const before={rundown:M.clone(project.rundown),sel}
+    const before={clips:M.clone(project.clips),audio:M.clone(project.audio??[]),sel}
     if(fn()===false) return false
-    history.push({label,before,after:{rundown:M.clone(project.rundown),sel}})
-    if(project.rundown.length>1) trimHintGone=true
+    history.push({label,before,after:{clips:M.clone(project.clips),audio:M.clone(project.audio??[]),sel}})
+    if(project.clips.length>1) trimHintGone=true
     changed(); renderAll()
     if(speak) say(typeof speak==='function' ? speak() : speak)
     if(mode==='program') showFrame()
     return true
   }
-  function restore(state){ project.rundown=M.clone(state.rundown); sel=state.sel; changed(); renderAll(); showFrame() }
+  function restore(state){ project.clips=M.clone(state.clips); project.audio=M.clone(state.audio??[]); sel=state.sel; changed(); renderAll(); showFrame() }
   function undo(){ const e=history.undo(); if(!e) return say('Nothing to undo.'); restore(e.before); say(`Undid ${e.label}.`) }
   function redo(){ const e=history.redo(); if(!e) return say('Nothing to redo.'); restore(e.after); say(`Redid ${e.label}.`) }
-  const runtimeText=()=>`Runtime ${M.mss(M.runtime(project.rundown))}.`
+  const runtimeText=()=>`Runtime ${M.mss(M.runtime(project.clips))}.`
 
   function addMarked(){
     const s=active()
@@ -329,27 +334,27 @@ export function createEditor({api,where=()=>null,share=null,openers=[]}){
     const f=M.frame(fpsOf(s))
     const a=s.pending.in ?? 0, b=s.pending.out ?? s.duration
     if(b-a<M.MIN_FRAMES*f-1e-6) return say('Out must be at least two frames after In.')
-    const row={id:M.newId(10),src:s.id,in:a,out:b,title:'',mute:false,gain:1}
-    const at=sel ? rowIndex(sel)+1 : project.rundown.length
-    command('add',()=>{ project.rundown.splice(at,0,row); sel=row.id },{speak:()=>`Added ${rowName(row)}, ${M.spoken(M.length(row))}. ${runtimeText()}`})
+    const row=M.newClip({src:s.id,in:a,out:b})
+    const at=sel ? rowIndex(sel)+1 : project.clips.length
+    command('add',()=>{ project.clips.splice(at,0,row); sel=row.id },{speak:()=>`Added ${rowName(row)}, ${M.spoken(M.length(row))}. ${runtimeText()}`})
     ensureThumb(row)
   }
   function removeRow(id=sel){
     const i=rowIndex(id)
     if(i<0) return
-    const row=project.rundown[i]
-    command('remove',()=>{ project.rundown.splice(i,1); sel=project.rundown[Math.min(i,project.rundown.length-1)]?.id ?? null },{speak:()=>`Removed ${rowName(row)}. Undo with Control Z.`})
+    const row=project.clips[i]
+    command('remove',()=>{ project.clips.splice(i,1); sel=project.clips[Math.min(i,project.clips.length-1)]?.id ?? null },{speak:()=>`Removed ${rowName(row)}. Undo with Control Z.`})
   }
   function moveRow(id,to){
     const from=rowIndex(id)
     if(from<0) return
-    to=Math.max(0,Math.min(to,project.rundown.length-1))
+    to=Math.max(0,Math.min(to,project.clips.length-1))
     if(to===from) return
-    const row=project.rundown[from]
-    command('move',()=>{ project.rundown.splice(from,1); project.rundown.splice(to,0,row); sel=row.id },{speak:()=>`${rowName(row)} moved to ${to+1} of ${project.rundown.length}.`})
+    const row=project.clips[from]
+    command('move',()=>{ project.clips.splice(from,1); project.clips.splice(to,0,row); sel=row.id },{speak:()=>`${rowName(row)} moved to ${to+1} of ${project.clips.length}.`})
   }
   function retrim(id,a,b){
-    const row=project.rundown.find(r=>r.id===id), s=row && srcOf(row)
+    const row=project.clips.find(r=>r.id===id), s=row && srcOf(row)
     if(!row) return
     const f=M.frame(fpsOf(s))
     a=M.snap(a,fpsOf(s),s.duration); b=M.snap(b,fpsOf(s),s.duration)
@@ -362,29 +367,31 @@ export function createEditor({api,where=()=>null,share=null,openers=[]}){
     if(!row) return say('Select a section to split.')
     const s=srcOf(row), f=M.frame(fpsOf(s))
     let at=null
-    const rows=project.rundown, starts=M.starts(rows), i=rowIndex(row.id)
-    if(mode==='program' && progTime>starts[i] && progTime<starts[i]+M.length(row)) at=row.in+(progTime-starts[i])
-    else if(mode==='source' && active()?.id===row.src){ const t=inf(s).srcTime; if(t>row.in && t<row.out) at=t }
+    const rows=project.clips, starts=M.starts(rows), i=rowIndex(row.id)
+    // The cut is a point on the timeline (local to the clip): retime-aware,
+    // so a slowed, reversed or frozen clip splits where the playhead shows.
+    if(mode==='program' && progTime>starts[i] && progTime<starts[i]+M.length(row)) at=progTime-starts[i]
+    else if(mode==='source' && active()?.id===row.src){ const t=M.snap(inf(s).srcTime,fpsOf(s),s.duration); if(t>row.in && t<row.out) at=R.localAt(row,t) }
     if(at===null) return say('Put the playhead inside the selected section to split it.')
-    at=M.snap(at,fpsOf(s),s.duration)
-    if(at-row.in<M.MIN_FRAMES*f-1e-6 || row.out-at<M.MIN_FRAMES*f-1e-6) return say('Too close to the edge of the section to split.')
-    const second={...row,id:M.newId(10),in:at}
-    command('split',()=>{ row.out=at; rows.splice(i+1,0,second); sel=second.id },{speak:()=>`Split ${rowName(row)} at ${M.mss(at)}. ${plural(rows.length,'section')}.`})
+    const halves=R.splitAt(row,at,()=>M.newId(10))
+    if(!halves || M.length(halves[0])<M.MIN_FRAMES*f-1e-6 || M.length(halves[1])<M.MIN_FRAMES*f-1e-6) return say('Too close to the edge of the section to split.')
+    const [first,second]=halves, cut=R.sourceAt(row,at).t
+    command('split',()=>{ rows.splice(i,1,first,second); project.audio=T.splitClip({clips:[row],audio:project.audio??[]},row.id,at,()=>second.id).audio; sel=second.id },{speak:()=>`Split ${rowName(row)} at ${M.mss(cut)}. ${plural(rows.length,'section')}.`})
     ensureThumb(second)
   }
   function duplicateRow(){
     const row=selected()
     if(!row) return say('Select a section to duplicate.')
     const copy={...row,id:M.newId(10)}
-    command('duplicate',()=>{ project.rundown.splice(rowIndex(row.id)+1,0,copy); sel=copy.id },{speak:()=>`Duplicated ${rowName(row)}. ${runtimeText()}`})
+    command('duplicate',()=>{ project.clips.splice(rowIndex(row.id)+1,0,copy); sel=copy.id },{speak:()=>`Duplicated ${rowName(row)}. ${runtimeText()}`})
   }
   function toggleMute(id=sel){
-    const row=project.rundown.find(r=>r.id===id)
+    const row=project.clips.find(r=>r.id===id)
     if(!row) return
     command(row.mute?'unmute':'mute',()=>{ row.mute=!row.mute },{speak:()=>`${rowName(row)} ${row.mute?'muted':'unmuted'}.`})
   }
   function renameRow(id){
-    const row=project.rundown.find(r=>r.id===id), li=document.getElementById('edRow-'+id)
+    const row=project.clips.find(r=>r.id===id), li=document.getElementById('edRow-'+id)
     if(!row || !li) return
     const b=li.querySelector('.ed-rname b'), input=el('input','ed-rename'); input.value=rowName(row); input.maxLength=120; input.setAttribute('aria-label','Section name')
     b.replaceWith(input); input.focus(); input.select()
@@ -417,7 +424,7 @@ export function createEditor({api,where=()=>null,share=null,openers=[]}){
     paintTime(); if(show) showFrame()
   }
   function setProgTime(t,{show=true}={}){
-    progTime=Math.min(Math.max(t,0),M.runtime(project.rundown))
+    progTime=Math.min(Math.max(t,0),M.runtime(project.clips))
     if(mode!=='program') setMode('program',{silent:true})
     paintTime(); if(show) showFrame()
   }
@@ -427,8 +434,8 @@ export function createEditor({api,where=()=>null,share=null,openers=[]}){
     // The playhead, as a time in the recording on the monitor.
     let t=srcTimeOf(s), row=selected()
     if(mode==='program' && row){
-      const i=rowIndex(row.id), start=M.starts(project.rundown)[i]
-      if(progTime>=start-1e-6 && progTime<=start+M.length(row)+1e-6 && row.src===s.id) t=row.in+(progTime-start)
+      const i=rowIndex(row.id), start=M.starts(project.clips)[i]
+      if(progTime>=start-1e-6 && progTime<=start+M.length(row)+1e-6 && row.src===s.id) t=R.sourceAt(row,progTime-start).t
       else if(row.src!==s.id) row=null
     } else if(row && row.src!==s.id) row=null
     t=M.snap(t,fpsOf(s),s.duration)
@@ -457,28 +464,37 @@ export function createEditor({api,where=()=>null,share=null,openers=[]}){
   }
   function jump(end){
     stopAll()
-    if(mode==='program') setProgTime(end ? M.runtime(project.rundown) : 0)
+    if(mode==='program') setProgTime(end ? M.runtime(project.clips) : 0)
     else { const s=active(); if(s) setSrcTime(end ? s.duration : 0) }
   }
   async function segmentsFor(m){
     if(m==='source'){
       const s=active(); if(!s || inf(s).status!=='ready') return null
-      return [{media:await inf(s).media,in:0,out:s.duration,start:0,mute:false,gain:1}]
+      return [{media:await inf(s).media,in:0,out:s.duration,start:0,fps:fpsOf(s)}]
     }
-    const starts=M.starts(project.rundown), out=[]
-    for(const [k,r] of project.rundown.entries()){
+    const starts=M.starts(project.clips), out=[]
+    for(const [k,r] of project.clips.entries()){
       const s=srcOf(r), i=s && inf(s)
       if(!i || i.status!=='ready') return null
-      out.push({media:await i.media,in:r.in,out:r.out,start:starts[k],mute:r.mute,gain:r.gain})
+      out.push({...r,media:await i.media,start:starts[k],fps:fpsOf(s)})
     }
     return out.length ? out : null
   }
+  // Detached sound (Project v3 connected lane) at its timeline position.
+  async function laneFor(){
+    const out=[]
+    for(const {item,start} of T.resolveAudio(project)){
+      const s=project.sources.find(x=>x.id===item.src), i=s && inf(s)
+      if(i?.status==='ready') out.push({...item,media:await i.media,start})
+    }
+    return out
+  }
   async function load(){
-    const key=JSON.stringify([mode,mode==='source' ? project?.activeSource : project?.rundown.map(r=>[r.src,r.in,r.out,r.mute,r.gain])])
+    const key=JSON.stringify([mode,mode==='source' ? project?.activeSource : [project?.clips,project?.audio]])
     if(key===loadedKey) return true
     const segs=await segmentsFor(mode)
     if(!segs) { loadedKey=''; ui.player.load([]); ui.player.blank(); return false }
-    ui.player.load(segs); loadedKey=key
+    ui.player.load(segs,{lane:mode==='program' ? await laneFor() : []}); loadedKey=key
     return true
   }
   async function showFrame(){
@@ -533,9 +549,10 @@ export function createEditor({api,where=()=>null,share=null,openers=[]}){
   }
   function renderStrip(){
     const w=where()
-    const back=w?.channel || 'Back'
+    // In its own window Back closes the editor (the call is in the main window).
+    const back=standalone ? 'Close' : w?.channel || 'Back'
     ui.back.lastChild.textContent=back
-    ui.back.setAttribute('aria-label',w?.channel ? `Back to ${w.channel}` : 'Close the editor')
+    ui.back.setAttribute('aria-label',!standalone && w?.channel ? `Back to ${w.channel}` : 'Close the editor')
     ui.back.title=ui.back.getAttribute('aria-label')
     ui.title.textContent=project?.title || 'Clip editor'
     ui.title.setAttribute('aria-label',project ? `${project.title}. Rename` : 'Clip editor')
@@ -544,7 +561,7 @@ export function createEditor({api,where=()=>null,share=null,openers=[]}){
     ui.count.textContent=n ? plural(n,'recording') : ''
     mirrorRack()
     ui.undo.disabled=!history.canUndo; ui.redo.disabled=!history.canRedo
-    ui.save.disabled=!project?.rundown.length
+    ui.save.disabled=!project?.clips.length
   }
   // The rack mirrors #tally: every bug in its order (Mic, Board, Clip, Rec,
   // each '<Agent> hears', Safe), same tones and labels; presses go to the
@@ -710,7 +727,7 @@ export function createEditor({api,where=()=>null,share=null,openers=[]}){
     } else if(mode==='source' && i?.status==='ready' && s.video && !i.videoOk){
       ui.monMsg.replaceChildren(el('div','oa-tilemsg',icon('film'),el('b','',`This PC can't decode ${i.hevc?'H.265':'this'} video`),el('span','','So this file can\'t be edited here. It\'s still in the list, and Save works.')))
       ui.monMsg.hidden=false
-    } else if(mode==='program' && !project.rundown.length){
+    } else if(mode==='program' && !project.clips.length){
       ui.monMsg.replaceChildren(el('div','oa-tilemsg',el('b','','Nothing in the rundown yet'),el('span','','Mark In and Out on a recording, then press Enter to add that part.')))
       ui.monMsg.hidden=false
     }
@@ -738,7 +755,7 @@ export function createEditor({api,where=()=>null,share=null,openers=[]}){
   function paintBug(index){
     if(!built || !project) return
     if(mode==='source'){ const s=active(); ui.bug.textContent=s ? `Source, ${s.label}` : 'Source'; return }
-    const rows=project.rundown
+    const rows=project.clips
     if(index===undefined){ const at=M.rowAt(rows,progTime); index=at?.index }
     const r=rows[index]
     ui.bug.textContent=r ? `Program, ${index+1} ${rowName(r)}` : 'Program'
@@ -773,7 +790,7 @@ export function createEditor({api,where=()=>null,share=null,openers=[]}){
       const t=s ? srcTimeOf(s) : 0
       ui.tc.textContent=M.tc(t); ui.tcOf.textContent=`of ${M.tc(s?.duration||0)}`
     } else {
-      ui.tc.textContent=M.tc(progTime); ui.tcOf.textContent=`of ${M.tc(M.runtime(project.rundown))}`
+      ui.tc.textContent=M.tc(progTime); ui.tcOf.textContent=`of ${M.tc(M.runtime(project.clips))}`
       paintBug()
     }
     // overview playhead + slider text
@@ -788,7 +805,7 @@ export function createEditor({api,where=()=>null,share=null,openers=[]}){
       const range=row ? ` Section ${rowIndex(row.id)+1} starts ${M.mss(row.in)} and ends ${M.mss(row.out)}.` : a!==null||b!==null ? ` In ${M.mss(a??0)}, out ${M.mss(b??d)}.` : ''
       ui.ov.setAttribute('aria-valuetext',`${M.spoken(t)}.${range}`)
     }
-    const total=M.runtime(project.rundown)
+    const total=M.runtime(project.clips)
     ui.ptc.replaceChildren(M.mss(progTime),el('small','',`of ${M.mss(total)}`))
     ui.film.style.setProperty('--ph',`${total?progTime/total*100:0}%`)
   }
@@ -798,7 +815,7 @@ export function createEditor({api,where=()=>null,share=null,openers=[]}){
     if(!ready) return
     ui.ov.setAttribute('aria-label',s.label)
     const d=s.duration
-    ui.used.replaceChildren(...project.rundown.map((r,k)=>r.src!==s.id ? null : (()=>{ const sp=el('span',''); sp.dataset.n=String(k+1); sp.style.left=`${r.in/d*100}%`; sp.style.width=`${Math.max(0.3,(r.out-r.in)/d*100)}%`; return sp })()).filter(Boolean))
+    ui.used.replaceChildren(...project.clips.map((r,k)=>r.src!==s.id ? null : (()=>{ const sp=el('span',''); sp.dataset.n=String(k+1); sp.style.left=`${r.in/d*100}%`; sp.style.width=`${Math.max(0.3,(r.out-r.in)/d*100)}%`; return sp })()).filter(Boolean))
     ui.marks.replaceChildren(...s.marks.map(m=>{ const sp=el('span','ed-ov__mark',icon('flag')); sp.style.left=`${m.t/d*100}%`; sp.title=`Mark ${M.tc(m.t)}`; return sp }))
     paintWave(); paintRuler(); paintTime()
   }
@@ -830,7 +847,7 @@ export function createEditor({api,where=()=>null,share=null,openers=[]}){
   }
   function renderRundown(){
     if(!project){ ui.list.replaceChildren(); ui.rdCount.textContent=''; ui.runtime.textContent='0:00'; return }
-    const rows=project.rundown, total=M.runtime(rows)
+    const rows=project.clips, total=M.runtime(rows)
     ui.rdCount.textContent=plural(rows.length,'section')
     ui.runtime.textContent=M.mss(total)
     ui.list.setAttribute('aria-label',`Rundown, ${plural(rows.length,'section')}, ${M.spoken(total)}`)
@@ -869,13 +886,13 @@ export function createEditor({api,where=()=>null,share=null,openers=[]}){
     engine.thumbs(s.handle,i.size,[Math.min(r.in+0.05,s.duration)],160,90).then(([url])=>{
       if(!url) return
       i.thumbs.set(key,url)
-      for(const li of ui.list.querySelectorAll('.ed-row')){ const row=project.rundown.find(x=>x.id===li.dataset.id); if(row?.src===s.id && row.in.toFixed(2)===key) li.querySelector('.ed-thumb img').src=url }
+      for(const li of ui.list.querySelectorAll('.ed-row')){ const row=project.clips.find(x=>x.id===li.dataset.id); if(row?.src===s.id && row.in.toFixed(2)===key) li.querySelector('.ed-thumb img').src=url }
       renderProgram()
     },()=>{})
   }
   function renderProgram(){
     if(!project){ ui.film.replaceChildren(); ui.pplay.disabled=true; ui.ptc.replaceChildren('0:00'); return }
-    const rows=project.rundown
+    const rows=project.clips
     const secs=rows.map((r,k)=>{
       const d=el('div','ed-sec',el('span','',String(k+1))); d.dataset.id=r.id
       d.style.flex=`${Math.max(0.05,M.length(r))} 1 0`
@@ -931,7 +948,7 @@ export function createEditor({api,where=()=>null,share=null,openers=[]}){
     openMenu(ui.add,items,'Add recording')
   }
   function rowMenu(id,anchor){
-    const row=project.rundown.find(r=>r.id===id); if(!row) return
+    const row=project.clips.find(r=>r.id===id); if(!row) return
     sel=id; renderRundown(); renderProgram()
     // The re-render replaced the row: point at the new row's More button.
     const li=document.getElementById('edRow-'+id)
@@ -944,13 +961,13 @@ export function createEditor({api,where=()=>null,share=null,openers=[]}){
       {label:'Rename',run:()=>renameRow(id)},
       {label:row.mute?'Unmute':'Mute',icon:row.mute?'volume-2':'volume-x',run:()=>toggleMute(id)},
       {label:'Move up',icon:'arrow-up',keys:['Alt','arrow-up'],disabled:i===0,run:()=>moveRow(id,i-1)},
-      {label:'Move down',icon:'arrow-down',keys:['Alt','arrow-down'],disabled:i===project.rundown.length-1,run:()=>moveRow(id,i+1)},
+      {label:'Move down',icon:'arrow-down',keys:['Alt','arrow-down'],disabled:i===project.clips.length-1,run:()=>moveRow(id,i+1)},
       {label:'Remove',icon:'trash-2',keys:['Del'],run:()=>removeRow(id)},
     ],`Section ${i+1}, ${rowName(row)}`)
   }
   // Load a section's range back into the Source monitor (trim mode).
   function trimInSource(id){
-    const row=project.rundown.find(r=>r.id===id); if(!row) return
+    const row=project.clips.find(r=>r.id===id); if(!row) return
     stopAll()
     sel=id; project.activeSource=row.src
     inf(srcOf(row)).srcTime=row.in
@@ -986,11 +1003,14 @@ export function createEditor({api,where=()=>null,share=null,openers=[]}){
   const save=createSaveSheet({
     root,engine,api,
     project:()=>project,
-    runtime:()=>M.runtime(project.rundown),
-    sources:()=>project.sources.filter(s=>project.rundown.some(r=>r.src===s.id)),
-    sections:()=>project.rundown.map(r=>{ const s=srcOf(r); return {handle:s.handle,size:inf(s).size,in:r.in,out:r.out,mute:r.mute,gain:r.gain} }),
-    missing:()=>{ const n=project.sources.filter(s=>project.rundown.some(r=>r.src===s.id) && inf(s).status!=='ready').length; return n ? `${plural(n,'recording')} in this rundown ${n===1?'isn’t':'aren’t'} ready. Open ${n===1?'it':'them'} again, or remove ${n===1?'its':'their'} sections.` : '' },
-    busy:b=>{ ui.save.disabled=b || !project?.rundown.length },
+    runtime:()=>M.runtime(project.clips),
+    sources:()=>project.sources.filter(s=>project.clips.some(r=>r.src===s.id)),
+    sections:()=>project.clips.map(r=>{ const s=srcOf(r); return {handle:s.handle,size:inf(s).size,in:r.in,out:r.out,speed:r.speed,reverse:r.reverse,preservePitch:r.preservePitch,
+      volume:r.volume,fadeIn:r.fadeIn,fadeOut:r.fadeOut,mute:r.mute,audioDetached:r.audioDetached,freeze:r.freeze} }),
+    lane:()=>T.resolveAudio(project).map(({item,start})=>{ const s=project.sources.find(x=>x.id===item.src); return {handle:s.handle,size:inf(s).size,in:item.in,out:item.out,start,speed:item.speed,
+      reverse:item.reverse,preservePitch:item.preservePitch,volume:item.volume,fadeIn:item.fadeIn,fadeOut:item.fadeOut,mute:item.mute} }),
+    missing:()=>{ const n=project.sources.filter(s=>project.clips.some(r=>r.src===s.id) && inf(s).status!=='ready').length; return n ? `${plural(n,'recording')} in this rundown ${n===1?'isn’t':'aren’t'} ready. Open ${n===1?'it':'them'} again, or remove ${n===1?'its':'their'} sections.` : '' },
+    busy:b=>{ ui.save.disabled=b || !project?.clips.length },
     closed:()=>{ if(!root.contains(document.activeElement)) ui.save.focus() },
     say,
     saved:v=>savedToast(v),
@@ -1023,7 +1043,7 @@ export function createEditor({api,where=()=>null,share=null,openers=[]}){
     ui.title.onkeydown=e=>{ if((e.key==='Enter'||e.key===' ') && project){ e.preventDefault(); e.stopPropagation(); renameProject() } }
     ui.undo.onclick=()=>undo(); ui.redo.onclick=()=>redo()
     ui.keys.onclick=()=>openKeys()
-    ui.save.onclick=()=>{ if(project?.rundown.length){ stopAll(); void flushProject(); void save.open(ui.save) } }
+    ui.save.onclick=()=>{ if(project?.clips.length){ stopAll(); void flushProject(); void save.open(ui.save) } }
     ui.add.onclick=()=>void addMenu()
     ui.more.onclick=()=>moreMenu()
     ui.tabs.onclick=e=>{ const t=e.target.closest('.ed-tab'); if(t) pickActive(t.dataset.id) }
@@ -1073,12 +1093,12 @@ export function createEditor({api,where=()=>null,share=null,openers=[]}){
     }
     // Rundown: one tab stop; arrows select, Alt+arrows move.
     ui.list.onkeydown=e=>{
-      if(!project?.rundown.length) return
+      if(!project?.clips.length) return
       const i=sel ? rowIndex(sel) : -1
       if(e.altKey && (e.key==='ArrowUp'||e.key==='ArrowDown')) return // global handler moves
       const d={ArrowDown:1,ArrowUp:-1}[e.key]
-      if(d){ e.preventDefault(); e.stopPropagation(); selectRow(project.rundown[Math.max(0,Math.min(project.rundown.length-1,i+d))].id) }
-      else if(e.key==='Home'||e.key==='End'){ e.preventDefault(); e.stopPropagation(); selectRow(project.rundown[e.key==='Home'?0:project.rundown.length-1].id) }
+      if(d){ e.preventDefault(); e.stopPropagation(); selectRow(project.clips[Math.max(0,Math.min(project.clips.length-1,i+d))].id) }
+      else if(e.key==='Home'||e.key==='End'){ e.preventDefault(); e.stopPropagation(); selectRow(project.clips[e.key==='Home'?0:project.clips.length-1].id) }
       else if(e.key==='F10' && e.shiftKey || e.key==='ContextMenu'){ e.preventDefault(); e.stopPropagation(); const li=document.getElementById('edRow-'+sel); if(li) rowMenu(sel,li.querySelector('[data-act=more]')) }
       else if(e.key==='F2' && sel){ e.preventDefault(); e.stopPropagation(); renameRow(sel) }
     }
@@ -1098,9 +1118,9 @@ export function createEditor({api,where=()=>null,share=null,openers=[]}){
     ui.list.oncontextmenu=e=>{ const li=e.target.closest('.ed-row'); if(!li) return; e.preventDefault(); rowMenu(li.dataset.id,li.querySelector('[data-act=more]')||li) }
     ui.list.onpointerdown=e=>startDrag(e)
     ui.film.onpointerdown=e=>{
-      if(!project?.rundown.length || e.button!==0) return
+      if(!project?.clips.length || e.button!==0) return
       stopAll()
-      const at=ev=>{ const b=ui.film.getBoundingClientRect(); setProgTime((ev.clientX-b.left)/b.width*M.runtime(project.rundown)) }
+      const at=ev=>{ const b=ui.film.getBoundingClientRect(); setProgTime((ev.clientX-b.left)/b.width*M.runtime(project.clips)) }
       ui.film.setPointerCapture(e.pointerId); at(e)
       ui.film.onpointermove=ev=>{ if(ev.buttons&1) at(ev) }
       ui.film.onpointerup=()=>{ ui.film.onpointermove=null }
@@ -1123,8 +1143,8 @@ export function createEditor({api,where=()=>null,share=null,openers=[]}){
     stopAll()
     sel=id
     const i=rowIndex(id)
-    progTime=M.starts(project.rundown)[i] ?? 0
-    const row=project.rundown[i]
+    progTime=M.starts(project.clips)[i] ?? 0
+    const row=project.clips[i]
     if(row) project.activeSource=row.src
     setMode('program',{silent:true})
     renderAll(); showFrame()
@@ -1214,7 +1234,7 @@ export function createEditor({api,where=()=>null,share=null,openers=[]}){
     if(ctrl && !e.altKey){
       if(code==='KeyZ'){ eat(); return e.shiftKey ? redo() : undo() }
       if(code==='KeyY'){ eat(); return redo() }
-      if(code==='KeyS'){ eat(); if(project?.rundown.length){ stopAll(); void flushProject(); void save.open(ui.save) } else void flushProject(); return }
+      if(code==='KeyS'){ eat(); if(project?.clips.length){ stopAll(); void flushProject(); void save.open(ui.save) } else void flushProject(); return }
       if(code==='KeyD'){ eat(); return duplicateRow() }
       if(code==='Slash'){ eat(); return openKeys() }
       eat(); return // no app shortcuts (chat search, channel finder…) behind the editor
@@ -1256,9 +1276,12 @@ export function createEditor({api,where=()=>null,share=null,openers=[]}){
   // App-shell entry points (start screen and server rail).
   for(const b of openers) if(b) b.addEventListener('click',()=>void open())
 
+  // The window is closing (its own close button): keep the edit.
+  if(standalone) addEventListener('pagehide',()=>{ void flushProject() })
   return {
     open:arg=>open(arg),
     close,
+    notice:text=>{ show(); say(text) },
     shortcuts,
     get isOpen(){ return isOpen },
   }

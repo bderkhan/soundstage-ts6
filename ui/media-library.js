@@ -1291,7 +1291,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
     viewer.player?.pause()
     viewer.handedOff=true
     // Hand-off: a copy is edited; the channel file stays as it is.
-    editor.open({source:'channel-file',name:e.name,size:e.size,type:viewer.type?.type ?? '',channel:e.channelName,modified:e.modified ?? null,
+    editor.open({source:'channel-file',ref,name:e.name,size:e.size,type:viewer.type?.type ?? '',channel:e.channelName,modified:e.modified ?? null,
       read:(start,end)=>{ if(!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start<0 || end>e.size || end<=start) return Promise.reject(new Error('Invalid range.')); return readRange(ref,start,end) },
       getSize:()=>e.size})
   }

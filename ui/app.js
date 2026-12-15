@@ -47,7 +47,6 @@ import {mountInvites,mountProtocolSetting} from './invites.js'
 import {mountBranding,mountBrandingSetting} from './server-branding.js'
 import {phonetic,mountProfile} from './profile-depth.js'
 import {mountStreamer} from './streamer-settings.js'
-import {createEditor} from './editor/editor.js'
 import {mountCallHeader,sideTabs} from './call-header.js'
 const $=id=>document.getElementById(id), api=window.stage
 // Theme, density, font scale, clock and channel list width (classic script in <head>).
@@ -433,28 +432,25 @@ function reset(){
 }
 const servers=createServers({el,disconnect,warn,identities:identity,passwords:api.serverPasswords})
 const tree=createChannelTree({choose,renderPeer,openChat:()=>openChannelChat(),drop:dropMember})
-// Clip editor (ui/editor/): opens over the app from the start screen, the
-// channel header or window.soundstageEditor.open({handleId, name}) (Clip That,
-// Media). Created before the shortcuts sheet so its keys come first.
+// Clip editor (ui/editor/): its own window (editor-window.mjs), so this
+// window's call, chat and top bar stay as they are. Opened from the start
+// screen, the channel header or window.soundstageEditor.open({handleId, name})
+// (Clip That, chat card) / ({ref, name}) (Media A "Edit a copy": main copies
+// the channel file's preview for the editor).
 glyph($('editorTool'),'scissors','Clip editor')
 $('editorOpen').prepend(icon('scissors'))
-const editor=createEditor({api,openers:[$('editorOpen'),$('editorTool')],
-  where:()=>state ? {channel:state.channels.find(c=>c.id===state.channel)?.name || 'your channel'} : null,
-  // Share: the channel's Files panel, then its upload picker once the list has loaded.
-  share:async()=>{
-    if(!state) return
-    showFiles(true)
-    const up=$('mlUpload')
-    for(let i=0;i<100 && up?.disabled;i++) await new Promise(r=>setTimeout(r,100))
-    up?.focus(); if(up && !up.disabled) up.click()
-  }})
-window.soundstageEditor=Object.freeze({open:arg=>editor.open(arg)})
+function openEditor(arg){
+  const name=String(arg?.name ?? '').slice(0,255)
+  const handoff=typeof arg?.handleId==='string' ? {handleId:arg.handleId,name} : typeof arg?.ref==='string' ? {channelFile:{ref:arg.ref,name}} : undefined
+  return api.editor('open',handoff)
+}
+for(const b of [$('editorOpen'),$('editorTool')]) b?.addEventListener('click',()=>void openEditor())
+window.soundstageEditor=Object.freeze({open:arg=>openEditor(arg)})
 const diag=createDiagnostics({request:api.request,state:()=>state,whisperKey:()=>whisper.key,closeOthers:()=>userPop.close()})
 // Bottom-left user card on #me; only one dock popover (it or Connection info) at a time.
 const userPop=createUserPop({api,state:()=>state,avatar,server:()=>servers.current?.label,warn,
   closeOthers:()=>diag.closeInfo(),openSettings:()=>$('prefs').click(),openSheet:()=>diag.openSheet(),openIdentity:from=>identity.open(from),
   role:p=>roleOf(state,p),becomeAdmin:from=>becomeAdmin.open(from)})
-editor.shortcuts(document.querySelector('#shortcuts .ssKeys'))
 // Ctrl+F in the visible conversation.
 const search=createChatSearch({$,current:()=>({state,room}),visible:()=>!main.hidden && !$('conversation').hidden})
 const whisper=createWhisper({api,warn,activity:speaking,voice:()=>voice,state:()=>state,pttCode:()=>ptt.code})
