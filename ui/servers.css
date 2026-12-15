@@ -62,11 +62,12 @@
 .savedEditActions .primary:hover{background:color-mix(in srgb,var(--oa-plate) 86%,var(--oa-s4))}
 /* Identity per server: a select beside the text fields, same shape and colours (rule above). */
 #login select{cursor:pointer}
-/* A deleted identity is a note (needs you): .oa-note look. */
-#serverIdentityNote,.savedEditNote{padding:6px 10px;border-radius:var(--oa-r-bug);background:var(--oa-s2);box-shadow:inset 3px 0 0 var(--oa-attn);color:var(--oa-ink2)}
+/* A deleted identity is a note (needs you): .oa-note look (neutral box, leading alert icon). */
+#serverIdentityNote,.savedEditNote{padding:6px 10px;border-radius:var(--oa-r-bug);background:var(--oa-s2);color:var(--oa-ink2)}
+:is(#serverIdentityNote,.savedEditNote)::before{content:"";display:inline-block;flex:none;width:16px;height:16px;margin-inline-end:8px;vertical-align:-3px;background:var(--oa-attn-text);-webkit-mask:var(--nlb-alert) center/16px no-repeat;mask:var(--nlb-alert) center/16px no-repeat}
 #serverIdentityNote{margin:6px 0 0;font-size:12.5px}
 .savedEditNote{display:block;margin-top:4px;font-size:12px;font-weight:400}
-:root[data-theme=onyx] :is(#serverIdentityNote,.savedEditNote){box-shadow:inset 3px 0 0 var(--oa-attn),inset 0 0 0 1px var(--oa-rule)}
+:root:is([data-theme=onyx],[data-theme=ash]) :is(#serverIdentityNote,.savedEditNote){box-shadow:inset 0 0 0 1px var(--oa-rule)}
 @media(max-width:900px){.savedEdit{grid-template-columns:1fr}}
 /* Login form: alias and default channel stay folded away on first run. */
 #moreOptions{margin-top:14px;border-radius:var(--oa-r-ctl)}
@@ -109,10 +110,8 @@ main #badge.serverMark{background:var(--oa-plate);color:var(--oa-plate-ink);font
 #addServer:hover{background:var(--oa-s4);color:var(--oa-ink)}
 #serverRail button:is(:hover,:focus-visible){background:var(--oa-s4);color:var(--oa-ink)}
 main nav button:focus-visible{outline-color:var(--oa-focus);outline-offset:-2px}
-/* Rail pill: a short ink bar on hover or keyboard focus; the current server keeps the tall plate one. */
+/* Rail: hover/focus is the --oa-s4 fill above, the current server its plate squircle. No pill (no left-edge bars). */
 #home,#serverRail button{position:relative}
-#home:before,#serverRail button:before{content:'';position:absolute;left:calc(22px - var(--servers)/2);top:50%;width:4px;height:0;transform:translateY(-50%);border-radius:0 var(--oa-r-ctl) var(--oa-r-ctl) 0;background:var(--oa-ink);pointer-events:none}
-:is(#home,#serverRail button):is(:hover,:focus-visible):before{height:20px}
 #serverTip{position:fixed;inset-inline-start:calc(var(--servers) + 6px);background:var(--oa-s1);color:var(--oa-ink);padding:9px 12px;font-weight:600;font-size:14px;border-radius:var(--oa-r-ctl);box-shadow:0 0 0 1px var(--oa-edge);max-width:360px;overflow-wrap:anywhere;z-index:5;pointer-events:none}
 #serverRail button,#addServer{transition:background-color var(--oa-dur-hover) linear}
 @media(max-width:900px){#login{padding-inline:26px}.serverShelf{padding-inline:20px}}

@@ -14,6 +14,7 @@ import {userNotes} from './user-notes.js'
 // Wave 026: group badges / icon admin, profile depth and complaints.
 import {allBadges,openIconPicker,openGroupIcons} from './ts-icons.js'
 import {aboutRows,userInfoActions,openReport,openComplaints} from './profile-depth.js'
+import {icon} from './icons.js'
 const $=id=>document.getElementById(id)
 function el(tag,props={},...kids){
   const node=document.createElement(tag)
@@ -68,9 +69,9 @@ export function createModeration({api,select,onPoke,user={}}){
   // ---- Status toast (neutral; #notice stays for errors)
   const status=el('div',{id:'modStatus',role:'status',hidden:true})
   let statusTimer
-  function say(text){
+  function say(text,ms=5200){
     status.textContent=text;status.hidden=false
-    clearTimeout(statusTimer);statusTimer=setTimeout(()=>status.hidden=true,5200)
+    clearTimeout(statusTimer);statusTimer=setTimeout(()=>status.hidden=true,ms)
   }
 
   // ---- Channel helpers from the preorder snapshot
@@ -116,7 +117,9 @@ export function createModeration({api,select,onPoke,user={}}){
       if(!c || groups.length!==state.channels.length || row.querySelector('.channelName')?.textContent!==c.name) return null
       return {channel:{id:c.id,name:c.name,locked:!!c.locked},row}
     }
-    if(node.closest('#server')) return {server:true,row:$('server')}
+    // The server name and, in the rail, the current server's squircle.
+    const srv=node.closest('#server,#badge')
+    if(srv) return {server:true,row:srv}
     // Empty space in the channel tree.
     const tree=node.closest('#channels')
     if(tree && !node.closest('button,a,input,[role=treeitem]')) return {empty:true,row:tree}
@@ -170,9 +173,10 @@ export function createModeration({api,select,onPoke,user={}}){
         ['Server icon…',()=>openIconPicker({kind:'server',name:state.server,icon:state.serverIcon})],
         ['Group icons…',()=>openGroupIcons()],
         ['Complaints…',()=>openComplaints()],null,
-        inVoice() && user.leaveVoice && ['Leave voice',()=>user.leaveVoice()],
+        inVoice() && user.leaveVoice && ['Leave voice',()=>user.leaveVoice(),'',`You stay on ${state.server}.`,'phone'],
         user.savedPassword?.() && ['Forget saved password',()=>void user.forgetPassword?.()],
-        user.disconnect && ['Disconnect',()=>user.disconnect(),'danger'],
+        // Disconnect is always the last item, with what it does (shell-nav V1).
+        user.disconnect && ['Disconnect',()=>user.disconnect(),'danger',`Leave ${state.server}. Voice and chat stop.`,'unplug'],
       ])
     }
     if(t.empty) return keep([
@@ -432,8 +436,11 @@ export function createModeration({api,select,onPoke,user={}}){
   }
   function addItem(menu,item,t){
     if(!item){menu.append(sep());return}
-    const [text,run,tone]=item
-    const b=el('button',{role:'menuitem',tabindex:'-1',type:'button',text,class:tone||''})
+    const [text,run,tone,sub,ic]=item
+    // Optional second line and leading icon (Leave voice, Disconnect).
+    const b=sub
+      ? el('button',{role:'menuitem',tabindex:'-1',type:'button',class:((tone||'')+' is-two').trim(),'aria-label':`${text}. ${sub}`},ic?icon(ic):null,el('span',{},el('b',{text}),el('small',{text:sub})))
+      : el('button',{role:'menuitem',tabindex:'-1',type:'button',text,class:tone||''})
     // Back on the row first, so a dialog returns focus there when it closes.
     b.onclick=()=>{origin=t;closeMenu(true);run()}
     menu.append(b)
@@ -505,7 +512,15 @@ export function createModeration({api,select,onPoke,user={}}){
     const pointer=e.clientX>=r.left && e.clientX<=r.right && e.clientY>=r.top && e.clientY<=r.bottom
     openMenu(t,pointer?e.clientX:r.left+12,pointer?e.clientY:r.bottom+2)
   },true)
-  document.addEventListener('pointerdown',e=>{if(menu && !menu.contains(e.target)) closeMenu()},true)
+  // The server-name menu from a plain click or Enter (same items as its
+  // right-click): Server tools, Leave voice, and Disconnect last.
+  function serverMenu(anchor){
+    if(main.hidden || !state || !anchor) return
+    if(menu?.target.server){ closeMenu(true); return }
+    const r=anchor.getBoundingClientRect()
+    openMenu({server:true,row:anchor},r.left+8,r.bottom+2)
+  }
+  document.addEventListener('pointerdown',e=>{if(menu && !menu.contains(e.target) && !(menu.target.server && menu.target.row?.contains(e.target))) closeMenu()},true)
   addEventListener('blur',()=>closeMenu())
   addEventListener('resize',()=>closeMenu())
 
@@ -891,11 +906,8 @@ export function createModeration({api,select,onPoke,user={}}){
   svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');svg.setAttribute('class','icon')
   path.setAttribute('d','M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v6M12 7v1');svg.append(path);infoButton.append(svg)
   infoButton.onclick=()=>{origin=null;const c=state?.channels.find(c=>c.id===state.channel);if(c) info(c)}
+  // Pressed from the top bar's ⋯ menu (Channel info: the channel you are in).
   document.querySelector('.viewTools')?.prepend(infoButton)
-  // Shown only beside the current channel's own chat or call (as Call is).
-  const syncInfo=()=>{infoButton.hidden=$('call').hidden}
-  new MutationObserver(syncInfo).observe($('call'),{attributes:true,attributeFilter:['hidden']})
-  syncInfo()
 
   // ---- Incoming notices
   const alert=el('dialog',{id:'modAlert',role:'alertdialog','aria-labelledby':'modAlertTitle','aria-describedby':'modAlertBody'})
@@ -960,5 +972,5 @@ export function createModeration({api,select,onPoke,user={}}){
     else if(value.type==='moved') say(`${value.by||'Someone'} moved you to ${value.channel}.`)
     else if(value.type==='description' && shown?.id===value.channel && infoDialog.open) info({id:value.channel},true)
   })
-  return {closeMenu,serverUnmute,serverMute,say}
+  return {closeMenu,serverUnmute,serverMute,say,serverMenu}
 }

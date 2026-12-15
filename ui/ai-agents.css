@@ -265,18 +265,17 @@
 #stage .tile .aiHud .aiCtl .icon{width:16px;height:16px}
 
 /* ---------- Chat: AI join / leave notice as a chyron (§6.8) ---------- */
-.message .richMessage.aiChyron{display:block;margin:4px 0 0;padding:8px 10px 8px 14px;background:var(--oa-s0);box-shadow:inset 4px 0 0 var(--oa-rec);font-size:12.5px;line-height:1.45;color:var(--oa-ink2)}
+.message .richMessage.aiChyron{display:block;margin:4px 0 0;position:relative;padding:8px 10px 8px 30px;background:var(--oa-s0);font-size:12.5px;line-height:1.45;color:var(--oa-ink2)}
 .message .richMessage.aiChyron b{color:var(--oa-ink);font-weight:600}
 /* desktop.css hides every b in a follow-up row (.follow b: the author);
    the notice's own bold lead must stay (a leave line follows its join). */
 .message.follow .richMessage.aiChyron>b{display:inline}
-.message .richMessage.aiChyron.is-neutral{box-shadow:inset 4px 0 0 var(--oa-ink3)}
-/* The body also carries .oa-chyron (contract §6.8 name); its strip here is
-   the inset ring above, not onair.css's grid column. */
-.message .richMessage.aiChyron::before{content:none}
+/* The body also carries .oa-chyron (contract §6.8 name); the text is inline,
+   so the steady 8 px tally lamp is placed here, not in onair.css's grid column. */
+.message .richMessage.aiChyron::before{position:absolute;left:12px;top:13px;margin:0}
+.message .richMessage.aiChyron.is-neutral::before{background:var(--oa-ink3)}
 /* Never the amber mention treatment on a verified notice (D5), even if a
    renderer marks the row before the notice is recognised. */
 .message.mentioned:has(>div>.richMessage.aiChyron){background:none;box-shadow:none}
 .richMessage.aiChyron .richMention{background:none;color:inherit;font-weight:inherit;padding:0}
-:root[data-theme=onyx] .message .richMessage.aiChyron{box-shadow:inset 4px 0 0 var(--oa-rec),inset 0 0 0 1px var(--oa-rule)}
-:root[data-theme=onyx] .message .richMessage.aiChyron.is-neutral{box-shadow:inset 4px 0 0 var(--oa-ink3),inset 0 0 0 1px var(--oa-rule)}
+:root[data-theme=onyx] .message .richMessage.aiChyron{box-shadow:inset 0 0 0 1px var(--oa-rule)}

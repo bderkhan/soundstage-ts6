@@ -1,29 +1,29 @@
 /* Local Soundboard (ui/soundboard.js, contract-026 §6.7, §7.2): the Cart Wall
-   docked under the stage, its menus and dialogs, Settings > Soundboard, and
-   the dock / call strip buttons. Layout only: colours, type, radii and the
+   as the right column's Sounds panel, its menus and dialogs, Settings >
+   Soundboard, and the top bar's Sounds button. Layout only: colours, type, radii and the
    cart, stop-all, note, empty and load components come from onair-tokens.css
    and onair.css. Flat boxes only: no soft shadows, no looping motion (§8). */
 
-/* ---------- Dock under the stage ---------- */
-/* The wall is its own row between the stage and the call strip: the stage
-   shrinks and the program keeps 16:9 through its own container sizing. */
-.inCall article:has(>#soundboard:not([hidden])){grid-template-rows:var(--head) auto minmax(0,1fr) auto auto}
-.inCall article:has(>#soundboard:not([hidden]))>#callBar{grid-area:5/1/6/-1}
-main:not(.inCall) #soundboard{display:none}
-#soundboard{grid-area:4/1/5/-1;container:sb / inline-size;display:grid;grid-template-columns:minmax(0,1fr);gap:8px;min-width:0;padding:10px 12px 8px;background:var(--oa-s2);color:var(--oa-ink);box-shadow:inset 0 1px 0 var(--oa-rule);z-index:1}
+/* ---------- Sounds: the right column (shell-nav-ux-027 §3.4) ----------
+   One of Chat, People, Files, Sounds at a time, same head as the others:
+   Sounds, #channel, Stop all (red while playing), ×. Then search, category
+   chips, two-column carts that scroll, and the two faders at the bottom.
+   The column frame (.sn-col, --side, grid area) is in shell-nav.css. */
+#soundboard{container:sb / inline-size;color:var(--oa-ink)}
 #soundboard.is-dropping{box-shadow:inset 0 0 0 2px var(--oa-focus)}
+#soundboard .sbTitle{margin:0;flex:none;color:var(--oa-ink)}
+#soundboard .sbContext{flex:0 1 auto}
+#soundboard .sbClose .icon{width:18px;height:18px}
 
-/* Header: title, category tabs (+ More), search, Stop all. */
-#soundboard .sbHead{display:flex;align-items:center;gap:12px;min-width:0;height:32px}
-#soundboard .sbTitle{margin:0;flex:none;font-size:18px;line-height:1;font-stretch:var(--oa-w-cnd);font-weight:700;color:var(--oa-ink)}
-#soundboard .sbTabRow{display:flex;align-items:center;gap:4px;flex:1;min-width:0}
-/* One row of tabs; the ones that wrap out of view go to More (§7.2). */
+/* Category chips: one row; the ones that wrap out of view go to More (§7.2). */
+#soundboard .sbTabRow{display:flex;align-items:center;gap:4px;min-width:0;flex:none}
 #soundboard .sbTabs{display:flex;flex-wrap:wrap;gap:4px;height:28px;overflow:hidden;min-width:0;flex:0 1 auto}
 #soundboard .sbTab{flex:none;height:28px;padding:0 10px;gap:4px;border-radius:var(--oa-r-ctl);background:none;color:var(--oa-ink2);font-size:var(--oa-t-13);font-weight:500;white-space:nowrap;font-variant-numeric:tabular-nums}
 #soundboard .sbTab:hover{background:var(--oa-s3);color:var(--oa-ink)}
 #soundboard .sbTab[aria-selected=true],#soundboard .sbMore.is-sel{background:var(--oa-s3);color:var(--oa-ink);font-weight:700}
+:root[data-theme=onyx] #soundboard :is(.sbTab[aria-selected=true],.sbMore.is-sel){box-shadow:inset 0 0 0 1px var(--oa-rule)}
 #soundboard .sbMore .icon{width:14px;height:14px}
-#soundboard .sbSearch{flex:none;width:clamp(120px,22cqi,180px);height:32px;margin:0;padding:0 10px;gap:6px;font-weight:400;cursor:text}
+#soundboard .sbSearch{flex:none;width:auto;height:32px;margin:0;padding:0 10px;gap:8px;font-weight:400;cursor:text}
 #soundboard .sbSearch .icon{width:16px;height:16px;color:var(--oa-ink3)}
 #soundboard .sbSearch input{flex:1;width:auto;min-width:0;height:100%;min-height:0;margin:0;padding:0;background:none;box-shadow:none;font-size:var(--oa-t-13);color:var(--oa-ink)}
 #soundboard .sbSearch input:focus{box-shadow:none}
@@ -33,9 +33,9 @@ main:not(.inCall) #soundboard{display:none}
 #soundboard .sbStopAll.is-onair,#soundboard .sbStopAll.is-onair:hover{background:var(--oa-rec);color:var(--oa-rec-ink)}
 #soundboard .sbStopAll:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
 
-/* Grid: two visible rows, the rest scrolls. Padding keeps focus rings in view. */
-#soundboard .sbGrid{box-sizing:border-box;display:grid;grid-template-columns:repeat(auto-fill,minmax(124px,1fr));grid-auto-rows:68px;gap:6px;align-content:start;max-height:calc(68px * 2 + 6px + 8px);overflow-y:auto;padding:4px;margin:-4px;scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent;overscroll-behavior:contain;scroll-snap-type:y mandatory;scroll-padding:4px}
-#soundboard .oa-cart{align-items:stretch;justify-content:space-between;text-align:start;width:auto;padding:8px 9px 7px;border-radius:var(--oa-r-bug);font-weight:400;touch-action:none;scroll-snap-align:start}
+/* Carts: two columns, the grid scrolls. Padding keeps focus rings in view. */
+#soundboard .sbGrid{box-sizing:border-box;padding:4px;margin:-4px;scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent;overscroll-behavior:contain;scroll-padding:4px}
+#soundboard .oa-cart{align-items:stretch;justify-content:space-between;text-align:start;width:auto;padding:8px 9px 7px;border-radius:var(--oa-r-bug);font-weight:400;touch-action:none}
 #soundboard .oa-cart:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
 #soundboard .oa-cart .sbName{display:block;min-width:0}
 #soundboard .oa-cart.is-local .t small{color:var(--oa-ink2)}
@@ -46,60 +46,46 @@ main:not(.inCall) #soundboard{display:none}
 #soundboard .oa-cart.is-add{flex-direction:row;align-items:center;justify-content:center;gap:8px;font-size:var(--oa-t-14);font-weight:600}
 #soundboard .oa-cart.is-add .icon{flex:none;width:16px;height:16px}
 #soundboard .oa-cart.is-add[aria-busy=true]{color:var(--oa-ink3)}
-/* Drag to reorder: the moving cart dims, the drop side gets a focus bar. */
+/* Drag to reorder: the moving cart dims; where it lands is a dashed slot and
+   the carts reflow around it (S1: no bar on one edge). */
 #soundboard .oa-cart.is-drag{opacity:.55}
-#soundboard .oa-cart.is-before{box-shadow:inset 3px 0 0 var(--oa-focus)}
-#soundboard .oa-cart.is-after{box-shadow:inset -3px 0 0 var(--oa-focus)}
+#soundboard .oa-cart.is-slot{background:none;box-shadow:none;outline:1.5px dashed var(--oa-focus);outline-offset:-1.5px;pointer-events:auto}
+#soundboard .oa-cart.is-slot::before{display:none}
 
-/* Empty state: text on the left, Add sounds on the right, so the stage keeps
-   its room (same height as the two cart rows it stands in for). */
-#soundboard .sbEmpty{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:20px;row-gap:4px;max-width:none;min-height:calc(68px * 2 + 6px);padding:14px 18px;text-align:start}
-#soundboard .sbEmpty h3{grid-column:1;margin:0}
-#soundboard .sbEmpty p{grid-column:1;margin:0;max-width:62ch}
-#soundboard .sbEmpty .oa-btn{grid-column:2;grid-row:1/span 3}
+/* Empty state: text, then Add sounds, in the column's width. */
+#soundboard .sbEmpty{display:grid;justify-items:start;gap:6px;max-width:none;padding:14px 4px;text-align:start}
+#soundboard .sbEmpty h3{margin:0}
+#soundboard .sbEmpty p{margin:0}
 #soundboard .sbEmpty .sbFormats{font-size:12.5px;color:var(--oa-ink3)}
 #soundboard .sbNoMatch{margin:0;font-size:var(--oa-t-13);color:var(--oa-ink3)}
-#soundboard .sbNote{align-items:center}
+#soundboard .sbNote{align-items:center;flex:none}
 #soundboard .sbNote .icon{flex:none;width:16px;height:16px;margin:0;color:var(--oa-attn-text)}
-#soundboard .sbStatus{margin:0 0 0 auto;min-width:0;font-size:12.5px;line-height:1.4;color:var(--oa-ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* Mix: Channel and Just me faders stacked, then the status / storage line. */
+#soundboard .sbFader{display:flex;align-items:center;gap:8px;margin:0;font-size:var(--oa-t-13);font-weight:500;color:var(--oa-ink2);white-space:nowrap}
+#soundboard .sbFader>span{flex:1;min-width:0}
+input.sbRange{display:block;flex:none;width:112px;height:16px;min-height:0;margin:0;padding:0;background:none;box-shadow:none;accent-color:var(--oa-ink);cursor:pointer}
+#soundboard input.sbRange{width:120px}
+.sbOut{min-width:38px;font-weight:600;color:var(--oa-ink);font-variant-numeric:tabular-nums}
+#soundboard .sbMixLine{display:flex;min-width:0}
+#soundboard .sbStatus{margin:0;min-width:0;font-size:12.5px;line-height:1.4;color:var(--oa-ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #soundboard .sbStatus:empty{display:none}
 #soundboard .sbStatus:not(:empty)+.sbUsage{display:none}
-
-/* Mix row: Channel and Just me faders, then the storage line. */
-#soundboard .sbMix{display:flex;align-items:center;gap:20px;min-width:0;height:24px}
-#soundboard .sbFader{display:flex;align-items:center;gap:8px;margin:0;flex:none;font-size:var(--oa-t-13);font-weight:500;color:var(--oa-ink2);white-space:nowrap}
-input.sbRange{display:block;flex:none;width:112px;height:16px;min-height:0;margin:0;padding:0;background:none;box-shadow:none;accent-color:var(--oa-ink);cursor:pointer}
-.sbOut{min-width:38px;font-weight:600;color:var(--oa-ink);font-variant-numeric:tabular-nums}
-#soundboard .sbUsage{margin-inline-start:auto;min-width:0;font-size:12.5px;color:var(--oa-ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-
-@container sb (width < 640px){
-  #soundboard .sbHead{gap:8px}
-  #soundboard .sbSearch{width:120px}
-  #soundboard .sbMix{gap:12px}
+#soundboard .sbUsage{min-width:0;font-size:12.5px;color:var(--oa-ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@container sb (width < 300px){
   #soundboard input.sbRange{width:84px}
-}
-@container sb (width < 520px){
-  #soundboard .sbTitle{font-size:16px}
-  #soundboard .sbUsage{display:none}
+  #soundboard .sbStopAll span{display:none}
 }
 /* Compact height (contract §5): 58 px carts. */
 @media (max-height:640px){
-  #soundboard{gap:6px;padding:8px 10px 6px}
-  #soundboard .sbGrid{grid-auto-rows:58px;max-height:calc(58px * 2 + 6px + 8px)}
+  #soundboard .sn-carts{grid-auto-rows:58px}
   #soundboard .oa-cart{height:58px;padding:6px 8px 5px}
   #soundboard .oa-cart .t span{font-size:17px}
-  #soundboard .sbEmpty{min-height:0;padding:10px 14px}
   #soundboard .sbEmpty h3{font-size:var(--oa-t-14)}
 }
-@container sb (width < 640px){
-  #soundboard .sbEmpty .sbEmptyText{font-size:var(--oa-t-13)}
-}
 
-/* ---------- Dock and call strip buttons ---------- */
-#callBar #callBoard[aria-pressed=true],#callBar #callBoard[aria-pressed=true]:hover{background:var(--oa-plate);color:var(--oa-plate-ink)}
-#callBar #callBoard.is-onair,#callBar #callBoard.is-onair:hover{background:var(--oa-rec);color:var(--oa-rec-ink)}
-main .controls #soundboardBtn[aria-pressed=true]{background:var(--oa-s3);color:var(--oa-ink)}
-main .controls #soundboardBtn.is-onair,main .controls #soundboardBtn.is-onair:hover{background:var(--oa-rec);color:var(--oa-rec-ink)}
+/* ---------- The top bar's Sounds button while a sound is on air ---------- */
+.sn-panels #snSounds.is-onair,.sn-panels #snSounds.is-onair:hover{background:var(--oa-rec);color:var(--oa-rec-ink)}
 
 /* ---------- Menus (popover, role=menu): s1 + edge ring, no elevation ---------- */
 .sbMenu{position:fixed;inset:auto;margin:0;min-width:200px;max-width:min(320px,100vw - 16px);padding:4px;border:0;border-radius:var(--oa-r-pop);background:var(--oa-s1);color:var(--oa-ink);box-shadow:inset 0 0 0 1px var(--oa-edge);font:400 var(--oa-t-14)/1.3 var(--oa-font)}

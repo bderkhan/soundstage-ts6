@@ -1,8 +1,6 @@
 #notice{pointer-events:none;bottom:90px;z-index:4}
 /* A docked conversation gets its own column, never a layer over a player. */
 #conversation{grid-area:2/3;display:flex;flex-direction:column;min-height:0;min-width:0;background:var(--oa-s2)}
-#sideHeading{justify-content:space-between;font-size:var(--oa-t-17);font-stretch:var(--oa-w-cnd);font-weight:700}
-#closeChat{font-size:20px;width:32px;height:32px}
 main.withChat{--side:clamp(280px,25vw,360px)}
 .withChat #conversation{grid-area:1/4/-1;background:var(--oa-s1);box-shadow:inset 1px 0 var(--oa-rule)}
 .withChat .threadIntro{padding:0 14px}
@@ -19,10 +17,10 @@ main.withChat{--side:clamp(280px,25vw,360px)}
 .withChat #composer{margin:8px 12px 12px;padding:4px;gap:2px}
 .withChat #text{padding-inline:8px}
 .message time{white-space:nowrap}
-/* Call strip states: panel open = plate, unread = an 8 px plate dot (D5). */
-#callBar #chatView[aria-pressed=true],#callBar #chatView[aria-pressed=true]:hover{background:var(--oa-plate);color:var(--oa-plate-ink)}
-#chatView,#toggleChannels{position:relative}
-#chatView.unread:after,.wideCall:has(#dms .unread) #toggleChannels:after{content:'';position:absolute;top:4px;right:4px;width:8px;height:8px;border-radius:50%;background:var(--oa-plate);box-shadow:0 0 0 2px var(--oa-s3)}
+/* Unread while hidden: an 8 px plate dot (D5) on the Channels toggle and on
+   the bar's Chat button. */
+#snChat,#toggleChannels{position:relative}
+#snChat.unread:after,.wideCall:has(#dms .unread) #toggleChannels:after{content:'';position:absolute;top:4px;right:4px;width:8px;height:8px;border-radius:50%;background:var(--oa-plate);box-shadow:0 0 0 2px var(--oa-s3)}
 /* The status badge is not part of the DM target. Each source has its own button. */
 .voicePeer{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center}
 /* Someone streaming: the red Live bug (.oa-bug.is-rec look, contract §6.1). */
@@ -76,9 +74,7 @@ input.ss-size::-webkit-slider-runnable-track{height:4px;border-radius:2px;backgr
 input.ss-size::-webkit-slider-thumb{appearance:none;width:14px;height:14px;margin-top:-5px;border-radius:50%;background:var(--oa-ink)}
 input.ss-size:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
 
-/* ---- Overflow (⋯): Info, Editor, Files, AI and Search in the call view ---- */
-main.inCall .viewTools>:is(#channelInfo,#chatSearchOpen,#editorTool,#files,#aiBtn){display:none}
-main:not(.inCall) #viewMore{display:none}
+/* ---- Overflow (⋯): Channel info, AI agents, Search, Invite in every view ---- */
 #viewMore{anchor-name:--view-more}
 .viewMenu{position-anchor:--view-more;position-area:block-end span-inline-start;position-try-fallbacks:flip-block,flip-inline;inset:auto;margin:6px 0;padding:4px;min-width:220px;border:0;border-radius:var(--oa-r-pop);background:var(--oa-s1);color:var(--oa-ink);box-shadow:0 0 0 1px var(--oa-edge);font:500 var(--oa-t-14)/1.3 var(--oa-font)}
 .viewMenu:popover-open{display:grid;gap:1px}
@@ -88,21 +84,10 @@ main:not(.inCall) #viewMore{display:none}
 .viewMenu button[aria-pressed=true]{color:var(--oa-ink);font-weight:700}
 .viewMenu svg{flex:none;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
 
-/* ---- Side column head: the same Chat | People N | Files tabs and × in all
-   three states of the call view (contract M1, §7.1). ---- */
-.sideTabs{display:flex;align-items:center;gap:4px;min-width:0;width:100%}
-.sideTabs .ml-tabs{display:flex;gap:2px;min-width:0;flex:1}
-:is(#sideHeading,#online,#sideFiles) .ml-tab{display:flex;align-items:center;height:32px;padding:0 8px;font-size:var(--oa-t-14);font-weight:500;font-stretch:100%;letter-spacing:0;color:var(--oa-ink2);background:none;border-radius:var(--oa-r-ctl);white-space:nowrap;gap:0}
-:is(#sideHeading,#online,#sideFiles) .ml-tab:hover{background:var(--oa-s3);color:var(--oa-ink)}
-:is(#sideHeading,#online,#sideFiles) .ml-tab[aria-selected=true]{color:var(--oa-ink);font-weight:700}
-:is(#sideHeading,#online,#sideFiles) .ml-tab:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:-2px}
+/* ---- Side column heads (Chat, People, Files, Sounds): .sn-colhd in
+   shell-nav.css; the bar's panel switch is the only switcher. ---- */
 .sideClose{flex:none;width:32px;height:32px;padding:7px;border-radius:var(--oa-r-ctl);color:var(--oa-ink2)}
 .sideClose .icon{width:18px;height:18px}
-.inCall #sideHeading{padding:0 8px 0 10px;font-size:var(--oa-t-14);font-weight:500;font-stretch:100%}
-.inCall #online{align-items:center;padding:0 8px 0 10px;margin:0;box-shadow:inset 0 -1px 0 var(--oa-rule)}
-#online .sideTabs,main:not(.inCall) #sideHeading .sideTabs{display:none}
-.inCall #online .sideTabs{display:flex}
-.inCall #online #onlineText{display:none}
 #theater .ss-stage{padding:8px 12px 0;min-height:0}
 #theater .ss-wall{gap:8px}
 #callBar{grid-area:4/1/5/-1}

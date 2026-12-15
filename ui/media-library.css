@@ -143,12 +143,8 @@
 /* The Files column takes the call view's side slot, like the side chat. */
 main.withFiles{--side:var(--ml-w)}
 #sideFiles{grid-area:1/4/-1;position:relative;box-shadow:inset 1px 0 var(--oa-rule);color:var(--oa-ink);font-size:var(--oa-t-14)}
-#sideFiles>.hd{display:flex;align-items:center;gap:4px;min-height:var(--head);padding:0 8px 0 10px;box-shadow:inset 0 -1px 0 var(--oa-rule);flex:none;font-size:var(--oa-t-14)}
-.ml-tabs{display:flex;gap:2px;min-width:0;flex:1}
-#sideFiles .ml-tab{height:32px;padding:0 8px;font-size:var(--oa-t-14);font-weight:500;color:var(--oa-ink2);background:none;border-radius:var(--oa-r-ctl);white-space:nowrap;gap:0}
-#sideFiles .ml-tab:hover{background:var(--oa-s3);color:var(--oa-ink)}
-#sideFiles .ml-tab[aria-selected=true]{color:var(--oa-ink);font-weight:700}
-.ml-tab .n{color:var(--oa-ink3);font-weight:500;margin-inline-start:4px;font-variant-numeric:tabular-nums}
+/* Head: Files, #channel, Upload, × (.sn-colhd in shell-nav.css). */
+#sideFiles>.hd #mlUpload{margin-left:auto}
 #sideFiles .oa-icbtn{padding:0}
 #sideFiles .oa-icbtn .ic{width:18px;height:18px}
 #sideFiles .oa-btn{padding:0 14px}
@@ -227,19 +223,10 @@ main.mlPlaying #theater .ss-stage{padding-top:0}
 main.mlPlaying #stage{padding-top:0}
 main.mlPlaying #callBar{grid-area:5/1/6/-1}
 @media (max-height:640px){main.inCall.mlPlaying article{grid-template-rows:var(--head) auto minmax(0,5fr) minmax(84px,2fr) auto}}
-/* With the Soundboard docked too (qa-wave026 H1), each surface keeps its own
-   row in either opening order: file, live wall, board (one cart row, the
-   rest scrolls), call strip. The file keeps the largest share. */
-main.inCall.mlPlaying article:has(>#soundboard:not([hidden])){grid-template-rows:var(--head) auto minmax(200px,3fr) minmax(108px,1fr) auto auto}
-@media (max-height:640px){main.inCall.mlPlaying article:has(>#soundboard:not([hidden])){grid-template-rows:var(--head) auto minmax(150px,3fr) minmax(108px,1fr) auto auto}}
 /* A file on the stage makes the live wall a strip: tiles may shrink to a
-   56 px picture (+ their controls) so nothing spills under the board or the
-   call strip (theater.js fitGrid reads the floor). */
+   56 px picture (+ their controls) so nothing spills under the call strip
+   (theater.js fitGrid reads the floor). Sounds is a right column now. */
 main.mlPlaying #theater .ss-wall{--ss-min-picture:56px}
-main.inCall.mlPlaying article:has(>#soundboard:not([hidden]))>#soundboard{grid-area:5/1/6/-1}
-main.inCall.mlPlaying article:has(>#soundboard:not([hidden]))>#callBar{grid-area:6/1/7/-1}
-main.inCall.mlPlaying #soundboard .sbGrid{max-height:calc(var(--sb-cart,68px) + 8px)}
-@media (max-height:640px){main.inCall.mlPlaying #soundboard{--sb-cart:58px}}
 /* A message taller than the stage scrolls; its actions are never cut off
    or drawn under the viewer bar. */
 .ml-stagemsg{overflow:auto;place-items:safe center}
@@ -277,7 +264,4 @@ input.ml-vol{width:72px;flex:none;margin:0;padding:0;height:16px;accent-color:va
 .ml-stagemsg .oa-load{width:220px;max-width:100%}
 #mlStage .ml-stagemsg .oa-btn{padding:0 12px}
 
-/* Call strip: Files shows like the open chat panel (plate). */
-#callBar #callFiles[aria-pressed=true],#callBar #callFiles[aria-pressed=true]:hover{background:var(--oa-plate);color:var(--oa-plate-ink)}
-#files[aria-pressed=true]{background:var(--oa-s3);color:var(--oa-ink)}
 @media (max-height:640px){.ml-space{gap:6px;padding:10px 14px}.ml-filter{padding:8px 14px 6px}}

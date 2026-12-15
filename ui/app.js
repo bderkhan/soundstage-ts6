@@ -47,7 +47,7 @@ import {mountInvites,mountProtocolSetting} from './invites.js'
 import {mountBranding,mountBrandingSetting} from './server-branding.js'
 import {phonetic,mountProfile} from './profile-depth.js'
 import {mountStreamer} from './streamer-settings.js'
-import {mountCallHeader,sideTabs} from './call-header.js'
+import {mountCallHeader} from './call-header.js'
 import {mountSettingsSearch} from './settings-search.js' // [lane-settings-search]
 const $=id=>document.getElementById(id), api=window.stage
 // Theme, density, font scale, clock and channel list width (classic script in <head>).
@@ -171,58 +171,53 @@ for(let i=0;i<72;i++) {
   $('wave').append(bar)
 }
 let state, voice, room, alertTimeout, lockedChannel, previous, busy=false, unmuting=false
-let expanded=false, pendingJoin=null, selection=0
+let pendingJoin=null, selection=0
 // The Voice of a connection that joins voice once its first roster is in
 // ("Join voice right away", see autoVoice).
 let joining=null
 // Browse (connected, sound off) vs in voice. Every connection starts in
 // Browse; joinVoice()/leaveVoice() switch, the server enforces it.
 let inVoice=false, voiceBusy=false
-let sideChat=false, sideFiles=false, call
-// Set once the soundboard exists (see panels(), D7).
-let boardShown=()=>!$('soundboard').hidden, closeBoard=()=>{}
+let call
+// ---- One shell, one top bar (shell-nav-ux-027 Option A) ----
+// view: the tab shown in the content area: 'place' (the channel you are in,
+// a DM or Server broadcast) or 'editor' (the Clip editor tab, while open).
+// panel: the one right column: null | 'chat' | 'people' | 'files' | 'sounds'.
+// The content area follows from these: your voice channel while in voice is
+// the stage + call bar, any other place is its chat page.
+let view='place', panel=null, panelBefore=null
+// Under 1160 px the channel list and the right column share the room: one
+// at a time (the Channels toggle in the bar shows the list).
+let channelsOpen=true
 media=createMediaLibrary({api,warn,
-  layout:{show:on=>showFiles(on),chat:()=>openSide('chat'),people:()=>openSide('people'),close:()=>closeSide(),
+  layout:{show:on=>setPanel(on?'files':null),close:()=>setPanel(null),
+    // A channel file opened from Files plays in the content area.
+    viewer:on=>viewerChanged(on),
     // The theater's own gate puts each stream's sound back after a file played.
     regate:()=>call?.setDeaf(voice?.deaf ?? false)},
   server:()=>servers.current?.address || state?.server || '',
   people:()=>state?state.people.filter(p=>p.channel===state.channel).length:0,
   channels:()=>state?.channels ?? []})
-// Files opens beside the call (the side slot), like the side chat.
-function showFiles(on){
-  if(!state) return
-  if(!on){ sideFiles=false; return panels() }
-  if(room!==state.channel) select(state.channel)
-  sideFiles=true
-  callView(true,false)
-}
 // Per-user volume by UID, input gain, PTT release delay, stream ducking,
 // notification volume and quiet mode (ui/user-audio.js).
 const pro=createUserAudio({$,voice:()=>voice,state:()=>state,call:()=>call,serverUnmute:p=>moderation.serverUnmute(p),serverMute:(p,m)=>moderation.serverMute(p,m),warn})
 const drafts=new Map(), positions=new Map()
 const extras=createChatExtras({api,$,warn,current:()=>({state,room,viewing:!$('conversation').hidden}),rerender:()=>{if(state && room) showMessages()}})
 chimes.muted=()=>!voice || voice.deaf || !!safeMode?.mutesChimes()
-const narrow=matchMedia('(max-width: 1020px)')
 const singlePanel=matchMedia('(max-width: 1159px)')
-let chatMembers=!narrow.matches && prefs.get('members'), callMembers=false, callChannels=!singlePanel.matches
+channelsOpen=!singlePanel.matches
 glyph($('prefs'),'settings','Voice settings')
-glyph($('togglePeople'),'people','Toggle member list')
-glyph($('chatView'),'chat','Toggle channel chat')
 glyph($('send'),'send','Send message')
 glyph($('attach'),'plus','Channel files · upload or download')
 glyph($('deniedDismiss'),'close','Dismiss')
 mountEmoji($('composer'),$('text'),$('messages'))
 // Discord order: Files, message, Emoji, Send. Send is addressed by its id.
 $('composer').append($('send'))
-$('attach').onclick=()=>$('files').click()
-// Leave voice (dock and call bar) keeps you on the server; Disconnect is its
-// own control (dock, server menu, rail menu, tray).
-for (const id of ['leave','hangup']) glyph($(id),'phone','Leave voice. You stay on the server.')
+$('attach').onclick=()=>setPanel(shownPanel()==='files'?null:'files')
+// Leave voice (dock and call bar) is labelled and keeps you on the server
+// (controls()); Disconnect lives in the server-name menu and the rail's
+// right-click.
 for (const [id,target] of Object.entries({home:'prefs',callMic:'mic',callAudio:'ears',callWhisper:'whisper',hangup:'leave'})) $(id).onclick=()=>$(target).click()
-const disconnectBtn=el('button','','dockDisconnect'); disconnectBtn.id='disconnectBtn'; disconnectBtn.type='button'
-glyph(disconnectBtn,'unplug','Disconnect from the server')
-$('leave').after(disconnectBtn)
-disconnectBtn.onclick=()=>askDisconnect()
 $('toggleChannels').prepend(icon('down'))
 // Updates: the start screen opens the dialog, Settings › Behavior has the
 // startup check, version and Check now; while connected a newer release shows
@@ -232,81 +227,138 @@ const updater=createUpdater({api,openers:[$('updatesOpen')],indicators:[$('home'
 // Settings › Behavior (ui/behavior.js) and, for the quit confirmation, what
 // is live right now: voice, your screen share, Clip That, a recording, an upload.
 behavior=mountBehavior({desktop,updater,live:()=>quitLive()})
-// The call view's side column (Chat, People or Files) as one tabbed surface
-// (contract M1, §7.1); the Files head lives in ui/media-library.js.
-function openSide(kind){
-  const fromTab=document.activeElement?.classList.contains('ml-tab')
-  if(kind==='chat'){ callView(true,true); if(!$('text').disabled) $('text').focus(); return }
-  if(kind==='files') return showFiles(true)
-  callMembers=true; sideFiles=false
-  if(singlePanel.matches) callChannels=false
-  if(sideChat) callView(true,false)
-  else panels()
-  if(fromTab) peopleHead.tab('people').focus()
+
+// ---- Right column heads: name, context, × (the bar is the only switcher)
+function colHead(node,title,close){
+  const h=el('h2',title), small=el('small','','snCtx'), x=el('button','','oa-icbtn sideClose')
+  x.type='button'; glyph(x,'close',`Close ${title.toLowerCase()} (Esc)`)
+  x.onclick=()=>{ setPanel(null); focusPanelButton(close) }
+  node.replaceChildren(h,small,x)
+  return {small,x}
 }
-function closeSide(){
-  callMembers=false; sideFiles=false
-  callView(true,false)
-  $('chatView').focus()
+const chatHead=colHead($('sideHeading'),'Chat','chat')
+chatHead.x.id='closeChat'
+const peopleHead={small:$('onlineCount'),x:el('button','','oa-icbtn sideClose')}
+peopleHead.x.type='button'; peopleHead.x.id='closePeople'
+glyph(peopleHead.x,'close','Close people (Esc)')
+peopleHead.x.onclick=()=>{ setPanel(null); focusPanelButton('people') }
+$('online').append(peopleHead.x)
+function focusPanelButton(kind){
+  const b=$(PANEL_BUTTONS[kind])
+  if(b?.checkVisibility?.()) b.focus()
 }
-const sideCount=()=>state?state.people.filter(p=>p.channel===state.channel).length:0
-const chatHead=sideTabs({active:'chat',open:openSide,close:closeSide,count:sideCount,files:()=>!$('callFiles')?.hidden,closeLabel:'Close channel chat'})
-const peopleHead=sideTabs({active:'people',open:openSide,close:closeSide,count:sideCount,files:()=>!$('callFiles')?.hidden,closeLabel:'Close member list'})
-chatHead.close.id='closeChat'
-$('sideHeading').append(chatHead.node)
-$('online').append(peopleHead.node)
-const sideHeads=[chatHead,peopleHead]
-// Compact call (under 1160 px): the Soundboard and a side column never share
-// the stage; opening one closes the other (D7). The board reports via #soundboard.
-new MutationObserver(()=>{
-  if(!boardShown() || !expanded || !singlePanel.matches || !(sideChat || sideFiles || callMembers)) return
-  callMembers=false; sideFiles=false
-  callView(true,false)
-}).observe($('soundboard'),{attributes:true,attributeFilter:['hidden']})
-function panels(){
-  const people=expanded?callMembers && !sideChat && !sideFiles:chatMembers
-  const sidebar=!expanded || callChannels
-  if(expanded && singlePanel.matches && (sideChat || sideFiles || people) && boardShown()) closeBoard()
-  main.classList.toggle('inCall',expanded)
-  main.classList.toggle('withChat',sideChat)
-  main.classList.toggle('withMembers',people)
-  main.classList.toggle('withFiles',expanded && sideFiles)
-  media?.column(expanded && sideFiles)
+
+// ---- The panel switch and the Clip editor button in the bar
+const PANEL_BUTTONS={chat:'snChat',people:'snPeople',files:'snFiles',sounds:'snSounds'}
+const PANEL_ICONS={chat:'chat',people:'people',files:'folder',sounds:'audio-lines'}
+const PANEL_NAMES={chat:'Chat',people:'People',files:'Files',sounds:'Sounds'}
+for(const [kind,id] of Object.entries(PANEL_BUTTONS)){
+  glyph($(id),PANEL_ICONS[kind],PANEL_NAMES[kind])
+  $(id).onclick=()=>setPanel(shownPanel()===kind?null:kind)
+}
+glyph($('snEditor'),'clapperboard','Clip editor')
+$('snEditor').onclick=()=>{ if(editorTab && view==='editor') return; void openEditor() }
+// The stage (stream wall + call bar) shows for your voice channel while in
+// voice, and for a channel file opened from Files.
+const onStage=()=>!!state && view==='place' && ((inVoice && room===state.channel) || !!media?.viewing)
+// Why a panel can't open here ('' = it can), said in its tooltip.
+function panelBlocked(kind){
+  if(!state) return 'Connect to a server first'
+  if(kind==='chat' && view==='place' && !onStage()) return 'This chat is already on the page'
+  if(kind==='chat' && !room) return 'Pick a channel or person first'
+  if(kind==='files' && !media?.available) return 'Channel files aren’t available here'
+  if(kind==='sounds' && !inVoice) return 'Join voice to play sounds'
+  return ''
+}
+// The panel on screen: the chosen one when it can show here.
+const shownPanel=()=>panel && !panelBlocked(panel) ? panel : null
+function setPanel(kind,{focus=true}={}){
+  if(kind && panelBlocked(kind)){
+    if(kind==='sounds' && state) warn('Join voice to play sounds. Pick a voice channel, then Join.')
+    return
+  }
+  // A chat page remembers People open or closed (as Members did).
+  if(state && view==='place' && !onStage() && !singlePanel.matches && (kind==='people' || panel==='people')) prefs.set({members:kind==='people'})
+  panel=kind
+  if(kind && singlePanel.matches) channelsOpen=false
+  layout()
+  if(focus && kind==='chat' && !$('text').disabled) $('text').focus()
+  if(focus && kind==='people') $('closePeople').focus()
+}
+
+// One function lays the shell out from view, panel, room and voice.
+let laidOut=''
+function layout(){
+  const stage=onStage(), pane=$('conversation')
+  const kind=view==='editor'?'editor':stage?'stage':'page', before=layout.kind
+  // Defaults on entering a view (not on returning from the editor tab):
+  // your voice channel opens Chat beside the stage at >= 1160 px; a chat
+  // page shows People when you last left it open (prefs.members).
+  if(kind!==before && before!=='editor' && state){
+    if(kind==='stage' && !panel && !singlePanel.matches) panel='chat'
+    if(kind==='page' && (!panel || panel==='chat')) panel=!singlePanel.matches && prefs.get('members') ? 'people' : null
+  }
+  const shown=shownPanel()
+  const chatShown=shown==='chat' || (!!state && view==='place' && !stage)
+  // Scroll and draft belong to the room; keep the place when the pane moves
+  // (the DOM still shows the previous layout here).
+  const key=[room,chatShown,shown==='chat'].join('|')
+  if(!pane.hidden && key!==laidOut) saveScroll()
+  // Under 1160 px a stage or editor folds the channel list once on entry.
+  if(singlePanel.matches && kind!==before){ if(kind!=='page' || shown) channelsOpen=false; else channelsOpen=true }
+  layout.kind=kind
+  const sidebar=!singlePanel.matches || channelsOpen
+  main.classList.toggle('inCall',stage)
+  main.classList.toggle('snInVoice',!!state && inVoice)
+  main.classList.toggle('snViewerOnly',stage && !(inVoice && room===state?.channel))
+  main.classList.toggle('snEditor',view==='editor')
+  main.classList.toggle('withChat',shown==='chat')
+  main.classList.toggle('withMembers',shown==='people')
+  main.classList.toggle('withFiles',shown==='files')
+  main.classList.toggle('withSounds',shown==='sounds')
   main.classList.toggle('wideCall',!sidebar)
-  $('members').hidden=!people
-  $('togglePeople').setAttribute('aria-pressed',String(people))
-  $('toggleChannels').hidden=!expanded
+  media?.column(shown==='files')
+  board?.column(shown==='sounds')
+  $('members').hidden=shown!=='people'
+  $('sideHeading').hidden=shown!=='chat'
+  $('callBody').hidden=!stage
+  $('callBar').hidden=!stage || !(inVoice && room===state?.channel)
+  pane.hidden=!chatShown
+  $('editor').hidden=view!=='editor'
   $('toggleChannels').setAttribute('aria-expanded',String(sidebar))
   $('toggleChannels').title=sidebar?'Hide channels':'Show channels'
-}
-narrow.onchange=()=>{
-  chatMembers=!narrow.matches && prefs.get('members')
-  panels()
+  for(const [k,id] of Object.entries(PANEL_BUTTONS)){
+    // Disabled with the reason, still focusable so the reason can be read.
+    const b=$(id), why=panelBlocked(k), on=shown===k
+    b.setAttribute('aria-disabled',String(!!why))
+    b.setAttribute('aria-pressed',String(on))
+    const label=why ? `${PANEL_NAMES[k]}: ${why}` : on ? `Close ${PANEL_NAMES[k].toLowerCase()}` : PANEL_NAMES[k]+(k==='sounds'?' (Ctrl+Shift+B)':'')
+    if(b.title!==label){ b.title=label; b.setAttribute('aria-label',label) }
+  }
+  $('snEditor').setAttribute('aria-pressed',String(editorTab))
+  if(!pane.hidden){
+    if(unread.delete(room)) channels()
+    $('snChat').classList.remove('unread')
+    if(key!==laidOut) restoreScroll()
+  }
+  laidOut=key
+  paintTabs()
+  browseLine()
+  extras.scope()
+  search.sync()
+  syncNav()
+  if(state) $('kind').replaceChildren(icon(stage && inVoice?'speaker':room===state.channel?'hash':room==='server'?'megaphone':'chat'))
 }
 singlePanel.onchange=()=>{
-  callChannels=!singlePanel.matches
-  panels()
-}
-$('togglePeople').onclick=()=>{
-  if(expanded){
-    callMembers=!callMembers
-    if(callMembers) sideFiles=false
-    if(singlePanel.matches && callMembers) callChannels=false
-    if(sideChat) return callView(true,false)
-  }else{
-    chatMembers=!chatMembers
-    // Compact widths open the list as a drawer; only the wide layout is a preference.
-    if(!narrow.matches) prefs.set({members:chatMembers})
-  }
-  panels()
+  channelsOpen=!singlePanel.matches
+  if(singlePanel.matches && shownPanel()) channelsOpen=false
+  layout()
 }
 $('toggleChannels').onclick=()=>{
-  callChannels=!callChannels
-  if(singlePanel.matches && callChannels){
-    callMembers=false; sideFiles=false
-    if(sideChat) return callView(true,false)
-  }
-  panels()
+  channelsOpen=!channelsOpen
+  // Under 1160 px the list and the right column take turns.
+  if(channelsOpen && singlePanel.matches) panel=null
+  layout()
 }
 function saveScroll(){
   const log=$('messages')
@@ -316,45 +368,44 @@ function restoreScroll(){
   const log=$('messages')
   log.scrollTop=Math.min(positions.get(room)??Infinity,log.scrollHeight)
 }
-function callView(open,chat=sideChat){
-  const pane=$('conversation'), wasHidden=pane.hidden
-  const nextSide=open && chat, changing=sideChat!==nextSide || expanded!==open
-  if(!wasHidden && changing) saveScroll()
-  expanded=open
-  sideChat=nextSide
-  if(!open || sideChat) sideFiles=false
-  if(!open || sideChat || sideFiles) callMembers=false
-  if(singlePanel.matches && (sideChat || sideFiles)) callChannels=false
-  panels()
-  $('sideHeading').hidden=!sideChat
-  $('chatView').setAttribute('aria-pressed',String(sideChat))
-  $('callBody').hidden=$('callBar').hidden=!open
-  pane.hidden=open && !sideChat
-  if(!pane.hidden){
-    if(unread.delete(room)) channels()
-    $('chatView').classList.remove('unread')
-    if(wasHidden || changing) restoreScroll()
+// A channel file opened from Files (Media A): it plays in the content area,
+// for the channel you are in.
+function viewerChanged(on){
+  if(on && state){
+    if(view==='editor') leaveEditorTab()
+    if(room!==state.channel) return select(state.channel)
   }
-  extras.scope()
-  search.sync()
-  syncNav()
-  $('kind').replaceChildren(icon(open?'speaker':room===state.channel?'hash':room==='server'?'megaphone':'chat'))
-  glyph($('call'),open?'chat':'grid',open?'Show full chat':'Show voice call')
-  $('call').append(el('span',open?'Full chat':'Call'))
+  layout()
 }
-$('call').onclick=()=>callView(!expanded)
-$('chatView').onclick=()=>{
-  callView(true,!sideChat)
-  if(sideChat) $('text').focus()
-  else $('chatView').focus()
+
+// ---- V1 Quiet browse: one line above the chat of the channel you're listed in
+const browse={text:el('p'),join:el('button','','oa-btn oa-btn--primary oa-btn--sm')}
+browse.join.type='button'; browse.join.id='browseJoin'
+browse.join.onclick=()=>void joinVoice()
+$('browseLine').append(icon('speakerOff'),browse.text,browse.join)
+function browseLine(){
+  const show=!!state && !inVoice && view==='place' && room===state.channel && !onStage()
+  $('browseLine').hidden=!show
+  if(!show) return
+  const name=channelName()
+  const b=el('b','You’re not in voice.')
+  browse.text.replaceChildren(b,` The server lists you in ${name} with sound off. Nobody hears you and you hear nobody.`)
+  const label=voiceBusy ? 'Joining…' : `Join ${name}`
+  if(browse.join.textContent!==label) browse.join.replaceChildren(icon('speaker'),el('span',label))
+  browse.join.disabled=voiceBusy
 }
-$('closeChat').onclick=()=>$('chatView').click()
-// One header row with a ⋯ overflow and a fit ladder (ui/call-header.js, D1).
-mountCallHeader({$,main})
+// One header row with a ⋯ overflow and a fit ladder (ui/call-header.js).
+mountCallHeader({$,main,connected:()=>!!state})
 // In voice: show the call. In Browse: the chat of the channel you are listed in.
-$('connection').onclick=()=>{if(room!==state.channel) select(state.channel);if(inVoice) callView(true)}
+$('connection').onclick=()=>{ if(!state) return; if(view==='editor') leaveEditorTab(); if(room!==state.channel) select(state.channel); else layout() }
 $('liveCount').onclick=()=>$('connection').click()
-$('badge').onclick=()=>select(state.channel)
+$('badge').onclick=()=>$('connection').click()
+// The server name opens its menu (Server tools, Leave voice, Disconnect).
+$('server').tabIndex=0
+$('server').setAttribute('role','button')
+$('server').setAttribute('aria-haspopup','menu')
+$('server').onclick=e=>{ if(!e.target.closest('button')) moderation.serverMenu($('server')) }
+$('server').onkeydown=e=>{ if((e.key==='Enter' || e.key===' ') && e.target===$('server')){ e.preventDefault(); moderation.serverMenu($('server')) } }
 const history=new Map(), threads=new Map(), unread=new Set(), timers=new Map(), counts=new Map()
 // Unread counts ride on the unread set: a count only means something while
 // its room is still unread, so a cleared room starts again from one.
@@ -400,8 +451,10 @@ function reset(){
   media.reset(); clipAsk.reset()
   tree.reset()
   call?.destroy();call=null
-  expanded=sideChat=sideFiles=false
-  drafts.clear();positions.clear();callMembers=false;callChannels=!singlePanel.matches
+  // The Clip editor tab (and its unsaved edit) outlives the connection; the
+  // place and its right column do not.
+  view='place'; panel=null; panelBefore=null; laidOut=''; layout.kind=''
+  drafts.clear();positions.clear();channelsOpen=!singlePanel.matches
   state=previous=room=null
   pendingJoin=null; selection++
   joining=null
@@ -424,28 +477,158 @@ function reset(){
   // Clip That: the replay worker (and its RAM ring) ends here; no flag request.
   clipThat.reset()
   lockedChannel=null
-  $('chatView').classList.remove('unread')
+  $('snChat').classList.remove('unread')
   $('notice').hidden=true
   for (const id of ['filter','text','key','password','privilegeKey']) $(id).value=''
   for (const id of ['messages','channels','people','stage','dms']) $(id).replaceChildren()
   document.querySelectorAll('dialog[open]').forEach(d=>d.close('cancel'))
+  $('browseLine').hidden=true
+  main.classList.remove('inCall','snInVoice','snViewerOnly','snEditor','withChat','withMembers','withFiles','withSounds','wideCall','snSolo')
   main.hidden=true; $('welcome').hidden=false
 }
 const servers=createServers({el,disconnect,warn,identities:identity,passwords:api.serverPasswords})
-const tree=createChannelTree({choose,renderPeer,openChat:()=>openChannelChat(),drop:dropMember})
-// Clip editor (ui/editor/): its own window (editor-window.mjs), so this
-// window's call, chat and top bar stay as they are. Opened from the start
-// screen, the channel header or window.soundstageEditor.open({handleId, name})
-// (Clip That, chat card) / ({ref, name}) (Media A "Edit a copy": main copies
-// the channel file's preview for the editor).
-glyph($('editorTool'),'scissors','Clip editor')
-$('editorOpen').prepend(icon('scissors'))
-function openEditor(arg){
-  const name=String(arg?.name ?? '').slice(0,255)
-  const handoff=typeof arg?.handleId==='string' ? {handleId:arg.handleId,name} : typeof arg?.ref==='string' ? {channelFile:{ref:arg.ref,name}} : undefined
-  return api.editor('open',handoff)
+const tree=createChannelTree({choose,renderPeer,openChat:()=>openChannelChat(),drop:dropMember,
+  // V1 Quiet browse: Join on a voice row's hover / focus (move there, then join).
+  join:c=>{ if(view==='editor'){ leaveEditorTab(); layout() } void joinVoiceAt(c) },browsing:()=>!!state && !inVoice})
+// ---- Clip editor as a top-bar tab (shell-nav-ux-027 Option A) ----
+// section#editor sits in the content area (article): the rail, channel
+// list, dock and this bar stay; nothing is inert, nothing covers the body.
+// The editor (ui/editor/, editor-imovie-ui-027) mounts there with
+// createEditor({root, api, notify, mode:'tab', onStateChange}). Opened from
+// the bar's Clip editor button, the start screen, and
+// window.soundstageEditor.open(arg): Clip That "Edit" / chat clip card
+// ({handleId, name}) and Media A "Edit a copy" ({ref, name, size, read, getSize}).
+// The tab's × (or Ctrl+W while it shows) runs the editor's close(); Esc never
+// closes it. Pop out (later) is api.editor('open', handoff) (editor-window.mjs).
+// The module loads on first open (it brings the media engine), not at start.
+let clipEditor=null, editorTab=false, editorTitle='', editorSaving=null
+async function mountEditor(){
+  if(clipEditor) return clipEditor
+  try {
+    const {createEditor}=await import('./editor/editor.js')
+    if(clipEditor) return clipEditor
+    const made=createEditor({root:$('editor'),api,mode:'tab',
+      notify:n=>moderation.say(String(n?.text ?? n ?? '')),
+      onStateChange:s=>editorState(s)})
+    // Before editor-imovie-ui-027 lands, ui/editor/editor.js is the overlay
+    // editor (no handleEscape, no tab mode): keep its own window instead.
+    clipEditor=typeof made?.handleEscape==='function' ? made : {legacy:true}
+  } catch { clipEditor={legacy:true} }
+  return clipEditor
 }
-for(const b of [$('editorOpen'),$('editorTool')]) b?.addEventListener('click',()=>void openEditor())
+function editorState(s){
+  editorTitle=String(s?.title ?? '')
+  editorSaving=s?.saving ? (Number.isFinite(s.progress) ? Math.round(s.progress*(s.progress<=1?100:1)) : -1) : null
+  if(s && s.open===false && editorTab) dropEditorTab()
+  else paintTabs()
+}
+async function openEditor(arg){
+  const ed=await mountEditor()
+  if(ed.legacy){
+    const name=String(arg?.name ?? '').slice(0,255)
+    const handoff=typeof arg?.handleId==='string' ? {handleId:arg.handleId,name} : typeof arg?.ref==='string' ? {channelFile:{ref:arg.ref,name}} : undefined
+    return api.editor('open',handoff)
+  }
+  // The right column closes while the editor shows and comes back after.
+  if(view!=='editor') panelBefore=panel
+  editorTab=true; view='editor'
+  // Under 1160 px the channel list folds for the editor (Channels shows it).
+  if(singlePanel.matches) channelsOpen=false
+  if(!main.hidden) layout()
+  showEditorAlone()
+  paintTabs()
+  // A file viewer handing off ("Edit a copy") stops covering the stage.
+  if(media?.viewing && arg && typeof arg.ref==='string') media.closeViewer?.()
+  await ed.open(arg)
+  ed.focus?.()
+}
+// Before you connect there is no place: the editor tab stands alone, its ×
+// goes back to the start card.
+function showEditorAlone(){
+  if(state) return
+  $('welcome').hidden=true; main.hidden=false
+  main.classList.add('snSolo','snEditor')
+  $('editor').hidden=false
+}
+// Switch to the place tab; the editor keeps its state.
+function leaveEditorTab(){
+  if(view!=='editor') return
+  view='place'
+  panel=panelBefore; panelBefore=null
+  paintTabs()
+}
+async function closeEditorTab(){
+  if(!clipEditor || clipEditor.legacy) return
+  const ok=await clipEditor.close()
+  if(ok===false) return
+  if(editorTab) dropEditorTab()
+}
+function dropEditorTab(){
+  const was=view==='editor'
+  editorTab=false; editorTitle=''; editorSaving=null
+  if(was) leaveEditorTab()
+  $('editor').hidden=true
+  if(!state){
+    main.classList.remove('snSolo','snEditor')
+    main.hidden=true; $('welcome').hidden=false
+    $('editorOpen').focus()
+    return
+  }
+  layout()
+  if(was) $('snEditor').focus()
+}
+// The bar's Where slot: the place alone, or the place tab | Clip editor ×.
+const tabs={place:el('button','','sn-wtab'),editor:el('button','','sn-wtab'),x:el('span','','x')}
+tabs.place.type=tabs.editor.type='button'
+tabs.place.id='snTabPlace'; tabs.editor.id='snTabEditor'
+tabs.place.setAttribute('role','tab'); tabs.editor.setAttribute('role','tab')
+tabs.place.setAttribute('aria-controls','conversation'); tabs.editor.setAttribute('aria-controls','editor')
+tabs.x.setAttribute('role','button'); tabs.x.setAttribute('aria-hidden','true')
+tabs.x.append(icon('close'))
+$('snTabs').append(tabs.place,tabs.editor)
+tabs.place.onclick=()=>{ if(view!=='editor') return; leaveEditorTab(); layout() }
+tabs.editor.onclick=e=>{
+  if(e.target.closest('.x')) return void closeEditorTab()
+  if(view==='editor') return
+  void openEditor()
+}
+// Arrow keys move between the two tabs; Delete closes the editor tab.
+$('snTabs').onkeydown=e=>{
+  if(e.key==='ArrowLeft' || e.key==='ArrowRight' || e.key==='Home' || e.key==='End'){
+    e.preventDefault()
+    const to=(e.key==='ArrowLeft' || e.key==='Home') ? tabs.place : tabs.editor
+    to.focus(); to.click()
+  } else if(e.key==='Delete' && document.activeElement===tabs.editor){ e.preventDefault(); void closeEditorTab() }
+}
+let tabsKey=''
+function paintTabs(){
+  const on=editorTab, place=$('snPlace')
+  $('snTabs').hidden=!on
+  place.hidden=on
+  if(!on){ tabsKey=''; return }
+  const label=!state ? '' : $('title').textContent || 'Channel'
+  const kind=!state ? '' : onStageFor('place') ? 'speaker' : room===state.channel ? 'hash' : room==='server' ? 'megaphone' : 'chat'
+  const ed=editorSaving===null ? 'Clip editor' : editorSaving<0 ? 'Saving…' : `Saving ${editorSaving}%`
+  const key=[label,kind,ed,editorTitle,view,!!state].join('|')
+  if(key===tabsKey) return
+  tabsKey=key
+  tabs.place.hidden=!state
+  tabs.place.replaceChildren(icon(kind || 'hash'),el('span',label,'lbl'))
+  tabs.place.classList.toggle('is-voice',kind==='speaker')
+  tabs.editor.replaceChildren(icon('clapperboard'),el('span',ed,'lbl'),tabs.x)
+  tabs.editor.title=editorTitle ? `Clip editor: ${editorTitle}` : 'Clip editor'
+  tabs.x.title='Close the clip editor (Ctrl+W)'
+  for(const [k,t] of [['place',tabs.place],['editor',tabs.editor]]){
+    const sel=view===k
+    t.setAttribute('aria-selected',String(sel))
+    t.tabIndex=sel?0:-1
+  }
+  tabs.editor.setAttribute('aria-label',`${ed}${editorTitle?`, ${editorTitle}`:''}. Press Delete or Ctrl+W to close`)
+}
+// Would `which` tab show the stage (your voice channel, in voice)?
+function onStageFor(which){ return which==='place' && !!state && ((inVoice && room===state.channel) || !!media?.viewing) }
+$('editorOpen').prepend(icon('clapperboard'))
+$('editorOpen').addEventListener('click',()=>void openEditor())
 window.soundstageEditor=Object.freeze({open:arg=>openEditor(arg)})
 const diag=createDiagnostics({request:api.request,state:()=>state,whisperKey:()=>whisper.key,closeOthers:()=>userPop.close()})
 // Bottom-left user card on #me; only one dock popover (it or Connection info) at a time.
@@ -469,11 +652,15 @@ tally.followRecorder($('record'))
 // [AI] bugs and owner controls, tally 'ai' slot, Local Assistant drawer.
 const aiAgents=createAiAgents({api,warn,state:()=>state,voice:()=>voice,whisperKey:()=>whisper.key,
   openSettings:()=>{ if(!$('settings').open) $('prefs').click(); settingsTab($('settingsTabAgents')) }})
-// Local soundboard (ui/soundboard.js): Cart Wall docked under the stage, the
-// dock / call strip buttons, the rack's Board bug and Settings > Soundboard.
+// Local soundboard (ui/soundboard.js): the Sounds right column, the rack's
+// Board bug, Ctrl+Shift+B and Settings > Soundboard. It asks for the column
+// through setPanel, so Sounds is one of the four panels like the others.
 const board=createSoundboard({api,$,warn,state:()=>state,voice:()=>voice,whisper:()=>whisper,
-  openCall:()=>{ if(state && !(expanded && room===state.channel)) $('connection').click() }})
-closeBoard=()=>board.close()
+  layout:{show:on=>{
+    if(!on){ if(panel==='sounds') setPanel(null); return }
+    if(view==='editor'){ leaveEditorTab() }
+    setPanel('sounds',{focus:false})
+  }}})
 // Streamer-Safe Mode: Settings tab, the rack's Safe bug, Ctrl Alt S, redaction tags.
 const safeMode=mountStreamer({warn,context:()=>state?{server:state.server,channel:state.channels.find(c=>c.id===state.channel)?.name,address:servers.current?.address}:{}})
 const idle=createIdle({api,$,warn,state:()=>state,voice:()=>voice,mute:()=>{ if(voice && !voice.muted) void audio(true,voice.deaf) }})
@@ -693,18 +880,22 @@ async function leaveVoice(){
   if(v!==voice) return
   if(error){ controls(); return warn(error) }
   inVoice=false; v.deaf=false
-  callView(false)
+  // The page becomes the chat of the channel you are listed in (V1).
+  if(view==='place' && room===state.channel && panel==='chat') panel=null
   controls(); render()
   const to=servers.current?.leaveChannel, folded=to?.toLocaleLowerCase()
   const ch=to && (state.channels.find(c=>c.name===to) ?? state.channels.find(c=>c.name.toLocaleLowerCase()===folded))
   if(ch && ch.id!==state.channel) void join(ch.id,{saved:ch.locked})
-  moderation.say(ch && ch.id!==state.channel ? `You left voice. Moving you to ${ch.name}.` : 'You left voice. You’re still on the server.')
+  // A neutral 6 s toast (shell-nav V1), never a warning.
+  moderation.say(ch && ch.id!==state.channel ? `You left voice. Moving you to ${ch.name}. Still connected to ${state.server}.`
+    : `You left voice. Still connected to ${state.server}. Chat, files and the channel list keep working.`,6000)
 }
 // Disconnect, asked first while it would cut something off (voice, a
-// recording); otherwise at once. Never the default of Leave voice.
+// recording, your screen share); otherwise at once. Never the default of
+// Leave voice.
 function askDisconnect(){
   if(!state) return
-  if(inVoice || recorder.active) servers.confirmDisconnect(state.server,()=>void disconnect())
+  if(inVoice || recorder.active || !$('stopShare').hidden) servers.confirmDisconnect(state.server,()=>void disconnect())
   else void disconnect()
 }
 async function disconnect(next){
@@ -725,7 +916,9 @@ async function disconnect(next){
 }
 // #leave (dock) and #hangup (call bar): Join voice while browsing, Leave voice while in it.
 $('leave').onclick=()=>{ if(inVoice) void leaveVoice(); else void joinVoice() }
-function select(id){
+// keepView: a change the server made (first roster, a forced move) keeps
+// the Clip editor tab current; a user's pick switches to the place.
+function select(id,{keepView=false}={}){
   selection++
   // Preserve the outgoing channel on a forced move, never an invalidated DM.
   if(room && (id || state.channels.some(c=>c.id===room))){
@@ -735,7 +928,10 @@ function select(id){
   }
   // After the draft and scroll position are kept: search belongs to one room.
   search.close()
-  room=id; expanded=sideChat=false; unread.delete(room)
+  // Picking any channel or DM shows that place; an open Clip editor tab
+  // stays open with its state (shell-nav-ux-027 §3.3).
+  if(view==='editor' && !keepView) leaveEditorTab()
+  room=id; unread.delete(room)
   hideDenied()
   $('text').blur(); $('text').value=drafts.get(id)??''
   // Only inactive conversations have a cached draft. The composer owns this one.
@@ -744,11 +940,12 @@ function select(id){
   render(); showMessages(); restoreScroll()
 }
 // The # row, the chat button on your voice channel and the scope banner all
-// open the text chat of the channel you are in, as a full chat view.
+// open the text chat of the channel you are in: the page while browsing,
+// the Chat column beside the stage while in voice.
 function openChannelChat(){
   if(!state) return
-  if(room!==state.channel) select(state.channel)
-  else if(expanded) callView(false)
+  if(room!==state.channel || view==='editor') select(state.channel)
+  if(onStage()) setPanel('chat',{focus:false})
   $('textChat').scrollIntoView({block:'nearest'})
   if(!$('text').disabled) $('text').focus()
 }
@@ -793,7 +990,8 @@ function syncNav(){
   if(!state) return
   // One highlighted row at a time: # while the chat is the main view, the
   // voice row while the call is (side chat included).
-  const name=channelName(), viewing=room===state.channel && !expanded, n=unreadCount(state.channel)
+  const stage=onStage(), place=view==='place'
+  const name=channelName(), viewing=place && room===state.channel && !stage, n=unreadCount(state.channel)
   const btn=$('channelChatBtn')
   if(chatRow.name.textContent!==name) chatRow.name.textContent=name
   chatRow.count.textContent=n>99?'99+':n||''
@@ -805,11 +1003,11 @@ function syncNav(){
   // Your voice channel row is the call; it is highlighted while the call shows.
   const voiceRow=document.querySelector('#channels .channelGroup>.item[aria-current=true]')
   for(const r of document.querySelectorAll('#channels .channelGroup>.item.active')) if(r!==voiceRow) r.classList.remove('active')
-  voiceRow?.classList.toggle('active',room===state.channel && expanded)
+  voiceRow?.classList.toggle('active',place && room===state.channel && stage)
   const s=unreadCount('server'), server=$('serverBroadcastBtn')
   broadcastRow.count.textContent=s>99?'99+':s||''
   broadcastRow.count.hidden=!s
-  server.classList.toggle('active',room==='server')
+  server.classList.toggle('active',place && room==='server')
   server.classList.toggle('unread',!!s)
   server.setAttribute('aria-label','Server broadcast'+(s?`, ${s} unread`:''))
   for(const id of ['scopeSwitch','deniedSwitch']){
@@ -819,7 +1017,7 @@ function syncNav(){
   $('deniedSwitch').title=`Move your message to #${name} and send it there`
 }
 function pauseChat(reason){
-  select(null)
+  select(null,{keepView:true})
   $('messages').replaceChildren(el('h2','Sending paused'),el('p',reason+' Select a channel or member to start a new message.'))
   warn(reason)
 }
@@ -896,6 +1094,7 @@ $('keyCancel').onclick=()=>$('locked').close('cancel')
 // (or only move, when "Clicking a channel joins voice" is off). Your own
 // channel opens its chat in voice, joins voice in Browse.
 function choose(c){
+  if(view==='editor'){ leaveEditorTab(); layout() }
   const voiceThere=!inVoice && prefs.get('clickJoins')
   if(c.id===state.channel){
     if(voiceThere) void joinVoice()
@@ -969,8 +1168,10 @@ function channels(){
 }
 function render(){
   $('welcome').hidden=true; main.hidden=false
-  $('server').textContent=state.server; $('server').title=state.version
+  main.classList.remove('snSolo')
+  $('server').textContent=state.server; $('server').title=`${state.server} · ${state.version}. Server menu: Leave voice, Disconnect`
   serverHeader($('server'),state)
+  const chev=icon('down'); chev.classList.add('snChev'); $('server').append(chev)
   // Your role, always in view ("You: Guest"). Not an admin: it opens
   // Become admin; an admin: your profile.
   const role=roleOf(state)
@@ -983,10 +1184,10 @@ function render(){
     $('server').append(chip)
   }
   const ch=state.channels.find(c=>c.id===state.channel)
-  $('where').textContent=ch?.name || 'Voice'
-  $('call').hidden=room!==state.channel
-  media.update(state.fileScope,ch?.name,room===state.channel,state.server,state)
-  $('attach').hidden=$('files').hidden
+  voicePanel(ch)
+  // Files is about the channel you are in, from any place (the bar's Files).
+  media.update(state.fileScope,ch?.name,true,state.server,state)
+  $('attach').hidden=!media.available || room!==state.channel
   $('attach').title=$('attach').ariaLabel=`Channel files · upload or download in #${ch?.name || 'channel'}`
   $('title').textContent=!room?'No conversation selected':roomLabel(room) || ch?.name || 'Channel'
   $('title').title=dmPerson(room)?userNotes.title(dmPerson(room)):$('title').textContent
@@ -995,8 +1196,8 @@ function render(){
   $('text').placeholder=room?'Message '+(room===state.channel?'#':'')+$('title').textContent:'Select a conversation to send'
   extras.scope()
   $('people').replaceChildren(); $('stage').replaceChildren()
-  $('onlineText').textContent=`Online — ${state.people.length}`
-  for(const t of sideHeads) t.update()
+  peopleHead.small.textContent=`${state.people.length} online`
+  chatHead.small.textContent=room===state.channel?`#${ch?.name || 'channel'}`:roomLabel(room) || ''
   for(const p of state.people){
     const me=p.id===state.self
     if(me){
@@ -1035,7 +1236,18 @@ function render(){
     }
   }
   messageAvatars()
-  channels(); controls(); callView(expanded)
+  channels(); controls(); layout()
+}
+// The dock's voice panel: In voice (live) / Joining… / Not in voice, and
+// what Leave voice / Join does.
+function voicePanel(ch=state?.channels.find(c=>c.id===state.channel)){
+  const name=ch?.name || 'Voice', vp=$('voicePanel')
+  const s=voiceBusy && !inVoice ? 'joining' : inVoice ? 'live' : 'browse'
+  vp.dataset.state=s
+  const head={live:'In voice',joining:'Joining…',browse:'Not in voice'}[s]
+  if($('ping').textContent!==head) $('ping').replaceChildren(icon(s==='live'?'bars':'speakerOff'),head)
+  const sub=s==='browse' ? 'Pick a voice channel to join' : name
+  if($('where').textContent!==sub) $('where').textContent=sub
 }
 function message(m){
   const node=el('div','','message'), body=el('div')
@@ -1126,12 +1338,20 @@ function controls(){
     glyph($(id),voice.deaf?'headphoneOff':'headphones',gate?'Join voice to use this':voice.deaf?'Undeafen':'Deafen');$(id).disabled=gate || busy
     $(id).classList.toggle('off',voice.deaf)
   }
-  // One voice button: Join voice while browsing, Leave voice while in it.
+  // One labelled voice button: Join voice while browsing, Leave voice while
+  // in it (it never disconnects; Disconnect is in the server-name menu).
+  const vlabel=gate?(voiceBusy?'Joining…':'Join voice'):'Leave voice'
   for(const id of ['leave','hangup']){
-    glyph($(id),gate?'headphones':'phone',gate?'Join voice here':'Leave voice. You stay on the server.')
-    $(id).disabled=voiceBusy
-    $(id).classList.toggle('joinVoice',gate)
+    const b=$(id)
+    if(b.dataset.label!==vlabel){ b.dataset.label=vlabel; b.replaceChildren(icon(gate?'headphones':'phone'),el('span',vlabel,'lbl')) }
+    b.title=gate?`Join voice in ${channelName()}`:'Leave voice. You stay on the server.'
+    b.setAttribute('aria-label',b.title)
+    b.disabled=voiceBusy
+    b.classList.toggle('joinVoice',gate)
   }
+  if(state) voicePanel()
+  $('hangup').hidden=gate
+  browseLine()
   for(const id of ['record','callRecord']) if($(id) && gate && !recorder.active){ $(id).disabled=true; $(id).title='Join voice to use this' }
   else if($(id) && !gate && $(id).title==='Join voice to use this'){ $(id).disabled=false; $(id).removeAttribute('title') }
   micCue(!input.ready,input.chosen.label)
@@ -1409,21 +1629,35 @@ void (async()=>{
   if(mine && input.chosen===mic && !mic.id && input.ready) input.choose(a.id,mine.label || a.label)
   if(theirs && output.chosen===speaker && !speaker.id && output.ready) void output.choose(b.id,theirs.label || b.label)
 })()
+// Escape ladder (shell-nav-ux-027 §6): an open popover or menu, then the
+// editor's own inner layers, then the right column, then nothing. Escape
+// never leaves voice and never closes the Clip editor tab.
+// Ctrl+W closes the editor tab while it shows; Ctrl+Tab switches tabs.
 window.onkeydown=e=>{
-  if(!state) return
+  const dialog=document.querySelector('dialog[open]')
+  if(editorTab && !dialog && !e.altKey && !e.metaKey && e.ctrlKey && !e.repeat){
+    if(e.code==='KeyW' && !e.shiftKey && view==='editor'){ e.preventDefault(); void closeEditorTab(); return }
+    if(e.key==='Tab' && state){
+      e.preventDefault()
+      if(view==='editor'){ leaveEditorTab(); layout(); tabs.place.focus() } else void openEditor().then(()=>tabs.editor.focus())
+      return
+    }
+  }
   // An Escape that closes a menu or popover (light dismiss) does only that.
   const popover=document.querySelector(':popover-open:not([popover=manual],[popover=hint])')
-  if(e.code==='Escape' && !e.defaultPrevented && !popover && !document.querySelector('dialog[open]')){
-    if(callMembers || (!expanded && narrow.matches && chatMembers)) $('togglePeople').click()
-    else if(sideFiles){ if(!media.escape()) showFiles(false) }
-    else if(sideChat) $('closeChat').click()
-    else if(expanded && singlePanel.matches && callChannels) {$('toggleChannels').click();$('toggleChannels').focus()}
-    else if(expanded && !call?.unpin()) callView(false)
+  if(e.code==='Escape' && !e.defaultPrevented && !popover && !dialog){
+    if(view==='editor' && clipEditor?.handleEscape?.()) e.preventDefault()
+    else if(state && shownPanel()){
+      const was=shownPanel()
+      if(was!=='files' || !media.escape()){ setPanel(null); focusPanelButton(was) }
+    }
+    else if(state && onStage()) call?.unpin()
   }
+  if(!state) return
   if(ptt.matches(e)) voice.hold('app',true)
-  if(e.ctrlKey && e.code==='KeyK' && !document.querySelector('dialog[open]')) {
+  if(e.ctrlKey && e.code==='KeyK' && !dialog) {
     e.preventDefault()
-    if(expanded && !callChannels) $('toggleChannels').click()
+    if(!channelsOpen){ channelsOpen=true; if(singlePanel.matches) panel=null; layout() }
     tree.open()
   }
 }
@@ -1471,7 +1705,7 @@ api.listen((kind,value)=>{
     // "Join voice right away": join once the first roster is shown.
     if(first && joining===voice) queueMicrotask(()=>void autoVoice())
     // Main's word on Browse vs voice wins (a failed switch, a reconnect).
-    if(!voiceBusy && inVoice!==!value.browsing){ inVoice=!value.browsing; if(!inVoice) callView(false); controls() }
+    if(!voiceBusy && inVoice!==!value.browsing){ inVoice=!value.browsing; controls(); if(!first) layout() }
     userPop.update()
     whisper.update(state)
     idle.update()
@@ -1484,15 +1718,16 @@ api.listen((kind,value)=>{
       pro.called(call)
     }
     const key=JSON.stringify([state.server,state.channel,state.channels,state.people,state.fileScope])
-    $('ping').replaceChildren(icon('bars'),inVoice?'Voice Connected':'Connected · voice off')
-    $('connection').title=(state.ping!=null?Math.round(state.ping)+' ms · ':'')+(inVoice?'Show call':'Show channel chat')
+    // The dock's voice panel: In voice / Joining… / Not in voice (V1).
+    voicePanel()
+    $('connection').title=(state.ping!=null?Math.round(state.ping)+' ms · ':'')+(inVoice?'Show the call':'Show the channel chat')
     if(previous===key) return
     previous=key
     if(lostRecipient) return pauseChat('The private recipient left or changed identity.')
     const requested=changed && ((pendingJoin?.id===state.channel && pendingJoin.selection===selection) || !!inviteMove)
     if(changed && !first && inviteMove){ clearTimeout(inviteMove); inviteMove=null }
     if(changed) pendingJoin=null
-    if(first){ select(state.channel); clipAsk.connected(); return defaultChannel() }
+    if(first){ select(state.channel,{keepView:true}); clipAsk.connected(); return defaultChannel() }
     if(requested) return select(state.channel)
     if(changed && wasChannel) return pauseChat('Your voice channel changed.')
     render()
@@ -1513,7 +1748,7 @@ api.listen((kind,value)=>{
       const log=$('messages'), nearEnd=log.scrollHeight-log.scrollTop-log.clientHeight<90
       message(value);if(log.childElementCount>302) log.children[2].remove()
       search.refresh()
-      if($('conversation').hidden && !value.own){markUnread(id);$('chatView').classList.add('unread')}
+      if($('conversation').hidden && !value.own){markUnread(id);$('snChat').classList.add('unread')}
       else if(nearEnd || value.own) log.scrollTop=log.scrollHeight
     }else if(!value.own) markUnread(id)
     if(state) channels()

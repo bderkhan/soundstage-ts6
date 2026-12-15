@@ -2,7 +2,7 @@
 .richMessage .richMark{font-size:0}
 .richMessage strong{font-weight:700;color:var(--oa-ink)}
 .richMessage code{font:.9em/1.4 var(--oa-mono);background:var(--oa-s0);color:var(--oa-ink);border-radius:var(--oa-r-ctl);padding:1px 4px;box-decoration-break:clone}
-.richMessage .richQuote{border-inline-start:4px solid var(--oa-edge);padding-inline-start:10px;color:var(--oa-ink2);box-decoration-break:clone}
+.richMessage .richQuote{display:inline-block;border-inline-start:0;padding:4px 10px;border-radius:var(--oa-r-bug);background:var(--oa-s3);color:var(--oa-ink2);box-decoration-break:clone}
 .richMessage .richBlock{display:inline-block;max-width:100%;vertical-align:top;line-height:0;margin-block:3px;padding:8px 12px;border:1px solid var(--oa-rule);border-radius:var(--oa-r-ctl);background:var(--oa-s0)}
 .richMessage .richFence{padding:0;background:none}
 /* Onyx: s0 and s2 are the same fill, so inline code carries a hairline (fenced blocks already have the border). */

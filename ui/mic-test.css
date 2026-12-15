@@ -25,5 +25,6 @@
 #nsStatus.on{color:var(--oa-ink)}
 #nsStatus.live{color:var(--oa-live-text)}
 /* Fallback/unavailable: .oa-note look (needs you). */
-#nsStatus.warn{background:var(--oa-s2);color:var(--oa-ink2);box-shadow:inset 3px 0 0 var(--oa-attn)}
-:root[data-theme=onyx] #nsStatus.warn{box-shadow:inset 3px 0 0 var(--oa-attn),inset 0 0 0 1px var(--oa-rule)}
+#nsStatus.warn{background:var(--oa-s2);color:var(--oa-ink2)}
+#nsStatus.warn::before{content:"";display:inline-block;flex:none;width:16px;height:16px;margin-inline-end:8px;vertical-align:-3px;background:var(--oa-attn-text);-webkit-mask:var(--nlb-alert) center/16px no-repeat;mask:var(--nlb-alert) center/16px no-repeat}
+:root:is([data-theme=onyx],[data-theme=ash]) #nsStatus.warn{box-shadow:inset 0 0 0 1px var(--oa-rule)}

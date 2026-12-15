@@ -22,7 +22,8 @@ main .icon{flex:none;display:block;width:18px;height:18px;fill:none;stroke:curre
 /* Icons never take the pointer, so a press always lands on the button itself. */
 main button svg{pointer-events:none}
 
-/* ---- Server rail: 68 px, 44 px squircles, selected = plate + 4 px pill ---- */
+/* ---- Server rail: 68 px, 44 px squircles; the current server is the
+   plate-filled squircle (no pill: shell-nav-ux-027 S1) ---- */
 nav{background:var(--oa-s0);gap:10px;padding-top:12px}
 nav hr{width:28px;height:2px;margin:0;border:0;border-radius:1px;background:var(--oa-rule)}
 #home,#badge{width:44px;height:44px;border-radius:var(--oa-r-srv);background:var(--oa-s3);color:var(--oa-ink2);padding:0}
@@ -30,7 +31,6 @@ nav hr{width:28px;height:2px;margin:0;border:0;border-radius:1px;background:var(
 #home:hover{background:var(--oa-s4);color:var(--oa-ink)}
 #badge{position:relative;font-size:16px;font-stretch:var(--oa-w-cnd);font-weight:700;background:var(--oa-plate);color:var(--oa-plate-ink)}
 #badge:hover{background:var(--oa-plate);color:var(--oa-plate-ink)}
-#badge:before{content:'';position:absolute;left:calc(22px - var(--servers)/2);top:10px;bottom:10px;width:4px;border-radius:0 3px 3px 0;background:var(--oa-plate)}
 
 /* ---- Columns and 52 px heads ---- */
 aside{background:var(--oa-s1)}
@@ -46,20 +46,20 @@ article header{grid-area:1/1/2/-1;min-width:0;gap:8px;padding:0 8px 0 16px;box-s
 #kind{color:var(--oa-ink3)}
 #kind .icon{width:18px;height:18px}
 .inCall #kind{color:var(--oa-live)}
-#topic{margin:0 auto 0 4px;font-size:13px;overflow:hidden;text-overflow:ellipsis;color:var(--oa-ink3);border-left:1px solid var(--oa-rule);padding-left:12px}
-#topic:empty{border:0;padding:0}
+/* Title and topic are separated by a middle dot (.sn-topic::before in
+   shell-nav.css), never a rule on the topic's left edge. */
+#topic{margin:0 auto 0 0;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--oa-ink3)}
+#topic:empty{padding:0}
 article header button{flex:none}
 .viewTools{flex:none;display:flex;align-items:center;gap:6px}
 #viewMore[aria-expanded=true]{background:var(--oa-s3);color:var(--oa-ink)}
-#call,#toggleChannels{font-size:13px;gap:6px;padding:0 10px;height:32px;background:var(--oa-s3);color:var(--oa-ink)}
-#call .icon,#toggleChannels .icon{width:16px;height:16px}
-#call:hover,#toggleChannels:hover{background:var(--oa-s4);color:var(--oa-ink)}
-#togglePeople[aria-pressed=true]{background:var(--oa-plate);color:var(--oa-plate-ink)}
+#toggleChannels{font-size:13px;gap:6px;padding:0 10px;height:32px;background:var(--oa-s3);color:var(--oa-ink)}
+#toggleChannels .icon{width:16px;height:16px}
+#toggleChannels:hover{background:var(--oa-s4);color:var(--oa-ink)}
 #toggleChannels[aria-expanded=true] .icon{transform:rotate(90deg)}
 #toggleChannels[aria-expanded=false] .icon{transform:rotate(-90deg)}
 @container theater (width < 740px){#topic:not(.private){display:none}
 #title{margin-right:auto}
-.inCall #call span{display:none}
 }
 #topic.private{flex:none;margin-inline-start:0;color:var(--oa-ink2);font-size:13px}
 @container theater (width < 740px){#title:has(~#topic.private){margin-right:0}
@@ -69,7 +69,8 @@ article header button{flex:none}
 /* ---- Tally rack (#tally, ui/tally.js): only on the live voice channel view;
    the title ellipsizes before any bug hides (contract §5, §6.2). ---- */
 #tally{flex:none;gap:4px;margin-inline-start:auto}
-main:not(.inCall) #tally,#tally:empty{display:none}
+/* The rack shows while you are in voice, on every tab (Clip editor too). */
+main:not(.inCall):not(.snInVoice) #tally,#tally:empty{display:none}
 #tally .oa-bug{border:0;margin:0;min-width:0}
 #tally .oa-bug .icon{width:14px;height:14px;stroke-width:2.25}
 #tally .oa-bug.is-off{background:none}
@@ -106,8 +107,8 @@ main:not(.inCall) #tally,#tally:empty{display:none}
    3 the rack goes compact (as under 560 px); 4 gaps close up and the
    channel-kind icon goes; 5 the rack goes tight (as under 420 px). */
 article header.fit1 #topic:not(.private){display:none}
-article header.fit2 :is(#toggleChannels .lbl,.ss-layout .ss-caption,#call span){display:none}
-article header.fit2 :is(#toggleChannels,#call){width:var(--oa-ctl);padding:0;gap:0}
+article header.fit2 :is(#toggleChannels .lbl,.ss-layout .ss-caption){display:none}
+article header.fit2 #toggleChannels{width:var(--oa-ctl);padding:0;gap:0}
 article header.fit2 .ss-layout{padding:7px}
 article header.fit3 #tally .oa-bug.is-off:not([data-slot=mic]){display:none}
 article header.fit3 #tally .long{display:none}
@@ -130,7 +131,7 @@ article header.fit5 #tally .oa-bug:not([data-slot=rec],[data-slot=clip]) .lbl{di
 .search kbd{pointer-events:none;position:absolute;right:8px;top:50%;transform:translateY(-50%)}
 #filter:not(:placeholder-shown)+kbd,#filter:focus+kbd{display:none}
 /* Group labels: 12 px 600 sentence case, no tracked caps (contract §3). */
-#category,h4,#online{font-size:12px;color:var(--oa-ink3);font-weight:600;letter-spacing:0;text-transform:none;box-shadow:none}
+#category,h4{font-size:12px;color:var(--oa-ink3);font-weight:600;letter-spacing:0;text-transform:none;box-shadow:none}
 #category{padding:12px 8px 4px;margin:0;gap:4px;justify-content:flex-start;width:100%;border-radius:0;background:none}
 #category:hover{background:none;color:var(--oa-ink2)}
 #category .icon{width:13px;height:13px}
@@ -167,8 +168,8 @@ main .item{justify-content:flex-start;gap:9px;height:var(--oa-row);text-align:le
 .avatar.tint4{background:var(--oa-id5)}
 :root[data-theme=ash] .avatar{box-shadow:inset 0 0 0 1px var(--oa-av-ring)}
 #people .avatar:after,#me .avatar:after{content:'';display:block;position:absolute;bottom:-3px;right:-3px;width:8px;height:8px;border-radius:50%;background:var(--oa-live);border:3px solid var(--oa-s1);box-sizing:content-box}
-#online{min-height:var(--head);align-items:end;padding-bottom:8px}
-main:not(.inCall) #online{align-items:center;padding-bottom:0;margin-bottom:10px;box-shadow:inset 0 -1px 0 var(--oa-rule)}
+/* #online is the People column head (.sn-colhd, shell-nav.css). */
+#online{margin-bottom:10px}
 .members{box-shadow:inset 1px 0 var(--oa-rule)}
 #people{padding:0 8px}
 #people .item{height:43px;font-size:14px}
@@ -259,7 +260,6 @@ main .controls button.off,main .controls button.off:hover{background:var(--oa-at
 #callBar button:hover{background:var(--oa-s4);color:var(--oa-ink)}
 #callBar button.off,#callBar button.off:hover{background:var(--oa-attn);color:var(--oa-attn-ink)}
 #callBar #hangup{width:auto;margin-inline-start:10px;padding:0 14px;gap:8px;font-size:13.5px;font-weight:600}
-#callBar #hangup::after{content:'Leave'}
 @media(max-width:1020px){main{--servers:58px;--channels:222px}
 main.withMembers{--side:200px}
 .threadIntro h2{font-size:24px}

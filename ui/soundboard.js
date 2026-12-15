@@ -1,11 +1,16 @@
-// Local Soundboard: the On Air Cart Wall docked under the stage, its edit
-// and category dialogs, Settings > Soundboard, and the rack's Board bug
+// Local Soundboard: the On Air Cart Wall as the right column's Sounds panel
+// (shell-nav-ux-027 §3.4: Sounds, #channel, Stop all, ×; search, category
+// chips, two-column carts, the two faders at the bottom), its edit and
+// category dialogs, Settings > Soundboard, and the rack's Board bug
 // (contract-026 §6.2, §6.7, §7.2). All sound work is ui/soundboard-engine.js;
 // this file only renders and forwards the user's actions.
 //
-//   const board=createSoundboard({api, $, warn, state, voice, whisper, openCall})
-//   board.update()  after every roster (notes, Board bug)
-//   board.reset()   on disconnect (stops clips, closes the wall)
+//   const board=createSoundboard({api, $, warn, state, voice, whisper, layout})
+//   layout.show(on)  asks the app to open / close the Sounds column (the app
+//                    owns the one right column and calls board.column(on))
+//   board.column(on) paints the column open or closed (from the app only)
+//   board.update()   after every roster (notes, Board bug, #channel)
+//   board.reset()    on disconnect (stops clips, closes the column)
 //   board.toggle() · board.open() · board.close() · board.engine
 //
 // Gesture rule: import(), drop(), update(), reorder(), setCategories(),
@@ -13,7 +18,7 @@
 // key or drop handler (preload checks navigator.userActivation, and stages a
 // trusted OS drop for that one task only).
 // Nothing here renders emoji (D7) or uses markup strings: DOM nodes only.
-import {icon,glyph} from './icons.js'
+import {icon} from './icons.js'
 import {tally} from './tally.js'
 import {hotkeys,bindFromEvent} from './hotkeys.js'
 import {createSoundboardEngine} from './soundboard-engine.js'
@@ -118,7 +123,7 @@ const NOTES={
   whispering:{icon:'triangle-alert',text:'Sounds stop while you whisper.'},
 }
 
-export function createSoundboard({api=window.stage,$=id=>document.getElementById(id),warn=()=>{},state=()=>null,voice=()=>null,whisper=()=>null,openCall=()=>{}}={}){
+export function createSoundboard({api=window.stage,$=id=>document.getElementById(id),warn=()=>{},state=()=>null,voice=()=>null,whisper=()=>null,layout={show:()=>{}}}={}){
   const engine=createSoundboardEngine({api,voice,state,whisper})
   const wall=$('soundboard')
   let lib=engine.library, playing=[], reason=null, offReason=null, open=false, tab='all', query=''
@@ -135,14 +140,16 @@ export function createSoundboard({api=window.stage,$=id=>document.getElementById
   // =====================================================================
   // Cart wall
   // =====================================================================
-  const title=h('h2',{class:'sbTitle',id:'sbTitle',text:'Soundboard'})
+  const title=h('h2',{class:'sbTitle',id:'sbTitle',text:'Sounds'})
+  const context=h('small',{class:'sbContext',id:'sbContext'})
+  const closeBtn=h('button',{type:'button',class:'oa-icbtn sbClose',id:'sbClose','aria-label':`Close sounds (${SHORTCUT.label})`,title:`Close sounds (${SHORTCUT.label})`},svg('close'))
   const tabs=h('div',{class:'sbTabs',role:'tablist','aria-label':'Sound categories'})
   const more=h('button',{type:'button',class:'sbTab sbMore','aria-haspopup':'menu','aria-expanded':'false',hidden:true},h('span',{text:'More'}),svg('down'))
   const search=h('input',{type:'search',id:'sbSearch',placeholder:'Search sounds','aria-label':'Search sounds',autocomplete:'off',spellcheck:'false',maxlength:'40'})
   const searchBox=h('label',{class:'oa-input sbSearch'},svg('search'),search)
   const stopAll=h('button',{type:'button',class:'oa-stopall sbStopAll',id:'sbStopAll','aria-keyshortcuts':'Escape',title:'Stop all sounds (Esc)'},svg('square'),h('span',{text:'Stop all'}))
-  const head=h('div',{class:'sbHead'},title,h('div',{class:'sbTabRow'},tabs,more),searchBox,stopAll)
-  const grid=h('div',{class:'sbGrid',id:'sbGrid',role:'group','aria-label':'Sounds'})
+  const head=h('header',{class:'sn-colhd sbHead'},title,context,stopAll,closeBtn)
+  const grid=h('div',{class:'sbGrid sn-carts',id:'sbGrid',role:'group','aria-label':'Sounds'})
   const addCart=h('button',{type:'button',class:'oa-cart is-add sbAdd',id:'sbAdd','aria-label':'Add sounds from your PC'},svg('plus'),h('span',{class:'sbAddText',text:'Add sounds'}))
   const emptyAdd=btn('Add sounds','oa-btn--primary',()=>importSounds(emptyAdd),{ic:'plus',id:'sbEmptyAdd'})
   const empty=h('div',{class:'oa-empty sbEmpty',id:'sbEmpty',hidden:true},
@@ -157,9 +164,11 @@ export function createSoundboard({api=window.stage,$=id=>document.getElementById
   const usageLine=h('span',{class:'sbUsage',text:'Up to 256 sounds, on this PC.'})
   // The status line sits at the end of the mix row in place of the storage
   // line while it has something to say (no layout shift under the grid).
-  const mix=h('div',{class:'sbMix'},faders.broadcast.root,faders.monitor.root,status,usageLine)
-  wall?.replaceChildren(head,grid,empty,noMatch,note,mix)
+  const mix=h('div',{class:'sbMix sn-mix'},faders.broadcast.root,faders.monitor.root,h('div',{class:'sbMixLine'},status,usageLine))
+  const body=h('div',{class:'sn-sounds sbBody'},searchBox,h('div',{class:'sbTabRow'},tabs,more),note,grid,empty,noMatch,mix)
+  wall?.replaceChildren(head,body)
   wall?.setAttribute('aria-labelledby','sbTitle')
+  closeBtn.addEventListener('click',()=>{ restoreTo=opener ?? $('snSounds'); layout.show(false) })
 
   function fader(key,label,hint){
     const input=h('input',{type:'range',class:'sbRange',min:'0',max:'100',step:'5',id:'sbFader-'+key,'aria-label':`${label} volume`,title:hint})
@@ -407,7 +416,7 @@ export function createSoundboard({api=window.stage,$=id=>document.getElementById
     if(e.key!=='Escape' || e.defaultPrevented || menu) return
     e.preventDefault(); e.stopPropagation()
     if(playing.some(p=>!p.stopping)){ void engine.stopAll(); say('Stopped all sounds.',2000) }
-    else close({restore:true})
+    else { restoreTo=opener; layout.show(false) }
   })
 
   // ---------- keyboard: roving focus, reorder, menu ----------
@@ -466,8 +475,11 @@ export function createSoundboard({api=window.stage,$=id=>document.getElementById
       else{ const node=carts.get(id); node?.focus(); const clip=lib.clips.find(c=>c.id===id); say(`Moved ${clip?.name ?? 'the sound'} to position ${lib.clips.findIndex(c=>c.id===id)+1}.`,2500) }
     })
   }
-  // Pointer drag to reorder (6 px threshold, so a click still plays).
+  // Pointer drag to reorder (6 px threshold, so a click still plays). Where
+  // the sound will land is a dashed slot in the grid and the carts reflow
+  // around it (S1: never a bar on one edge).
   let drag=null
+  const slot=h('div',{class:'oa-cart is-slot sbSlot','aria-hidden':'true'})
   grid.addEventListener('pointerdown',e=>{
     const cart=e.button===0 && e.target.closest('.sbCart[data-id]')
     drag=cart ? {id:cart.dataset.id,node:cart,x:e.clientX,y:e.clientY,pointer:e.pointerId,active:false,target:null} : null
@@ -480,11 +492,14 @@ export function createSoundboard({api=window.stage,$=id=>document.getElementById
       try { drag.node.setPointerCapture(e.pointerId) } catch { /* released */ }
       drag.node.classList.add('is-drag')
     }
-    const over=document.elementFromPoint(e.clientX,e.clientY)?.closest('.sbCart[data-id]')
-    if(drag.target && drag.target.node!==over) drag.target.node.classList.remove('is-before','is-after')
-    if(!over || over===drag.node){ drag.target=null; return }
+    const hit=document.elementFromPoint(e.clientX,e.clientY)
+    // Over the slot itself: keep it where it is (no jitter while it reflows).
+    if(hit?.closest('.sbSlot')) return
+    const over=hit?.closest('.sbCart[data-id]')
+    if(!over || over===drag.node){ drag.target=null; slot.remove(); return }
     const r=over.getBoundingClientRect(), where=e.clientX<r.left+r.width/2 ? 'before' : 'after'
-    over.classList.toggle('is-before',where==='before'); over.classList.toggle('is-after',where==='after')
+    if(drag.target?.node===over && drag.target.where===where) return
+    if(where==='before') over.before(slot); else over.after(slot)
     drag.target={node:over,where}
   })
   const endDrag=commit=>e=>{
@@ -493,7 +508,7 @@ export function createSoundboard({api=window.stage,$=id=>document.getElementById
     drag=null
     if(!d.active) return
     d.node.classList.remove('is-drag')
-    d.target?.node.classList.remove('is-before','is-after')
+    slot.remove()
     suppressClick=true
     setTimeout(()=>{ suppressClick=false },0)
     if(commit && d.target) reorder(d.id,d.target.node.dataset.id,d.target.where)
@@ -1067,22 +1082,15 @@ export function createSoundboard({api=window.stage,$=id=>document.getElementById
   }
 
   // =====================================================================
-  // Openers: dock button, call strip button, rack Board bug, Ctrl+Shift+B
+  // Openers: the top bar's Sounds button, the rack's Board bug and
+  // Ctrl+Shift+B. The app owns the one right column: every opener asks it
+  // (layout.show), and it paints this panel through column(on).
   // =====================================================================
-  const dockBtn=$('soundboardBtn'), stripBtn=$('callBoard')
-  for(const b of [dockBtn,stripBtn].filter(Boolean)){
-    glyph(b,'audio-lines',`Soundboard (${SHORTCUT.label})`)
-    b.setAttribute('aria-controls','soundboard'); b.setAttribute('aria-keyshortcuts',SHORTCUT.aria)
-    b.addEventListener('click',()=>toggle(b))
-  }
+  const barBtn=$('snSounds')
+  // The bar button keeps the app's label and pressed state; this only adds
+  // the red on-air look while a sound plays to the channel.
   function paintButtons(){
-    const air=onAir()
-    for(const b of [dockBtn,stripBtn].filter(Boolean)){
-      setAttr(b,'aria-pressed',String(open))
-      b.classList.toggle('is-onair',air && (b===dockBtn || !open))
-      const label=`Soundboard${air?', on air':''} (${SHORTCUT.label})`
-      setAttr(b,'aria-label',label); if(b.title!==label) b.title=label
-    }
+    barBtn?.classList.toggle('is-onair',onAir() && !open)
   }
   function paintTally(){
     if(!state()) return
@@ -1091,7 +1099,7 @@ export function createSoundboard({api=window.stage,$=id=>document.getElementById
     if(key===tallyKey) return
     tallyKey=key
     tally.set('board',show ? {tone:air?'rec':'off',icon:'audio-lines',text:'Board',
-      label:air?'Soundboard on air to the channel. Open the soundboard':open?'Soundboard open. Close it':'Open the soundboard',
+      label:air?'Sounds on air to the channel. Open Sounds':open?'Sounds open. Close it':'Open Sounds',
       action:()=>boardBug()} : null)
   }
   // Closed: open and focus. Open but focus elsewhere: focus it. Open and
@@ -1099,43 +1107,56 @@ export function createSoundboard({api=window.stage,$=id=>document.getElementById
   let leftWallAt=-Infinity
   wall?.addEventListener('focusout',e=>{ if(!wall.contains(e.relatedTarget)) leftWallAt=performance.now() })
   function boardBug(){
-    if(!open || !wall.checkVisibility()) return show({focus:true})
+    if(!open || !wall.checkVisibility()) return request(true,{focus:true})
     if(!wall.contains(document.activeElement) && performance.now()-leftWallAt>600) return focusWall()
-    close({restore:false})
+    layout.show(false)
   }
   function focusWall(){
     const target=grid.querySelector('button[tabindex="0"]') ?? (empty.hidden ? addCart : emptyAdd)
     target?.focus()
   }
-  let opener=null
-  function show({focus=false,from=null}={}){
+  // opener: where focus goes back when the column closes from inside it.
+  let opener=null, restoreTo=null, focusOnOpen=false
+  function request(on,{focus=false,from=null}={}){
+    if(!wall || !state()) return
+    if(on){
+      opener=from ?? (document.activeElement instanceof HTMLElement && !wall.contains(document.activeElement) ? document.activeElement : null)
+      focusOnOpen=focus
+    }
+    layout.show(on)
+  }
+  // Painted by the app (its panels()): the column shows or goes.
+  function column(on){
     if(!wall) return
-    if(!state()) return
-    openCall()
-    opener=from ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
-    open=true
-    wall.hidden=false
-    offReason?.(); offReason=engine.on('blockedReason',onReason)
-    reason=engine.blockedReason
-    paintNote(); paintSettings(); renderTabs(); renderGrid(); paintButtons(); paintTally()
-    requestAnimationFrame(()=>overflow())
-    if(focus) focusWall()
+    if(on && !open){
+      open=true
+      wall.hidden=false
+      offReason?.(); offReason=engine.on('blockedReason',onReason)
+      reason=engine.blockedReason
+      paintContext(); paintNote(); paintSettings(); renderTabs(); renderGrid(); paintButtons(); paintTally()
+      requestAnimationFrame(()=>overflow())
+      if(focusOnOpen) focusWall()
+      focusOnOpen=false
+    }else if(!on && open){
+      open=false
+      wall.hidden=true; wall.classList.remove('is-dropping')
+      offReason?.(); offReason=null
+      closeMenu(false)
+      paintButtons(); paintTally()
+      const back=restoreTo
+      restoreTo=null
+      if(back?.isConnected && !back.closest('[hidden],[inert]')) back.focus()
+      opener=null
+    }
   }
-  function close({restore=true}={}){
-    if(!open) return
-    open=false
-    if(wall){ wall.hidden=true; wall.classList.remove('is-dropping') }
-    offReason?.(); offReason=null
-    closeMenu(false)
-    paintButtons(); paintTally()
-    if(restore && opener?.isConnected && !opener.closest('[hidden],[inert]')) opener.focus()
-    opener=null
+  function paintContext(){
+    const s=state(), name=s?.channels?.find(c=>c.id===s.channel)?.name
+    setText(context,name ? `#${name}` : '')
   }
-  // Open and on screen: close. Open but hidden (text chat view): bring the
-  // call back with it. Closed: open and focus.
+  // Open and on screen: close. Otherwise open it and focus the carts.
   function toggle(from){
-    if(open && wall.checkVisibility()) return close({restore:false})
-    show({focus:true,from})
+    if(open && wall.checkVisibility()) return request(false)
+    request(true,{focus:true,from})
   }
   addEventListener('keydown',e=>{
     if(!e.ctrlKey || !e.shiftKey || e.altKey || e.metaKey || e.code!=='KeyB' || e.repeat) return
@@ -1151,20 +1172,21 @@ export function createSoundboard({api=window.stage,$=id=>document.getElementById
 
   return {
     engine,
-    get open(){ return open },
+    get shown(){ return open },
     toggle:()=>toggle(null),
-    open:()=>show({focus:true}),
-    close:()=>close(),
-    // After every roster: Board bug, gating note while the wall shows.
+    open:()=>request(true,{focus:true}),
+    close:()=>request(false),
+    column,
+    // After every roster: Board bug, #channel, gating note while it shows.
     update(){
       if(!state()) return
-      if(open){ const r=engine.blockedReason; if(r!==reason){ reason=r; paintNote() } }
+      if(open){ const r=engine.blockedReason; if(r!==reason){ reason=r; paintNote() } paintContext() }
       paintTally(); paintButtons()
     },
-    // Disconnect: stop everything, close the wall and its dialogs.
+    // Disconnect: stop everything, close the column and its dialogs.
     reset(){
       void engine.stopAll()
-      close({restore:false})
+      column(false)
       tallyKey=''
       errors=[]; failed.clear(); progressAt.clear()
       for(const f of fills.values()){ f.anim?.cancel(); f.node.remove() }
@@ -1172,6 +1194,7 @@ export function createSoundboard({api=window.stage,$=id=>document.getElementById
       playing=[]; reason=null; query=''; search.value=''; tab='all'
       for(const d of [edit?.d,cats?.d]) if(d?.open) d.close('cancel')
       say('',0)
+      setText(context,'')
       paintButtons()
     },
   }

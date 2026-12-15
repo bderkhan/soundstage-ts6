@@ -59,7 +59,10 @@ async function serverKey(salt,address){
 // A drag must travel this far (CSS px) before it starts; shorter is a click.
 const DRAG_THRESHOLD=6
 
-export function createChannelTree({choose,renderPeer,openChat,drop}){
+// join(c): join voice in that channel (moving there first when needed);
+// browsing(): connected with voice off, so voice rows offer Join on hover
+// and focus (shell-nav-ux-027 V1).
+export function createChannelTree({choose,renderPeer,openChat,drop,join=null,browsing=()=>false}){
   const category=document.getElementById('category'), channels=document.getElementById('channels')
   const filter=document.getElementById('filter'), collapsed=new Set()
   let current, byId=new Map(), people=new Map(), last=null
@@ -299,6 +302,8 @@ export function createChannelTree({choose,renderPeer,openChat,drop}){
       for(let b=byId.get(current)?.parent;b;b=b.parent) collapsed.delete(b.channel.id)
     }
     for(const id of collapsed) if(!byId.has(id)) collapsed.delete(id)
+    const voiceOff=!!browsing()
+    channels.classList.toggle('sn-browsing',voiceOff)
 
     function groupFor(branch){
       const {channel:c,people,children,inside,childUnread}=branch
@@ -325,6 +330,16 @@ export function createChannelTree({choose,renderPeer,openChat,drop}){
         chat.onclick=()=>openChat()
         row.classList.add('hasChat')
         group.append(chat)
+      }
+      // Browsing: Join on hover or focus, the one place you join from.
+      if(join && voiceOff){
+        const go=el('button','rowJoin')
+        go.type='button'
+        go.title=`Join ${c.name}`+(c.locked?' (needs its password)':'')
+        go.setAttribute('aria-label',go.title)
+        go.append(icon('speaker'),el('span','','Join'))
+        go.onclick=e=>{ e.stopPropagation(); join(c) }
+        group.append(go)
       }
       for(const p of people) renderPeer(group,p,c)
       if(children.length){
@@ -367,6 +382,7 @@ export function createChannelTree({choose,renderPeer,openChat,drop}){
     close();collapsed.clear();byId.clear();people.clear();current=null;last=null
     address=null;restore=null
     channels.replaceChildren();channels.hidden=false
+    channels.classList.remove('sn-browsing')
     updateCategory()
   }
   return {render,reset,open,server}

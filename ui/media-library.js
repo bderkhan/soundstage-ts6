@@ -293,7 +293,7 @@ function nativePlayer(node){
 
 export function createMediaLibrary({api,warn,layout,server,people,channels}){
   const $=id=>document.getElementById(id)
-  const column=$('sideFiles'), stage=$('mlStage'), chat=$('conversation'), hint=$('fileDropHint'), trigger=$('files')
+  const column=$('sideFiles'), stage=$('mlStage'), chat=$('conversation'), hint=$('fileDropHint')
   const ask=(op,arg)=>api.mediaLibrary(op,arg).then(r=>r && typeof r==='object'?r:{error:'File request failed. Try again.'},()=>({error:'File request failed. Try again.'}))
   // ---- state
   let scope=null, here=null, serverName='', visible=false, shown=false, gen=0
@@ -306,30 +306,17 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
   let keys=new Map()      // ref -> fact key
   const say=el('div',{class:'ml-sr',role:'status','aria-live':'polite'})
 
-  // ---- column skeleton
-  const tab=(id,label,on)=>el('button',{type:'button',role:'tab',id,class:'ml-tab','aria-selected':String(on),tabIndex:on?0:-1},label)
-  const tabChat=tab('tabChat','Chat',false), tabPeople=tab('tabPeople','People',false), tabFiles=tab('tabFiles','Files',true)
-  const peopleN=el('span',{class:'n'})
-  tabPeople.append(peopleN)
-  tabChat.onclick=()=>layout.chat()
-  tabPeople.onclick=()=>layout.people()
-  tabFiles.onclick=()=>listEl.focus()
-  const tabs=el('div',{class:'ml-tabs',role:'tablist','aria-label':'Side panel'},tabChat,tabPeople,tabFiles)
-  tabs.onkeydown=e=>{
-    const order=[tabChat,tabPeople,tabFiles], i=order.indexOf(document.activeElement)
-    const n={ArrowRight:i+1,ArrowLeft:i-1,Home:0,End:2}[e.key]
-    if(i<0 || n===undefined) return
-    e.preventDefault(); order[(n+3)%3].focus()
-  }
+  // ---- column skeleton: the right column's head (shell-nav-ux-027 §3.4):
+  // Files, the channel it lists, Upload, ×. The top bar's panel switch is
+  // the only switcher between Chat, People, Files and Sounds.
+  const titleEl=el('h2',{id:'mlTitle',text:'Files'}), ctxEl=el('small',{id:'mlContext'})
   const uploadBtn=el('button',{type:'button',class:'oa-icbtn',id:'mlUpload','aria-label':'Upload a file',title:'Upload a file'},ic('upload'))
   uploadBtn.onclick=()=>upload()
-  column.setAttribute('aria-labelledby','tabFiles')
-  column.setAttribute('role','tabpanel')
+  column.setAttribute('aria-labelledby','mlTitle')
   column.classList.add('chat','ml')
-  // × closes the side column, as in the Chat and People heads (contract M1).
-  const closeBtn=el('button',{type:'button',class:'sideClose',id:'mlClose','aria-label':'Close channel files',title:'Close channel files'},ic('x','icon'))
+  const closeBtn=el('button',{type:'button',class:'oa-icbtn sideClose',id:'mlClose','aria-label':'Close files',title:'Close files (Esc)'},ic('x','icon'))
   closeBtn.onclick=()=>layout.close?.()
-  const head=el('div',{class:'hd'},tabs,uploadBtn,closeBtn)
+  const head=el('div',{class:'hd sn-colhd'},titleEl,ctxEl,uploadBtn,closeBtn)
   const dropCard=el('form',{class:'ml-drop',hidden:true,'aria-labelledby':'mlDropTitle'})
   const askCard=el('form',{class:'ml-drop ml-pw-ask',hidden:true,autocomplete:'off'})
   // Space block
@@ -369,14 +356,6 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
   const resultEl=el('div',{class:'ml-result',id:'mlResult',hidden:true})
   column.replaceChildren(head,dropCard,askCard,space,note,filter,listEl,stateEl,foot,resultEl,say)
 
-  // Call strip toggle (the folder button), beside Open chat.
-  const callFiles=el('button',{type:'button',id:'callFiles','aria-pressed':'false','aria-label':'Channel files',title:'Channel files'},ic('folder','icon'))
-  callFiles.onclick=()=>toggle()
-  $('chatView')?.before(callFiles)
-  trigger.replaceChildren(ic('folder','icon'))
-  trigger.title=trigger.ariaLabel='Channel files'
-  trigger.removeAttribute('aria-haspopup')
-  trigger.onclick=()=>toggle()
 
   // ---- menus (popover, positioned under their button)
   let menuEl=null
@@ -1080,6 +1059,8 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
     Object.assign(viewer,{open:true,entry:e,id:idOf(e),key:keys.get(e.ref),preview:null,duration:0,kind:viewKind(e.name),editable:false})
     stage.hidden=false
     main().classList.add('mlPlaying')
+    // The content area shows the viewer (also while browsing, voice off).
+    layout.viewer?.(true)
     msg.hidden=true; setMedia(null)
     ltName.textContent=safe(e.name)
     ltSub.textContent=`Channel file${e.modified?`, ${day(e.modified)}`:''}`
@@ -1333,11 +1314,12 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
     Object.assign(viewer,{open:false,entry:null,id:null,preview:null,live:''})
     stage.hidden=true
     main().classList.remove('mlPlaying')
+    layout.viewer?.(false)
     unmuteLive()
     renderList()
     const r=entries().find(e=>idOf(e)===id)
     const n=r && $('mlRow-'+r.ref)
-    if(n && shown){ focusKey=r.ref; n.tabIndex=0; n.focus() } else if(!main().hidden) ($('callFiles') ?? $('call'))?.focus()
+    if(n && shown){ focusKey=r.ref; n.tabIndex=0; n.focus() } else if(!main().hidden) $('snFiles')?.focus()
   }
   const main=()=>document.querySelector('main')
   // Leaving the call view ends the file (it has no other place to play).
@@ -1349,14 +1331,12 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
     const was=shown
     shown=!!on
     column.hidden=!shown
-    callFiles.setAttribute('aria-pressed',String(shown))
-    trigger.setAttribute('aria-pressed',String(shown))
     if(shown && !was){
       if(!viewing) viewing=here?.id ?? null
       // Opening Files is the user's press: list now (listing only).
       if(!list && busy!=='scan' && viewing) void scan()
       else render()
-      tabFiles.focus({preventScroll:true})
+      if(!column.contains(document.activeElement)) listEl.focus({preventScroll:true})
     }
     if(!shown && was){ menuEl?.hidePopover?.() }
   }
@@ -1366,8 +1346,6 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
     const moved=here && cid && here.id!==cid
     scope=id; serverName=srv || ''
     visible=!!id && isShown
-    trigger.hidden=!visible
-    callFiles.hidden=!id
     if(moved){
       if(viewer.open) closeViewer()
       if(viewing===here.id){ viewing=cid; list=null; selected.clear(); result=null; refused.clear(); status='idle'; note.hidden=true; scanGen++; busy=busy==='scan'?null:busy }
@@ -1375,8 +1353,8 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
     // The voice channel you are in (the viewed chat may be another one).
     here=cid?{id:cid,name:state.channels?.find(c=>c.id===cid)?.name || name || 'channel'}:null
     if(!viewing) viewing=here?.id ?? null
-    peopleN.textContent=String(people())
-    tabPeople.setAttribute('aria-label',`People, ${people()}`)
+    const ctx=here ? `#${here.name}` : ''
+    if(ctxEl.textContent!==ctx) ctxEl.textContent=ctx
     if(shown && !moved) renderSpace()
     else if(shown) render()
   }
@@ -1393,8 +1371,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
     if(confirmDlg.open) confirmDlg.close()
     scope=null; here=null; viewing=null; list=null; status='idle'; selected.clear(); result=null; refused.clear(); noted.clear(); deleting.clear()
     busy=null; transfer=null; uploading=false; footMsg=null; lateUpload=null; facts.clear(); keys.clear(); note.hidden=true; kind='all'; sort='size'
-    trigger.hidden=true
-    callFiles.hidden=true
+    ctxEl.textContent=''
     if(shown) layout.show(false)
     column_(false)
     // Nothing of the old server's listing stays in the page.
@@ -1402,8 +1379,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
   }
   column.hidden=true
   stage.hidden=true
-  callFiles.hidden=true
   render()
-  return {update,reset,progress,toggle,column:column_,get shown(){ return shown },get viewing(){ return viewer.open },closeViewer,
+  return {update,reset,progress,toggle,column:column_,get shown(){ return shown },get viewing(){ return viewer.open },get available(){ return !!scope },closeViewer,
     escape(){ if(menuEl){ menuEl.hidePopover(); return true } if(selected.size){ clear(); return true } return false }}
 }

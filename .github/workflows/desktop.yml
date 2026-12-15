@@ -58,6 +58,9 @@ jobs:
       - name: Bundled Clip Ears runtime and model match pinned manifests
         if: runner.os == 'Linux'
         run: node scripts/vendor-clip-ears.mjs --check
+      - name: No one-edge stripes in ui CSS
+        if: runner.os == 'Linux'
+        run: bash scripts/no-left-bars.sh ui
       - name: Launch Windows UI
         if: runner.os == 'Windows'
         run: npx --no-install electron scripts/smoke.cjs

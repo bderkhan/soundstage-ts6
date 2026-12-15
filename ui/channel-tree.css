@@ -1,6 +1,7 @@
 /* Indent once per level, but keep room for the participant and Watch controls. */
 #channels .channelGroup{position:relative;margin:0 0 2px}
-#channels .channelChildren{margin-inline-start:10px;border-inline-start:1px solid var(--oa-rule);padding-inline-start:3px}
+/* Nesting is indent only (no guide line on the left: shell-nav-ux-027 S1). */
+#channels .channelChildren{margin-inline-start:12px}
 #channels .depth3>.channelChildren{margin:0;padding:0;border:0}
 #channels .channelGroup>.item{padding-inline-start:23px;gap:7px}
 #channels .branchToggle{position:absolute;inset:3px auto auto 0;width:22px;height:30px;padding:0}

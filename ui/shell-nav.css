@@ -1,0 +1,151 @@
+/* Soundstage shell navigation (shell-nav-ux-027, Options A + V1 + S1).
+   From the design's src/shell-nav.css: the blocks for options B, C and V2
+   and the editor-frame mock (sn-ed and friends, drawn by the plates only; the real
+   editor is ui/editor/) are not shipped. Selectors follow the live DOM
+   (#server, #modMenu, #channels .item, #voicePanel, #callBar), the .sn-*
+   classes come with the markup in index.html / app.js / soundboard.js.
+   Linked last, after onair.css. Every value is a token; no colour literal.
+   Active states are fills, rings or type weight: never a bar on one edge. */
+
+/* ---------- Server name: opens its menu (Server tools, Leave voice, Disconnect) ---------- */
+#server[role=button]{cursor:pointer}
+#server[role=button]:hover{background:var(--oa-s3)}
+#server[role=button]:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:-2px}
+#server .snChev{width:16px;height:16px;margin-inline-start:6px;vertical-align:-2px;color:var(--oa-ink2)}
+/* Two-line items (Leave voice, Disconnect): name, then what it does. */
+#modMenu [role=menuitem].is-two{display:flex;align-items:flex-start;gap:10px;padding:7px 10px;white-space:normal;flex:none}
+#modMenu [role=menuitem].is-two>.icon{flex:none;width:16px;height:16px;margin-top:2px;color:var(--oa-ink2)}
+#modMenu [role=menuitem].is-two>span{min-width:0}
+#modMenu [role=menuitem].is-two b{display:block;font-weight:500}
+#modMenu [role=menuitem].is-two small{display:block;font-size:12px;color:var(--oa-ink3);font-weight:500;margin-top:1px}
+
+/* ---------- Channel tree: Join on a voice row while browsing (V1) ---------- */
+#channels .rowJoin{display:none;position:absolute;inset-block-start:5px;inset-inline-end:4px;z-index:1;height:24px;padding:0 9px;gap:5px;border-radius:var(--oa-r-ctl);background:var(--oa-plate);color:var(--oa-plate-ink);font-size:12.5px;font-weight:700;align-items:center}
+#channels .rowJoin .icon{width:14px;height:14px;color:inherit}
+#channels .rowJoin:hover{background:color-mix(in srgb,var(--oa-plate) 86%,var(--oa-s4));color:var(--oa-plate-ink)}
+#channels .rowJoin:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+#channels.sn-browsing .channelGroup:is(:hover,:focus-within)>.rowJoin{display:inline-flex}
+#channels.sn-browsing .channelGroup:is(:hover,:focus-within)>.rowJoin~.rowChat{display:none}
+#channels.sn-browsing .channelGroup:is(:hover,:focus-within)>.item .count{visibility:hidden}
+
+/* ---------- Voice panel (dock, above your name) ---------- */
+.sn-vp{min-width:0}
+.sn-vp[data-state=live] #ping{color:var(--oa-live-text)}
+.sn-vp[data-state=browse] #ping{color:var(--oa-ink2)}
+.sn-vp[data-state=joining] #ping{color:var(--oa-ink)}
+.sn-vp:not([data-state=live]) #ping .icon{display:block;width:14px;height:14px}
+/* Leave voice / Join voice: labelled, in the dock and the call bar. */
+#voicePanel .sn-leave{display:inline-flex;align-items:center;gap:6px;width:auto;height:30px;padding:0 10px;border-radius:var(--oa-r-ctl);background:var(--oa-s3);color:var(--oa-ink);font-size:13px;font-weight:600;white-space:nowrap;flex:none}
+#voicePanel .sn-leave:hover{background:var(--oa-s4);color:var(--oa-ink)}
+#voicePanel .sn-leave.joinVoice{background:var(--oa-plate);color:var(--oa-plate-ink)}
+#voicePanel .sn-leave.joinVoice:hover{background:color-mix(in srgb,var(--oa-plate) 86%,var(--oa-s4))}
+.sn-leave .icon{width:16px;height:16px}
+#callBar .sn-leave .lbl{white-space:nowrap}
+
+/* ---------- Top bar: same slots, same order, everywhere ---------- */
+/* Two names: desktop.css's rack rules query "hd", this file's "snbar". */
+.sn-bar{position:relative;gap:6px;container:hd snbar / inline-size}
+.sn-chtoggle{display:none}
+@media (max-width:1159px){.sn-bar>.sn-chtoggle{display:flex}}
+/* Where you are. One place = a title; a workspace open = two tabs. */
+.sn-place{display:flex;align-items:center;gap:8px;min-width:0;flex:0 1 auto;max-width:42%;padding:0 4px}
+.sn-place[hidden]{display:none}
+.sn-topic{flex:0 1 auto;min-width:0;padding-left:6px}
+.sn-topic:not(:empty)::before{content:"·";margin-right:8px;color:var(--oa-ink3)}
+.sn-wtabs{display:flex;align-items:center;gap:4px;min-width:0;flex:0 1 auto}
+.sn-wtabs[hidden]{display:none}
+.sn-wtab{display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 12px;border-radius:var(--oa-r-ctl);background:none;color:var(--oa-ink2);font-size:14px;font-weight:550;white-space:nowrap;min-width:0;flex:0 1 auto}
+.sn-wtab[hidden]{display:none}
+.sn-wtab .lbl{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.sn-wtab>.icon{flex:none;width:18px;height:18px;color:var(--oa-ink3)}
+main .sn-wtab:hover{background:var(--oa-s3);color:var(--oa-ink)}
+main .sn-wtab[aria-selected=true]{background:var(--oa-s3);color:var(--oa-ink);font-weight:700}
+.sn-wtab[aria-selected=true]>.icon{color:var(--oa-ink)}
+.sn-wtab.is-voice>.icon{color:var(--oa-live)}
+.sn-wtab .x{display:grid;place-items:center;width:24px;height:24px;margin-right:-6px;border-radius:3px;color:var(--oa-ink2);flex:none}
+.sn-wtab .x:hover{background:var(--oa-s4);color:var(--oa-ink)}
+.sn-wtab .x .icon{width:16px;height:16px}
+.sn-wtab:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:-2px}
+:root[data-theme=onyx] .sn-wtab[aria-selected=true]{box-shadow:inset 0 0 0 1px var(--oa-rule)}
+/* Before you connect the editor tab stands alone (no place tab). */
+.sn-bar .oa-rack{margin-left:auto}
+.sn-bar>.sn-topic{margin-right:auto}
+.sn-bar>.sn-topic~.oa-rack{margin-left:0}
+.sn-bar .vsep{width:1px;height:22px;background:var(--oa-rule);flex:none;margin:0 4px}
+/* Side panel switch: one control for the one right column. */
+.sn-panels{display:flex;gap:2px;flex:none}
+.sn-bar .oa-icbtn{width:34px;height:34px;padding:7px}
+.sn-bar .oa-icbtn .icon{width:20px;height:20px}
+main .sn-panels .oa-icbtn[aria-pressed=true]{background:var(--oa-plate);color:var(--oa-plate-ink)}
+.sn-panels .oa-icbtn[aria-disabled=true]{opacity:.4;cursor:default}
+main .sn-panels .oa-icbtn[aria-disabled=true]:hover{background:none;color:var(--oa-ink2)}
+.sn-tool{flex:none}
+main .sn-tool[aria-pressed=true]{background:var(--oa-s3);color:var(--oa-ink)}
+/* The ⋯ items press the features' own buttons, kept here out of sight (the
+   AI popover anchors to its button: right end of the bar, under ⋯). */
+.sn-bar>.viewTools{position:absolute;right:10px;bottom:0;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none}
+.viewMenu [role=menuitem]:disabled{opacity:.45;cursor:default}
+@container snbar (width < 700px){.sn-topic{display:none}}
+
+/* ---------- Content area: stage, chat page or the Clip editor tab ---------- */
+main.snEditor article{grid-row:1/-1;grid-template-rows:var(--head) minmax(0,1fr);background:var(--oa-s2)}
+main.snEditor article>:is(#callBody,#callBar,#catalog,#mlStage){display:none}
+.sn-edhost{grid-area:2/1/3/-1;position:relative;min-width:0;min-height:0;overflow:hidden;display:flex;flex-direction:column}
+.sn-edhost[hidden]{display:none}
+.sn-edhost>*{flex:1;min-width:0;min-height:0}
+/* A channel file opened from Files while you browse (voice off): the viewer
+   gets the content area; there is no stream wall or call bar to share it. */
+main.snViewerOnly #callBody>:is(#catalog,#theater,#stage){display:none}
+main.inCall.mlPlaying.snViewerOnly article{grid-template-rows:var(--head) auto minmax(0,1fr) 0 auto}
+/* Pre-connect: only the editor tab (no rail, channel list or columns). */
+main.snSolo{grid-template-columns:minmax(0,1fr)}
+main.snSolo>:not(article){display:none}
+main.snSolo article{grid-column:1}
+main.snSolo .sn-bar>:not(.sn-wtabs,#snEditor){display:none}
+main.snSolo .sn-bar>.sn-wtabs{display:flex}
+
+/* ---------- Right column (Chat, People, Files, Sounds): one at a time ---------- */
+.sn-col{background:var(--oa-s1);display:flex;flex-direction:column;min-width:0;min-height:0;box-shadow:inset 1px 0 var(--oa-rule)}
+.sn-col[hidden]{display:none}
+.sn-colhd{height:var(--head);min-height:var(--head);display:flex;align-items:center;gap:8px;padding:0 8px 0 16px;margin:0;box-shadow:inset 0 -1px 0 var(--oa-rule);flex:none;min-width:0;font-size:inherit;font-weight:inherit}
+.sn-colhd[hidden]{display:none}
+.sn-colhd h2{margin:0;font-stretch:var(--oa-w-cnd);font-size:var(--oa-t-17);font-weight:700;white-space:nowrap;color:var(--oa-ink)}
+.sn-colhd small{font-size:13px;color:var(--oa-ink3);font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.sn-colhd>.sideClose,.sn-colhd>.sbClose{margin-left:auto}
+.sn-colhd>#mlUpload+.sideClose{margin-left:0}
+.sn-colhd .oa-stopall{margin-left:auto;height:30px;font-size:13.5px}
+.sn-colhd .oa-stopall+.oa-icbtn{margin-left:0}
+main.withSounds{--side:clamp(300px,26vw,360px)}
+#soundboard{grid-area:1/4/-1}
+.members.sn-col{box-shadow:inset 1px 0 var(--oa-rule)}
+
+/* Sounds column */
+.sn-sounds{flex:1;min-height:0;display:flex;flex-direction:column;gap:10px;padding:12px}
+.sn-carts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:68px;gap:6px;min-height:0;overflow-y:auto;flex:1;align-content:start}
+.sn-mix{display:grid;gap:10px;padding:10px 2px 2px;box-shadow:inset 0 1px 0 var(--oa-rule);flex:none;font-size:12.5px;color:var(--oa-ink2)}
+:root[data-theme=onyx] .sn-col .oa-cart:not(.is-onair){box-shadow:inset 0 0 0 1px var(--oa-rule)}
+
+/* ---------- Browse line: one line above the listed channel's chat (V1) ---------- */
+.sn-browse{display:flex;align-items:center;gap:12px;padding:10px 16px;box-shadow:inset 0 -1px 0 var(--oa-rule);background:var(--oa-s1);flex:none;min-width:0}
+.sn-browse[hidden]{display:none}
+.sn-browse>.icon{flex:none;width:18px;height:18px;color:var(--oa-ink2)}
+.sn-browse p{margin:0;font-size:13.5px;color:var(--oa-ink2);min-width:0;flex:1}
+.sn-browse p b{color:var(--oa-ink);font-weight:650}
+.sn-browse .oa-btn{flex:none;gap:6px}
+.sn-browse .oa-btn .icon{width:16px;height:16px}
+
+/* ---------- Fit rules ---------- */
+@container snbar (width < 720px){
+  .sn-wtab{padding:0 10px}
+}
+@container snbar (width < 620px){
+  .sn-bar{gap:3px;padding:0 6px 0 8px}
+  .sn-bar .vsep{display:none}
+  .sn-bar .sn-panels .oa-icbtn,.sn-bar>.oa-icbtn{width:30px}
+}
+
+/* ---------- S1 rail: the current server is its plate squircle (the pills
+   are removed in place in desktop.css and servers.css). Ash rail: unselected squircles were s3 on s0 (near invisible once nothing
+   else marks them): s1 with a 1 px rule ring. ---------- */
+:root[data-theme=ash] :is(#home,#serverRail button,.srv:not(.on):not(.add)){background:var(--oa-s1);box-shadow:inset 0 0 0 1px var(--oa-rule)}
+:root[data-theme=ash] :is(#home,#serverRail button,.srv:not(.on):not(.add)):is(:hover,:focus-visible){background:var(--oa-s4)}

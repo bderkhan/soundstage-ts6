@@ -1,12 +1,12 @@
-/* Server-broadcast scope banner: a note joined to the composer (amber bar = needs you). */
-#composeScope{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;flex:none;margin:6px 16px 0;padding:6px 6px 10px 12px;border-radius:var(--oa-r-ctl) var(--oa-r-ctl) 0 0;background:var(--oa-s3);box-shadow:inset 3px 0 0 var(--oa-attn);color:var(--oa-ink);font-size:13px;font-weight:600}
-#composeScope::before{content:'';flex:none;inline-size:8px;block-size:8px;border-radius:50%;background:var(--oa-attn)}
+/* Server-broadcast scope banner: a note joined to the composer (amber alert icon = needs you). */
+#composeScope{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;flex:none;margin:6px 16px 0;padding:6px 6px 10px 12px;border-radius:var(--oa-r-ctl) var(--oa-r-ctl) 0 0;background:var(--oa-s3);color:var(--oa-ink);font-size:13px;font-weight:600}
+#composeScope::before{content:"";display:inline-block;flex:none;width:16px;height:16px;margin-inline-end:8px;vertical-align:-3px;margin-inline-end:0;background:var(--oa-attn-text);-webkit-mask:var(--nlb-alert) center/16px no-repeat;mask:var(--nlb-alert) center/16px no-repeat}
 #composeScopeText{flex:1 1 220px;min-width:0}
 main #scopeSwitch{flex:none;margin-inline-start:auto;padding:4px 10px;border-radius:var(--oa-r-ctl);background:transparent;box-shadow:inset 0 0 0 1px var(--oa-edge);color:var(--oa-ink);font-size:12px;font-weight:600}
 main #scopeSwitch:hover{background:var(--oa-s4)}
 /* Broadcast refused (2568): what happened, and the one-click way out. Amber,
    not red: nothing is on air, the user has to act. */
-#broadcastDenied{display:flex;align-items:center;gap:10px;flex:none;margin:8px 16px 0;padding:10px 8px 10px 14px;border:0;border-radius:var(--oa-r-ctl);background:var(--oa-s3);box-shadow:inset 3px 0 0 var(--oa-attn);color:var(--oa-attn-text)}
+#broadcastDenied{display:flex;align-items:center;gap:10px;flex:none;margin:8px 16px 0;padding:10px 8px 10px 14px;border:0;border-radius:var(--oa-r-ctl);background:var(--oa-s3);color:var(--oa-attn-text)}
 #broadcastDenied:not(:empty)::before{content:'';display:inline-block;flex:none;width:14px;height:14px;margin-inline-end:6px;vertical-align:-2px;background:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M12 8L12 12M12 16L12.01 16'/%3E%3C/svg%3E") center/contain no-repeat}
 .deniedText{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;font-size:13px;line-height:1.35}
 .deniedText b{color:var(--oa-ink);font-weight:650}
@@ -16,7 +16,7 @@ main #deniedSwitch:hover{background:color-mix(in srgb,var(--oa-plate) 86%,var(--
 main #deniedDismiss{flex:none;width:28px;height:28px;padding:5px;background:transparent;color:var(--oa-ink2)}
 main #deniedDismiss:hover{background:var(--oa-s4);color:var(--oa-ink)}
 main #deniedDismiss .icon{width:16px;height:16px}
-:root[data-theme=onyx] #composeScope,:root[data-theme=onyx] #broadcastDenied{box-shadow:inset 3px 0 0 var(--oa-attn),inset 0 0 0 1px var(--oa-rule)}
+:root:is([data-theme=onyx],[data-theme=ash]) :is(#composeScope,#broadcastDenied){box-shadow:inset 0 0 0 1px var(--oa-rule)}
 #broadcastDenied:not([hidden])+#composeScope{margin-top:6px}
 /* One way out at a time: the notice's Switch replaces the banner's Open. */
 #broadcastDenied:not([hidden])+#composeScope #scopeSwitch{display:none}
@@ -37,17 +37,18 @@ main .msgAction[data-state=failed]{color:var(--oa-attn-text)}
 #typing{flex:none;block-size:18px;margin:-20px 16px 2px;padding-inline:10px;font-size:12px;line-height:18px;color:var(--oa-ink2);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 #typing:empty{visibility:hidden}
 /* Mentions are amber (needs you). */
-.message.mentioned{background:color-mix(in srgb,var(--oa-attn) 10%,transparent);box-shadow:inset 2px 0 0 var(--oa-attn)}
-.message.mentioned:hover{background:color-mix(in srgb,var(--oa-attn) 16%,transparent)}
+.message.mentioned{background:color-mix(in srgb,var(--oa-attn) 14%,transparent)}
+.message.mentioned:hover{background:color-mix(in srgb,var(--oa-attn) 20%,transparent)}
 #linkConfirm{width:min(460px,80vw)}
 #linkConfirm h2{font-size:20px;font-stretch:var(--oa-w-cnd);font-weight:700}
 #linkConfirm dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 12px;margin:18px 0 10px}
 #linkConfirm dt{color:var(--oa-ink2);font-size:12px;font-weight:600;padding-top:2px}
 #linkConfirm dd{margin:0;min-width:0;overflow-wrap:anywhere;user-select:text}
 #linkHref{font:13px/1.4 var(--oa-font);color:var(--oa-ink)}
-/* Link warnings (punycode, plain http): the .oa-note look. */
-#linkNote{font-size:13px;color:var(--oa-ink2);margin:0 0 8px;padding:8px 10px;border-radius:var(--oa-r-bug);background:var(--oa-s2);box-shadow:inset 3px 0 0 var(--oa-attn)}
-:root[data-theme=onyx] #linkNote{box-shadow:inset 3px 0 0 var(--oa-attn),inset 0 0 0 1px var(--oa-rule)}
+/* Link warnings (punycode, plain http): the .oa-note look (neutral box, leading alert icon). */
+#linkNote{font-size:13px;color:var(--oa-ink2);margin:0 0 8px;padding:8px 10px;border-radius:var(--oa-r-bug);background:var(--oa-s2)}
+#linkNote::before{content:"";display:inline-block;flex:none;width:16px;height:16px;margin-inline-end:8px;vertical-align:-3px;background:var(--oa-attn-text);-webkit-mask:var(--nlb-alert) center/16px no-repeat;mask:var(--nlb-alert) center/16px no-repeat}
+:root:is([data-theme=onyx],[data-theme=ash]) #linkNote{box-shadow:inset 0 0 0 1px var(--oa-rule)}
 #linkConfirm>p{font-size:13px;color:var(--oa-ink2)}
 #linkConfirm .linkActions{display:flex;justify-content:flex-end;gap:8px;margin-top:20px}
 #notifyPrefs{border:0;padding:0;margin:18px 0 0}
