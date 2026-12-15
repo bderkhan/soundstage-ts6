@@ -168,14 +168,22 @@ const userFile=name=>join(app.getPath('userData'),name)
 // SOUNDSTAGE_UPDATES=off (main-process environment): no automatic check,
 // download or install in this run. The saved switch is not changed.
 export const offByEnv=()=>/^(?:off|0|false|no)$/i.test(process.env.SOUNDSTAGE_UPDATES ?? '')
-// On unless the user turned it off (a missing or damaged file means on).
-export function readAuto() {
+// updates.json: {v:1, auto, from?}. auto: on unless the user turned it off
+// (a missing or damaged file means on). from: the version that was running
+// when an update was staged or applied, so the next start can say "Updated".
+function readSettings() {
   try {
     const file=userFile(SETTINGS), stat=lstatSync(file)
-    if (!stat.isFile() || stat.size>4096) return true
+    if (!stat.isFile() || stat.size>4096) return {}
     const data=JSON.parse(readFileSync(file,'utf8'))
-    return !(data?.v===1 && data.auto===false)
-  } catch { return true }
+    return data?.v===1 ? data : {}
+  } catch { return {} }
+}
+export const readAuto=()=>readSettings().auto!==false
+async function writeSettings(changes) {
+  const now=readSettings(), next={v:1,auto:now.auto!==false,...(parseVersion(now.from) ? {from:now.from} : {}),...changes}
+  if (next.from===null) delete next.from
+  await writeJson(userFile(SETTINGS),next)
 }
 // Small JSON files, 0600, written whole (temp + fsync + rename).
 async function writeJson(file,value) {
@@ -291,10 +299,15 @@ export function installUpdater({win,page,trusted,connected,disconnect}) {
   let status='idle', error=null, note=null, release=null, progress=null, ready=null
   let checking=null, downloading=null, installing=false, autoUsed=false, lastCheck=0, pending=null, emitted=0, timer, partial=null
   let auto=readAuto(), quiet=false
+  // Updated since the last run (from updates.json, written when the update
+  // was staged or applied): the page says so once; the marker is cleared.
+  const was=parseVersion(readSettings().from)
+  const updatedFrom=was && compareVersions(current,was)>0 ? was.text : null
+  if (was) void writeSettings({from:null}).catch(()=>{})
   // Which builds update themselves (download + install without a click).
   const self=mode==='nsis' || mode==='appimage'
   const view=()=>({version,mode,modeLabel:MODES[mode],status,error,note,test:!!source().test,
-    auto,autoOffByEnv:offByEnv(),selfUpdating:self,quiet,
+    auto,autoOffByEnv:offByEnv(),selfUpdating:self,quiet,updatedFrom,
     release:release && {...release},progress:progress && {...progress},
     ready:ready && {kind:ready.kind,name:ready.name,folder:ready.kind==='appimage' || ready.staged ? null : dirname(ready.file),
       command:ready.kind==='deb' ? `sudo apt install ./${basename(ready.file)}` : null,sha256:ready.sha256,version:ready.version,
@@ -382,7 +395,7 @@ export function installUpdater({win,page,trusted,connected,disconnect}) {
         if (!temp) { kind='appimage-copy'; dir=await downloads() }
       } else if (mode==='portable') {
         const exe=process.env.PORTABLE_EXECUTABLE_FILE
-        dir=isAbsolute(exe) ? dirname(exe) : await downloads()
+        dir=typeof exe==='string' && isAbsolute(exe) ? dirname(exe) : await downloads()
         try { temp=await createTemp(dir,job.asset.name) } catch { dir=await downloads() }
       } else if (mode==='nsis') {
         // One staged installer at a time, private to this profile: it waits
@@ -434,6 +447,7 @@ export function installUpdater({win,page,trusted,connected,disconnect}) {
         // The manifest goes last: a staged installer without one is ignored.
         await writeJson(join(dir,MANIFEST),{v:1,version:job.version,name:basename(file),sha256:digest,size:job.asset.size,attempts:0})
         ready.staged=true
+        await writeSettings({from:version}).catch(()=>{})
       }
       // Automatic: the AppImage on disk becomes the new version now.
       if (kind==='appimage' && auto && !offByEnv()) await replaceAppImage()
@@ -466,6 +480,7 @@ export function installUpdater({win,page,trusted,connected,disconnect}) {
       await fsp.rename(job.file,job.target)
       job.file=job.target
       job.applied=true
+      await writeSettings({from:version}).catch(()=>{})
     } catch {
       // Left for the manual Install & Restart (which checks again).
     }
@@ -513,22 +528,30 @@ export function installUpdater({win,page,trusted,connected,disconnect}) {
     }
   }
 
-  // The automatic run: once per process, a few seconds after the page first
-  // loads, never blocking anything. Self-updating builds download and stage
-  // (Windows) or replace the file (AppImage); others only check. Failures
-  // (offline, GitHub limits) stay quiet and wait for the next start. Source
-  // builds check only against the loopback test hook.
+  // The automatic run: never blocking anything. Windows Setup stages the
+  // verified installer, AppImage replaces its file; portable and Debian keep
+  // the verified file for you. Failures (offline, GitHub limits) stay quiet
+  // and wait for the next try. Source builds check only against the
+  // loopback test hook.
   async function autoRun() {
-    if (autoUsed) return
-    autoUsed=true
     if (!auto || offByEnv() || mode==='unsupported' || (mode==='source' && !source().test)) return
+    if (checking || downloading || installing || status==='ready') return
     quiet=true
     try {
       await check()
-      if (self && status==='available' && pending) await fetchFile()
+      // Every installable build downloads and verifies in the background;
+      // only Windows Setup and AppImage install themselves. Portable keeps
+      // the new file beside itself, Debian in Downloads.
+      if (status==='available' && pending && (self || mode==='portable' || mode==='deb')) await fetchFile()
     } finally { quiet=false; emit() }
   }
-  win.webContents.once('did-finish-load',()=>{ setTimeout(()=>{ void autoRun() },3000) })
+  // A few seconds after the page first loads, then every 6 hours.
+  win.webContents.once('did-finish-load',()=>{
+    if (autoUsed) return
+    autoUsed=true
+    setTimeout(()=>{ void autoRun() },3000)
+    setInterval(()=>{ void autoRun() },6*3600*1000).unref?.()
+  })
   ipcMain.handle('updater',async(e,op,arg)=>{
     if (!trusted(e)) return {error:'Unavailable'}
     try {
@@ -537,7 +560,7 @@ export function installUpdater({win,page,trusted,connected,disconnect}) {
       // Settings: "Update automatically" (on unless turned off).
       if (op==='set-auto') {
         auto=arg?.on===true
-        await writeJson(userFile(SETTINGS),{v:1,auto})
+        await writeSettings({auto})
         // Off: a staged Windows installer is not run at the next start.
         if (!auto && ready?.staged) { ready=null; await dropStage(); set({status:pending ? 'available' : 'idle'}) }
         emit()
