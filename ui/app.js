@@ -729,7 +729,7 @@ $('login').onsubmit=async e=>{
   const record=servers.read(), save=$('remember').checked
   if(!record) return
   const {address,nickname,identityId,defaultChannel}=record
-  await start(record,save,()=>{
+  const error=await start(record,save,()=>{
     // Main uses the saved password for this address when the field is
     // empty, and saves a typed one (encrypted) only after the server
     // accepted it and only with Remember ticked. The privilege key is used
@@ -739,6 +739,12 @@ $('login').onsubmit=async e=>{
     $('password').value=''; $('privilegeKey').value=''
     return request
   })
+  // No saved password (or a refused one): ask here, with the server filled in.
+  if(error==='Incorrect server password.' || error==='The saved password was refused. Enter the new one.'){
+    $('loginError').textContent=error.startsWith('The saved')?`${record.label || record.key} has a new password. The saved one was refused; enter the new one and it replaces the old.`
+      :`${record.label || record.key} needs a password. Enter it to join; it is saved encrypted on this PC.`
+    $('password').focus()
+  }
 }
 // Reconnect to the current server as another saved identity (Become admin).
 async function reconnectAs(id,label){

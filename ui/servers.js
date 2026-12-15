@@ -346,9 +346,11 @@ export function createServers({el,disconnect,warn,identities,passwords}){
         mark.title='Password saved, encrypted on this PC'
         pick.append(mark)
       }
-      pick.title=described(record)+(record.defaultChannel?` · lands in #${record.defaultChannel} with voice off`:'')+(bound?` · connects as ${bound}`:'')+(hasPassword(record)?' · password saved':'')
+      pick.title='Click to join · '+described(record)+(record.defaultChannel?` · lands in #${record.defaultChannel} with voice off`:'')+(bound?` · connects as ${bound}`:'')+(hasPassword(record)?' · password saved':'')
       pick.setAttribute('aria-pressed',String(record===selected))
-      pick.onclick=()=>choose(record)
+      // One click joins with what is saved (Bder: "click on those and join");
+      // a server that wants a password it doesn't have asks in the form.
+      pick.onclick=()=>join(record)
       const change=el('button','Edit','savedEditButton')
       change.type='button'
       change.setAttribute('aria-label','Edit '+serverName(record))
@@ -361,10 +363,16 @@ export function createServers({el,disconnect,warn,identities,passwords}){
       row.append(pick,change,remove);list.append(row)
     }
   }
+  // Connect to a saved server now: its address, nickname, identity and
+  // saved password (main fills that in; nothing secret on this page).
+  function join(record){
+    choose(record)
+    if(!$('welcome').hidden && !$('welcome').inert && !$('connect').disabled) $('login').requestSubmit()
+  }
   function switchTo(record){
-    confirm('Leave this server?',`Disconnect from ${serverName(current)}${record?' and open the form for '+serverName(record):' to choose another server'}?`,
-      'This ends the call, stops sharing and transfers, and discards unsent drafts. Press Connect when you’re ready to join.',
-      'Disconnect',()=>disconnect(record))
+    confirm('Leave this server?',`Disconnect from ${serverName(current)}${record?' and join '+serverName(record):' to add another server'}?`,
+      'This ends the call, stops sharing and transfers, and discards unsent drafts.',
+      record?'Switch':'Disconnect',async()=>{ await disconnect(record); if(record && !current) join(record) })
   }
   function tooltip(button,label){
     button.setAttribute('aria-label',label)
@@ -406,7 +414,7 @@ export function createServers({el,disconnect,warn,identities,passwords}){
       if(other.key===record.key) continue
       const button=el('button')
       mark(button,other.key,other.label)
-      tooltip(button,`Switch to ${described(other)}`)
+      tooltip(button,`Join ${described(other)}`)
       button.setAttribute('aria-haspopup','dialog')
       button.onclick=()=>switchTo(other)
       rail.append(button)
