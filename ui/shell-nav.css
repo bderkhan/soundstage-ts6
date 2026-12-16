@@ -68,6 +68,15 @@ article header.fit3 .sn-joinvoice .lbl{display:none}
 #voicePanel .sn-leave.joinVoice{background:var(--oa-plate);color:var(--oa-plate-ink)}
 #voicePanel .sn-leave.joinVoice:hover{background:color-mix(in srgb,var(--oa-plate) 86%,var(--oa-s4))}
 .sn-leave .icon{width:16px;height:16px}
+/* One row: the text block takes what is left and ellipsises; the button is
+   never squeezed or clipped (Wave 029 design E3). */
+#voicePanel #connection{flex:1 1 auto;min-width:0}
+#voicePanel #connection>*{max-width:100%;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#voicePanel>#leave{flex:none}
+/* Narrow sidebar (< 222 px): Join voice / Leave voice go icon-only, 32x32;
+   the label stays for screen readers (aria-label names the channel). */
+#sidebar.apNarrow #voicePanel .sn-leave{width:32px;height:32px;padding:0;justify-content:center;gap:0}
+#sidebar.apNarrow #voicePanel .sn-leave .lbl{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 #callBar .sn-leave .lbl{white-space:nowrap}
 
 /* ---------- Top bar: same slots, same order, everywhere ---------- */
