@@ -10,6 +10,7 @@
 //   overflows (desktop.css). The place and the tabs never shrink by flex, so
 //   a bar that does not fit overflows and is seen here; #title keeps 96 px.
 import {glyph, icon} from './icons.js'
+import {invitePeople} from './moderation.js'
 
 const LEVELS=['fit1','fit2','fit3','fit4','fit5','fit6','fit7','fit8','fit9']
 
@@ -29,12 +30,15 @@ export function mountCallHeader({$,main,connected=()=>true}){
   const ITEMS=[['channelInfo',null,'Channel info','info','Connect to a server to see channel info'],
     ['aiBtn','callAiBtn','AI agents','bot','Connect to a server to summon an agent'],
     ['chatSearchOpen',null,'Search this conversation','search','Open a conversation to search it'],
-    ['inviteBtn',null,'Invite people','user-plus','Connect to a server to invite people']]
+    // Invite has no button of its own any more (it moved into the server
+    // menu, Wave 029): this row opens the same Invite people dialog.
+    ['invite',null,'Invite people','user-plus','Connect to a server to invite people']]
   const usable=n=>!!n && !n.hidden && !n.disabled
+  const direct={invite:()=>invitePeople()}
 
   function build(){
     const rows=ITEMS.map(([id,alt,label,ic,why])=>{
-      const source=$(id), on=connected() && usable(source)
+      const source=direct[id]?null:$(id), on=connected() && (direct[id] ? true : usable(source))
       const b=document.createElement('button')
       b.type='button'; b.setAttribute('role','menuitem'); b.tabIndex=-1; b.dataset.for=id
       const svg=source?.querySelector('svg')
@@ -45,6 +49,7 @@ export function mountCallHeader({$,main,connected=()=>true}){
       if(pressed) b.setAttribute('aria-pressed',pressed)
       b.onclick=()=>{
         menu.hidePopover()
+        if(direct[id]) return void direct[id]()
         const target=alt && $(alt)?.checkVisibility?.() ? $(alt) : source
         target?.click()
       }

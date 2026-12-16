@@ -2,6 +2,10 @@ import {icon} from './icons.js'
 import {userNotes} from './user-notes.js'
 // Channel icons (TeamSpeak built-in or the server's own; the lock wins).
 import {channelGlyph} from './ts-icons.js'
+// Ctrl+K: what a channel result does depends on Clicking a channel joins
+// voice; @person results open the person-bound direct message.
+import {prefs} from './prefs.js'
+import {messagePerson} from './moderation.js'
 
 const el=(tag,cls,text='')=>{
   const node=document.createElement(tag)
@@ -191,8 +195,13 @@ export function createChannelTree({choose,renderPeer,openChat,drop,join=null,bro
     updateCategory()
   }
 
-  // The switcher is separate from the tree: searching never changes a
-  // disclosure, joins a channel, or temporarily removes a peer shortcut.
+  // ---- Ctrl+K finder. The switcher is separate from the tree: searching
+  // never changes a disclosure, joins a channel, or temporarily removes a
+  // peer shortcut. Channel results say what Enter does there (the same as a
+  // click on the row: app.js choose()). "@" scopes it to the people on the
+  // server now: Enter messages that person through the direct-message path
+  // bound to them (id + ref), never a voice change; someone who left stays
+  // listed as unavailable, never replaced by the next person.
   const results=el('div','channelResults')
   results.id='channelResults';results.hidden=true
   results.setAttribute('role','listbox');results.setAttribute('aria-label','Switch channel')
@@ -201,49 +210,119 @@ export function createChannelTree({choose,renderPeer,openChat,drop,join=null,bro
   filter.setAttribute('aria-autocomplete','list')
   filter.setAttribute('aria-controls',results.id)
   filter.setAttribute('aria-expanded','false')
+  filter.placeholder='Find a channel or @person'
+  filter.setAttribute('aria-label','Find a channel, or type @ to find a person')
+  // Shown under channel results; read to screen readers as the input's description.
+  const hint=el('p','channelHint')
+  hint.id='channelHint'; hint.setAttribute('aria-hidden','true')
+  hint.append('Type ',el('kbd','','@'),' and a name to message someone')
+  filter.setAttribute('aria-describedby',hint.id)
   const stack=filter.closest('.stack')
-  let selected, origin, scrollTop
+  let selected, origin, scrollTop, unwind, shownPeople=new Map()
 
+  // One short detail line under a channel result, or null. The channel facts
+  // (ui/channel-facts.js factsOf(channel)) plug in here.
+  const detailOf=()=>null
+  // What Enter (or a click) does with this channel, as app.js choose() does it.
+  function verbOf(c){
+    if(!browsing()) return c.id===current?'Show channel':'Switch'
+    if(prefs.get('clickJoins')) return 'Join voice'
+    return c.id===current?'Show channel':'Move here'
+  }
+  const options=()=>[...results.querySelectorAll('[role=option]')]
   function highlight(option){
     results.querySelector('[aria-selected=true]')?.setAttribute('aria-selected','false')
-    selected=option?.dataset.channel
+    selected=option?.id
     if(!option) return filter.removeAttribute('aria-activedescendant')
     option.setAttribute('aria-selected','true')
     filter.setAttribute('aria-activedescendant',option.id)
     option.scrollIntoView({block:'nearest'})
   }
-  function search(keep=false){
-    const query=filter.value.trim().toLowerCase()
-    results.replaceChildren()
-    results.hidden=false;filter.setAttribute('aria-expanded','true')
-    let active
+  function marked(text,query){
+    const index=query?text.toLowerCase().indexOf(query):-1
+    if(index<0) return [text]
+    return [text.slice(0,index),el('mark','',text.slice(index,index+query.length)),text.slice(index+query.length)]
+  }
+  function channelOptions(query){
+    const out=[]
     for(const {channel:c,parent,unread} of byId.values()){
-      const index=c.name.toLowerCase().indexOf(query)
-      if(index<0) continue
+      if(c.name.toLowerCase().indexOf(query)<0) continue
       const option=el('div','channelResult'), label=el('span','channelName')
       option.id='channelOption'+c.id;option.dataset.channel=c.id
       option.setAttribute('role','option');option.setAttribute('aria-selected','false')
       const path=[]
       for(let b=parent;b;b=b.parent) path.unshift(b.channel.name)
-      option.title=[...path,c.name].join(' › ')+(c.locked?' · Protected':'')+(unread?' · Unread':'')
+      const verb=verbOf(c)
+      option.title=`${verb}: `+[...path,c.name].join(' › ')+(c.locked?' · Protected':'')+(unread?' · Unread':'')
       option.setAttribute('aria-label',option.title)
-      if(query) label.append(c.name.slice(0,index),el('mark','',c.name.slice(index,index+query.length)),c.name.slice(index+query.length))
-      else label.textContent=c.name
+      label.append(...marked(c.name,query))
       if(path.length) label.append(el('small','',path.join(' › ')))
-      option.append(channelGlyph(c),label)
+      const detail=detailOf(c)
+      if(detail) label.append(el('span','channelDetail',detail))
+      option.append(channelGlyph(c),label,el('span','crVerb',verb))
       if(c.id===current) option.setAttribute('aria-current','true')
       if(unread) option.classList.add('unread')
-      if(c.id===selected) active=option
-      option.onclick=()=>accept(c.id)
-      results.append(option)
+      option.onclick=()=>pick(option)
+      out.push(option)
     }
-    highlight(keep?active:results.firstElementChild)
-    if(!results.childElementCount) results.append(el('div','noChannels','No matching channels'))
+    return out
   }
-  function open(){
+  // People on the server now (not you), by your local nickname or their
+  // server nickname; both shown when they differ. No notes, no messages.
+  function personOption(p,query,gone=false){
+    const shown=userNotes.displayName(p), real=p.name
+    const option=el('div','channelResult crPerson'), label=el('span','channelName')
+    // The ref is in the id: a reconnect under the same client id is a new row.
+    option.id='personOption-'+p.ref;option.dataset.person=String(p.id);option.dataset.ref=p.ref
+    option.setAttribute('role','option');option.setAttribute('aria-selected','false')
+    label.append(...marked(shown,query))
+    if(shown!==real){ const small=el('small',''); small.append(...marked(real,query)); label.append(small) }
+    const verb=gone?'Left':'Message'
+    if(gone) option.setAttribute('aria-disabled','true')
+    option.title=gone?`${shown} left the server`:`Message ${shown}`+(shown!==real?` (server nickname ${real})`:'')
+    option.setAttribute('aria-label',option.title)
+    option.append(icon('message-square'),label,el('span','crVerb',verb))
+    option.onclick=()=>pick(option)
+    return option
+  }
+  function personOptions(query,keep){
+    const live=[]
+    for(const p of people.values()){
+      if(p.id===last?.[0]?.self) continue
+      const shown=userNotes.displayName(p).toLowerCase(), real=p.name.toLowerCase()
+      const at=Math.min(...[shown.indexOf(query),real.indexOf(query)].filter(i=>i>=0))
+      if(at===Infinity) continue
+      live.push({p,at,shown})
+    }
+    live.sort((a,b)=>(a.at>0)-(b.at>0) || a.shown.localeCompare(b.shown))
+    // By ref: one connection of one person.
+    const next=new Map(live.map(({p})=>[p.ref,{p,gone:false}]))
+    // Someone listed a moment ago who left (or reconnected as someone new):
+    // kept as unavailable while the query is unchanged.
+    if(keep) for(const [ref,was] of shownPeople) if(!next.has(ref) && people.get(was.p.id)?.ref!==ref) next.set(ref,{p:was.p,gone:true})
+    shownPeople=next
+    return [...next.values()].map(({p,gone})=>personOption(p,query,gone))
+  }
+  function search(keep=false){
+    const raw=filter.value.trim(), personal=raw.startsWith('@')
+    const query=(personal?raw.slice(1).trim():raw).toLowerCase()
+    if(!personal) shownPeople=new Map()
+    const list=personal?personOptions(query,keep):channelOptions(query)
+    results.setAttribute('aria-label',personal?'Message a person':'Switch channel')
+    results.replaceChildren(...list)
+    results.hidden=false;filter.setAttribute('aria-expanded','true')
+    highlight((keep && list.find(o=>o.id===selected)) || (keep && selected ? null : list[0]) || null)
+    if(!list.length) results.append(el('div','noChannels',personal?(people.size>1?'No one by that name is connected':'No one else is connected'):'No matching channels'))
+    hint.hidden=personal
+    results.append(hint)
+  }
+  // open({restore}): restore() puts the side panels back as they were when
+  // Escape leaves the finder (app.js; it may have opened the channel list).
+  function open({restore:back}={}){
     if(document.activeElement!==filter){
       origin=document.activeElement
       scrollTop=stack?.scrollTop
+      unwind=back
     }
     if(stack) stack.scrollTop=0
     filter.focus({preventScroll:true});filter.select()
@@ -252,7 +331,17 @@ export function createChannelTree({choose,renderPeer,openChat,drop,join=null,bro
   function close(){
     results.hidden=true;results.replaceChildren()
     filter.setAttribute('aria-expanded','false');filter.removeAttribute('aria-activedescendant')
-    filter.value='';selected=origin=scrollTop=undefined
+    filter.value='';selected=origin=scrollTop=unwind=undefined;shownPeople=new Map()
+  }
+  function pick(option){
+    if(!option || option.getAttribute('aria-disabled')==='true') return
+    if(option.dataset.channel) return accept(option.dataset.channel)
+    // Only the very person listed (same id and ref); if they left since,
+    // the row turns unavailable instead.
+    const id=Number(option.dataset.person), p=people.get(id)
+    if(!p || p.ref!==option.dataset.ref){ return search(true) }
+    filter.blur()
+    messagePerson({id:p.id,ref:p.ref,name:p.name,uid:p.uid ?? ''})
   }
   function accept(id){
     const branch=byId.get(id)
@@ -273,15 +362,18 @@ export function createChannelTree({choose,renderPeer,openChat,drop,join=null,bro
     if(e.isComposing || !['Escape','Enter','ArrowUp','ArrowDown'].includes(e.key)) return
     e.preventDefault();e.stopPropagation()
     if(e.key==='Escape'){
-      const previous=origin, offset=scrollTop
-      filter.blur();previous?.focus()
+      const previous=origin, offset=scrollTop, back=unwind
+      filter.blur()
+      // Panels first (the side chat at compact widths), then focus.
+      try { back?.() } catch(err){ console.error('Finder restore failed',err) }
+      previous?.isConnected && previous.focus()
       if(stack && offset!=null) stack.scrollTop=offset
     }else if(e.key==='Enter'){
-      if(!e.repeat) accept(selected)
+      if(!e.repeat) pick(selected && document.getElementById(selected))
     }else{
-      const active=results.querySelector('[aria-selected=true]')
-      const next=e.key==='ArrowDown' ? active?.nextElementSibling ?? results.firstElementChild : active?.previousElementSibling ?? results.lastElementChild
-      if(next?.dataset.channel) highlight(next)
+      const list=options(), i=list.findIndex(o=>o.id===selected)
+      if(!list.length) return
+      highlight(e.key==='ArrowDown' ? list[(i+1)%list.length] : list[i<=0?list.length-1:i-1])
     }
   }
 

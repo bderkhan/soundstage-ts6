@@ -1,0 +1,50 @@
+/* Wave 029 grouped menus (ui/moderation.js, Discord audit §2): the flyout
+   rows Manage channel (channel menu), More actions and Moderate (member
+   menu), and their panels (.av-sub.tgSub). They look like the plain menu
+   rows: no leading icon column, 14 px commands, a chevron for the flyout,
+   destructive rows neutral (the JS confirms). On Air tokens only. Loaded
+   after ai-v2.css, which styles .av-item / .av-sub for every menu. */
+:is(#modMenu,.av-sub) .av-item.tgRow{grid-template-columns:minmax(0,1fr) auto;column-gap:8px;min-height:32px;padding:0 9px}
+:is(#modMenu,.av-sub) .av-item.tgRow.has-sub{grid-template-columns:minmax(0,1fr) auto 14px}
+:is(#modMenu,.av-sub) .av-item.tgRow>span[aria-hidden=true]:first-child{display:none}
+:is(#modMenu,.av-sub) .av-item.tgRow.danger{color:var(--oa-ink)}
+.av-sub.tgSub{width:256px}
+/* A flyout drilled in over its menu (no room on either side): the menu
+   underneath is hidden until Back / Escape / ArrowLeft returns to it. */
+#modMenu.is-covered{visibility:hidden}
+
+/* Server Groups / Channel Group expanding in place inside Moderate. */
+.av-sub .umBranch{display:block;width:100%;min-height:32px;padding:7px 9px;border:0;border-radius:var(--oa-r-ctl);background:transparent;color:var(--oa-ink);
+  text-align:start;font-size:14px;font-weight:500;flex:none}
+.av-sub .umBranch::after{content:"›";float:inline-end;margin-inline-start:12px;color:var(--oa-ink3)}
+.av-sub .umBranch[aria-expanded="true"]::after{content:"⌄"}
+.av-sub .umBranch:is(:hover,:focus){background:var(--oa-s3);outline:none}
+.av-sub .umBranch:focus-visible{box-shadow:inset 0 0 0 2px var(--oa-focus)}
+.av-sub .umSub{display:grid;gap:2px;padding-inline-start:12px;margin-block:2px}
+.av-sub .umSub[hidden]{display:none}
+.av-sub .umCheck,.av-sub .umSub [role=menuitemradio]{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;padding:7px 9px;border:0;border-radius:var(--oa-r-ctl);
+  background:transparent;color:var(--oa-ink);text-align:start;font-size:14px;font-weight:500}
+.av-sub .umCheck:is(:hover,:focus),.av-sub .umSub [role=menuitemradio]:is(:hover,:focus){background:var(--oa-s3);outline:none}
+.av-sub .umCheck:focus-visible,.av-sub .umSub [role=menuitemradio]:focus-visible{box-shadow:inset 0 0 0 2px var(--oa-focus)}
+.av-sub .umSub [role=menuitemradio][aria-checked="true"]{font-weight:700}
+.av-sub .umSub bdi{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* Short windows (840x570, Windows 150 %): 28 px rows like the other menus. */
+@media (max-height:700px){
+  :is(#modMenu,.av-sub) .av-item.tgRow{min-height:28px;font-size:13.5px}
+  .av-sub .umBranch,.av-sub .umCheck,.av-sub .umSub [role=menuitemradio]{min-height:28px;padding:5px 9px;font-size:13.5px}
+}
+
+/* Ctrl+K finder (ui/channel-tree.js): what Enter does, at the end of each
+   result, and the @ person results. */
+.channelResult .crVerb{flex:none;margin-inline-start:auto;padding-inline-start:8px;font-size:12px;font-weight:600;color:var(--oa-ink3);white-space:nowrap}
+.channelResult:hover .crVerb{color:var(--oa-ink2)}
+.channelResult[aria-selected=true] .crVerb,.channelResult[aria-selected=true] .channelDetail{color:inherit}
+.channelResult:has(>.crVerb).unread:after{margin-inline-start:8px}
+.channelResult>.icon{flex:none}
+.channelResult>.channelName{flex:1 1 auto;min-width:0}
+.channelResult[aria-disabled=true]{opacity:.55;cursor:default}
+.channelResult .channelDetail{display:block;font-size:12px;font-weight:400;color:var(--oa-ink3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.channelHint{margin:0;padding:6px 10px 2px;font-size:12px;color:var(--oa-ink3);text-align:start}
+.channelHint[hidden]{display:none}
+.channelHint kbd{font:inherit;font-weight:700;color:var(--oa-ink2)}

@@ -1,11 +1,17 @@
-// Server tools: ban list, server and channel groups, privilege keys (create,
-// copy, delete), invite (temporary) passwords, server info with the name and
-// welcome message, and redeeming a privilege key, in one dialog opened from
-// the button beside the server name. Each list is
-// asked for when its tab is first shown in an open dialog or on Refresh, never
-// on roster updates. Every tab is always offered: the server decides what you
-// may see or change, and its refusal is shown as it comes.
+// Server tools: server info with the name, welcome message and server icon,
+// server and channel groups (with group icons), the ban list (with
+// complaints beside it), privilege keys (create, copy, delete), invite
+// (temporary) passwords, redeeming a privilege key, and clips and files, in
+// one dialog opened from the server menu (click the server name: Server
+// tools…). A plain opening always starts on Server info, which shows what the
+// server announced even when its details are refused; deep links
+// (openServerTools(tab)) go straight to their tab. Each list is asked for
+// when its tab is first shown in an open dialog or on Refresh, never on
+// roster updates or in the background. Every tab is always offered: the
+// server decides what you may see or change, and its refusal is shown as it comes.
 import {mountClipAccess} from './clip-access.js'
+import {openIconPicker,openGroupIcons} from './ts-icons.js'
+import {openComplaints} from './profile-depth.js'
 const $=id=>document.getElementById(id)
 function el(tag,props={},...kids){
   const node=document.createElement(tag)
@@ -17,12 +23,6 @@ function el(tag,props={},...kids){
   }
   node.append(...kids.filter(k=>k!=null && k!==false))
   return node
-}
-function svg(d){
-  const s=document.createElementNS('http://www.w3.org/2000/svg','svg'), p=document.createElementNS('http://www.w3.org/2000/svg','path')
-  s.setAttribute('viewBox','0 0 24 24');s.setAttribute('aria-hidden','true');s.setAttribute('class','icon')
-  p.setAttribute('d',d);s.append(p)
-  return s
 }
 const BANS=[[60,'1 minute'],[600,'10 minutes'],[3600,'1 hour'],[86400,'1 day'],[604800,'1 week'],[0,'Permanent']]
 const clock=t=>new Date(t).toLocaleString([],{dateStyle:'medium',timeStyle:'short'})
@@ -48,26 +48,26 @@ function targets(b){
 }
 const summary=b=>{const t=targets(b)[0];return t?`${t[0].toLowerCase()} ${t[1]}`:`ban ${b.id}`}
 
+// Server tools from anywhere (the server menu, a clip toast, a first-connect
+// ask): no tab = Server info; a tab id goes straight there.
+let instance=null
+export const openServerTools=tab=>instance?.openTab(tab)
+
 export function createServerAdmin({api}){
   const main=document.querySelector('main')
-  let server='', tab='bans', gen=0, timer=null
+  let server='', serverIcon=0, tab='info', gen=0, timer=null, returnTo=null
   const data={bans:null,groups:null}
   const request=arg=>api.request('serverAdmin',arg).then(r=>r && typeof r==='object' ? r : {error:typeof r==='string'?r:'Request failed.'},()=>({error:'Request failed.'}))
 
-  // ---- Opener beside the server name
-  const opener=el('button',{id:'serverTools',type:'button',title:'Server tools · bans, groups, privilege keys, invites and server info','aria-label':'Server tools','aria-haspopup':'dialog'},
-    svg('M12 3l7 3v5c0 4.5-3 8.4-7 10-4-1.6-7-5.5-7-10V6l7-3zM9 12l2 2 4-4'))
-  $('server').after(opener)
-  opener.onclick=()=>show()
-
-  // ---- Dialog shell with tabs
+  // ---- Dialog shell with tabs. No header button: the server menu opens it
+  // (Wave 029, Discord audit §2), so the server name keeps the width.
   const dialog=el('dialog',{id:'adminDialog','aria-labelledby':'adminTitle'})
   const title=el('h2',{id:'adminTitle',text:'Server tools'}), where=el('bdi',{id:'adminServer'})
   const close=el('button',{type:'button',class:'adminClose','aria-label':'Close server tools',text:'×'})
   close.onclick=()=>dialog.close()
   const tabs={}, panels={}
   const tablist=el('div',{role:'tablist','aria-label':'Server tools'})
-  for(const [id,label] of [['bans','Bans'],['groups','Groups'],['keys','Privilege keys'],['invites','Invite passwords'],['info','Server info'],['key','Redeem key'],['clips','Clips and files']]){
+  for(const [id,label] of [['info','Server info'],['groups','Groups'],['bans','Bans'],['keys','Privilege keys'],['invites','Invite passwords'],['key','Redeem key'],['clips','Clips and files']]){
     tabs[id]=el('button',{type:'button',role:'tab',id:'adminTab-'+id,'aria-controls':'adminPanel-'+id,text:label})
     panels[id]=el('section',{role:'tabpanel',id:'adminPanel-'+id,'aria-labelledby':'adminTab-'+id,tabindex:'0',class:'adminPanel'})
     tabs[id].onclick=()=>select(id,true)
@@ -100,8 +100,15 @@ export function createServerAdmin({api}){
     if(id==='info' && !data.info && !info.refresh.disabled) loadInfo()
     if(id==='clips') clips.show()
   }
-  function show(){
-    if(!main.dataset.live || dialog.open) return
+  // Always a fresh start on Server info unless a tab is asked for (never a
+  // sensitive tab left over from earlier or from another server).
+  function show(want='info'){
+    if(!main.dataset.live) return
+    if(dialog.open){ if(tabs[want] && want!==tab) select(want,true); return }
+    tab=tabs[want]?want:'info'
+    // Focus goes back where it came from (the server name after its menu).
+    const from=document.activeElement
+    returnTo=from && from!==document.body && !dialog.contains(from) ? from : null
     gen++
     data.bans=null;data.groups=null;data.keys=null;data.invites=null;data.info=null
     // Answers to an earlier opening are dropped; start from a clean state.
@@ -121,7 +128,10 @@ export function createServerAdmin({api}){
     if(confirm.open) confirm.close()
     // Keys and passwords shown in this dialog are dropped with it.
     resetKey();resetPro();clips.reset()
-    if(main.dataset.live && opener.isConnected) opener.focus()
+    const back=returnTo; returnTo=null
+    if(!main.dataset.live) return
+    if(back?.isConnected && back.checkVisibility?.()) back.focus()
+    else $('server')?.focus()
   }
 
   // ---- Bans
@@ -158,7 +168,11 @@ export function createServerAdmin({api}){
     uid.value='';reason.value='';toggleAdd(false)
     await loadBans(`Banned ${r.value.uid}.`)
   }
-  panels.bans.append(el('div',{class:'adminTools'},banRefresh,addToggle,banStatus),addForm,banError,banList)
+  // Complaints sit beside the bans as their own action: the server answers
+  // them separately, so a refused or unloaded ban list never hides them.
+  const complaints=el('button',{type:'button',id:'adminComplaints',text:'Complaints…','aria-haspopup':'dialog'})
+  complaints.onclick=()=>openComplaints()
+  panels.bans.append(el('div',{class:'adminTools'},banRefresh,addToggle,complaints,banStatus),addForm,banError,banList)
 
   async function loadBans(done){
     const mine=gen
@@ -228,7 +242,9 @@ export function createServerAdmin({api}){
   const groupRefresh=el('button',{type:'button',text:'Refresh'})
   groupRefresh.onclick=()=>loadGroups()
   const groupBody=el('div',{class:'adminGroups'})
-  panels.groups.append(el('div',{class:'adminTools'},groupRefresh,groupStatus),groupBody)
+  const groupIcons=el('button',{type:'button',id:'adminGroupIcons',text:'Group icons…','aria-haspopup':'dialog'})
+  groupIcons.onclick=()=>openGroupIcons()
+  panels.groups.append(el('div',{class:'adminTools'},groupRefresh,groupIcons,groupStatus),groupBody)
   async function loadGroups(){
     const mine=gen
     groupRefresh.disabled=true;groupStatus.textContent='Loading groups…'
@@ -491,28 +507,36 @@ export function createServerAdmin({api}){
   }
   invites.toggle.addEventListener('click',fillInviteChannels)
 
-  // ---- Server info, with the name and welcome message for those allowed to change them.
-  const info=proTab('info')
+  // ---- Server info (the first tab): what the server announced, its welcome
+  // and host message; the server icon and, behind Edit, the name and welcome
+  // message for those allowed to change them (the server decides).
   const infoName=el('input',{id:'adminServerName',maxLength:64,autocomplete:'off',required:true})
   const infoWelcome=el('textarea',{id:'adminServerWelcome',rows:4,maxLength:1024})
   const infoSave=el('button',{class:'primary',id:'adminServerSave',text:'Save changes'})
   const infoError=el('p',{class:'adminError',role:'alert'}), infoDone=el('p',{class:'adminDone',role:'status'})
-  const infoForm=el('form',{id:'adminServerForm',class:'adminForm',autocomplete:'off'},el('h3',{text:'Edit server'}),
+  const infoForm=el('form',{id:'adminServerForm',class:'adminForm',hidden:true,autocomplete:'off'},el('h3',{text:'Edit server'}),
     el('label',{},'Server name',infoName),el('label',{},'Welcome message',infoWelcome),
     el('p',{class:'adminHint',text:'Needs server admin permissions; the server refuses anyone else.'}),infoError,infoDone,el('div',{class:'adminButtons'},infoSave))
+  const info=proTab('info',{create:infoForm,createLabel:'Edit name and welcome…'})
+  // The server icon picker (ui/ts-icons.js) asks the server when you pick.
+  const iconButton=el('button',{type:'button',id:'adminServerIcon',text:'Server icon…','aria-haspopup':'dialog'})
+  iconButton.onclick=()=>openIconPicker({kind:'server',name:server,icon:serverIcon})
+  info.refresh.after(iconButton)
   const span=s=>{const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return d?`${d} d ${h} h`:h?`${h} h ${m} min`:`${m} min`}
   function renderInfo(){
     const d=data.info
     info.body.replaceChildren()
     if(!d || d.error) return
-    info.status.textContent=`Server info`+checked(d.at)
+    info.status.textContent=(d.source==='announced'?'As announced when you joined':'Server info')+checked(d.at)
     const facts=[['Name',d.name],['Version',d.version],['Platform',d.platform],['Uptime',d.uptime!=null?span(d.uptime):null],
       ['Slots',d.clients!=null && d.maxClients!=null?`${d.clients} of ${d.maxClients} used`+(d.reserved?` · ${d.reserved} reserved`:''):d.maxClients!=null?`${d.maxClients} slots`:null],
       ['Channels',d.channels!=null?String(d.channels):null],['Created',d.created?clock(d.created*1000):null]].filter(([,v])=>v!=null && v!=='')
     info.body.append(el('dl',{class:'adminFactsList'},...facts.flatMap(([k,v])=>[el('dt',{text:k}),el('dd',{},el('bdi',{text:v}))])),
-      ...d.notes.map(n=>el('p',{class:'adminHint',text:n})),
-      el('h3',{text:'Welcome message'}),el('p',{class:'adminWelcome',text:d.welcome||'No welcome message.'}),infoForm)
-    infoName.value=d.name ?? '';infoWelcome.value=d.welcome ?? ''
+      el('h3',{text:'Welcome message'}),el('p',{class:'adminWelcome',text:d.welcome||'No welcome message.'}),
+      d.hostMessage && el('h3',{text:'Host message'}),d.hostMessage && el('p',{class:'adminWelcome',text:d.hostMessage}),
+      // What the server refused, in its own words, after what it did say.
+      ...d.notes.map(n=>el('p',{class:'adminHint',text:n})))
+    if(infoForm.hidden){ infoName.value=d.name ?? ''; infoWelcome.value=d.welcome ?? '' }
   }
   const loadInfo=()=>load('info',info,'serverInfo',renderInfo,'Loading server info…')
   info.refresh.onclick=()=>{infoDone.textContent='';infoError.textContent='';void loadInfo()}
@@ -545,9 +569,11 @@ export function createServerAdmin({api}){
   document.body.append(dialog,confirm,copyLive)
   new MutationObserver(()=>{if(!main.dataset.live){if(confirm.open) confirm.close();if(dialog.open) dialog.close()}}).observe(main,{attributes:true,attributeFilter:['data-live']})
   api.listen((kind,value)=>{
-    if(kind==='state'){server=value.server;if(dialog.open) where.textContent=server}
+    if(kind==='state'){server=value.server;serverIcon=value.serverIcon ?? 0;if(dialog.open) where.textContent=server}
     else if(kind==='ended'){if(confirm.open) confirm.close();if(dialog.open) dialog.close()}
   })
-  select('bans',false)
-  return {open:show,openTab:id=>{if(tabs[id]) tab=id;show()}}
+  select('info',false)
+  // open(): Server info. openTab(id): that tab (deep links, e.g. 'clips').
+  instance={open:()=>show(),openTab:id=>show(tabs[id]?id:'info')}
+  return instance
 }
