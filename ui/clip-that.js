@@ -32,6 +32,7 @@ import {icon} from './icons.js'
 import {chooseSource} from './share.js'
 import {registerDecorator} from './rich-message.js'
 import {startClipTest} from './clip-test.js'
+import {openServerTools} from './server-admin.js'
 
 const STORE = 'soundstage.replay.v1'
 // Contract §7.4: seven stops, up to 8:00.
@@ -713,7 +714,8 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
     const t = toast({title: 'Saved on your PC only', iconName: 'circle-alert', attn: true,
       body: reason === 'quota' ? 'The server\'s file space is full, so clips stay on your PC. Posting is paused until you reconnect.'
         : 'This server doesn\'t let members share clips. Saved to your PC. Posting is paused until you reconnect.',
-      actions: [admin && $('serverTools') ? btn('Open Server tools', () => { t.close(); $('serverTools').click() }) : null, btn('Show in folder', () => void api.clips('open', {clipId: c.clipId}), {iconName: 'folder-open'})].filter(Boolean)})
+      // Server tools has no header button any more: open it at Clips and files.
+      actions: [admin ? btn('Open Server tools', () => { t.close(); openServerTools('clips') }) : null, btn('Show in folder', () => void api.clips('open', {clipId: c.clipId}), {iconName: 'folder-open'})].filter(Boolean)})
   }
 
   // ---------------------------------------------------------- tally / call bar

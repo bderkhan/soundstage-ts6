@@ -1276,7 +1276,7 @@ function render(){
   // Row 1: [server icon] name… ⌄ (one line, the name ellipsizes); row 2: the role chip (VIS M1).
   const chev=icon('down'); chev.classList.add('snChev')
   const serverLine=el('span','','snLine'); serverLine.append(el('span',state.server,'snName'),chev)
-  $('server').replaceChildren(serverLine); $('server').title=`${state.server} · ${state.version}. Server menu: Leave voice, Disconnect`
+  $('server').replaceChildren(serverLine); $('server').title=`${state.server} · ${state.version}. Server menu: Invite people, Server tools, Disconnect`
   serverHeader($('server'),state)
   const serverIcon=$('server').querySelector(':scope>.tsServerIcon')
   if(serverIcon) serverLine.prepend(serverIcon)
@@ -1823,8 +1823,10 @@ window.onkeydown=e=>{
   if(ptt.matches(e)) voice.hold('app',true)
   if(e.ctrlKey && e.code==='KeyK' && !dialog) {
     e.preventDefault()
+    // Escape in the finder puts the panels back (the side chat at compact widths).
+    const was={channelsOpen,panel}
     if(!channelsOpen){ channelsOpen=true; if(singlePanel.matches) panel=null; layout() }
-    tree.open()
+    tree.open({restore:()=>{ if(!state || (channelsOpen===was.channelsOpen && panel===was.panel)) return; channelsOpen=was.channelsOpen; panel=was.panel; layout() }})
   }
 }
 // Release (or focus lost while held): the push-to-talk release delay applies.

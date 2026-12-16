@@ -206,15 +206,16 @@ export function createDiagnostics({request,state,whisperKey,closeOthers}){
     list.append(li); return li
   }
   row(['ptt'],'Push to talk (hold) when Transmit is Push to talk','In app')
-  row(['Ctrl','K'],'Quick channel switcher','In app')
+  row(['Ctrl','K'],'Find a channel; type @ and a name to message someone','In app')
   row(['Esc'],'Close the nearest menu, panel or dialog, one layer at a time. Never disconnects.','In app')
   row(['Ctrl','/','|','?'],'Show keyboard shortcuts','In app')
   row(['Ctrl',','],'Open Settings and search','In app')
   row(['Ctrl','F','|','/'],'Search settings','Settings')
   row(['Enter','|','Shift','Enter'],'Send message · new line','Chat')
   row(['Ctrl','F'],'Search this conversation; Enter / Shift+Enter for next / previous match, Esc to close','Chat')
-  row(['↑','↓','|','Enter'],'Move through and open channel finder results','Channel finder')
-  row(['Shift','F10'],'Open the actions menu (volume, mute for me, message, info…) for the focused person, call tile or channel, same as right-click','Members and channels')
+  row(['↑','↓','|','Enter'],'Move through results; Enter does what the result says (Join voice, Switch, Show channel, Message). Esc goes back to where you were','Channel finder')
+  row(['Shift','F10'],'Open the actions menu (volume, mute for me, message, info…) for the focused person, call tile or channel, same as right-click. → opens More actions, Moderate or Manage channel; ← or Esc goes back','Members and channels')
+  row(['Enter'],'Open the server menu (Invite people, Server tools, Leave voice, Disconnect) on the focused server name','Server name')
   row(['F11','|','Esc'],'Enter or leave full screen','Pop-out window')
   row(['Ctrl','Shift','T'],'Keep pop-out on top (X11 and Windows; not on Wayland)','Pop-out window')
   row(['Ctrl','W'],'Reattach pop-out to Soundstage','Pop-out window')
@@ -229,7 +230,7 @@ export function createDiagnostics({request,state,whisperKey,closeOthers}){
   const keybinds=el('button','Settings → Keybinds','hk-inline'); keybinds.type='button'; keybinds.id='shortcutsKeybinds'
   // A button is laid out inline-block: keep its full stop on the same line.
   const link=el('span','','hk-nowrap'); link.append(keybinds,'.')
-  scope.append('These shortcuts work while a Soundstage window is focused. Keys that also work in other apps and games (push to talk, push to whisper, Clip That, Stop all sounds) are in ',link,' Global Mute, Deafen and Away are in Settings → Account and app.')
+  scope.append('These shortcuts work while a Soundstage window is focused. Keys that also work in other apps and games (push to talk, push to whisper, mute, deafen, Away, Clip That, Stop all sounds) are in ',link)
   const done=el('button','Close','primary'); done.type='button'; done.id='shortcutsClose'
   dialog.append(title,list,pttLine,pttStatus,scope,done)
   document.body.append(dialog)

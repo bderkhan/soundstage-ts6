@@ -93,6 +93,12 @@ export const menuOpen=()=>!!instance?.open()
 // A one-field dialog in the moderation dialog's style: {title, lead, label,
 // value, placeholder, maxLength, submit, run(text) -> {error}|{done}}.
 export const promptText=opts=>instance?.promptText(opts)
+// Message a live person {id, ref} through the app's direct-message path
+// (the same as Send Message): false when they left or changed identity;
+// never a voice change. Used by the Ctrl+K finder's @person results.
+export const messagePerson=p=>instance?.message(p) ?? false
+// Invite people (the server menu's Invite people…, or for one channel).
+export const invitePeople=channel=>instance?.invite(channel) ?? false
 
 // user: hooks into the app for the user menu (all optional). Volumes go
 // through userAudio; the app applies them to playback and its own sliders.
@@ -167,52 +173,53 @@ export function createModeration({api,select,onPoke,user={}}){
   const keep=list=>list.filter(x=>x===null || !!x).filter((x,i,a)=>x!==null || (i>0 && a[i-1]!==null && i<a.length-1))
   const inVoice=()=>user.inVoice?.() ?? true
   const myRole=()=>user.role?.() ?? null
+  // Menus are grouped by what an action affects (Wave 029, Discord audit §2):
+  // the everyday actions sit directly in the menu; changing a channel, the
+  // rarer per-person actions and moderation open as a flyout (the submenu
+  // engine below: beside the menu, flipped, or drilled in; Escape goes back
+  // one layer). A flyout row is a section Item with submenu().
+  const flyRow=(label,run,cls='')=>({label,run,className:('tgRow '+cls).trim()})
+  const flyout=(label,title,back,list)=>({label,className:'tgRow',submenu:()=>({label:title,className:'tgSub',back,items:keep(list())})})
   function items(t){
     if(t.channel){
-      const c=t.channel, parent=parents().get(c.id), mine=c.id===state.channel
-      const live=state.channels.find(x=>x.id===c.id)
-      const others=state.people.filter(p=>p.channel===state.channel && p.id!==state.self).length
+      const c=t.channel, parent=parents().get(c.id), mine=c.id===state.channel, voice=inVoice()
       return keep([
-        // Join voice here (Browse, or another channel), or switch while in voice.
-        !mine && inVoice() && ['Switch to this channel',()=>user.moveOnly?.(c)],
-        (!mine || !inVoice()) && ['Join voice here',()=>user.joinVoice?.(c)],
-        !mine && !inVoice() && ['Move here without voice',()=>user.moveOnly?.(c)],
+        // The one move that applies here, named by its effect: switch while
+        // in voice; join voice (or only move) while browsing.
+        !mine && voice && ['Switch to this channel',()=>user.moveOnly?.(c)],
+        !voice && ['Join voice here',()=>user.joinVoice?.(c)],
+        !mine && !voice && ['Move here without voice',()=>user.moveOnly?.(c)],
         ['Channel info',()=>info(c)],
         user.invite && ['Invite to this channel…',()=>user.invite(c.id)],null,
-        !mine && others && ['Move everyone from my channel here…',()=>moveAll(c)],
-        !live?.isDefault && ['Make default channel',()=>makeDefault(c)],
-        ['Needed talk power…',()=>talkPower(c)],
-        ['Max clients…',()=>maxClients(c)],null,
-        ['Create channel…',()=>create(parent)],
-        ['Create sub-channel…',()=>create(c.id)],
-        ['Edit channel…',()=>edit(c)],
-        ['Channel icon…',()=>openIconPicker({kind:'channel',id:c.id,name:c.name,icon:c.icon})],
-        ['Move channel…',()=>relocate(c)],null,
-        ['Delete channel…',()=>remove(c),'danger'],
+        flyout('Manage channel',`Manage ${c.name}`,c.name,()=>{
+          // Read when the flyout opens: the roster may have changed since.
+          const live=state?.channels.find(x=>x.id===c.id), here=state?.channel===c.id
+          const others=state?state.people.filter(p=>p.channel===state.channel && p.id!==state.self).length:0
+          return [
+            flyRow('Create channel…',()=>create(parent)),
+            flyRow('Create sub-channel…',()=>create(c.id)),
+            flyRow('Edit channel…',()=>edit(c)),
+            flyRow('Channel icon…',()=>openIconPicker({kind:'channel',id:c.id,name:c.name,icon:live?.icon ?? c.icon})),null,
+            !live?.isDefault && flyRow('Make default channel',()=>makeDefault(c)),
+            flyRow('Max clients…',()=>maxClients(c)),
+            flyRow('Needed talk power…',()=>talkPower(c)),
+            flyRow('Move channel…',()=>relocate(c)),
+            // Everyone else in your channel, never you (confirmed with the count).
+            !here && others>0 && flyRow('Move everyone from my channel here…',()=>moveAll(c)),null,
+            flyRow('Delete channel…',()=>remove(c),'danger'),
+          ]
+        }),
       ])
-    }
-    if(t.person){
-      const p=t.person
-      return [
-        ['Poke…',()=>poke(p)],
-        ['Move to channel…',()=>move(p)],null,
-        ['Kick from channel…',()=>kick(p,'channel'),'danger'],
-        ['Kick from server…',()=>kick(p,'server'),'danger'],
-        ['Ban…',()=>ban(p),'danger'],
-      ]
     }
     if(t.server){
       const role=myRole()
       return keep([
-        user.serverTools && ['Server tools…',()=>user.serverTools()],
-        role && !role.admin && user.becomeAdmin && ['Become admin…',()=>user.becomeAdmin($('server'))],
         user.invite && ['Invite people…',()=>user.invite()],
         ['Create channel…',()=>create('0')],null,
-        ['Server icon…',()=>openIconPicker({kind:'server',name:state.server,icon:state.serverIcon})],
-        ['Group icons…',()=>openGroupIcons()],
-        ['Complaints…',()=>openComplaints()],null,
+        // Server icon, group icons and complaints live in Server tools now.
+        user.serverTools && ['Server tools…',()=>user.serverTools(),'','Server info, groups, bans and access'],
+        role && !role.admin && user.becomeAdmin && ['Become admin…',()=>user.becomeAdmin($('server'))],null,
         inVoice() && user.leaveVoice && ['Leave voice',()=>user.leaveVoice(),'',`You stay on ${state.server}.`,'phone'],
-        user.savedPassword?.() && ['Forget saved password',()=>void user.forgetPassword?.()],
         // Disconnect is always the last item, with what it does (shell-nav V1).
         user.disconnect && ['Disconnect',()=>user.disconnect(),'danger',`Leave ${state.server}. Voice and chat stop.`,'log-out'],
       ])
@@ -226,7 +233,9 @@ export function createModeration({api,select,onPoke,user={}}){
   // ---- Quick group lists inside a menu ("Server Groups ▸"): expand in
   // place, one tick per group, each tick one server-checked change.
   // Removing one of your own admin groups asks first.
-  function groupBranch(menu,p,kind){
+  function groupBranch(menu,p,kind){ menu.append(...groupNodes(p,kind)) }
+  // The same expanding list as two nodes (row + list), for a flyout's items.
+  function groupNodes(p,kind){
     const head=el('button',{type:'button',role:'menuitem',tabindex:'-1',class:'umBranch','aria-expanded':'false',
       text:kind==='server'?'Server Groups':'Channel Group'})
     const box=el('div',{class:'umSub',role:'group','aria-label':kind==='server'?'Server groups':'Channel group',hidden:true})
@@ -237,7 +246,7 @@ export function createModeration({api,select,onPoke,user={}}){
       box.replaceChildren(el('p',{class:'umNote',text:'Loading groups…'}))
       const r=await request({op:'groupChoices',client:p.id,ref:p.ref})
       loading=false
-      if(!menu.isConnected) return
+      if(!head.isConnected) return
       if(r.error){ box.replaceChildren(el('p',{class:'umNote',text:r.error})); return }
       loaded=true
       const d=r.value, list=kind==='server'?d.server:d.channel
@@ -256,17 +265,20 @@ export function createModeration({api,select,onPoke,user={}}){
         return b
       }))
     }
+    // Inside a flyout the panel grows or shrinks: keep it inside the window.
+    const refit=()=>{ const panel=head.closest('.av-sub'); if(panel?.isConnected) place(panel) }
     head.onclick=()=>{
       const open=box.hidden
       box.hidden=!open; head.setAttribute('aria-expanded',String(open))
-      if(open && !loaded) void load()
+      if(open && !loaded) void load().then(refit)
+      refit()
       if(open) box.querySelector('button')?.focus()
     }
     head.onkeydown=e=>{
       if(e.key==='ArrowRight' && box.hidden){ e.preventDefault(); e.stopPropagation(); head.click() }
       else if(e.key==='ArrowLeft' && !box.hidden){ e.preventDefault(); e.stopPropagation(); head.click(); head.focus() }
     }
-    menu.append(head,box)
+    return [head,box]
   }
   async function quickGroup(p,kind,g,on,d){
     const r=kind==='server'
@@ -361,28 +373,38 @@ export function createModeration({api,select,onPoke,user={}}){
     const whisper=user.whisper?.()
     const whisperItem=whisper && el('button',{type:'button',role:'menuitemcheckbox',tabindex:'-1',class:'umCheck'},el('span',{class:'umWhisperText'}),el('span',{class:'umBox','aria-hidden':'true'}))
     if(whisperItem){ whisperItem.onclick=()=>{whisper.toggle(p);refresh()}; menu.append(whisperItem) }
-    menu.append(sep())
+    add(['Poke…',()=>poke(p)])
     add(['User Info…',()=>userInfo(p)])
-    if(validUid(p.uid)) add(['Edit Alias & Note…',()=>userInfo(p,{edit:true})])
-    groupBranch(menu,p,'server')
-    groupBranch(menu,p,'channel')
-    add(['Manage Groups…',()=>manageGroups(p)])
-    // Where they are, talk power, and a message for later.
-    const here=livePerson(p)
-    if(here && here.channel!==state.channel) add(['Move to my channel',()=>void moveHere(p)])
-    // Talk power only means something where the channel needs it (beta15
-    // refuses Give with 1538 where Needed talk power is 0); Revoke stays.
-    const needs=Number(state.channels.find(c=>c.id===here?.channel)?.neededTalkPower) > 0
-    if(here?.isTalker) add(['Revoke talk power',()=>void setTalker(p,false)])
-    else if(needs) add(['Give talk power',()=>void setTalker(p,true)])
-    if(user.offline) add(['Send offline message…',()=>user.offline(p)])
     menu.append(sep())
-    // Always the real server nickname, never a local alias.
-    add(['Copy Nickname',()=>copied(p.name,'nickname')])
-    if(p.uid) add(['Copy TS6 UID',()=>copied(p.uid,'TS6 UID')])
-    add(['Report to server admins…',()=>openReport(p)])
-    menu.append(sep())
-    for(const item of items(t)) add(item)
+    // Rarer per-person actions: a message for later, local alias and note
+    // (also in User Info), copies, and Report (for everyone).
+    add(flyout('More actions',`More actions for ${p.name}`,p.name,()=>[
+      user.offline && flyRow('Send offline message…',()=>user.offline(p)),
+      validUid(p.uid) && flyRow('Edit Alias & Note…',()=>userInfo(p,{edit:true})),null,
+      // Always the real server nickname, never a local alias.
+      flyRow('Copy Nickname',()=>copied(p.name,'nickname')),
+      p.uid && flyRow('Copy TS6 UID',()=>copied(p.uid,'TS6 UID')),null,
+      flyRow('Report to server admins…',()=>openReport(p)),
+    ]))
+    // Moderation: where they are, talk power, groups (expanding in place,
+    // no third flyout), kick and ban. The server decides each one.
+    add(flyout('Moderate',`Moderate ${p.name}`,p.name,()=>{
+      const here=livePerson(p)
+      // Talk power only means something where the channel needs it (beta15
+      // refuses Give with 1538 where Needed talk power is 0); Revoke stays.
+      const needs=Number(state?.channels.find(c=>c.id===here?.channel)?.neededTalkPower) > 0
+      return [
+        here && here.channel!==state?.channel && flyRow('Move to my channel',()=>void moveHere(p)),
+        flyRow('Move to channel…',()=>move(p)),
+        here?.isTalker ? flyRow('Revoke talk power',()=>void setTalker(p,false)) : needs && flyRow('Give talk power',()=>void setTalker(p,true)),null,
+        ...groupNodes(p,'server').map(node=>({node})),
+        ...groupNodes(p,'channel').map(node=>({node})),
+        flyRow('Manage Groups…',()=>manageGroups(p)),null,
+        flyRow('Kick from channel…',()=>kick(p,'channel'),'danger'),
+        flyRow('Kick from server…',()=>kick(p,'server'),'danger'),
+        flyRow('Ban…',()=>ban(p),'danger'),
+      ]
+    }))
     function refresh(){
       const live=livePerson(p) ?? {}, gain=p.uid ? userAudio.gain(p.uid) : 1
       const shown=userNotes.displayName(p)
@@ -585,6 +607,8 @@ export function createModeration({api,select,onPoke,user={}}){
   }
   function addItem(menu,item,t){
     if(!item){menu.append(sep());return}
+    // A section Item (a flyout row): the shared row builder and submenu engine.
+    if(!Array.isArray(item)){ const n=menuRow(item,t); if(n) menu.append(n); return }
     const [text,run,tone,sub,ic]=item
     // Optional second line and leading icon (Leave voice, Disconnect).
     const b=sub
@@ -794,7 +818,8 @@ export function createModeration({api,select,onPoke,user={}}){
     openMenu(t,pointer?e.clientX:r.left+12,pointer?e.clientY:r.bottom+2)
   },true)
   // The server-name menu from a plain click or Enter (same items as its
-  // right-click): Server tools, Leave voice, and Disconnect last.
+  // right-click): Invite people, Create channel, Server tools, Become admin,
+  // Leave voice (in voice), and Disconnect last.
   function serverMenu(anchor){
     if(!main.dataset.live || !state || !anchor) return
     if(menu?.target.server){ closeMenu(true); return }
@@ -1298,6 +1323,14 @@ export function createModeration({api,select,onPoke,user={}}){
     input.value=value; input.placeholder=placeholder
     open({title,lead,submit,fields:[field(label,input)],run:async()=>(await run?.(input.value.trim())) ?? {}})
   }
-  instance={openPerson,openCustom,close:closeMenu,open:()=>menu,promptText}
+  instance={openPerson,openCustom,close:closeMenu,open:()=>menu,promptText,
+    message:p=>{
+      if(!main.dataset.live || !state || !p || !personLive(p) || p.id===state.self || !user.openDM) return false
+      user.openDM(p); return true
+    },
+    invite:channel=>{
+      if(!main.dataset.live || !state || !user.invite) return false
+      user.invite(channel); return true
+    }}
   return {closeMenu,serverUnmute,serverMute,say,serverMenu}
 }

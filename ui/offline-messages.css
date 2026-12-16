@@ -1,8 +1,11 @@
-/* Offline messages: envelope beside Server tools, and the inbox dialog.
+/* Offline messages: envelope beside the server name, and the inbox dialog.
    On Air token pass (contract-026 §9.2): --oa-* tokens only. Unread = plate (D5);
    Delete is neutral, the JS already asks for a second click (D3). */
-#sidebar>#server{padding-right:84px}
-#inboxBtn{position:absolute;top:8px;right:44px;width:32px;height:32px;padding:6px;display:grid;place-items:center;background:transparent;color:var(--oa-ink2);border-radius:var(--oa-r-ctl);z-index:2}
+/* Wave 029: the header's one shortcut. It has its own count, so it keeps a
+   reserved 40 px area at the end of the 52 px header while it is shown;
+   everything else is in the server menu and the name gets the rest. */
+#sidebar:has(>#inboxBtn:not([hidden]))>#server{padding-right:48px}
+#inboxBtn{position:absolute;top:calc((var(--head,52px) - 32px)/2);right:8px;width:32px;height:32px;padding:6px;display:grid;place-items:center;background:transparent;color:var(--oa-ink2);border-radius:var(--oa-r-ctl);z-index:2}
 #inboxBtn[hidden]{display:none}
 #inboxBtn:hover{background:var(--oa-s3);color:var(--oa-ink)}
 #inboxBtn .icon,#inboxDialog .icon{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}

@@ -2,12 +2,11 @@
    people dialog, the Join-from-link dialog. Layout only; On Air tokens and
    components (contract-026 §2, §6). The "Includes server password" line is
    amber text because it needs your attention; nothing here is red (D2). */
-#inviteBtn{position:absolute;top:10px;right:44px;z-index:2;display:grid;place-items:center;width:32px;height:32px;padding:6px;border-radius:var(--oa-r-ctl);background:none;color:var(--oa-ink2)}
-#inviteBtn:hover{background:var(--oa-s3);color:var(--oa-ink)}
-#inviteBtn .icon{width:18px;height:18px}
-#sidebar:has(#inboxBtn:not([hidden])) #inviteBtn{right:80px}
-#sidebar>header#server{padding-right:84px}
-#sidebar:has(#inboxBtn:not([hidden]))>header#server{padding-right:120px}
+/* Wave 029: Invite people is in the server menu (click the server name) and
+   the top bar's More menu; the old header opener is never shown. The
+   header's only shortcut is the Offline messages envelope
+   (offline-messages.css). */
+#inviteBtn{display:none}
 
 dialog.invDialog{width:min(520px,calc(100vw - 48px));padding:20px 24px 22px}
 @media (prefers-reduced-motion:no-preference){dialog.invDialog[open]{animation:inv-in var(--oa-dur-ui) var(--oa-ease) both}}

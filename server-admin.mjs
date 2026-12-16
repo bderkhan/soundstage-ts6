@@ -248,7 +248,7 @@ const operations={
     try { raw=await getServerInfo(c,options(session)); out.source='serverinfo' }
     catch (err) {
       if (floodWaitMs(err)!==undefined) throw err
-      out.notes.push(`Full server info refused (${denied(err,'Viewing server info','b_virtualserver_info_view')}).`)
+      out.notes.push(`Some details are not shown here. ${denied(err,'Viewing server info','b_virtualserver_info_view')}`)
     }
     // Counters (uptime, people online) come with the server variables.
     if (!raw?.virtualserver_uptime) {

@@ -2,10 +2,9 @@
    Mono only for UIDs, privilege keys and invite passwords. Destructive actions
    (.danger, Unban, Delete, Add ban) are neutral; the JS already confirms (D3). */
 #sidebar{position:relative}
-#sidebar>#server{padding-right:48px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#serverTools{position:absolute;top:8px;right:8px;width:32px;height:32px;padding:6px;display:grid;place-items:center;background:transparent;color:var(--oa-ink2);border-radius:var(--oa-r-ctl);z-index:2}
-#serverTools:hover{background:var(--oa-s3);color:var(--oa-ink)}
-#serverTools .icon,#adminDialog .icon{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+/* Server tools opens from the server menu (Wave 029): no header button. */
+#sidebar>#server{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#adminDialog .icon{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 
 #adminDialog{width:min(760px,calc(100vw - 24px));height:min(640px,calc(100vh - 24px));max-height:calc(100vh - 24px);padding:0;border:0;border-radius:var(--oa-r-pop);background:var(--oa-s1);color:var(--oa-ink);box-shadow:0 0 0 1px var(--oa-edge);overflow:hidden;overscroll-behavior:contain}
 #adminDialog[open]{display:flex;flex-direction:column}

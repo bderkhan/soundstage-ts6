@@ -543,7 +543,7 @@ function check({r, seen}, secrets) {
   const n = r.native
   expect.deepEqual(n.inbox, {exists: true, hidden: true, open: false, dot: true}, 'offline messages button hidden until connected')
   expect.deepEqual(n.avatar, {card: true, upload: true, remove: true, status: 'Connect to a server to set your avatar there.', images: 0}, 'avatar settings idle until connected')
-  expect.deepEqual(n.adminTabs, ['Bans', 'Groups', 'Privilege keys', 'Invite passwords', 'Server info', 'Redeem key', 'Clips and files'], 'Server tools tabs')
+  expect.deepEqual(n.adminTabs, ['Server info', 'Groups', 'Bans', 'Privilege keys', 'Invite passwords', 'Redeem key', 'Clips and files'], 'Server tools tabs')
   expect.equal(n.bridge, 'function', 'avatar bridge')
   expect.deepEqual(n.requests.avatarGet, {error: 'Not connected.'}, 'avatar download needs a connection')
   expect.ok(['Select the button again to continue.', 'Not connected.'].includes(n.requests.avatarUpload), `avatar upload refused without a gesture and connection (${n.requests.avatarUpload})`)
