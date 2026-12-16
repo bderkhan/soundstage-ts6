@@ -1,7 +1,7 @@
 // Channel management and member moderation for one live Session. The server
 // decides every permission: requests go out as typed and refusals come back
 // in plain words. Nothing here grants, assumes or caches admin rights.
-import {addClientToServerGroup, addComplaint, banClient, CommandTimeoutError, createChannel, deleteAllComplaints, deleteChannel, deleteComplaint, editChannel, editClient, ErrorCode, floodWaitMs, getClientProperties, getServerGroupsByClient, GroupType, kickClient, listChannelGroups, listComplaints, listServerGroups, moveChannel, moveClient, NotConnectedError, pokeClient, Reason, removeClientFromServerGroup, setClientChannelGroup, updateClient} from '@honeybbq/teamspeak'
+import {addClientToServerGroup, addComplaint, banClient, CommandTimeoutError, createChannel, deleteAllComplaints, deleteChannel, deleteComplaint, editChannel, editClient, ErrorCode, floodWaitMs, getClientProperties, getServerGroupsByClient, GroupType, kickClient, listChannelGroups, listComplaints, listPermissions, listServerGroups, moveChannel, moveClient, NotConnectedError, pokeClient, Reason, removeClientFromServerGroup, setClientChannelGroup, updateClient} from '@honeybbq/teamspeak'
 import {getChannelDescription, muteClients, subscribeChannel, unmuteClients} from '@honeybbq/teamspeak/client'
 import {randomUUID} from 'node:crypto'
 
@@ -45,6 +45,31 @@ function memberOf(session,{client,ref},{self=false}={}) {
 }
 const SELF={self:true}
 const occupants=(session,id)=>[...session.client.view.clients.values()].filter(p=>p.channelID===id).length
+// A channel's people limit and talk power as the server reported them.
+// maxUnlimited: true / false / null (not reported). maxClients counts only
+// when maxUnlimited is false. neededTalkPower null = not reported, not 0.
+const limits=ch=>({
+  maxUnlimited:typeof ch.isMaxClientsUnlimited==='boolean' ? ch.isMaxClientsUnlimited : null,
+  maxClients:Number.isInteger(ch.maxClients) ? ch.maxClients : null,
+  neededTalkPower:Number.isFinite(ch.neededTalkPower) ? ch.neededTalkPower : null})
+// Create channel options: '' / undefined = not set (left out of channelcreate).
+function optionalInt(value,label,min,max) {
+  if (value===undefined || value===null || value==='') return undefined
+  if (!Number.isInteger(value) || value<min || value>max) throw new Refused(`Enter a ${label} from ${min.toLocaleString('en-US')} to ${max.toLocaleString('en-US')}, or leave it empty.`)
+  return value
+}
+// What a 2568 on channelcreate means, by the permission the server named.
+const CREATE_DENIED={
+  b_channel_create_with_maxclients:'This server does not let you set a people limit when you create a channel.',
+  b_channel_create_with_needed_talk_power:'This server does not let you set required talk power when you create a channel.',
+  b_channel_create_with_password:'This server does not let you create a channel with a password.',
+  b_channel_create_with_topic:'This server does not let you create a channel with a topic.',
+  b_channel_create_with_description:'This server does not let you create a channel with a description.',
+  b_channel_create_permanent:'This server does not let you create permanent channels.',
+  b_channel_create_semi_permanent:'This server does not let you create semi-permanent channels.',
+  b_channel_create_temporary:'This server does not let you create channels.',
+  b_channel_create_child:'This server does not let you create a channel inside another one.',
+}
 
 // ---- User menu helpers. Only plain strings and numbers go to the renderer.
 const short=(value,max)=>String(value ?? '').slice(0,max)
@@ -79,9 +104,7 @@ const operations={
     try { description=await getChannelDescription(c,ch.id) } catch (err) { descriptionError=explain(err) }
     const live=c.view.channel(ch.id) ?? ch
     return {id, name:live.name, topic:live.topic, description, descriptionError, locked:live.hasPassword,
-      lifetime:lifetime(live), isDefault:live.isDefault, maxClients:live.maxClients, parent:String(live.parentID),
-      maxUnlimited:live.isMaxClientsUnlimited===true || !(Number.isFinite(live.maxClients) && live.maxClients>=0),
-      neededTalkPower:Number.isFinite(live.neededTalkPower) ? live.neededTalkPower : 0,
+      lifetime:lifetime(live), isDefault:live.isDefault===true, parent:String(live.parentID), ...limits(live),
       occupants:occupants(session,ch.id), children:c.view.children(ch.id).length}
   },
   // ---- Channel quick settings (right-click). Each is one channeledit the
@@ -141,8 +164,26 @@ const operations={
     const password=text(arg.password,'password',128)
     if (!LIFETIMES.includes(arg.lifetime)) throw new Refused('Choose how long the channel lasts.')
     const parentID=parentOf(session,arg.parent)
-    const id=await createChannel(session.client,{name,parentID:parentID||undefined,topic:topic||undefined,description:description||undefined,password:password||undefined,...flags(arg.lifetime)})
-    return {id:String(id),name}
+    // Optional squad settings. Left out unless set; talk power 0 is the
+    // server default, so it is not sent either. One request: a refusal
+    // creates nothing and is never retried with fewer settings.
+    const maxClients=optionalInt(arg.maxClients,'people limit',1,10000)
+    const talk=optionalInt(arg.neededTalkPower,'required talk power',0,1000000)
+    const extra={...(maxClients!==undefined && {maxClients,isMaxClientsUnlimited:false}),...(talk && {neededTalkPower:talk})}
+    const c=session.client
+    let id
+    try { id=await createChannel(c,{name,parentID:parentID||undefined,topic:topic||undefined,description:description||undefined,password:password||undefined,...flags(arg.lifetime),...extra}) }
+    catch (err) {
+      const denied=err?.code===ErrorCode.PermissionsClientInsufficient && (err.failedPermission ?? session.permissionName?.(err.failedPermissionID))
+      if (denied) throw new Refused(`${CREATE_DENIED[denied] ?? `Permission denied by the server (${String(denied).slice(0,60)}).`} Nothing was created.`)
+      throw err
+    }
+    // Read back what the server keeps (its channel notification), briefly.
+    let ch
+    for (const end=Date.now()+2000; !(ch=c.view.channel(id)) && Date.now()<end;) await new Promise(r=>setTimeout(r,50))
+    const kept=ch ? limits(ch) : null
+    return {id:String(id),name,lifetime:arg.lifetime,asked:{maxClients:maxClients ?? null,neededTalkPower:talk || null},
+      kept:kept && {maxClients:kept.maxUnlimited===false ? kept.maxClients : kept.maxUnlimited===true ? -1 : null,neededTalkPower:kept.neededTalkPower}}
   },
   async edit(session,arg) {
     const c=session.client, ch=channelOf(session,arg.channel,arg.name), changes=arg.changes ?? {}, settings={}
@@ -427,12 +468,64 @@ export function watchModeration(session) {
   // A forced delete reports everyone inside as kicked, including the deleter.
   c.on('kicked',e=>e.invokerID!==c.clientID && session.emit('moderation',{type:e.reason===Reason.KickChannel?'kickChannel':e.reason===Reason.KickServerBan?'ban':'kickServer',
     by:e.invokerName,reason:e.reasonMessage,seconds:e.banDurationMs===undefined?undefined:Math.round(e.banDurationMs/1000)}))
+  // Creating a temporary channel moves you in (beta15: as a server move, not
+  // your own): that is not someone moving you, so no "moved you" notice.
+  const madeByMe=new Set()
+  c.on('channelCreated',e=>{ if (e.invokerID===c.clientID) { madeByMe.add(e.channelID); if (madeByMe.size>32) madeByMe.delete(madeByMe.values().next().value) } })
   c.on('clientMoved',e=>{
-    if (e.clientID===c.clientID && e.reason===Reason.Moved && e.invokerID!==c.clientID) session.emit('moderation',{type:'moved',by:e.invokerName,channel:name(e.targetChannelID)})
+    if (e.clientID===c.clientID && e.reason===Reason.Moved && e.invokerID!==c.clientID && !madeByMe.has(e.targetChannelID)) session.emit('moderation',{type:'moved',by:e.invokerName,channel:name(e.targetChannelID)})
   })
   c.on('channelDescriptionChanged',e=>session.emit('moderation',{type:'description',channel:String(e.channelID)}))
   // The connect-time subscribe-all does not cover channels made later (beta15):
   // follow them too, so people inside stay visible. A refusal leaves the
   // channel listed without its occupants, as before.
   c.on('channelCreated',e=>{ if (session.live) subscribeChannel(c,e.channelID).catch(()=>{}) })
+  watchRights(session)
+}
+
+// ---- Your own server-level rights, for display only (the header's Admin
+// bug, Become admin…). The server pushes notifyclientneededpermissions to
+// every voice client: its own values of a fixed set of permissions a client
+// UI uses, at join and again as changes (0 = taken away) whenever its groups
+// or their permissions change. beta15 (lab, wave029 lane chan): a guest gets
+// 16 rows, the Server Admin group (even renamed) adds b_virtualserver_modify_*
+// and the group/permission powers; Channel Admin of your own room adds only
+// channel-level rights; a powerless group named "Admin…" adds nothing.
+// Permission ids differ between server builds: their names come from one
+// permissionlist read per connection (guests may read it on beta15). No
+// polling, no permget. Unknown (list refused, nothing pushed) = {known:false}
+// and the renderer falls back to group names. The server still decides every
+// action and its refusals stay as they are.
+const SERVER_RIGHT=/^b_virtualserver_modify_|^b_virtualserver_servergroup_(create|delete)$|^b_virtualserver_token_add$|^i_permission_modify_power$/
+function watchRights(session) {
+  const c=session.client, values=new Map()
+  let names=null, asked=false, timer=null
+  const changed=()=>{ if (!timer) timer=setTimeout(()=>{ timer=null; if (session.live) session.snapshot() },60) }
+  c.on('notification',({name,params})=>{
+    if (name!=='notifyclientneededpermissions') return
+    const id=params?.permid, value=Number(params?.permvalue)
+    if (typeof id!=='string' || !/^\d{1,6}$/.test(id) || !Number.isFinite(value)) return
+    if (values.size<4096 || values.has(id)) values.set(id,value)
+    if (names) changed()
+  })
+  async function load() {
+    for (let attempt=0; attempt<2 && session.live; attempt++) {
+      try {
+        const list=await listPermissions(c,{timeoutMs:8000})
+        names=new Map(list.slice(0,4096).map(p=>[String(p.id),String(p.name ?? '')]))
+        return changed()
+      } catch (err) {
+        const wait=floodWaitMs(err)
+        if (wait===undefined || wait>15000) return
+        await new Promise(r=>setTimeout(r,wait+250))
+      }
+    }
+  }
+  session.permissionName=id=>names?.get(String(id))
+  session.rights=()=>{
+    if (!asked && session.live) { asked=true; void load() }
+    if (!names || !values.size) return {known:false}
+    for (const [id,value] of values) if (value>0 && SERVER_RIGHT.test(names.get(id) ?? '')) return {known:true,admin:true}
+    return {known:true,admin:false}
+  }
 }
