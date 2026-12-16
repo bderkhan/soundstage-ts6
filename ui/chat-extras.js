@@ -83,10 +83,10 @@ export function createChatExtras({api,$,warn,current,rerender}){
     copy.onclick=()=>copyText(m.text,copy)
     reply.onclick=()=>quote(m)
     bar.append(copy,reply)
-    if(pinMessage){
+    if(pinMessage?.can()){
       const pin=actionButton('pin','Pin message…')
       pin.setAttribute('aria-haspopup','dialog')
-      pin.onclick=()=>pinMessage(m)
+      pin.onclick=()=>pinMessage.pin(m)
       bar.append(pin)
     }
     return bar
@@ -218,5 +218,5 @@ export function createChatExtras({api,$,warn,current,rerender}){
   }
   return {scope,composing,roster,received,rich,actions,reset,
     // Pins: a link key goes through the same confirmation as a chat link.
-    askLink:href=>ask(href), onPin(fn){ pinMessage=typeof fn==='function' ? fn : null }}
+    askLink:href=>ask(href), onPin(o){ pinMessage=typeof o?.pin==='function' && typeof o.can==='function' ? o : null }}
 }

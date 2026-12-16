@@ -1,4 +1,4 @@
-import {app, BrowserWindow, dialog, ipcMain, Menu, protocol, session, shell} from 'electron'
+import {app, BrowserWindow, clipboard, dialog, ipcMain, Menu, protocol, session, shell} from 'electron'
 import {ErrorCode, floodWaitMs} from '@honeybbq/teamspeak'
 import {join} from 'node:path'
 import {pathToFileURL} from 'node:url'
@@ -439,9 +439,9 @@ async function openWindow() {
   detached=installDetached({win,page})
   browserViewer=installBrowserViewer({win,trusted,isLive:()=>!!active?.live})
   files=installChannelFiles({win,trusted})
-  // [lane-pins] Shared pins: a channel's /.soundstage/pins.json, read and
+  // [lane-pins] Shared pins: channel and server lists in channel Files, read and
   // changed only on the page's request; notices from other clients reload it.
-  pins=installPins({win,session:()=>active})
+  pins=installPins({win,session:()=>active,clipboard})
   provide('pins',pins.handle)
   identity.install({win,trusted,busy:()=>connecting || !!active})
   // [lane-admin-auth] The page asks booleans only ({saved:true} per address)

@@ -152,8 +152,9 @@ const AI_SAVING = ['model','voice','credential','triggers','audience','mode','ch
 const ai = (op,arg) => op==='control' && AI_SAVING.includes(arg?.action) && !navigator.userActivation.isActive ? Promise.resolve({error:GESTURE}) : aiGated(op,arg)
 // Saved server passwords (server-passwords.mjs): state is free, saving and removal need a gesture.
 const serverPasswords = gated('server-passwords', ['state','flush','save','remove','forget-all'], ['save','remove','forget-all'])
-// Shared channel pins (pins.mjs): reading is free; a change needs a live gesture.
-const pins = gated('pins', ['read','write'], ['write'])
+// Shared pins (pins.mjs): reading lists and icons is free; a change and Paste
+// image (reads the clipboard's picture in main) need a live gesture.
+const pins = gated('pins', ['read','write','icon','clipboard-image'], ['write','clipboard-image'])
 // Main -> page events for these namespaces (trusted page only, sent by main).
 const events = (channel, fn) => { if (typeof fn==='function') ipcRenderer.on(channel,(_,...values) => fn(...values)) }
 function confirmedLink(href) {

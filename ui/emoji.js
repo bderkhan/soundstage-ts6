@@ -2308,3 +2308,5 @@ export function knownEmoji(glyph){ load(); return typeof glyph==='string' && byG
 export function findEmoji(query,max=48){ load(); return search(query).slice(0,max).map(e=>({glyph:e.glyph,name:e.name})) }
 export function recentEmoji(){ load(); readRecent(); return recent.slice() }
 export function emojiName(glyph){ load(); return byGlyph.get(glyph)?.name ?? '' }
+// The whole offline catalog in picker order, with section names (pins' icon picker).
+export function emojiCatalog(){ load(); const names=Object.fromEntries(SECTIONS.map(([id,name])=>[id,name])); return table.map(e=>({glyph:e.glyph,name:e.name,section:names[e.section] ?? e.section})) }

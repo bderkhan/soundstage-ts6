@@ -751,7 +751,7 @@ const talk=createTalkRequest({api,warn,state:()=>state,inVoice:()=>inVoice && !v
 // [lane-pins] Pins for this conversation: My pins on this device, Shared
 // pins in the channel's Files. A link key asks first, like a chat link.
 pins=createPins({api,$,warn,current:()=>({state,room,endpoint:servers.current?.key ?? null}),history:id=>history.get(id),select:id=>select(id),askLink:href=>extras.askLink(href)})
-extras.onPin(m=>pins.pinMessage(m))
+extras.onPin({can:()=>pins.canPin(),pin:m=>pins.pinMessage(m)})
 // Global hold keys: push to talk / whisper from other apps ('global' hold source).
 mountHotkeys({api,voice:()=>voice,whisper})
 mountKeybinds({whisperKey:()=>whisper.key,desktop})
