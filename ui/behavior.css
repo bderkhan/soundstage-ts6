@@ -49,6 +49,10 @@
 .bh-row .bh-why .ic{width:14px;height:14px;color:var(--oa-ink3)}
 .bh-sub{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;font-size:12.5px;color:var(--oa-ink3)}
 .bh-sub .num{color:var(--oa-ink2);font-weight:600;font-variant-numeric:tabular-nums}
+/* Status: check icon beside the first line, the sentence wraps beside it. */
+#bhVersion{display:inline-flex;align-items:flex-start;gap:6px;min-width:0;max-width:100%}
+#bhVersion>.icon{flex:none;width:14px;height:14px;margin-top:2px}
+#bhVersion>.bhVt{min-width:0;line-height:1.45;text-wrap:pretty}
 
 /* Picker that looks like the app's inputs (a real <select> in the build). */
 .bh-select{width:232px;cursor:pointer}

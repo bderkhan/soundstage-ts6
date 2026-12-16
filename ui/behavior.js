@@ -133,6 +133,18 @@ export function mountBehavior({desktop,updater,live=()=>[]}){
 
   // ---------- When Soundstage opens ----------
   const auto=$('updateAuto'), version=$('bhVersion'), seeNew=$('bhSeeNew'), updateError=$('bhUpdateError')
+  // A status separator that a wrap puts at the start of a line is hidden
+  // (all shown, measured, then hidden; width changes re-run it).
+  function seps(){
+    const t=version.querySelector('.bhVt')
+    if(!t || !t.isConnected || !t.getClientRects().length) return
+    const all=[...t.querySelectorAll('.bhSep')]
+    for(const s of all) s.style.visibility='', s.style.display=''
+    const box=t.getBoundingClientRect()
+    const lead=all.filter(s=>{ const r=s.getClientRects(); const q=[...r].find(x=>x.width>1) ?? r[0]; return q && q.top>box.top+2 && q.left<=box.left+2 })
+    for(const s of lead) s.style.display='none'
+  }
+  new ResizeObserver(seps).observe(version.parentElement ?? version)
   // wave028-ux §3.11 status line: "Up to date · v… · checked 2 minutes ago",
   // or what is happening, or (amber) why it could not check or update.
   const ago=at=>{
@@ -170,21 +182,34 @@ export function mountBehavior({desktop,updater,live=()=>[]}){
     updateError.hidden=!text
     if(text) updateError.replaceChildren(svg('circle-alert'),el('span',{text}))
     const ok=()=>{ const s=svg('circle-check'); s.classList.add('ok'); return s }
-    if(v.status==='checking') return version.replaceChildren(num,' · checking…')
-    if(v.status==='downloading') return version.replaceChildren(el('b',{text:`Downloading v${r?.version ?? ''}…`}))
+    // One row: the check (if any) beside the first text line; the text wraps
+    // as a sentence, and a " · " that would start a wrapped line is dropped
+    // (design RC1 #4; seps() measures after layout and on resize).
+    const vset=(...kids)=>{
+      const mark=kids[0] instanceof SVGElement ? kids.shift() : null
+      const parts=[]
+      for(const k of kids){
+        if(typeof k!=='string'){ parts.push(k); continue }
+        k.split(' · ').forEach((s,i)=>{ if(i) parts.push(el('span',{class:'bhSep',text:' · '})); if(s) parts.push(s) })
+      }
+      version.replaceChildren(...(mark?[mark]:[]),el('span',{class:'bhVt'},...parts))
+      seps()
+    }
+    if(v.status==='checking') return vset(num,' · checking…')
+    if(v.status==='downloading') return vset(el('b',{text:`Downloading v${r?.version ?? ''}…`}))
     // Applied (the AppImage on disk is already the new version): installed, not pending.
-    if(ready?.applied) return version.replaceChildren(ok(),el('b',{text:`v${ready.version} is installed`}),' · Restart Soundstage to use the new version.')
-    if(ready) return version.replaceChildren(ok(),el('b',{text:`v${ready.version} is downloaded and checked`}),ready.kind==='deb'||ready.kind==='portable'?'':' · installs when you quit Soundstage')
-    if(v.status==='available' && r?.newer) return version.replaceChildren(el('b',{text:`v${r.version} is available`}),r.installable?'':` · ${r.reason ?? ''}`)
+    if(ready?.applied) return vset(ok(),el('b',{text:`v${ready.version} is installed`}),' · Restart Soundstage to use the new version.')
+    if(ready) return vset(ok(),el('b',{text:`v${ready.version} is downloaded and checked`}),ready.kind==='deb'||ready.kind==='portable'?'':' · installs when you quit Soundstage')
+    if(v.status==='available' && r?.newer) return vset(el('b',{text:`v${r.version} is available`}),r.installable?'':` · ${r.reason ?? ''}`)
     const at=updater.checkedAt
-    if(v.status==='current' && at) return version.replaceChildren(ok(),'Up to date · ',num,` · checked ${ago(at)}`)
+    if(v.status==='current' && at) return vset(ok(),'Up to date · ',num,` · checked ${ago(at)}`)
     // A failed check keeps the last good one beside it (design L4); a failed
     // first check or updates off for this run never say "not checked yet"
     // (QA LOW-3).
-    if(at) return version.replaceChildren(num,` · ${v.modeLabel ?? ''} · last checked ${ago(at)}`)
-    if(v.autoOffByEnv) return version.replaceChildren(num,` · ${v.modeLabel ?? ''} · automatic updates are off for this run (SOUNDSTAGE_UPDATES=off)`)
-    if(failed) return version.replaceChildren(num,` · ${v.modeLabel ?? ''}`)
-    version.replaceChildren(num,` · ${v.modeLabel ?? ''} · not checked yet`)
+    if(at) return vset(num,` · ${v.modeLabel ?? ''} · last checked ${ago(at)}`)
+    if(v.autoOffByEnv) return vset(num,` · ${v.modeLabel ?? ''} · automatic updates are off for this run (SOUNDSTAGE_UPDATES=off)`)
+    if(failed) return vset(num,` · ${v.modeLabel ?? ''}`)
+    vset(num,` · ${v.modeLabel ?? ''} · not checked yet`)
   }
   // "checked 2 minutes ago" stays true while Behavior is open.
   setInterval(()=>{ if(!pane.hidden && dialog.open) paintVersion() },30000)

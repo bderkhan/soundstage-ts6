@@ -57,6 +57,14 @@ const senderOf=node=>node.own?'me':node.uid?'uid:'+node.uid:'name:'+node.sender
 export function createChatSearch({$,current,visible,changed=()=>{}}){
   const log=$('messages')
   const bar=$('chatSearch'), input=$('chatSearchInput'), count=$('chatSearchCount')
+  // Narrow field (compact width, or the Filter controls beside it): the
+  // placeholder is just "Find" instead of a clipped "Sear…" (design RC1 #4).
+  // The accessible name stays "Search this conversation".
+  input.setAttribute('aria-label','Search this conversation')
+  new ResizeObserver(()=>{
+    const w=input.clientWidth
+    if(w) input.placeholder=w<190?'Find':'Search this conversation'
+  }).observe(input)
   const opener=$('chatSearchOpen')
   bar.setAttribute('role','search')
   bar.setAttribute('aria-label','Search this conversation')

@@ -212,7 +212,7 @@ export function createChannelTree({choose,renderPeer,openChat,drop,join=null,bro
   filter.setAttribute('aria-autocomplete','list')
   filter.setAttribute('aria-controls',results.id)
   filter.setAttribute('aria-expanded','false')
-  filter.placeholder='Find a channel or @person'
+  filter.placeholder='Channel or @person'
   filter.setAttribute('aria-label','Find a channel, or type @ to find a person')
   // Shown under channel results; read to screen readers as the input's description.
   const hint=el('p','channelHint')
