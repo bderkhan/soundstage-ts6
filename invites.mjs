@@ -20,6 +20,7 @@ import {clipboard} from 'electron'
 import {createHash, randomBytes, randomUUID} from 'node:crypto'
 import {addTempPassword, ErrorCode, floodWaitMs} from '@honeybbq/teamspeak'
 import {administer} from './server-admin.mjs'
+import {explain} from './moderation.mjs'
 import {buildInvite, joinAddress, localOnly, parseInvite, pickUrl, splitAddress} from './protocol-handler.mjs'
 
 export const INVITE_TTL_MS = 5 * 60 * 1000
@@ -230,15 +231,21 @@ export function createInvites() {
           parent = ch.id
         }
       }
+      const name = ch ? plain(ch.name, 64) : ''
       if (ch && ch.id !== session.client.channelID) {
         try {
           await session.action('join', {id: String(ch.id), password: p.secrets.channelPassword || undefined})
-          out.channel = {joined: true}
-        } catch (err) { out.channel = {joined: false, reason: err?.code === 781 ? 'Incorrect channel password.' : err?.code === 2568 ? 'Permission denied.' : 'Could not join the channel.'} }
-      } else out.channel = ch ? {joined: true} : (p.cid || p.channelPath.length ? {joined: false, reason: 'The channel in this invite was not found.'} : null)
-      if (arg.redeemToken === true && p.secrets.token) {
-        const r = await administer(session, {op: 'redeem', token: p.secrets.token})
-        out.redeemed = r?.error ? {ok: false, reason: r.error} : {ok: true}
+          out.channel = {joined: true, name}
+        } catch (err) { out.channel = {joined: false, name, reason: explain(err)} }
+      } else out.channel = ch ? {joined: true, already: true, name} : (p.cid || p.channelPath.length ? {joined: false, reason: 'The channel in this invite was not found.'} : null)
+      // The privilege key only on the user's explicit choice, on either path,
+      // and once: the secrets already left `pending`, so a refusal or a
+      // failed move never leads to a second try. Only group names come back.
+      if (p.secrets.token) {
+        if (arg.redeemToken === true) {
+          const r = await administer(session, {op: 'redeem', token: p.secrets.token})
+          out.redeemed = r?.error ? {ok: false, reason: r.error} : {ok: true, groups: Array.isArray(r?.value?.groups) ? r.value.groups.slice(0, 8) : null}
+        } else out.keyUnused = true
       }
       return {value: out}
     },

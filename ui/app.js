@@ -828,7 +828,8 @@ async function joinInvite(arg){
   if(arg.sameServer){
     if(!state) return {error:'Not connected.'}
     inviteMove=setTimeout(()=>{inviteMove=null},8000)
-    const r=await api.invite('join',{id:arg.id})
+    // The privilege-key choice counts here too (unticked = never used).
+    const r=await api.invite('join',{id:arg.id,redeemToken:arg.redeemToken===true})
     if(r?.error || r?.confirm){ clearTimeout(inviteMove); inviteMove=null }
     return r?.confirm ? {error:'Open the link again to join.'} : r
   }

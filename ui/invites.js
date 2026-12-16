@@ -191,7 +191,6 @@ export function mountInvites({join,leave,warn,serverName,stops=()=>[]}){
     const redeem=p.hasToken && el('input',{type:'checkbox',id:'inviteRedeem'})
     const error=el('p',{class:'oa-err',role:'alert',id:'inviteJoinError',hidden:true})
     const cancel=el('button',{type:'button',class:'oa-btn',id:'inviteJoinCancel',text:'Cancel'})
-    const go=el('button',{type:'submit',class:'oa-btn oa-btn--primary',id:'inviteJoinGo',text:p.connected && !p.sameServer?'Disconnect and join':p.sameServer?'Move to channel':'Join'})
     const flags=[p.hasPassword && ['key-round','Server password included'],p.hasChannelPassword && ['lock','Channel password included'],
       p.hasToken && ['circle-alert','Includes a privilege key (not used unless you choose)']].filter(Boolean)
     // A bare channel id names a channel only on the server you're on: look it
@@ -199,6 +198,13 @@ export function mountInvites({join,leave,warn,serverName,stops=()=>[]}){
     const byId=/^Channel (\d+)$/.exec(p.channelLabel||'')
     const known=p.sameServer && byId ? state?.channels.find(c=>c.id===byId[1])?.name : undefined
     const channelText=known || p.channelLabel
+    // Same server: the invite can move you, redeem its key (only if ticked),
+    // or both. Without a channel, Go is only the key, so it waits for the tick.
+    const label=p.connected && !p.sameServer?'Disconnect and join':!p.sameServer?'Join':channelText?'Move to channel':'Redeem key'
+    const go=el('button',{type:'submit',class:'oa-btn oa-btn--primary',id:'inviteJoinGo',text:label})
+    const idle=()=>p.sameServer && !channelText && !redeem?.checked
+    if(redeem) redeem.onchange=()=>{ if(!joining) go.disabled=idle() }
+    go.disabled=idle()
     const where=el('dl',{class:'invFacts',id:'inviteJoinWhere'},
       el('dt',{text:'Server'}),el('dd',{},el('bdi',{'data-sensitive':'address',text:p.address||`${p.host}:${p.port}`})),
       channelText && el('dt',{text:'Channel'}),channelText && el('dd',{},el('bdi',{text:channelText})))
@@ -211,10 +217,10 @@ export function mountInvites({join,leave,warn,serverName,stops=()=>[]}){
       // What leaving stops, as the rail's switch question lists it (wave028 F1).
       p.connected && !p.sameServer && el('div',{class:'oa-note'},uiIcon('circle-alert'),el('span',{},'Joining disconnects you from ',el('bdi',{text:serverName()||'the server you’re on'}),
         ...(stopped().length?[' and stops: ',stopped().join(', ')]:[]),'.')),
-      p.sameServer && el('p',{class:'oa-hint',text:'You’re already on this server. Join moves you to the channel without reconnecting.'}),
+      p.sameServer && el('p',{class:'oa-hint',text:channelText?'You’re already on this server. Move to channel moves you there without reconnecting.':'You’re already on this server.'}),
       !p.sameServer && el('label',{class:'invField',for:'inviteNick'},el('span',{text:'Your nickname'}),nick),
       suggested && el('label',{class:'invCheck',for:'inviteUseNick'},suggested,el('span',{},'Use the link’s nickname “',el('bdi',{text:p.suggestedNickname}),'”')),
-      redeem && el('label',{class:'invCheck',for:'inviteRedeem'},redeem,el('span',{text:'Redeem the privilege key after joining'}),
+      redeem && el('label',{class:'invCheck',for:'inviteRedeem'},redeem,el('span',{text:p.sameServer?(channelText?'Also redeem the privilege key':'Redeem the privilege key'):'Redeem the privilege key after joining'}),
         el('small',{text:'It can give you extra permissions on this server. Only tick this if you trust who sent the link.'})),
       p.ignoredParams?.length>0 && el('p',{class:'oa-hint'},'Ignored in this link: ',el('bdi',{text:p.ignoredParams.slice(0,8).join(', ')})),
       error,el('div',{class:'invButtons'},cancel,go))
@@ -231,16 +237,17 @@ export function mountInvites({join,leave,warn,serverName,stops=()=>[]}){
       joining=false
       if(r?.error){
         if(!joinDialog.open) return warn(r.error)
-        go.disabled=cancel.disabled=false; go.textContent='Join'
+        go.disabled=cancel.disabled=false; go.textContent=label
         error.hidden=false; error.replaceChildren(uiIcon('circle-alert'),r.error)
         if(/expired/i.test(r.error)) go.disabled=true
         return
       }
       pending=null
       if(joinDialog.open) joinDialog.close('joined')
-      const v=r?.value
-      if(v?.channel && v.channel.joined===false) warn(`Joined the server. ${v.channel.reason || 'The channel in this invite could not be joined.'}`)
-      if(v?.redeemed) warn(v.redeemed.ok?'Privilege key redeemed.':`The privilege key was not redeemed: ${v.redeemed.reason}`,true)
+      // One notice with both outcomes (a second, informational notice would
+      // be dropped while the first shows): the move, then the key.
+      const said=outcome(r?.value,p.sameServer)
+      if(said) warn(said)
     }
     joinDialog.replaceChildren(form)
     if(!joinDialog.open) joinDialog.showModal()
@@ -264,6 +271,24 @@ export function mountInvites({join,leave,warn,serverName,stops=()=>[]}){
   void api.invite('state').then(r=>{ if(r?.value?.pending) offered(r.value.pending) },()=>{})
 
   return {open:openInvite,refresh:()=>dialog.open && paint()}
+}
+// What an invite's Join did, in one line: the channel move first (same
+// server: moved / already there / not moved and why; new server: only a
+// failed channel), then the privilege key (redeemed and the groups you're in
+// now / refused and why / not used). Never any key material: main sends only
+// outcomes and group names.
+export function outcome(v,sameServer){
+  if(!v) return ''
+  const parts=[], ch=v.channel, name=ch?.name?`#${ch.name}`:'the invite’s channel'
+  if(ch?.joined===false) parts.push(sameServer?`Not moved to ${name}: ${ch.reason || 'it could not be joined.'}`:`Joined the server. ${ch.reason || 'The channel in this invite could not be joined.'}`)
+  else if(sameServer && ch?.already) parts.push(`You’re already in ${name}.`)
+  // A plain move speaks for itself (the channel's chat opens); it is named
+  // only beside a key outcome.
+  else if(sameServer && ch?.joined && (v.redeemed || v.keyUnused)) parts.push(`Moved to ${name}.`)
+  if(v.redeemed?.ok) parts.push(`Privilege key redeemed${v.redeemed.groups?.length?`. Your groups: ${v.redeemed.groups.join(', ')}.`:'.'}`)
+  else if(v.redeemed) parts.push(`Privilege key not redeemed: ${v.redeemed.reason || 'the server refused it.'}`)
+  else if(v.keyUnused && sameServer) parts.push('The privilege key was not used.')
+  return parts.map(s=>/[.!?]$/.test(s)?s:s+'.').join(' ')
 }
 function closeGlyph(){
   const svg=uiIcon('dot')

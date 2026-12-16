@@ -38,6 +38,8 @@ const PATHS={
   info:'M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M12 16v-4M12 8h.01',
   lock:'M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-7a2 2 0 0 1 2 -2zM7 11V7a5 5 0 0 1 10 0v4',
   x:'M18 6 6 18M6 6l12 12',
+  search:'M21 21l-4.34-4.34M3 11a8 8 0 1 0 16 0a8 8 0 1 0 -16 0',
+  'chevron-right':'M9 18l6-6-6-6',
 }
 const SOLID=new Set(['play','pause'])
 function ic(name,cls=''){
@@ -299,6 +301,10 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
   let scope=null, here=null, serverName='', visible=false, shown=false, gen=0
   let viewing=null, list=null, status='idle', scanError='', wrong=false, stale=false, relisted=false, scanGen=0
   let kind='all', sort='size'
+  // Folder navigation over the loaded listing (no extra requests): at is the
+  // opened folder {channel, path} ('/' = a channel's top in Every channel),
+  // null = everything listed. query filters names/paths under it.
+  let at=null, query=''
   let selected=new Set(), anchor=null, focusKey=null
   let busy=null, result=null, refused=new Map(), noted=new Set(), deleting=new Set()
   let drop=null, pending=null, transfer=null, uploading=false, footMsg=null
@@ -349,7 +355,22 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
   selAll.onkeydown=e=>{ if(e.key===' ' || e.key==='Enter'){ e.preventDefault(); toggleAll() } }
   const count=el('span',{id:'mlCount'})
   const sortBtn=el('button',{type:'button',class:'oa-btn oa-btn--quiet oa-btn--sm',id:'mlSort','aria-haspopup':'menu'})
-  const filter=el('div',{class:'ml-filter'},seg,el('div',{class:'ml-selrow'},selAll,count,sortBtn))
+  // Where you are (an opened folder) and a filter over what was listed.
+  const upBtn=el('button',{type:'button',class:'oa-icbtn ml-up',id:'mlUp'},ic('arrow-left'))
+  upBtn.onclick=()=>up()
+  const trail=el('ol',{class:'ml-trail'})
+  // A div, not <nav>: the app styles every nav as its rail (style.css, desktop.css).
+  const crumbs=el('div',{class:'ml-crumbs',id:'mlCrumbs',role:'navigation','aria-label':'Folder',hidden:true},upBtn,trail)
+  const findInput=el('input',{type:'text',id:'mlFind',maxLength:120,autocomplete:'off',spellcheck:false,placeholder:'Filter by name or folder','aria-label':'Filter listed files by name or folder','aria-controls':'mlList'})
+  const findClear=el('button',{type:'button',class:'oa-icbtn',id:'mlFindClear','aria-label':'Clear filter',title:'Clear filter',hidden:true},ic('x'))
+  const find=el('span',{class:'oa-input ml-find'},ic('search'),findInput,findClear)
+  findInput.oninput=()=>setQuery(findInput.value)
+  findClear.onclick=()=>{ setQuery(''); findInput.focus() }
+  findInput.onkeydown=e=>{
+    if(e.key==='Escape' && findInput.value){ e.preventDefault(); e.stopPropagation(); setQuery('') }
+    else if(e.key==='ArrowDown' || e.key==='Enter'){ const first=visibleEntries()[0]; if(first){ e.preventDefault(); focusRow(first.ref) } }
+  }
+  const filter=el('div',{class:'ml-filter'},crumbs,find,seg,el('div',{class:'ml-selrow'},selAll,count,sortBtn))
   const listEl=el('div',{class:'ml-list',id:'mlList',role:'listbox','aria-multiselectable':'true',tabIndex:0})
   const stateEl=el('div',{class:'ml-state',hidden:true})
   const foot=el('div',{class:'ml-foot',id:'mlFoot',hidden:true})
@@ -385,15 +406,81 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
   sortBtn.onclick=()=>menu(sortBtn,SORTS.map(([v,label])=>({value:v,label,on:v===sort})),v=>{ sort=v; render() })
   whereBtn.onclick=()=>{
     const chs=channels()
-    menu(whereBtn,[...chs.map(c=>({value:c.id,label:'\u2003'.repeat(Math.min(c.depth||0,6))+c.name+(c.id===here?.id?' (you are here)':''),on:viewing===c.id,icon:c.locked?'lock':null})),'-',{value:'all',label:'Every channel',on:viewing==='all'}],v=>{ if(v!==viewing){ viewing=v; list=null; selected.clear(); result=null; status='idle'; void scan() } })
+    menu(whereBtn,[...chs.map(c=>({value:c.id,label:'\u2003'.repeat(Math.min(c.depth||0,6))+c.name+(c.id===here?.id?' (you are here)':''),on:viewing===c.id,icon:c.locked?'lock':null})),'-',{value:'all',label:'Every channel',on:viewing==='all'}],v=>{ if(v!==viewing){ viewing=v; at=null; list=null; selected.clear(); result=null; status='idle'; void scan() } })
   }
 
   // ---- derived views
   const entries=()=>list?.entries ?? []
   const fileEntries=()=>entries().filter(e=>e.kind!=='folder')
   const matches=e=>kind==='all' || (kind==='other' ? ['other','folder'].includes(cat(e)) : cat(e)===kind)
+  // ---- folders: everything listed under the opened folder, by path
+  const under=e=>!at || (e.channel===at.channel && (at.path==='/' || pathOf(e).startsWith(at.path+'/')))
+  // A row's folder relative to the opened one ('' = right here).
+  function relFolder(e){
+    const base=at && at.channel===e.channel ? at.path : '/'
+    if(e.folder===base) return ''
+    return base==='/' ? e.folder.slice(1) : e.folder.slice(base.length+1)
+  }
+  const fold=s=>String(s).normalize('NFKC').toLocaleLowerCase()
+  const named=e=>{ const q=fold(query.trim()); if(!q) return true; const r=relFolder(e); return fold(r?`${r}/${e.name}`:e.name).includes(q) }
+  // A folder holding a folder the listing stopped at (depth limit): its
+  // counts are a floor, not a total.
+  const deeper=f=>entries().some(x=>x.kind==='folder' && x.partial && x.channel===f.channel && pathOf(x).startsWith(pathOf(f)+'/'))
+  const folderAt=()=>at && at.path!=='/' ? entries().find(e=>e.kind==='folder' && e.channel===at.channel && pathOf(e)===at.path) : null
+  const atName=()=>!at ? placeName() : at.path==='/' ? channelLabel(at.channel) : safe(at.path.slice(at.path.lastIndexOf('/')+1))
+  const channelLabel=id=>list?.channels?.find(c=>c.id===id)?.name || channels().find(c=>c.id===id)?.name || 'channel'
+  // Channels this listing could not include, in words (never "no files").
+  function notListed(){
+    const out=[]
+    for(const c of list?.channels ?? []){
+      if(c.status==='locked') out.push(`${c.name} needs a password`)
+      else if(c.status==='hidden') out.push(`you can’t see files in ${c.name}`)
+      else if(c.status==='error') out.push(`${c.name} didn’t load`)
+      else if(c.status==='skipped') out.push(`${c.name} wasn’t listed (too many files)`)
+    }
+    return out
+  }
+  // The opened folder may be gone after a re-list or a delete: climb to what
+  // still exists (the folder's own row is the proof it was listed).
+  function settleAt(){
+    if(!at) return
+    if(!list || (viewing!=='all' && at.channel!==viewing) || !list.channels?.some(c=>c.id===at.channel)){ at=null; return }
+    while(at.path!=='/' && !folderAt()){ const p=at.path.slice(0,at.path.lastIndexOf('/')) || '/'; at={channel:at.channel,path:p} }
+    if(at.path==='/' && viewing!=='all') at=null
+  }
+  function openFolder(e){
+    if(e?.kind!=='folder') return
+    at={channel:e.channel,path:pathOf(e)}
+    focusKey=null
+    render()
+    const first=visibleEntries()[0]
+    if(first) focusRow(first.ref); else listEl.focus({preventScroll:true})
+    say.textContent=`Opened ${safe(e.name)}. ${visibleEntries().length} ${visibleEntries().length===1?'item':'items'}.`
+  }
+  // To a crumb: null (everything), a channel's top, or a parent folder.
+  function goTo(target){
+    const from=at
+    at=target
+    render()
+    // Focus the folder you came out of, as a file manager does.
+    const back=from && entries().find(e=>e.kind==='folder' && e.channel===from.channel && (pathOf(e)===from.path || from.path.startsWith(pathOf(e)+'/')) && under(e) && relFolder(e)==='')
+    if(back && visibleEntries().includes(back)) focusRow(back.ref); else listEl.focus({preventScroll:true})
+    say.textContent=`Showing ${atName()}.`
+  }
+  function up(){
+    if(!at) return false
+    const p=at.path==='/' ? null : at.path.slice(0,at.path.lastIndexOf('/')) || '/'
+    goTo(p===null || (p==='/' && viewing!=='all') ? null : {channel:at.channel,path:p})
+    return true
+  }
+  function setQuery(q){
+    query=q
+    if(findInput.value!==q) findInput.value=q
+    focusKey=null
+    render()
+  }
   function visibleEntries(){
-    const out=entries().filter(matches)
+    const out=entries().filter(e=>under(e) && matches(e) && named(e))
     const by={size:(a,b)=>b.size-a.size || a.name.localeCompare(b.name),new:(a,b)=>(b.modified||0)-(a.modified||0) || a.name.localeCompare(b.name),name:(a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}) || a.channel.localeCompare(b.channel)}[sort]
     return out.sort(by)
   }
@@ -412,7 +499,26 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
   // ---- render
   function render(){
     if(!column) return
+    settleAt()
     renderSpace(); renderFilter(); renderList(); renderFoot()
+  }
+  // Breadcrumb: Channel (or Every channel › Channel) › folder › … ; the last
+  // one is where you are, the others go back there.
+  function renderCrumbs(){
+    crumbs.hidden=!at
+    if(!at){ trail.replaceChildren(); return }
+    const steps=[[viewing==='all'?'Every channel':placeName(),null]]
+    if(viewing==='all') steps.push([channelLabel(at.channel),{channel:at.channel,path:'/'}])
+    if(at.path!=='/'){
+      const parts=at.path.slice(1).split('/')
+      parts.forEach((p,i)=>steps.push([safe(p),{channel:at.channel,path:'/'+parts.slice(0,i+1).join('/')}]))
+    }
+    const last=steps.length-1
+    trail.replaceChildren(...steps.map(([label,target],i)=>el('li',{},
+      i===last ? el('span',{class:'ml-crumb','aria-current':'location',title:label,text:label})
+        : el('button',{type:'button',class:'ml-crumb',title:`Back to ${label}`,text:label,onclick:()=>goTo(target)}))))
+    const parent=steps[last-1]?.[0] ?? ''
+    upBtn.title=upBtn.ariaLabel=`Back to ${parent}`
   }
   function renderSpace(){
     const files=fileEntries(), sum=sizeOf(files), name=placeName()
@@ -449,7 +555,11 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
     selAll.setAttribute('aria-checked',all?'true':n?'mixed':'false')
     selAll.className='oa-check'+(n?'':' is-off')
     selAll.replaceChildren(...(n?[ic(all?'check':'minus')]:[]))
-    count.textContent=selected.size?`${selected.size} of ${entries().length} selected`:`${shownList.length} ${shownList.length===1?'item':'items'}`
+    const q=query.trim()
+    count.textContent=selected.size?`${selected.size} of ${entries().length} selected`:q?`${shownList.length} ${shownList.length===1?'match':'matches'}`:`${shownList.length} ${shownList.length===1?'item':'items'}`
+    findClear.hidden=!query
+    find.classList.toggle('is-on',!!q)
+    renderCrumbs()
     sortBtn.replaceChildren(ic('sort'),SORTS.find(([v])=>v===sort)[1],ic('down'))
     sortBtn.setAttribute('aria-label',`Sort: ${SORTS.find(([v])=>v===sort)[1]}`)
     filter.hidden=!list || ['locked','hidden','error','idle'].includes(status) || (status==='empty' && !entries().length)
@@ -463,8 +573,8 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
     if(fact?.on==='uploaded') return ['upload',`Uploaded from this PC${fact.dur?`, ${tc(fact.dur)}`:''}`,true]
     if(fact?.on==='saved' || fact?.on==='played') return ['hard-drive-download',`${fact.on==='saved'?'Saved on this PC':'Played on this PC'}${fact.w?`, ${fact.dur?tc(fact.dur):`${fact.w}×${fact.h}`}`:''}`,true]
     const where_=viewing==='all'?`, in ${e.channelName}`:''
-    if(e.kind==='folder') return [null,`Folder, ${e.files} file${e.files===1?'':'s'}${e.partial?' or more':''}${where_}`,false]
-    const folder=e.folder!=='/'?`, in ${e.folder.slice(1)}`:''
+    const rel=relFolder(e), folder=rel?`, in ${safe(rel)}`:''
+    if(e.kind==='folder') return [null,`Folder, ${e.partial?'contents not listed':`${e.files} file${e.files===1?'':'s'}${deeper(e)?' or more':''}`}${folder}${where_}`,false]
     return [null,`${KIND_WORD[cat(e)]}${e.modified?`, ${day(e.modified)}`:''}${folder}${where_}`,false]
   }
   function row(e){
@@ -475,8 +585,10 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
     const meta=el('span',{class:'ml-meta'},mi?ic(mi):null,el('span',{class:isLocal?'ml-local':null,text:mt}))
     if(isLocal) meta.title='Remembered by this PC only. The server doesn’t record who uploaded a file, so other PCs won’t show this.'
     const n=el('div',{class:'ml-row',role:'option',id:'mlRow-'+e.ref,'data-ref':e.ref,'aria-selected':String(on),tabIndex:-1,
-      'aria-label':`${safe(e.name)}, ${bytes(e.size)}, ${mt}`},
-      check,slate,el('span',{class:'ml-name'},el('b',{title:safe(e.name)},el('span',{class:'ml-fn-h',text:h}),t?el('span',{class:'ml-fn-t',text:t}):null),meta),el('span',{class:'ml-size',text:bytes(e.size)}))
+      'aria-label':`${safe(e.name)}, ${e.partial && !e.size?'size not listed':bytes(e.size)}, ${mt}`},
+      check,slate,el('span',{class:'ml-name'},el('b',{title:safe(e.name)},el('span',{class:'ml-fn-h',text:h}),t?el('span',{class:'ml-fn-t',text:t}):null),meta),
+      // A folder the listing never opened has no known size (never "0 B").
+      e.partial && !e.size ? el('span',{class:'ml-size is-unknown',text:'–',title:'Not listed'}) : el('span',{class:'ml-size',text:bytes(e.size)}))
     if(viewer.open && viewer.id===idOf(e)) n.setAttribute('aria-current','true')
     if(deleting.has(e.ref)){ n.setAttribute('aria-busy','true'); n.append(el('div',{class:'oa-load'},el('i'))) }
     if(refused.has(idOf(e))) n.setAttribute('aria-invalid','true')
@@ -499,8 +611,10 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
     if(status==='error') return el('div',{class:'oa-empty'},el('h3',{text:'The list didn’t load'}),el('p',{class:'oa-err'},ic('circle-alert'),scanError || 'File request failed. Try again.'),el('button',{type:'button',class:'oa-btn',onclick:()=>scan()},ic('refresh'),'List again'))
     if(status==='empty'){
       const up=viewing===here?.id || viewing==='all'
-      return el('div',{class:'oa-empty'},el('h3',{text:viewing==='all'?'No files on this server yet':`No files in ${name} yet`}),
+      const others=viewing==='all' ? notListed() : []
+      return el('div',{class:'oa-empty'},el('h3',{text:viewing==='all'?(others.length?'No files in the channels you can list':'No files on this server yet'):`No files in ${name} yet`}),
         el('p',{text:'Files shared in this channel show up here. Drop a file on the chat, or upload one.'}),
+        others.length>0 && el('p',{class:'oa-hint',id:'mlNotListed',text:`Not listed: ${others.join('; ')}.`}),
         up && el('button',{type:'button',class:'oa-btn oa-btn--primary',onclick:()=>upload()},ic('upload'),'Upload a file'),
         el('p',{class:'oa-hint',text:'Uploading needs permission on this server.'}))
     }
@@ -513,15 +627,41 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
     stateEl.replaceChildren(...(empty?[empty]:[]))
     listEl.hidden=!!empty || status==='listing' && !list
     const items=visibleEntries()
-    listEl.setAttribute('aria-label',`Files in ${placeName()}, ${SORTS.find(([v])=>v===sort)[1].toLowerCase()}`)
+    listEl.setAttribute('aria-label',`Files in ${at?atName():placeName()}${query.trim()?', filtered':''}, ${SORTS.find(([v])=>v===sort)[1].toLowerCase()}`)
     const keep=document.activeElement?.closest?.('.ml-row')?.dataset.ref
     listEl.replaceChildren(...items.map(row))
-    if(lockedOthers.length) listEl.prepend(el('div',{class:'oa-hint ml-locked',role:'note',text:`${lockedOthers.map(c=>c.name).join(', ')} need${lockedOthers.length===1?'s':''} a password. Choose ${lockedOthers.length===1?'it':'one'} in the channel menu to list it.`}))
+    if(lockedOthers.length && !at) listEl.prepend(el('div',{class:'oa-hint ml-locked',role:'note',text:`${lockedOthers.map(c=>c.name).join(', ')} need${lockedOthers.length===1?'s':''} a password. Choose ${lockedOthers.length===1?'it':'one'} in the channel menu to list it.`}))
+    const hiddenOthers=viewing==='all' && !at && list?.channels?.filter(c=>c.status==='hidden') || []
+    if(hiddenOthers.length) listEl.prepend(el('div',{class:'oa-hint ml-locked',role:'note',text:`You can’t see files in ${hiddenOthers.map(c=>c.name).join(', ')} (server permissions).`}))
     if(!items.find(e=>e.ref===focusKey)) focusKey=items[0]?.ref ?? null
     const f=focusKey && $('mlRow-'+focusKey)
     if(f){ f.tabIndex=0; listEl.tabIndex=-1 } else listEl.tabIndex=0
     if(keep && keep===focusKey) f?.focus({preventScroll:true})
-    if(!items.length && list && status==='ok') listEl.replaceChildren(el('div',{class:'ml-state'},el('p',{class:'oa-hint',text:`Nothing under ${KINDS.find(([k])=>k===kind)[1]}.`})))
+    if(!items.length && list && status==='ok') listEl.replaceChildren(el('div',{class:'ml-state',id:'mlNone'},...nothingHere()))
+  }
+  // An empty list inside a loaded listing says which of these it is: no
+  // name matches, nothing of this kind, an empty folder, or a folder the
+  // listing never opened. Search covers only what was listed.
+  function nothingHere(){
+    const q=query.trim(), kindWord=KINDS.find(([k])=>k===kind)[1], where_=at?atName():placeName()
+    const f=folderAt()
+    const limits=[]
+    if(f?.partial) limits.push(`${safe(f.name)} is deeper than Soundstage lists (${list.limits?.maxDepth ?? 4} folder levels), so its contents weren’t listed.`)
+    else if(at ? entries().some(x=>x.kind==='folder' && x.partial && under(x)) : entries().some(x=>x.kind==='folder' && x.partial)) limits.push(`Folders deeper than ${list.limits?.maxDepth ?? 4} levels weren’t listed.`)
+    if(list.truncated) limits.push(`The listing stopped at ${(list.limits?.entries ?? 5000).toLocaleString()} entries.`)
+    const others=!at && viewing==='all' ? notListed() : []
+    if(others.length) limits.push(`Not listed: ${others.join('; ')}.`)
+    const clearBtn=q && el('button',{type:'button',class:'oa-btn oa-btn--sm',id:'mlFindReset',onclick:()=>{ setQuery(''); findInput.focus() }},'Clear filter')
+    const upTo=at && el('button',{type:'button',class:'oa-btn oa-btn--sm oa-btn--quiet',onclick:()=>up()},ic('arrow-left'),`Back to ${upBtn.title.replace(/^Back to /,'')}`)
+    let head
+    if(q) head=`No names match “${q}”${kind!=='all'?` under ${kindWord}`:''} in ${where_}.`
+    else if(kind!=='all') head=`Nothing under ${kindWord}${at?` in ${where_}`:''}.`
+    else if(f?.partial) head=`${safe(f.name)} wasn’t listed.`
+    else if(at) head=list.truncated?`Nothing listed in ${where_}.`:`${where_} is empty.`
+    else head=`Nothing listed in ${where_}.`
+    return [el('p',{class:'ml-none__head',text:head}),
+      limits.length>0 && el('p',{class:'oa-hint',text:(q?'Only what was listed is searched. ':'')+limits.join(' ')}),
+      (clearBtn || upTo) && el('div',{class:'ml-none__acts'},clearBtn,upTo)]
   }
   function renderFoot(){
     resultEl.hidden=!result
@@ -578,16 +718,24 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
     if(!r) return
     focusKey=r.dataset.ref
     const entry=byRef(r.dataset.ref)
-    if(e.target.closest('.oa-check') || entry?.kind==='folder' || e.shiftKey || e.ctrlKey){
+    // The check box (or Shift/Ctrl) selects; the row opens: a file on the
+    // stage, a folder in this list.
+    if(e.target.closest('.oa-check') || e.shiftKey || e.ctrlKey){
       if(e.shiftKey) focusRow(r.dataset.ref,true); else toggle1(r.dataset.ref)
       $('mlRow-'+r.dataset.ref)?.focus()
       return
     }
-    if(entry) void openFile(entry)
+    if(entry?.kind==='folder') openFolder(entry)
+    else if(entry) void openFile(entry)
   })
   listEl.addEventListener('keydown',e=>{
+    // Back out of a folder: Backspace or Alt+Up (Escape does it too, app-wide).
+    if(at && (e.key==='Backspace' || (e.key==='ArrowUp' && e.altKey))){ e.preventDefault(); up(); return }
     const items=visibleEntries()
     if(!items.length) return
+    // Keys act on the row that has focus (assistive tech can move it).
+    const on=e.target.closest?.('.ml-row')?.dataset.ref
+    if(on && items.some(x=>x.ref===on)) focusKey=on
     const i=Math.max(0,items.findIndex(x=>x.ref===focusKey))
     if(e.key==='ArrowDown' || e.key==='ArrowUp'){
       e.preventDefault()
@@ -598,7 +746,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
     else if(e.key===' '){ e.preventDefault(); toggle1(items[i].ref); $('mlRow-'+items[i].ref)?.focus() }
     else if(e.key==='a' && (e.ctrlKey || e.metaKey)){ e.preventDefault(); for(const x of items) selected.add(x.ref); result=null; render(); $('mlRow-'+items[i].ref)?.focus() }
     else if(e.key==='Escape' && selected.size){ e.preventDefault(); e.stopPropagation(); clear(); $('mlRow-'+items[i].ref)?.focus() }
-    else if(e.key==='Enter'){ e.preventDefault(); const x=items[i]; if(x.kind==='folder') toggle1(x.ref); else void openFile(x) }
+    else if(e.key==='Enter'){ e.preventDefault(); const x=items[i]; if(x.kind==='folder') openFolder(x); else void openFile(x) }
     else if(e.key==='Delete'){ e.preventDefault(); const sel=selected.size?deletion([...selected]):[items[i]]; confirmDelete(sel) }
   })
 
@@ -1348,7 +1496,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
     visible=!!id && isShown
     if(moved){
       if(viewer.open) closeViewer()
-      if(viewing===here.id){ viewing=cid; list=null; selected.clear(); result=null; refused.clear(); status='idle'; note.hidden=true; scanGen++; busy=busy==='scan'?null:busy }
+      if(viewing===here.id){ viewing=cid; at=null; list=null; selected.clear(); result=null; refused.clear(); status='idle'; note.hidden=true; scanGen++; busy=busy==='scan'?null:busy }
     }
     // The voice channel you are in (the viewed chat may be another one).
     here=cid?{id:cid,name:state.channels?.find(c=>c.id===cid)?.name || name || 'channel'}:null
@@ -1371,6 +1519,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
     if(confirmDlg.open) confirmDlg.close()
     scope=null; here=null; viewing=null; list=null; status='idle'; selected.clear(); result=null; refused.clear(); noted.clear(); deleting.clear()
     busy=null; transfer=null; uploading=false; footMsg=null; lateUpload=null; facts.clear(); keys.clear(); note.hidden=true; kind='all'; sort='size'
+    at=null; query=''; findInput.value=''
     ctxEl.textContent=''
     if(shown) layout.show(false)
     column_(false)
@@ -1381,5 +1530,5 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
   stage.hidden=true
   render()
   return {update,reset,progress,toggle,column:column_,get shown(){ return shown },get viewing(){ return viewer.open },get available(){ return !!scope },closeViewer,
-    escape(){ if(menuEl){ menuEl.hidePopover(); return true } if(selected.size){ clear(); return true } return false }}
+    escape(){ if(menuEl){ menuEl.hidePopover(); return true } if(selected.size){ clear(); return true } if(shown && at){ up(); return true } return false }}
 }
