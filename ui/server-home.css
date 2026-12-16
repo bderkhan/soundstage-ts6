@@ -6,6 +6,12 @@
    attributes: [data-sh=home|connecting|ask|failed|connected] on <main>,
    [data-state] on rail discs. */
 
+/* Shell globals (style.css label{margin:18px 0 7px}, p{margin:6px 0 16px}) and the
+   UA h3 margin must not reach these surfaces: the 12 px rhythm assumes zero margins
+   (wave028 design QA H1). Specificity (0,1,0): beats the globals; deliberate rules
+   (.sh-dlghd p, servers.css .sh-cardlead) still win. */
+:is(.sh-dlg,.sh-pane,.sh-pop,.sh-toast) :where(label,p:not(.sh-cardlead),h3){margin:0}
+
 /* ---------- Rail: saved servers, always visible, stable order ---------- */
 .sh-rail{display:flex;flex-direction:column;align-items:center;gap:10px;min-height:0;padding:12px 0;background:var(--oa-s0)}
 .sh-rail .sh-list{display:flex;flex-direction:column;align-items:center;gap:10px;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:4px 0;width:100%;scrollbar-width:none}

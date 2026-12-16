@@ -99,6 +99,9 @@ function source() {
   return {url:u.href,test:true,allow:x=>x.protocol==='http:' && x.origin===u.origin && !x.username && !x.password}
 }
 const NETWORK={ENOTFOUND:1,EAI_AGAIN:1,ECONNREFUSED:1,ECONNRESET:1,ENETUNREACH:1,EHOSTUNREACH:1,ETIMEDOUT:1}
+// The .deb install command works from any folder: the file's full path,
+// single-quoted when it has anything a shell would split or expand.
+const shellPath=file=>/^[\w./+-]+$/.test(file) ? file : `'${file.replace(/'/g,"'\\''")}'`
 function friendly(err) {
   if (err instanceof UpdateError) return err.message
   if (err?.name==='AbortError') return 'Cancelled.'
@@ -310,7 +313,7 @@ export function installUpdater({win,page,trusted,connected,disconnect}) {
     auto,autoOffByEnv:offByEnv(),selfUpdating:self,quiet,updatedFrom,
     release:release && {...release},progress:progress && {...progress},
     ready:ready && {kind:ready.kind,name:ready.name,folder:ready.kind==='appimage' || ready.staged ? null : dirname(ready.file),
-      command:ready.kind==='deb' ? `sudo apt install ./${basename(ready.file)}` : null,sha256:ready.sha256,version:ready.version,
+      command:ready.kind==='deb' ? `sudo apt install ${shellPath(ready.file)}` : null,sha256:ready.sha256,version:ready.version,
       // staged: the Windows installer waits for the next start; applied: the
       // AppImage on disk is already the new version (restart to use it).
       staged:!!ready.staged,applied:!!ready.applied}})
@@ -556,7 +559,14 @@ export function installUpdater({win,page,trusted,connected,disconnect}) {
     if (!trusted(e)) return {error:'Unavailable'}
     try {
       if (op==='state') return view()
-      if (op==='check') return await check()
+      // Check now while updates are automatic does what the automatic run
+      // does: a newer installable release downloads and verifies at once
+      // (wave028 design L5). With automatic updates off it only checks.
+      if (op==='check') {
+        const checked=await check()
+        if (arg?.download===true && auto && !offByEnv() && status==='available' && pending && (self || mode==='portable' || mode==='deb')) return await fetchFile()
+        return checked
+      }
       // Settings: "Update automatically" (on unless turned off).
       if (op==='set-auto') {
         auto=arg?.on===true

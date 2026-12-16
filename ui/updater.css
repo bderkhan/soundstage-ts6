@@ -11,8 +11,7 @@
 .settingsChips{display:flex;flex-wrap:wrap;gap:8px}
 .settingsHead .updatesChip{margin:0}
 #prefs{position:relative}
-:is(#home,#prefs).hasUpdate::after{content:'';position:absolute;width:9px;height:9px;border-radius:50%;background:var(--oa-plate);pointer-events:none}
-#home.hasUpdate::after{top:3px;right:3px;box-shadow:0 0 0 3px var(--oa-s0)}
+#prefs.hasUpdate::after{content:'';position:absolute;width:9px;height:9px;border-radius:50%;background:var(--oa-plate);pointer-events:none}
 #prefs.hasUpdate::after{top:3px;right:3px;width:7px;height:7px;box-shadow:0 0 0 2px var(--oa-s0)}
 
 #updateDialog{width:min(520px,94vw);max-height:calc(100vh - 24px);overflow:auto;overscroll-behavior:contain;padding:22px 24px;background:var(--oa-s1);border:0;border-radius:var(--oa-r-pop);box-shadow:0 0 0 1px var(--oa-edge);color:var(--oa-ink)}

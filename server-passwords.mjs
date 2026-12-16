@@ -246,6 +246,10 @@ export function createServerPasswords({userData} = {}) {
       if (!trusted(e)) return {error: 'Unavailable'}
       try {
         if (op === 'state') return {value: await state(arg)}
+        // The saved server list lives in the page's localStorage, which
+        // Chromium writes in rate-limited batches; write it now so a crash
+        // right after Add/Edit/Forget/reorder keeps the change (QA LOW-1).
+        if (op === 'flush') { e.sender.session.flushStorageData(); return {value: true} }
         if (op === 'remove') {
           if (typeof arg?.address !== 'string') return {error: 'Invalid request.'}
           const removed = await remove(arg.address)

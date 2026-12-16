@@ -139,7 +139,10 @@ export function mountBehavior({desktop,updater,live=()=>[]}){
     const s=Math.max(0,Math.round((Date.now()-at)/1000))
     if(s<45) return 'just now'
     if(s<5400) return `${Math.max(1,Math.round(s/60))} minute${Math.round(s/60)===1?'':'s'} ago`
-    if(new Date(at).toDateString()===new Date().toDateString()) return `today at ${window.soundstageAppearance?.time?.(at) ?? new Date(at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}`
+    if(new Date(at).toDateString()===new Date().toDateString()){
+      const clock=window.soundstageAppearance?.time?.(at) ?? new Date(at).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})
+      return `today at ${/[^\d:\s]/.test(clock)?clock.replace(/^0(?=\d)/,''):clock}`
+    }
     return `on ${new Date(at).toLocaleDateString()}`
   }
   function paintVersion(){
@@ -169,6 +172,12 @@ export function mountBehavior({desktop,updater,live=()=>[]}){
     if(v.status==='available' && r?.newer) return version.replaceChildren(el('b',{text:`v${r.version} is available`}),r.installable?'':` · ${r.reason ?? ''}`)
     const at=updater.checkedAt
     if(v.status==='current' && at) return version.replaceChildren(ok(),'Up to date · ',num,` · checked ${ago(at)}`)
+    // A failed check keeps the last good one beside it (design L4); a failed
+    // first check or updates off for this run never say "not checked yet"
+    // (QA LOW-3).
+    if(at) return version.replaceChildren(num,` · ${v.modeLabel ?? ''} · last checked ${ago(at)}`)
+    if(v.autoOffByEnv) return version.replaceChildren(num,` · ${v.modeLabel ?? ''} · automatic updates are off for this run (SOUNDSTAGE_UPDATES=off)`)
+    if(failed) return version.replaceChildren(num,` · ${v.modeLabel ?? ''}`)
     version.replaceChildren(num,` · ${v.modeLabel ?? ''} · not checked yet`)
   }
   // "checked 2 minutes ago" stays true while Behavior is open.

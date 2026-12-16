@@ -33,6 +33,8 @@ main .sh-rail .sh-srv:hover{background:var(--disc,var(--oa-s3));color:var(--ink,
 main .sh-rail .sh-srv:is([data-state=current],[data-state=connecting],[data-state=ask]):hover{background:var(--oa-plate);color:var(--oa-plate-ink)}
 main .sh-rail .sh-srv[data-state=unsaved]:hover{background:none;color:var(--oa-ink2)}
 main .sh-rail button:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+/* The disc a menu or the switch question is about keeps the hover ring (design L1). */
+main .sh-rail .sh-srv[aria-expanded=true]{box-shadow:0 0 0 2px var(--oa-s0),0 0 0 4px var(--oa-edge)}
 .sh-rail .sh-list::-webkit-scrollbar{width:0}
 #serverTip{position:fixed;left:0;top:0;z-index:60;pointer-events:none;overflow-wrap:anywhere}
 #serverTip small[hidden]{display:none}
@@ -45,6 +47,12 @@ main #homeSide .oa-row .ic{width:18px;height:18px}
 #homeSide .sh-who{min-width:0}
 main #homeSide .sh-dock .oa-icbtn{padding:7px}
 #homeBar .sn-place h1{font-size:var(--oa-t-20);font-stretch:var(--oa-w-cnd);font-weight:700;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+/* "· Not connected" is the topic, muted and regular, not a second title (design L8). */
+#homeBar #homeTopic{font-size:13px;font-weight:400;color:var(--oa-ink3)}
+/* Home while in voice (design H2): the server shell's voice footer replaces
+   the Home dock; the tally rack sits in the Home bar (ui/servers.js). */
+#homeSide>footer{flex:none}
+#homeSide[data-voice]>.sh-dock{display:none}
 #homeKind{display:flex;flex:none;color:var(--oa-ink2)}
 #homeKind .ic{width:20px;height:20px}
 #homeView .sh-pane{flex:1}
@@ -73,6 +81,8 @@ details>summary.sh-more:focus-visible{outline:var(--oa-focus-w) solid var(--oa-f
 .sh-self{justify-self:start;width:max-content}
 .sh-err:empty{display:none}
 .sh-err .oa-btn{height:auto;padding:0 6px;margin-left:4px;text-decoration:underline}
+/* A field's error scrolls into view clear of the sticky dialog buttons (design M2). */
+.sh-err{scroll-margin-block:16px 88px}
 
 /* ---- Native dialogs (Add, Edit, Forget/Disconnect). */
 dialog.sh-dlg{max-width:calc(100vw - 32px);max-height:calc(100vh - 32px);overflow:auto;overscroll-behavior:contain;border:0;color:var(--oa-ink)}
@@ -104,10 +114,20 @@ dialog.sh-dlg .sh-actions{position:sticky;bottom:0;z-index:1;padding-block:10px 
 #serverMenu [role=menuitem]:focus-visible{box-shadow:inset 0 0 0 2px var(--oa-focus)}
 .sh-menusep{height:1px;background:var(--oa-rule);margin:4px 6px;flex:none}
 #switchPop li .ic{flex:none}
+/* Stay is focused when the question opens, by mouse too (design L1). */
+#switchPop #switchStay:focus{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
 
 /* ---- Update toasts: bottom right of the window, above the shell. */
 #updateToast,#updatedToast{position:fixed;z-index:40}
 .sh-toast>.sh-ti{grid-row:span 2;display:flex}
 .sh-toast>.sh-ti .ic{width:18px;height:18px;margin-top:1px;color:var(--oa-ink2)}
 .sh-toast .sh-actions{flex-wrap:wrap}
+/* A quiet first action lines its label up with the text column (design L6). */
+.sh-toast .sh-actions>.oa-btn--quiet:first-child{margin-left:-10px}
+/* Updated: a success tick (design L6). */
+#updatedToastIcon .ic{color:var(--oa-live-text)}
+/* Update ready: can be dismissed (QA MEDIUM-2). */
+#updateToast{padding-right:44px}
+#updateToastClose{position:absolute;top:8px;right:8px;width:28px;height:28px;padding:5px}
+#updateToastClose .ic{width:16px;height:16px}
 .sh-upd.hasUpdate::after{content:none}

@@ -43,7 +43,7 @@ if (main) window.addEventListener('click',e=>{
 function updater(op,flag) {
   if (['check','download','install','reveal','set-auto'].includes(op) && !navigator.userActivation.isActive) return Promise.resolve({error:'Select the button again to continue.'})
   if (!['state','check','download','cancel','install','reveal','set-auto'].includes(op)) return Promise.resolve({error:'Unavailable'})
-  return ipcRenderer.invoke('updater',op,op==='install' ? {disconnect:flag===true} : op==='set-auto' ? {on:flag===true} : undefined)
+  return ipcRenderer.invoke('updater',op,op==='install' ? {disconnect:flag===true} : op==='set-auto' ? {on:flag===true} : op==='check' ? {download:flag===true} : undefined)
 }
 // Local recording: the Save dialog opens only from a live user gesture; chunks
 // and stop go to main, which writes only behind a confirmed recording flag.
@@ -151,7 +151,7 @@ const aiGated = gated('ai', [...AI_GESTURE,'state','dismiss','control','ask','li
 const AI_SAVING = ['model','voice','credential','triggers','audience','mode','channelSwitch','followUpSec','groupGate','groupMode','reset','treatAsBot']
 const ai = (op,arg) => op==='control' && AI_SAVING.includes(arg?.action) && !navigator.userActivation.isActive ? Promise.resolve({error:GESTURE}) : aiGated(op,arg)
 // Saved server passwords (server-passwords.mjs): state is free, saving and removal need a gesture.
-const serverPasswords = gated('server-passwords', ['state','save','remove','forget-all'], ['save','remove','forget-all'])
+const serverPasswords = gated('server-passwords', ['state','flush','save','remove','forget-all'], ['save','remove','forget-all'])
 // Main -> page events for these namespaces (trusted page only, sent by main).
 const events = (channel, fn) => { if (typeof fn==='function') ipcRenderer.on(channel,(_,...values) => fn(...values)) }
 function confirmedLink(href) {

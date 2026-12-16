@@ -190,6 +190,9 @@ export function installCapturePolicy({ win, page, trusted, isLive, streamer }) {
   for (const name of displayEvents) screen.on(name, invalidate)
 
   session.setPermissionCheckHandler((wc, permission, origin, details) => {
+    // Copy buttons (navigator.clipboard.writeText) on the trusted page: write
+    // only, sanitized text; reading the clipboard stays denied.
+    if (permission === 'clipboard-sanitized-write') return allowed(wc, details)
     if (!allowed(wc, details) || permission !== 'media') return false
     // Chromium needs the video check for device names/IDs during enumeration.
     // Opening a camera still requires a separate one-use request below.
@@ -198,6 +201,7 @@ export function installCapturePolicy({ win, page, trusted, isLive, streamer }) {
   })
 
   session.setPermissionRequestHandler((wc, permission, reply, details) => {
+    if (permission === 'clipboard-sanitized-write') return reply(allowed(wc, details))
     if (!allowed(wc, details) || !Array.isArray(details.mediaTypes)) return reply(false)
     const types = details.mediaTypes
     if (permission === 'media' && types.length === 1 && types[0] === 'audio') return reply(true)

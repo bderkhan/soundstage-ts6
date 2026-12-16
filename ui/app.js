@@ -216,9 +216,9 @@ for (const [id,target] of Object.entries({callMic:'mic',callAudio:'ears',callWhi
 $('toggleChannels').prepend(icon('down'))
 // Updates: Settings › Behavior has the automatic switch, version and Check
 // now; a ready update shows on the rail (#updateReady) and as one toast
-// (ui/update-home.js); a newer release also dots Home, the settings gear and
-// the Behavior tab.
-const updater=createUpdater({api,openers:[],indicators:[$('home'),$('prefs'),$('settingsTabBehavior')],connected:()=>!!state,
+// (ui/update-home.js); a newer release also dots the settings gear and the
+// Behavior tab. Never a dot on the Home brand (wave028 design M1).
+const updater=createUpdater({api,openers:[],indicators:[$('prefs'),$('settingsTabBehavior')],connected:()=>!!state,
   openBehavior:()=>{ if(!$('settings').open) $('prefs').click(); settingsTab($('settingsTabBehavior')); $('updateAuto').focus() }})
 // Settings › Behavior (ui/behavior.js) and, for the quit confirmation, what
 // is live right now: voice, your screen share, Clip That, a recording, an upload.
@@ -533,7 +533,7 @@ const servers=createServers({el,warn,say:text=>moderation.say(text),identities:i
   live:()=>quitLive(),
   place:()=>$('connection').click(),
   editor:()=>void openEditor(),
-  where:()=>state?{channel:state.channels.find(c=>c.id===state.channel)?.name ?? '',voice:inVoice}:{},
+  where:()=>state?{channel:state.channels.find(c=>c.id===state.channel)?.name ?? '',voice:inVoice,muted:!!voice?.muted,deaf:!!voice?.deaf}:{},
   joinsVoice:()=>prefs.get('connectMode')==='voice',
   openIdentity:from=>identity.open(from)})
 const tree=createChannelTree({choose,renderPeer,openChat:()=>openChannelChat(),drop:dropMember,
@@ -836,7 +836,7 @@ async function start(record,save,send,{muted=false}={}){
   }else if(voice){
     servers.connected(record,save)
     // The first roster may have rendered before the shell knew the server.
-    if(state) servers.where(state.channels.find(c=>c.id===state.channel)?.name ?? '')
+    if(state) servers.where(state.channels.find(c=>c.id===state.channel)?.name ?? '',state.server)
     main.focus()
     defaultChannel()
     // Browse by default: connected, listed, sound off. "Join voice right
@@ -1227,8 +1227,9 @@ function channels(){
 function render(){
   main.dataset.live='1'
   main.classList.remove('snSolo')
-  // Home's "Last joined" row and the rail tooltip follow your channel.
-  servers.where(state.channels.find(c=>c.id===state.channel)?.name ?? '')
+  // Home's "Last joined" row and the rail tooltip follow your channel; the
+  // server's own name is the display name when there is no alias.
+  servers.where(state.channels.find(c=>c.id===state.channel)?.name ?? '',state.server)
   // Row 1: [server icon] name… ⌄ (one line, the name ellipsizes); row 2: the role chip (VIS M1).
   const chev=icon('down'); chev.classList.add('snChev')
   const serverLine=el('span','','snLine'); serverLine.append(el('span',state.server,'snName'),chev)
@@ -1422,6 +1423,8 @@ function controls(){
   micCue(!input.ready,input.chosen.label)
   tally.mic({muted:voice.muted,deaf:voice.deaf,unmuting,lost:!input.ready,disabled:$('mic').disabled})
   desktop.status({connected:!!state,muted:voice.muted,deaf:voice.deaf,away:!!state?.people.find(p=>p.id===state.self)?.isAway,micLocked:$('mic').disabled,busy})
+  // Home while in voice follows mute, deafen and voice (ui/servers.js).
+  document.dispatchEvent(new CustomEvent('soundstage:voice'))
 }
 const micLost=()=>`Microphone lost: ${input.chosen.label}. You are muted. Choose a microphone in Voice settings, then unmute.`
 // failure: notice for a microphone that cannot be opened (join uses its own).

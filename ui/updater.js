@@ -183,7 +183,7 @@ export function createUpdater({api,openers,indicators,connected,openBehavior=()=
       $('updateCommandRow').hidden=ready.kind!=='deb'
       $('updateCommand').textContent=ready.command ?? ''
       $('updateWhere').hidden=!ready.folder
-      $('updateWhere').textContent=ready.kind==='deb' ? `Saved in ${ready.folder}. Run the command there, then restart Soundstage.` : ready.folder ? `Saved in ${ready.folder}.` : ''
+      $('updateWhere').textContent=ready.kind==='deb' ? `Saved in ${ready.folder}. Run the command in a terminal, then restart Soundstage.` : ready.folder ? `Saved in ${ready.folder}.` : ''
     }
     // Actions.
     const working=busy || s==='checking' || s==='downloading' || s==='installing'
@@ -336,6 +336,8 @@ export function createUpdater({api,openers,indicators,connected,openBehavior=()=
     // Install button, including the disconnect question while connected.
     restartNow(from){ void open(from).then(()=>{ if(!$('updateInstall').hidden) $('updateInstall').click() }) },
     // Opens the dialog and checks, in the same click (the check needs it).
-    checkNow(from){ const checking=run('check'); void open(from); return checking },
+    // With automatic updates on, a newer release also downloads (as the
+    // automatic check does); off, it only checks.
+    checkNow(from){ const checking=run('check',autoOn()); void open(from); return checking },
   }
 }

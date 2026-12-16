@@ -40,17 +40,17 @@ Verify your download before running it:
 ### Upgrading & In-App Updates
 
 - **Reinstalling or upgrading on Windows:** Run the new `Setup-x64.exe` directly over an older version. Setup verifies Soundstage is closed (waiting up to 15 s if launched by an update), stages the entire new build, verifies `app.asar`'s SHA-256 checksum, backs up the old files, atomically swaps in the new version, and removes the staging folder. If anything fails partway, it automatically restores the previous version. Your identities, saved servers, soundboard clips, and settings in `%APPDATA%\Soundstage` are never touched.
-- **Upgrading on Linux:** Install the new `.deb` with `sudo apt install ./soundstage-ts6_*.deb` to replace `/usr/lib/soundstage-ts6` cleanly in place, or replace your `.AppImage` file.
+- **Upgrading on Linux:** Install the new `.deb` with `sudo apt install ~/Downloads/soundstage-ts6_*.deb` (or wherever you saved it) to replace `/usr/lib/soundstage-ts6` cleanly in place, or replace your `.AppImage` file.
 - **Automatic updates (on by default):** A few seconds after Soundstage starts, and every 6 hours while it runs, it asks GitHub Releases for a newer version and downloads it in the background. Every download is checked against the release's `SHA256SUMS.txt` (and GitHub's own digest) before it can be used; a file that doesn't match is deleted. Nothing ever restarts while you're connected to a server, so a call is never interrupted:
   - **Windows Setup:** the verified installer waits in your profile and installs the next time you start Soundstage (a short "Updating" card, then the installer's progress window, then Soundstage opens again), or right away with **Restart to update**.
   - **Linux AppImage:** the verified file replaces your `.AppImage` on disk at once (the running copy keeps working); the next start is the new version.
-  - **Windows Portable & `.deb`:** these can't replace themselves. The verified file is saved for you (next to the portable `.exe`, or in Downloads for the `.deb`) with a one-click launch / `apt install` command.
+  - **Windows Portable & `.deb`:** these can't replace themselves. The verified file is saved for you (next to the portable `.exe`, or in Downloads for the `.deb`) with a one-click launch / copyable `sudo apt install <full path>` command.
   - Offline, GitHub unreachable or rate-limited: nothing happens until the next try. Turn it off in **Settings → Behavior → Update automatically**; **Check now** and the **Updates** dialog still work on demand. Your identities, saved servers, saved passwords and settings are never touched by an update.
 
 ### Quick Start
 
 1. On first run Home asks for your first server (later, the **+** at the bottom of the server rail). Enter your TeamSpeak 6 server's hostname or IP (with `:port` if non-default, e.g. `voice.example.org:12000`), a nickname and the server password if it has one. Soundstage keeps the server on the left and its password encrypted on this PC once the server accepts it (untick **Save password on this PC** to type it each time). Next time, click the server on the left to join; Soundstage never joins a server by itself. Right-click a server to edit, copy, or forget it; drag to reorder.
-2. Click **Connect**. Soundstage connects in **Browse** mode (voice off, zero audio sent or received) so you can see who is online and read chat first; click any voice channel to join voice, click **Leave voice** to drop back to Browse without disconnecting, or use **Become admin…** to import your existing official TeamSpeak identity or redeem a privilege key.
+2. Click **Join**. Soundstage joins in **Browse** mode (voice off, zero audio sent or received) so you can see who is online and read chat first; click any voice channel to join voice, click **Leave voice** to drop back to Browse without disconnecting, or use **Become admin…** to import your existing official TeamSpeak identity or redeem a privilege key.
 3. Press **Ctrl+K** to jump channels, **Ctrl+,** to search any setting, or open **Clip editor** right in the top bar without leaving your call.
 
 <details>

@@ -7,5 +7,8 @@ html,body{margin:0;height:100%;background:var(--oa-s0);color:var(--oa-ink);font-
 body{overflow:hidden}
 *{box-sizing:border-box}
 h1,p,ul{margin:0}
-h1{font-size:24px;font-stretch:var(--oa-w-cnd);font-weight:700;line-height:1.1}
+/* Plate u-splash rhythm (design L7): the plate page is .oa (14 px, line
+   height --oa-lh), so its title, version line and steps breathe. */
+body{font-size:var(--oa-t-14);line-height:var(--oa-lh);-webkit-font-smoothing:antialiased}
+h1{font-size:24px;font-stretch:var(--oa-w-cnd);font-weight:700}
 .icon{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}

@@ -250,7 +250,10 @@ async function joinChannel(arg) {
   }
   return null
 }
-const errors={513:'Nickname is taken.',519:'Identity not accepted.',781:'Incorrect channel password.',1028:'Incorrect server password.',2568:'Permission denied.'}
+// 521 "too many clones": this identity is still on the server, almost always
+// your own last session after a crash, kill or sleep; beta15 drops it ~20 s
+// after it stopped answering (wave028 QA MEDIUM-3).
+const errors={513:'Nickname is taken.',519:'Identity not accepted.',521:'Your last session on this server is still closing. Try again in about 20 seconds.',781:'Incorrect channel password.',1028:'Incorrect server password.',2568:'Permission denied.'}
 // A refused connection names its cause and wait; never retried automatically.
 // Beta15 answers 3329 "flood prevention" without a wait after several quick
 // connections from one address, and a refused attempt extends the block.

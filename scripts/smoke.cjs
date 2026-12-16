@@ -526,7 +526,7 @@ function check({r, seen}, secrets) {
   'Behavior on a fresh profile: Stay closed, Don’t connect, no startup check, Quit on close, no tray, ask before quitting, Auto-Away off; nothing stored')
   // Source runs and the portable build say why startup is unavailable; installed builds have no note.
   expect.ok(startupNote === '' || /^Not available (when running from source|in the portable app|in this copy of Soundstage)\./.test(startupNote), `startup availability note (${startupNote})`)
-  expect.match(version ?? '', /^v\S+ · .+ · not checked yet$/, 'version line, nothing checked')
+  expect.match(version ?? '', /^v\S+ · .+ · (not checked yet|automatic updates are off for this run \(SOUNDSTAGE_UPDATES=off\))$/, 'version line, nothing checked (or updates off for this run)')
   expect.deepEqual(r.keybinds, {global: 'false', name: 'Global keys', groups: ['Talking', 'Your voice state', 'Clips and sounds', 'AI agents'],
     rows: [['ptt', 'Not set'], ['ptw', 'Not set'], ['mute', 'Not set'], ['deafen', 'Not set'], ['away', 'Not set'], ['clip', 'Not set'], ['clipKeep', 'Not set'], ['sbStop', 'Not set'], ['aiToggle', 'Not set']], traySummary: false, stored: null},
   'Keybinds: one Global keys master (off), four groups, every key unset, nothing stored')
