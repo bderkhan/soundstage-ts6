@@ -44,7 +44,7 @@ export function mountUpdateHome({api,updater,inVoice,say,warn}){
     button.dataset.tipName=`Update ready: v${r.version}`
     button.dataset.tipLine=k==='deb'?'Downloaded and checked. Click for the install command.'
       :k==='portable'?'This portable copy can’t replace itself. Click to open the new one, saved next to it.'
-      :'Click to restart now. Otherwise it installs next time Soundstage starts.'
+      :'Click to restart now. Otherwise it installs when you quit Soundstage.'
     // One toast per version and run, only where it covers nothing.
     if(toasted!==r.version && roomy()) showToast(r,k)
     else if(!toast.hidden && !roomy()) hide()
@@ -54,7 +54,7 @@ export function mountUpdateHome({api,updater,inVoice,say,warn}){
     $('updateToastTitle').textContent=`Soundstage v${r.version} is ready`
     $('updateToastText').textContent=k==='deb'?'Debian packages install with your package manager. The file is downloaded and checked.'
       :k==='portable'?'This portable copy can’t replace itself. The new one is saved next to it, checked. Open it to switch.'
-      :'Downloaded and checked. It installs the next time Soundstage starts, or now if you restart.'
+      :'Downloaded and checked. It installs when you quit Soundstage, or now if you restart.'
     $('updateToastRestart').textContent=k==='deb'?'Copy install command':k==='portable'?'Open new version':'Restart now'
     $('updateToastNotes').textContent=k==='self'?'What’s new':'Show in folder'
     toast.dataset.kind=k

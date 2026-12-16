@@ -29,7 +29,11 @@ Var priorPublisher
 Var priorSize
 Var tries
 ; /LAUNCH (from Soundstage's in-app update): close the progress window and
-; open Soundstage after a successful install. /S alone never launches it.
+; open Soundstage after a successful install. /S /BACKGROUND (an update at
+; sign-in): silent, then open Soundstage with --background (hidden, as the
+; sign-in entry starts it). After a failed install either one opens the
+; installed Soundstage again. /S alone (an update when you quit Soundstage)
+; never launches it.
 Var launch
 
 Function .onInit
@@ -41,7 +45,22 @@ Function .onInit
   ${AndIf} $1 == ""
     StrCpy $launch 1
   ${EndIf}
+  ClearErrors
+  ${GetOptions} $0 "/BACKGROUND" $1
+  ${IfNot} ${Errors}
+  ${AndIf} $1 == ""
+    StrCpy $launch 2
+  ${EndIf}
 FunctionEnd
+
+; Opens the installed Soundstage the way the in-app update asked for.
+!macro Relaunch
+  ${If} $launch == 1
+    Exec '"$INSTDIR\Soundstage.exe"'
+  ${ElseIf} $launch == 2
+    Exec '"$INSTDIR\Soundstage.exe" --background'
+  ${EndIf}
+!macroend
 ; An in-app update (/LAUNCH): progress only. Title "Updating Soundstage",
 ; no Back/Next/Cancel buttons, no details list (ShowInstDetails nevershow
 ; below); it closes by itself and reopens Soundstage.
@@ -60,6 +79,17 @@ FunctionEnd
 !macro Fail code text
   MessageBox MB_OK|MB_ICONEXCLAMATION "${text}" /SD IDOK
   SetErrorLevel ${code}
+  Quit
+!macroend
+; A failed in-app update (/LAUNCH, /BACKGROUND) opens the installed
+; Soundstage again after the message: it tries the update once more at that
+; start and drops it after a second failure, so you are never left without it.
+!macro FailReopen code text
+  MessageBox MB_OK|MB_ICONEXCLAMATION "${text}" /SD IDOK
+  SetErrorLevel ${code}
+  ${If} ${FileExists} "$INSTDIR\Soundstage.exe"
+    !insertmacro Relaunch
+  ${EndIf}
   Quit
 !macroend
 
@@ -101,10 +131,30 @@ FunctionEnd
   ${IfNot} ${RunningX64}
     !insertmacro Fail 1633 "Soundstage requires 64-bit Windows."
   ${EndIf}
-  System::Call 'kernel32::CreateMutexW(p 0, i 0, w "Local\${APP_ID}.setup") p.r0 ?e'
-  Pop $1
-  StrCmp $0 0 busy
-  StrCmp $1 183 busy
+  ; One setup at a time. An in-app or silent update waits up to 30 s for
+  ; another one to finish (Soundstage reopened while the update started at
+  ; quit is still running); a setup run by hand reports it at once.
+  StrCpy $tries 0
+  ${Do}
+    System::Call 'kernel32::CreateMutexW(p 0, i 0, w "Local\${APP_ID}.setup") p.r0 ?e'
+    Pop $1
+    StrCmp $0 0 busy
+    ${If} $1 != 183
+      ${ExitDo}
+    ${EndIf}
+    ; Our handle to the other setup's mutex would keep it alive: close it.
+    System::Call 'kernel32::CloseHandle(p r0)'
+    ${If} $launch != 1
+    ${AndIf} $launch != 2
+    ${AndIfNot} ${Silent}
+      Goto busy
+    ${EndIf}
+    ${If} $tries >= 120
+      Goto busy
+    ${EndIf}
+    IntOp $tries $tries + 1
+    Sleep 250
+  ${Loop}
   StrCmp $INSTDIR "${HOME_DIR}" 0 unsafe
   !insertmacro CheckDir "$INSTDIR"
   !insertmacro CheckDir "$INSTDIR\resources"
@@ -184,14 +234,15 @@ FunctionEnd
       !insertmacro Fail 1603 "Could not restore all files. The previous files are in $work\old."
     ${EndIf}
     RMDir /r "$work"
-    !insertmacro Fail 1603 "Could not change the installation. Close Soundstage and check the folder permissions and contents."
+    !insertmacro FailReopen 1603 "Could not change the installation. Close Soundstage and check the folder permissions and contents."
   busy:
     ${If} $work != ""
       RMDir /r "$work"
     ${EndIf}
+    ; Never reopened: Soundstage itself, or the other setup, is still running.
     !insertmacro Fail 32 "Soundstage or another setup is still running."
   unsafe:
-    !insertmacro Fail 1603 "Cannot use this Soundstage installation folder."
+    !insertmacro FailReopen 1603 "Cannot use this Soundstage installation folder."
 !macroend
 
 Section "Install"
@@ -243,10 +294,22 @@ Section "Install"
   !insertmacro Replace "Uninstall.exe"
   !insertmacro Replace "Soundstage.exe"
   RMDir /r "$work"
-  IfFileExists "$SMPROGRAMS\Soundstage.lnk" +2
-    CreateShortcut "$SMPROGRAMS\Soundstage.lnk" "$INSTDIR\Soundstage.exe"
-  IfFileExists "$DESKTOP\Soundstage.lnk" +2
-    CreateShortcut "$DESKTOP\Soundstage.lnk" "$INSTDIR\Soundstage.exe"
+  ; A first install, or Setup run by hand, adds the shortcuts. An in-app
+  ; update (/LAUNCH, /BACKGROUND or silent) never brings back one you removed.
+  StrCpy $0 1
+  ${If} $registered != ""
+    ${If} $launch != 0
+      StrCpy $0 0
+    ${ElseIf} ${Silent}
+      StrCpy $0 0
+    ${EndIf}
+  ${EndIf}
+  ${If} $0 == 1
+    IfFileExists "$SMPROGRAMS\Soundstage.lnk" +2
+      CreateShortcut "$SMPROGRAMS\Soundstage.lnk" "$INSTDIR\Soundstage.exe"
+    IfFileExists "$DESKTOP\Soundstage.lnk" +2
+      CreateShortcut "$DESKTOP\Soundstage.lnk" "$INSTDIR\Soundstage.exe"
+  ${EndIf}
   Goto done
   undo:
     ${If} $registered == ""
@@ -265,10 +328,10 @@ Section "Install"
   !insertmacro FailurePaths
   done:
   ; Reached only after a complete install (every failure path quits above).
-  ${If} $launch == 1
+  ${If} $launch != 0
     SetAutoClose true
-    Exec '"$INSTDIR\Soundstage.exe"'
   ${EndIf}
+  !insertmacro Relaunch
 SectionEnd
 
 ; Leave shortcuts alone if another app owns the name or the user retargeted it.

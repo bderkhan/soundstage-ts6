@@ -153,7 +153,7 @@ export function mountBehavior({desktop,updater,live=()=>[]}){
     $('bhUpdL').textContent=v.selfUpdating===false?'Check and download updates automatically':'Update automatically'
     $('bhUpdH').textContent=v.selfUpdating===false
       ?'Downloads new versions in the background and checks each file against the release’s SHA-256 list. This copy can’t install them by itself, so Soundstage tells you when one is ready.'
-      :'Downloads new versions in the background, checks each file against the release’s SHA-256 list, and installs the next time Soundstage starts. Never during a call.'
+      :'Downloads new versions in the background, checks each file against the release’s SHA-256 list, and installs them when you quit Soundstage or the next time it starts. Never during a call.'
     const num=el('span',{class:'num',text:`v${v.version}`})
     const r=v.release, ready=v.status==='ready' || v.status==='installing' ? v.ready : null
     seeNew.hidden=!r
@@ -168,7 +168,7 @@ export function mountBehavior({desktop,updater,live=()=>[]}){
     const ok=()=>{ const s=svg('circle-check'); s.classList.add('ok'); return s }
     if(v.status==='checking') return version.replaceChildren(num,' · checking…')
     if(v.status==='downloading') return version.replaceChildren(el('b',{text:`Downloading v${r?.version ?? ''}…`}))
-    if(ready) return version.replaceChildren(ok(),el('b',{text:`v${ready.version} is downloaded and checked`}),ready.kind==='deb'||ready.kind==='portable'?'':' · installs next time Soundstage starts')
+    if(ready) return version.replaceChildren(ok(),el('b',{text:`v${ready.version} is downloaded and checked`}),ready.kind==='deb'||ready.kind==='portable'?'':' · installs when you quit Soundstage')
     if(v.status==='available' && r?.newer) return version.replaceChildren(el('b',{text:`v${r.version} is available`}),r.installable?'':` · ${r.reason ?? ''}`)
     const at=updater.checkedAt
     if(v.status==='current' && at) return version.replaceChildren(ok(),'Up to date · ',num,` · checked ${ago(at)}`)
