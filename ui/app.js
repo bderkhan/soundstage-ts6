@@ -19,6 +19,7 @@ import {mountEmoji} from './emoji.js'
 import {createDiagnostics,badges,ptt} from './diagnostics.js'
 import {createModeration} from './moderation.js'
 import {createWhisper} from './whisper.js'
+import {createTalkRequest} from './talk-request.js' // [lane-talk]
 import {createServerAdmin} from './server-admin.js'
 import {createClipThat} from './clip-that.js'
 import {hotkeys} from './hotkeys.js'
@@ -746,6 +747,8 @@ const userPop=createUserPop({api,state:()=>state,avatar,server:()=>servers.curre
 // Ctrl+F in the visible conversation.
 const search=createChatSearch({$,current:()=>({state,room}),visible:()=>main.dataset.sh==='connected' && !$('conversation').hidden})
 const whisper=createWhisper({api,warn,activity:speaking,voice:()=>voice,state:()=>state,pttCode:()=>ptt.code})
+// [lane-talk] Moderated voice: Listen only + Request to speak (ui/talk-request.js).
+const talk=createTalkRequest({api,warn,state:()=>state,inVoice:()=>inVoice && !voiceBusy})
 // Global hold keys: push to talk / whisper from other apps ('global' hold source).
 mountHotkeys({api,voice:()=>voice,whisper})
 mountKeybinds({whisperKey:()=>whisper.key,desktop})
@@ -1224,7 +1227,7 @@ function renderPeer(group,p,c){
   person.prepend(avatar(p.name,p))
   if(away) person.append(icon('speakerOff'))
   else if(p.muted || p.deaf) person.append(icon(p.deaf?'headphoneOff':'mute'))
-  badges(person,p)
+  badges(person,p); talk.mark(person,p)
   tsBadges(person,p); phonetic(person,p)
   if(p.id!==state.self) pro.markLocal(person,p)
   const peer=el('div','','voicePeer')
@@ -1330,7 +1333,7 @@ function render(){
     item.classList.toggle('notInVoice',!live)
     if(!me) userNotes.paint(item,p)
     if(live && (p.deaf || p.muted)) item.append(icon(p.deaf?'headphoneOff':'mute'))
-    item.prepend(avatar(p.name,p)); badges(item,p); aiAgents.peer(item,p)
+    item.prepend(avatar(p.name,p)); badges(item,p); talk.mark(item,p); aiAgents.peer(item,p)
     const list=live?groups.on:groups.off; count[live?'on':'off']++
     if(me) item.onclick=()=>$('prefs').click()
     if(!me && live && p.channel===state.channel){
@@ -1507,6 +1510,7 @@ function controls(){
   browseLine()
   for(const id of ['record','callRecord']) if($(id) && gate && !recorder.active){ $(id).disabled=true; $(id).title='Join voice to record' }
   else if($(id) && !gate && $(id).title==='Join voice to record'){ $(id).disabled=false; $(id).removeAttribute('title') }
+  talk.update() // [lane-talk]
   micCue(!input.ready,input.chosen.label)
   tally.mic({muted:voice.muted,deaf:voice.deaf,unmuting,lost:!input.ready,disabled:$('mic').disabled})
   desktop.status({connected:!!state,muted:voice.muted,deaf:voice.deaf,away:!!state?.people.find(p=>p.id===state.self)?.isAway,micLocked:$('mic').disabled,busy})

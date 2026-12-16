@@ -301,6 +301,8 @@ ipcMain.handle('action',async(e,kind,arg)=>{
     if (kind==='connect' && err?.code===1028 && err.savedPassword) return 'The saved password was refused. Enter the new one.'
     if (kind==='connect' && err?.code===781 && err.defaultChannelPassword) return 'The saved password for your default channel was refused. Remove the saved password for this server, then connect again.'
     if (err?.message==='Not in voice') return 'Join voice to use this.'
+    // Request to speak (session.mjs talkRequest): its own plain refusals.
+    if (kind==='talkRequest' && typeof err?.talk==='string') return err.talk
     // A connect while the last session is still closing (wave028 F1): never
     // reported as a network error. ui/servers.js BUSY has the same words.
     if (kind==='connect' && err?.message==='Busy') return BUSY

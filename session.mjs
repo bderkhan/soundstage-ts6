@@ -17,6 +17,12 @@ export const RECORDING_OWNERS = Object.freeze(['recorder', 'replay', 'aiLocal'])
 // A Soundstage AI companion announces itself in client_meta_data.
 const AI_MARKER = 'soundstage-ai/1'
 const MAX_CHANNEL_PASSWORDS = 256
+// client_talk_request_msg: beta15 takes up to 50 characters (code points;
+// 51 is refused with 1541).
+const TALK_REQUEST_MAX = 50
+// Plain words for a refused talk request (main.mjs returns err.talk).
+const TALK_REFUSED = {1538:'This room doesn’t need a request now. You can already speak here, or it no longer needs talk power.',
+  1541:`Keep the reason to ${TALK_REQUEST_MAX} characters.`, 2568:'This server doesn’t let you ask to speak here.'}
 
 // virtualserver_hostmessage_mode 3 (ModalQuit): the server wants the message
 // shown and the client to leave. start() ends the connection before it is
@@ -201,6 +207,10 @@ export class Session {
       return {id:p.id, ref:recipient.ref, uid:typeof p.uid==='string' ? p.uid.slice(0,64) : '', name:p.nickname, channel:String(p.channelID), muted:p.isInputMuted, deaf:p.isOutputMuted,
         isAway:!!p.isAway, awayMessage:p.isAway ? String(p.awayMessage ?? '').slice(0,160) : '', isPrioritySpeaker:!!p.isPrioritySpeaker,
         isChannelCommander:!!p.isChannelCommander, isTalker:!!p.isTalker, isRecording:!!p.isRecording,
+        // Asking to speak in a moderated room (client_talk_request) and the
+        // optional reason; the server clears both on grant, move, kick or a
+        // room that stops needing talk power. A reason is shown only while asking.
+        talkRequest:!!p.isRequestingTalk, talkRequestMsg:p.isRequestingTalk ? clean(p.talkRequestMessage, TALK_REQUEST_MAX * 2) : '',
         // Hardware off = "not in voice" (TeamSpeak's own Browse state). Unknown counts as on.
         inputHardware:p.hasInputHardware !== false, outputHardware:p.hasOutputHardware !== false,
         talkPower:Number.isFinite(p.talkPower) ? p.talkPower : undefined,
@@ -379,6 +389,30 @@ export class Session {
         await delay(wait + FLOOD_MARGIN, undefined, {signal})
         if (!this.live) throw Error('Offline')
         await updateClient(c, {nickname}, {signal})
+      }
+      return
+    }
+    // Request to speak / Cancel request in a moderated room (clientupdate
+    // client_talk_request + client_talk_request_msg). Asking names the room
+    // the page showed: after a move it is refused, never sent for another
+    // room. A host grants with clientedit client_is_talker (moderation.mjs).
+    if (kind === 'talkRequest' && typeof arg?.on === 'boolean') {
+      const message = arg.on && typeof arg.message === 'string' ? arg.message.replace(/[\p{Cc}\p{Bidi_Control}]/gu, ' ').trim() : ''
+      if ([...message].length > TALK_REQUEST_MAX) throw Object.assign(Error('Invalid request'), {talk: TALK_REFUSED[1541]})
+      if (arg.on && arg.channel !== String(c.channelID)) throw Object.assign(Error('Moved'), {talk: 'You’re in another room now. Ask again there if you need to.'})
+      const update = arg.on ? {isRequestingTalk:true, talkRequestMessage:message} : {isRequestingTalk:false}
+      const signal = this.abort.signal
+      const send = () => updateClient(c, update, {signal}).catch(error => {
+        if (TALK_REFUSED[error?.code]) error.talk = TALK_REFUSED[error.code]
+        throw error
+      })
+      try { await send() } catch (error) {
+        const wait = floodWaitMs(error)
+        if (wait === undefined || wait > 3000) throw error
+        await delay(wait + FLOOD_MARGIN, undefined, {signal})
+        if (!this.live) throw Error('Offline')
+        if (arg.on && String(c.channelID) !== arg.channel) throw Object.assign(Error('Moved'), {talk: 'You’re in another room now. Ask again there if you need to.'})
+        await send()
       }
       return
     }
