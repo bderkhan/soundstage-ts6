@@ -1,0 +1,24 @@
+/* Moderated voice: Listen only + Request to speak (ui/talk-request.js).
+   Sits in the dock between the voice strip and the name row, like .row.
+   On Air tokens only. */
+#talkLine{display:grid;gap:6px;padding:8px 8px 8px 12px;border-bottom:1px solid var(--oa-rule);min-width:0}
+#talkLine[hidden]{display:none}
+#talkLine .tqHead{display:flex;align-items:center;gap:6px;min-width:0}
+#talkLine .tqMark{display:grid;place-items:center;flex:none;color:var(--oa-attn-text)}
+#talkLine[data-state=pending] .tqMark{color:var(--oa-ink2)}
+#talkLine .tqMark .icon{width:16px;height:16px}
+#talkLine .tqTitle{font-size:13.5px;font-weight:600;color:var(--oa-ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#talkLine .tqWhy{margin:0;font-size:12px;line-height:1.35;color:var(--oa-ink3);text-align:start;overflow-wrap:anywhere}
+#talkLine .tqAsk{display:grid;gap:6px;margin:0;min-width:0}
+#talkLine .tqAsk[hidden]{display:none}
+#talkLine input.tqReason{height:30px;margin:0;padding:0 8px;font-size:13px;width:100%}
+#talkLine .tqActs{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
+#talkLine .tqActs .oa-btn{width:auto;flex:none}
+#talkLine .tqActs .oa-btn[hidden]{display:none}
+/* desktop.css `main button:hover{color:ink}` out-specifies .oa-btn--primary's ink. */
+#talkLine .oa-btn--primary:hover{color:var(--oa-plate-ink)}
+#talkLine .tqActs:not(:has(>.oa-btn:not([hidden]))){display:none}
+#talkLine .oa-btn:focus-visible,#talkLine input.tqReason:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+/* A requesting member (tree row, People row): hand badge next to the presence bugs. */
+.badge.tqBadge{color:var(--oa-ink)}
+.badge.tqBadge .icon{width:13px;height:13px}
