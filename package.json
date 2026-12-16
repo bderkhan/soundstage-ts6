@@ -85,6 +85,7 @@
       "editor-window.mjs",
       "editor-preload.cjs",
       "server-clips-admin.mjs",
+      "pins.mjs",
       "ai-providers/**/*",
       "ui/**/*",
       "!**/*.md",

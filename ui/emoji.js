@@ -2300,3 +2300,11 @@ export function mountEmoji(composer,text,messages){
     },1600)
   }
 }
+
+// Pins (ui/pins.js): the same offline table. knownEmoji(g) is true only for
+// a glyph this picker offers (pins from other people are checked with it);
+// findEmoji(q) searches like the picker; recentEmoji() is its recent list.
+export function knownEmoji(glyph){ load(); return typeof glyph==='string' && byGlyph.has(glyph) }
+export function findEmoji(query,max=48){ load(); return search(query).slice(0,max).map(e=>({glyph:e.glyph,name:e.name})) }
+export function recentEmoji(){ load(); readRecent(); return recent.slice() }
+export function emojiName(glyph){ load(); return byGlyph.get(glyph)?.name ?? '' }

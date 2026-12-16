@@ -73,6 +73,8 @@ export function createChatExtras({api,$,warn,current,rerender}){
     }
     live.textContent=`Quoting ${m.author}`
   }
+  // Pin message… (ui/pins.js): set by the app once pins exist.
+  let pinMessage=null
   function actions(m){
     const bar=document.createElement('div')
     bar.className='msgActions'
@@ -81,6 +83,12 @@ export function createChatExtras({api,$,warn,current,rerender}){
     copy.onclick=()=>copyText(m.text,copy)
     reply.onclick=()=>quote(m)
     bar.append(copy,reply)
+    if(pinMessage){
+      const pin=actionButton('pin','Pin message…')
+      pin.setAttribute('aria-haspopup','dialog')
+      pin.onclick=()=>pinMessage(m)
+      bar.append(pin)
+    }
     return bar
   }
 
@@ -208,5 +216,7 @@ export function createChatExtras({api,$,warn,current,rerender}){
     $('composeScope').hidden=true
     $('composer').classList.remove('serverWide')
   }
-  return {scope,composing,roster,received,rich,actions,reset}
+  return {scope,composing,roster,received,rich,actions,reset,
+    // Pins: a link key goes through the same confirmation as a chat link.
+    askLink:href=>ask(href), onPin(fn){ pinMessage=typeof fn==='function' ? fn : null }}
 }

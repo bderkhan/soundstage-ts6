@@ -52,6 +52,7 @@ import {phonetic,mountProfile} from './profile-depth.js'
 import {mountStreamer} from './streamer-settings.js'
 import {mountCallHeader} from './call-header.js'
 import {mountSettingsSearch} from './settings-search.js' // [lane-settings-search]
+import {createPins} from './pins.js' // [lane-pins] emoji pins above the chat (Wave 030)
 const $=id=>document.getElementById(id), api=window.stage
 // Theme, density, font scale, clock and channel list width (classic script in <head>).
 const appearance=window.soundstageAppearance
@@ -183,6 +184,8 @@ let call
 // The content area follows from these: your voice channel while in voice is
 // the stage + call bar, any other place is its chat page.
 let view='place', panel=null, panelBefore=null
+// Emoji pins (ui/pins.js); created below, painted by layout() and render().
+let pins=null
 // Under 1160 px the channel list and the right column share the room: one
 // at a time (the Channels toggle in the bar shows the list).
 let channelsOpen=true
@@ -345,6 +348,7 @@ function layout(){
   search.sync()
   syncNav()
   if(state) $('kind').replaceChildren(icon(stage && inVoice?'speaker':room===state.channel?'hash':room==='server'?'megaphone':'chat'))
+  pins?.paint()
 }
 singlePanel.onchange=()=>{
   channelsOpen=!singlePanel.matches
@@ -471,7 +475,7 @@ function reset(){
   userPop.reset(); search.reset(); autoJoin=null
   whisper.reset()
   idle.reset()
-  extras.reset(); chimes.detach(); pro.reset()
+  extras.reset(); chimes.detach(); pro.reset(); pins?.reset()
   media.reset(); clipAsk.reset()
   tree.reset()
   call?.destroy();call=null
@@ -744,6 +748,10 @@ const reader=createUnread({$,current:()=>({room}),searching:()=>search.busy,chan
 const whisper=createWhisper({api,warn,activity:speaking,voice:()=>voice,state:()=>state,pttCode:()=>ptt.code})
 // [lane-talk] Moderated voice: Listen only + Request to speak (ui/talk-request.js).
 const talk=createTalkRequest({api,warn,state:()=>state,inVoice:()=>inVoice && !voiceBusy})
+// [lane-pins] Pins for this conversation: My pins on this device, Shared
+// pins in the channel's Files. A link key asks first, like a chat link.
+pins=createPins({api,$,warn,current:()=>({state,room,endpoint:servers.current?.key ?? null}),history:id=>history.get(id),select:id=>select(id),askLink:href=>extras.askLink(href)})
+extras.onPin(m=>pins.pinMessage(m))
 // Global hold keys: push to talk / whisper from other apps ('global' hold source).
 mountHotkeys({api,voice:()=>voice,whisper})
 mountKeybinds({whisperKey:()=>whisper.key,desktop})
@@ -1272,6 +1280,7 @@ function channels(){
 }
 function render(){
   main.dataset.live='1'
+  pins?.paint()
   main.classList.toggle('snSolo',editorHome)
   // Home's "Last joined" row and the rail tooltip follow your channel; the
   // server's own name is the display name when there is no alias.

@@ -46,6 +46,8 @@ let mediaIO, mediaLibrary
 import {installClipEars} from './clip-ears.mjs' // [lane-clip-ears]
 let clipEars // [lane-clip-ears]
 import {installClips} from './clips.mjs' // [lane-clips]
+import {installPins} from './pins.mjs' // [lane-pins] shared channel pins (Wave 030)
+let pins // [lane-pins]
 let clips // [lane-clips]
 // [lane-admin-auth] Saved server (and opt-in channel) passwords, encrypted,
 // main process only; endpoints computed here, never taken from the page.
@@ -96,6 +98,7 @@ const SEAMS={
   media:{},
   'server-clips':{},
   editor:{state:{open:false}},
+  pins:{},
 }
 const provided=new Map()
 function provide(channel,handler) {
@@ -204,6 +207,7 @@ async function connect(options) {
       const sent=s.send.bind(s)
       s.send=bytes=>{ const result=sent(bytes); try { clipEars.own(s,bytes) } catch { /* never blocks voice */ } return result }
     }
+    pins?.bindSession(s) // [lane-pins]
     if (aiRuntime) {
       s.isOwnCompanion=id=>aiRuntime.companionIds(s).has(id)
       aiRuntime.bindSession(s)
@@ -435,6 +439,10 @@ async function openWindow() {
   detached=installDetached({win,page})
   browserViewer=installBrowserViewer({win,trusted,isLive:()=>!!active?.live})
   files=installChannelFiles({win,trusted})
+  // [lane-pins] Shared pins: a channel's /.soundstage/pins.json, read and
+  // changed only on the page's request; notices from other clients reload it.
+  pins=installPins({win,session:()=>active})
+  provide('pins',pins.handle)
   identity.install({win,trusted,busy:()=>connecting || !!active})
   // [lane-admin-auth] The page asks booleans only ({saved:true} per address)
   // and removes entries on a gesture; nothing is read before it asks.

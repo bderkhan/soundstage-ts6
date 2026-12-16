@@ -152,6 +152,8 @@ const AI_SAVING = ['model','voice','credential','triggers','audience','mode','ch
 const ai = (op,arg) => op==='control' && AI_SAVING.includes(arg?.action) && !navigator.userActivation.isActive ? Promise.resolve({error:GESTURE}) : aiGated(op,arg)
 // Saved server passwords (server-passwords.mjs): state is free, saving and removal need a gesture.
 const serverPasswords = gated('server-passwords', ['state','flush','save','remove','forget-all'], ['save','remove','forget-all'])
+// Shared channel pins (pins.mjs): reading is free; a change needs a live gesture.
+const pins = gated('pins', ['read','write'], ['write'])
 // Main -> page events for these namespaces (trusted page only, sent by main).
 const events = (channel, fn) => { if (typeof fn==='function') ipcRenderer.on(channel,(_,...values) => fn(...values)) }
 function confirmedLink(href) {
@@ -236,6 +238,8 @@ if (main) contextBridge.exposeInMainWorld('stage', {
   editor: (op,arg) => editorWindow(op,arg),
   serverClips: (op,arg) => serverClips(op,arg),
   ai: (op,arg) => ai(op,arg),
+  pins: (op,arg) => pins(op,arg),
+  pinsEvents: fn => events('pins-event',fn),
   aiEvents: fn => events('ai-event',fn),
   subscribe: fn => {
     const listener=(_,kind,value)=>{if(kind==='stream') fn(value)}
