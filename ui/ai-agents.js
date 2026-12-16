@@ -644,6 +644,10 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     // one asks. Recorders and the search field use Esc first.
     dialog.addEventListener('cancel',e=>{
       if(e.target!==dialog || e.defaultPrevented || searching()) return
+      // Chromium won't let this Esc be stopped (a repeat Esc with no click or
+      // key press in between): Settings closes. Ask nothing; the typed draft
+      // stays for the next open (the close handler drops only untouched ones).
+      if(!e.cancelable) return
       const d=studio.drafts.get('new')
       if(studio.selected==='new' && d && !pane.hidden && studio.view==='agent' && !edited('new',d)){
         e.preventDefault(); discardDraft('new')
@@ -657,7 +661,11 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     dialog.querySelector('.settingsClose')?.addEventListener('click',e=>{ if(!leave(close)) e.preventDefault() })
     // Closed some other way (a disconnect closes every dialog): an untouched
     // New agent still goes; typed-in changes stay for next time.
-    dialog.addEventListener('close',()=>{ const d=studio.drafts.get('new'); if(studio.selected==='new' && d && !edited('new',d)) discardDraft('new') })
+    // Any open question goes with it (never a modal inside a closed dialog).
+    dialog.addEventListener('close',()=>{
+      leaveDlg?.close('parent-closed')
+      const d=studio.drafts.get('new'); if(studio.selected==='new' && d && !edited('new',d)) discardDraft('new')
+    })
   }
   function payload(d){
     const vp=d.voice.provider, text=d.mode!=='voice' || vp==='pipeline'

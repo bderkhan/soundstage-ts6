@@ -1639,6 +1639,17 @@ for(const t of settingsTabs){
   label.className='lbl'; label.append(...t.childNodes)
   t.replaceChildren(icon(t.dataset.icon || 'settings'),label)
 }
+// No modal may stay open inside a closed dialog (it would leave the page inert
+// with nothing visible): whenever a dialog closes, so do the dialogs and
+// popovers inside it. Chromium may refuse to let a `cancel` be prevented (no
+// user activation since the last prevented one), so a nested question opened
+// on that assumption must never outlive its parent.
+document.addEventListener('close',e=>{
+  const d=e.target
+  if(!(d instanceof HTMLDialogElement) || d.open) return
+  for(const inner of d.querySelectorAll('dialog[open]')) inner.close('parent-closed')
+  for(const p of d.querySelectorAll(':popover-open')) p.hidePopover()
+},true)
 // false: an edited AI agent asks first (Wave 029 SPEC 3.3); the change (and
 // then()) runs after Save or Discard, never after Keep editing.
 function settingsTab(tab,focus=false,then=null){
