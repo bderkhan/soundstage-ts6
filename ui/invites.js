@@ -185,6 +185,9 @@ export function mountInvites({join,leave,warn,serverName,stops=()=>[]}){
     const nick=el('input',{id:'inviteNick',maxLength:30,minLength:3,required:true,autocomplete:'off',spellcheck:false})
     nick.value=($('nick')?.value || '').trim()
     const suggested=p.suggestedNickname && el('input',{type:'checkbox',id:'inviteUseNick'})
+    // Using the link's nickname: your own field may stay empty (a fresh
+    // install has none yet), so it is no longer required.
+    if(suggested) suggested.onchange=()=>{ nick.required=!suggested.checked; nick.minLength=suggested.checked?0:3 }
     const redeem=p.hasToken && el('input',{type:'checkbox',id:'inviteRedeem'})
     const error=el('p',{class:'oa-err',role:'alert',id:'inviteJoinError',hidden:true})
     const cancel=el('button',{type:'button',class:'oa-btn',id:'inviteJoinCancel',text:'Cancel'})
