@@ -36,8 +36,14 @@ function copyText(value){
   return navigator.clipboard ? navigator.clipboard.writeText(value).then(()=>true,()=>false) : Promise.resolve(false)
 }
 
-// {names:['Server Admin'], admin:true, text:'Server Admin'} for a roster
-// person (yourself by default), from the announced groups and group table.
+// {names:['Server Admin'], admin:true, basis:'rights', text:'Server Admin'}
+// for a roster person (yourself by default), from the announced groups and
+// group table. Display only: the server still decides every action.
+// For yourself, "admin" follows the rights the server pushed to this client
+// (state.rights from moderation.mjs watchRights: may change this server's
+// settings or groups), so a renamed admin group or a powerless group called
+// "Admins" can't mislead the header. Group names are only the fallback while
+// those rights are unknown (basis 'names'), and for other people.
 export function roleOf(state,person){
   const p=person ?? state?.people.find(x=>x.id===state.self)
   if(!p) return null
@@ -45,7 +51,8 @@ export function roleOf(state,person){
   const groups=(Array.isArray(p.groups)?p.groups:[]).map(id=>({id,g:table[id]}))
     .sort((a,b)=>(a.g?.sort||0)-(b.g?.sort||0) || Number(a.id)-Number(b.id))
   const names=groups.map(({id,g})=>String(g?.name || `Group ${id}`))
-  return {names,admin:names.some(n=>ADMIN.test(n)),text:names.length?names.join(', '):'No server group'}
+  const rights=p.id===state?.self && state.rights?.known===true ? state.rights : null
+  return {names,admin:rights?rights.admin===true:names.some(n=>ADMIN.test(n)),basis:rights?'rights':'names',text:names.length?names.join(', '):'No server group'}
 }
 
 // hooks: {state(), identityInfo(), refreshIdentity(), reconnectAs(id,label),

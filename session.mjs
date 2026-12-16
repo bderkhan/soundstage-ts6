@@ -177,8 +177,14 @@ export class Session {
       for (const ch of list) {
         if (seen.has(ch.id)) continue
         seen.add(ch.id)
+        // Channel facts (ui/channel-facts.js). beta15's welcome channellist and
+        // channel notifications carry them to every voice client. Not given =
+        // unknown (left out), never 0 / unlimited / open.
         channels.push({id:String(ch.id), name:ch.name, locked:ch.hasPassword, depth, topic:ch.topic, codec:ch.codec,
-          icon:iconId(ch.iconID), neededTalkPower:Number.isFinite(ch.neededTalkPower) ? ch.neededTalkPower : 0})
+          icon:iconId(ch.iconID), neededTalkPower:Number.isFinite(ch.neededTalkPower) ? ch.neededTalkPower : undefined,
+          maxClients:Number.isInteger(ch.maxClients) ? ch.maxClients : undefined,
+          maxUnlimited:typeof ch.isMaxClientsUnlimited === 'boolean' ? ch.isMaxClientsUnlimited : undefined,
+          isDefault:ch.isDefault === true, lifetime:ch.isPermanent ? 'permanent' : ch.isSemiPermanent ? 'semi' : 'temporary'})
         if (depth < 32) visit(v.children(ch.id), depth+1)
       }
     }
@@ -218,6 +224,8 @@ export class Session {
     const state = {server:v.server.name, version:c.serverCapabilities.version, self:c.clientID, channel:String(c.channelID), channels, people, ping:c.roundTrip?.meanMs,
       // This connection: Browse (sound off) or in voice.
       browsing:this.browsing,
+      // {known, admin}: your server-level rights as the server pushes them (moderation.mjs watchRights).
+      rights:this.rights?.() ?? {known:false},
       serverIcon:iconId(v.server.iconID), branding:this.branding(), groupTableHash:this.groupTableHash}
     // The group table (names and icons for badges) only when it changed.
     const table = this.groupTable()

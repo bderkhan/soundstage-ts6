@@ -15,6 +15,7 @@ import {userNotes} from './user-notes.js'
 import {allBadges,openIconPicker,openGroupIcons} from './ts-icons.js'
 import {aboutRows,userInfoActions,openReport,openComplaints} from './profile-depth.js'
 import {icon} from './icons.js'
+import {infoRows,topicOf} from './channel-facts.js'
 const $=id=>document.getElementById(id)
 function el(tag,props={},...kids){
   const node=document.createElement(tag)
@@ -858,17 +859,50 @@ export function createModeration({api,select,onPoke,user={}}){
     const password=el('input',{id:'modPassword',type:'password',maxLength:128,autocomplete:'off'})
     const where=channelSelect('modParent',{top:true,value:parent})
     const life=el('select',{id:'modLifetime'},...LIFETIMES.map(([v,t])=>new Option(t,v)))
+    // Optional squad settings (TS6 audit §2). Empty = not sent: no limit,
+    // everyone can talk. Typed numbers go to the server as they are.
+    const limit=el('input',{id:'modLimit',type:'number',inputMode:'numeric',min:'1',max:'10000',step:'1',placeholder:'No limit',autocomplete:'off'})
+    const talk=el('input',{id:'modNeedTalk',type:'number',inputMode:'numeric',min:'0',max:'1000000',step:'1',placeholder:'Everyone can talk',autocomplete:'off'})
+    // A temporary channel moves you in and is removed once the last person leaves.
+    const moveNote=el('small',{class:'modHint',id:'modMoveNote'})
+    const syncLife=()=>{ moveNote.textContent=life.value==='temporary'?'You move into a temporary channel as soon as it is made (TeamSpeak keeps it only while someone is inside). Voice stays as it is: on or off.':'' }
+    life.onchange=syncLife; syncLife()
+    const whole=(input,label,min,max)=>{
+      const raw=input.value.trim()
+      if(!raw) return undefined
+      const n=Number(raw)
+      check(input.validity.valid && Number.isInteger(n) && n>=min && n<=max,`Enter a ${label} from ${min.toLocaleString('en-US')} to ${max.toLocaleString('en-US')}, or leave it empty.`)
+      return n
+    }
     open({title:'Create channel',lead:'The server checks your permissions for the channel type and place you choose.',submit:'Create channel',
-      fields:[field('Channel name',name),field('Topic',topic),field('Description',description),field('Password',password,'Optional. Never saved by Soundstage.'),field('Inside',where),field('Lifetime',life)],
+      fields:[field('Channel name',name),field('Topic',topic),field('Description',description),field('Password',password,'Optional. Never saved by Soundstage.'),field('Inside',where),field('Lifetime',life),moveNote,
+        field('People limit',limit,'Optional. The most people who can be in it at once, e.g. 4 for a squad. Empty: no limit.'),
+        field('Required talk power',talk,'Optional. Only people with at least this talk power can speak; everyone else can still join and listen. Empty or 0: everyone can talk.')],
       run:async()=>{
         check(bytes(topic.value)<=255,'The topic is longer than 255 bytes.')
         check(bytes(description.value)<=8192,'The description is longer than 8,192 bytes.')
-        const r=await request({op:'create',name:name.value,topic:topic.value,description:description.value,password:password.value,parent:where.value,lifetime:life.value})
+        const maxClients=whole(limit,'people limit',1,10000), neededTalkPower=whole(talk,'required talk power',0,1000000)
+        const r=await request({op:'create',name:name.value,topic:topic.value,description:description.value,password:password.value,parent:where.value,lifetime:life.value,
+          ...(maxClients!==undefined && {maxClients}),...(neededTalkPower!==undefined && {neededTalkPower})})
         password.value=''
         if(r.error) return r
         expectJoin={id:r.value.id,until:Date.now()+4000};joinIfArrived()
-        return {done:`Created ${r.value.name}.`}
+        return {done:createdText(r.value)}
       }})
+  }
+  // "Created Squad: limit 4, talk power 50." from the server's readback; says
+  // so when the server kept something else than what was asked.
+  function createdText(v){
+    const kept=v.kept, asked=v.asked ?? {}, parts=[], off=[]
+    if(asked.maxClients!=null){
+      if(kept?.maxClients===asked.maxClients) parts.push(`limit ${asked.maxClients}`)
+      else off.push(kept?.maxClients==null?'the people limit was not reported back':kept.maxClients===-1?'it has no people limit':`its limit is ${kept.maxClients}`)
+    }
+    if(asked.neededTalkPower!=null){
+      if(kept?.neededTalkPower===asked.neededTalkPower) parts.push(`talk power ${asked.neededTalkPower}`)
+      else off.push(kept?.neededTalkPower==null?'the required talk power was not reported back':`it needs talk power ${kept.neededTalkPower}`)
+    }
+    return `Created ${v.name}${parts.length?`: ${parts.join(', ')}`:''}.`+(off.length?` The server says ${off.join(' and ')}.`:'')
   }
   async function edit(c){
     const target={channel:c}
@@ -1171,13 +1205,17 @@ export function createModeration({api,select,onPoke,user={}}){
     const target=refresh?infoDialog.querySelector('.modInfoBody'):body
     target.removeAttribute('aria-busy')
     if(r.error) return target.replaceChildren(el('p',{class:'modError',role:'alert',text:r.error}))
-    const d=r.value, life=LIFETIMES.find(([v])=>v===d.lifetime)[1].split(' · ')[0]
+    const d=r.value
     infoDialog.querySelector('#modInfoTitle').textContent=d.name
+    // People here = who this app can see in it (voice or not), never "n of
+    // limit": hidden people and Browse clients make the server's count differ.
+    const here=state?.people.filter(p=>p.channel===d.id) ?? []
+    const voiced=here.filter(p=>p.id===state.self ? inVoice() : (p.inputHardware || p.outputHardware)).length
     const facts=el('dl',{},
-      el('dt',{text:'Topic'}),el('dd',{text:d.topic||'None'}),
-      el('dt',{text:'Access'}),el('dd',{text:d.locked?'Password protected':'Open'}),
-      el('dt',{text:'Lifetime'}),el('dd',{text:life+(d.isDefault?' · default channel':'')}),
-      el('dt',{text:'People'}),el('dd',{text:String(d.occupants)+(d.maxClients>=0?` of ${d.maxClients}`:'')}))
+      el('dt',{text:'Topic'}),el('dd',{text:topicOf(d)||'None'}),
+      el('dt',{text:'Access'}),el('dd',{text:d.locked?'Password protected':'No password'}),
+      ...infoRows(d).flatMap(([k,v])=>[el('dt',{text:k}),el('dd',{text:v})]),
+      el('dt',{text:'People here'}),el('dd',{text:`${here.length} you can see`+(here.length?` · ${voiced} in voice`:'')}))
     const text=d.description===null?el('p',{class:'modError',text:`Description unavailable: ${d.descriptionError}`}):el('div',{class:'modDescription',tabindex:'0','aria-label':'Channel description',text:d.description||'No description.'})
     target.replaceChildren(facts,el('h3',{text:'Description'}),text)
   }

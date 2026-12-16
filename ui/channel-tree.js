@@ -2,6 +2,7 @@ import {icon} from './icons.js'
 import {userNotes} from './user-notes.js'
 // Channel icons (TeamSpeak built-in or the server's own; the lock wins).
 import {channelGlyph} from './ts-icons.js'
+import {detailOf} from './channel-facts.js'
 
 const el=(tag,cls,text='')=>{
   const node=document.createElement(tag)
@@ -311,7 +312,11 @@ export function createChannelTree({choose,renderPeer,openChat,drop,join=null,bro
       group.dataset.channel=c.id
       const row=el('button','item')
       branch.row=row
-      row.title=c.name
+      // Hover/focus detail: topic and channel facts (Limit, Talk power,
+      // Default, Temporary). The row itself stays about voice: no badges.
+      const detail=detailOf(c)
+      row.title=c.name+(detail?'\n'+detail:'')
+      if(detail) row.setAttribute('aria-description',detail)
       row.append(channelGlyph(c),el('span','channelName',c.name))
       if(people.length) row.append(el('span','occupancy',people.length))
       // Your voice channel, while you are in voice there. Browsing, the
