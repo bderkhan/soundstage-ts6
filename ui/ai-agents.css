@@ -264,3 +264,13 @@
 .message.mentioned:has(>div>.richMessage.aiChyron){background:none;box-shadow:none}
 .richMessage.aiChyron .richMention{background:none;color:inherit;font-weight:inherit;padding:0}
 :root[data-theme=onyx] .message .richMessage.aiChyron{box-shadow:inset 0 0 0 1px var(--oa-rule)}
+
+/* ---- Leaving an unsaved agent (Wave 029): Save / Discard / Keep editing ---- */
+.aiLeave{width:min(420px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;margin:auto;padding:20px 20px 18px;border:0;border-radius:var(--oa-r-pop);
+  background:var(--oa-s1);color:var(--oa-ink);box-shadow:0 0 0 1px var(--oa-edge);display:grid;gap:10px}
+.aiLeave:not([open]){display:none}
+.aiLeave::backdrop{background:var(--oa-dim)}
+.aiLeave h2{margin:0;font-stretch:var(--oa-w-cnd);font-size:var(--oa-t-17);font-weight:700;line-height:1.2;text-align:start}
+.aiLeave p{margin:0;font-size:14px;line-height:1.45;color:var(--oa-ink2);text-align:start;text-wrap:pretty}
+.aiLeave p.aiLeaveErr{color:var(--oa-attn-text)}
+.aiLeaveActs{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:8px}

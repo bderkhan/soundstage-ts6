@@ -418,6 +418,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       if(studio.view==='agent' && e.ctrlKey) studio.save?.()
     })
     slot.append(studio.root)
+    installLeaveGuard()
     tab.addEventListener('click',()=>void refresh())
     // Opening Settings straight on this tab (or arriving by keyboard).
     new MutationObserver(()=>{ if(!pane.hidden) void refresh() }).observe(pane,{attributes:true,attributeFilter:['hidden']})
@@ -496,11 +497,14 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     selectAgent(row.dataset.agent); studio.list.querySelector(`[data-agent="${row.dataset.agent}"]`)?.focus()
   }
   function selectAgent(id){
+    if(id===studio.selected && studio.view==='agent') return
+    if(!leave(()=>selectAgent(id))) return
     keepDraft()
     studio.view='agent'; studio.selected=id; studio.built=null
     paintStudio()
   }
   function startNew(){
+    if(!leave(()=>startNew())) return
     keepDraft()
     studio.view='agent'; studio.selected='new'; studio.built=null; studio.drafts.delete('new')
     paintStudio()
@@ -561,6 +565,98 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     return studio.drafts.get(key)
   }
   function keepDraft(){ const k=studio.selected; if(k && studio.drafts.get(k) && !studio.drafts.get(k).dirty) studio.drafts.delete(k) }
+
+  // ---------- leaving the editor with something unsaved (Wave 029) ----------
+  // Design SPEC 3.3: every way out of the editor (Esc key, the Esc button,
+  // another Settings tab or a search result there, another agent, New agent
+  // again) goes through leave(). Untouched (the saved shape equals its
+  // baseline): discard silently and go on. Edited: ask Save / Discard /
+  // Keep editing first; nothing closes until the user picks.
+  function discardDraft(k){
+    studio.drafts.delete(k)
+    if(studio.selected===k && k==='new') studio.selected=snap.agents[0]?.id ?? null
+    studio.built=null
+    if(studio.root) paintStudio()
+  }
+  // Dirty = what would be saved differs from where the draft started
+  // (fresh() for New, the saved agent otherwise). Derived values (the wake
+  // word following the name, default keys) and typing-then-deleting don't count.
+  function edited(k,d){
+    if(!d?.dirty) return false
+    const base=k==='new'?fresh():agentById(k)?fromAgent(agentById(k)):null
+    return !base || JSON.stringify(payload(d))!==JSON.stringify(payload(base))
+  }
+  // true: go ahead now; false: the question is open and runs next() after.
+  function leave(next){
+    if(!studio.root || !$('settings')?.open || pane.hidden || studio.view!=='agent' || snap.locked) return true
+    const k=studio.selected, d=k && studio.drafts.get(k)
+    if(!d) return true
+    // Untouched: a New agent goes away; a saved agent's draft equals the
+    // saved agent, and the open editor keeps using it.
+    if(!edited(k,d)){ if(k==='new'){ studio.drafts.delete(k); studio.selected=snap.agents[0]?.id ?? null; studio.built=null } return true }
+    askLeave(k,d,next)
+    return false
+  }
+  let leaveDlg=null
+  function askLeave(k,d,next){
+    leaveDlg?.close('keep')
+    const isNew=k==='new', named=d.name.trim(), name=named || 'This agent', problem=studio.validate?.()
+    const dlg=leaveDlg=h('dialog',{class:'aiLeave',id:'aiLeave',role:'alertdialog','aria-labelledby':'aiLeaveTitle','aria-describedby':'aiLeaveBody'})
+    const err=h('p',{class:'aiLeaveErr',role:'alert',hidden:true})
+    const fail=text=>{ err.hidden=false; err.replaceChildren(icon('circle-alert'),h('span',{text})) }
+    const keep=btn('Keep editing',problem?'oa-btn--primary':'oa-btn--quiet',()=>dlg.close('keep'),{id:'aiLeaveKeep'})
+    const drop=btn(isNew||problem?'Discard':'Discard changes','oa-btn--outline',()=>{ dlg.close('discard'); discardDraft(k); next() },{id:'aiLeaveDiscard'})
+    const save=problem?null:btn('Save','oa-btn--primary',async()=>{
+      save.disabled=true; save.lastChild.textContent='Saving…'; err.hidden=true
+      const r=await studio.saveNow?.()
+      if(!dlg.open) return
+      save.disabled=false; save.lastChild.textContent='Save'
+      if(r===true){ dlg.close('save'); next() }
+      else fail(typeof r==='string'?r:'Couldn’t save this agent. Try again.')
+    },{id:'aiLeaveSave'})
+    const title=problem?(named?`${named} can’t be saved yet`:'This agent can’t be saved yet'):isNew?`Save ${name}?`:`Save changes to ${name}?`
+    const body=problem
+      ? [h('p',{class:'aiLeaveErr'},icon('circle-alert'),h('span',{text:problem})),h('p',{id:'aiLeaveBody',text:'Go back and fix it, or discard what you entered.'})]
+      : [h('p',{id:'aiLeaveBody',text:isNew?`${name} is a new agent and isn’t saved yet. Save it, or discard what you entered.`:`Your changes to ${name} aren’t saved yet.`}),err]
+    dlg.append(h('h2',{id:'aiLeaveTitle',text:title}),...body,
+      h('div',{class:'aiLeaveActs'},problem?null:keep,problem?null:h('span',{class:'aiGrow'}),drop,problem?keep:save))
+    // Esc on the question = Keep editing.
+    dlg.addEventListener('cancel',e=>{ e.preventDefault(); dlg.close('keep') })
+    dlg.addEventListener('close',()=>{
+      if(leaveDlg===dlg) leaveDlg=null
+      dlg.remove()
+      // Keep editing: back to the field that needs it, with its inline error.
+      if(dlg.returnValue==='keep' && problem) studio.showProblem?.()
+    })
+    $('settings').append(dlg)
+    dlg.showModal()
+    ;(problem?keep:save).focus()
+  }
+  function installLeaveGuard(){
+    const dialog=$('settings')
+    if(!dialog) return
+    const searching=()=>!!$('ssInput')?.value
+    const close=()=>{ if(dialog.open) dialog.close() }
+    // Esc key (nearest layer first): an untouched New agent goes back to the
+    // page as it was (Settings stays open; a second Esc closes); an edited
+    // one asks. Recorders and the search field use Esc first.
+    dialog.addEventListener('cancel',e=>{
+      if(e.target!==dialog || e.defaultPrevented || searching()) return
+      const d=studio.drafts.get('new')
+      if(studio.selected==='new' && d && !pane.hidden && studio.view==='agent' && !edited('new',d)){
+        e.preventDefault(); discardDraft('new')
+        // The page's New agent (head, or the empty state's when there are none).
+        ;[...studio.root.querySelectorAll('#aiNewAgent,#aiNewFirst')].find(b=>b.checkVisibility())?.focus()
+        return
+      }
+      if(!leave(close)) e.preventDefault()
+    })
+    // The Esc button (a submit button of the settings form): one click closes.
+    dialog.querySelector('.settingsClose')?.addEventListener('click',e=>{ if(!leave(close)) e.preventDefault() })
+    // Closed some other way (a disconnect closes every dialog): an untouched
+    // New agent still goes; typed-in changes stay for next time.
+    dialog.addEventListener('close',()=>{ const d=studio.drafts.get('new'); if(studio.selected==='new' && d && !edited('new',d)) discardDraft('new') })
+  }
   function payload(d){
     const vp=d.voice.provider, text=d.mode!=='voice' || vp==='pipeline'
     const okCred=(id,kinds)=>{ const c=credById(id); return c && kinds.includes(c.provider) ? c.id : null }
@@ -961,11 +1057,11 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     const links=toggle('Allow links in replies',()=>d.allowLinks,on(v=>{ d.allowLinks=v }))
     const lim=(key,props,min,max,round)=>number({...props,id:'aiLim'+key},()=>d.limits[key],on(v=>{ d.limits[key]=round?Math.round(Math.min(max,Math.max(min,v))):Math.min(max,Math.max(min,Math.round(v*100)/100)) }))
     const limits=h('div',{class:'aiGrid aiLimits'},
-      field('Session budget, $',lim('sessionUSD',{min:'0.01',max:'100',step:'0.5'},0.01,100)),
+      field('Session budget, $',lim('sessionUSD',{min:'0.01',max:'100',step:'any'},0.01,100)),
       field('Most replies a minute',lim('repliesPerMin',{min:'1',max:'30',step:'1'},1,30,true)),
       field('Voice session limit, min',lim('sessionMinutes',{min:'1',max:'60',step:'1'},1,60,true)),
       field('Monthly cap, all agents, $',(()=>{
-        const n=h('input',{type:'number',min:'0.01',max:'1000',step:'1',id:'aiMonthly',value:String(snap.globalLimits?.monthlyUSD??20)})
+        const n=h('input',{type:'number',min:'0.01',max:'1000',step:'any',id:'aiMonthly',value:String(snap.globalLimits?.monthlyUSD??20)})
         n.addEventListener('change',async()=>{ const v=+n.value; if(!Number.isFinite(v)) return; const r=await call('limits',{monthlyUSD:v}); if(r?.globalLimits){ snap.globalLimits=r.globalLimits; n.value=String(r.globalLimits.monthlyUSD) } paintPreview() })
         return n
       })()))
@@ -992,6 +1088,18 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     const confirmBox=h('div',{class:'aiConfirm',hidden:true,role:'group','aria-label':'Confirm delete'})
     const save=btn('Save','oa-btn--primary',()=>doSave(),{id:'aiSave'})
     studio.save=()=>void doSave()
+    // For the leave question: whether this draft can be saved, and save it.
+    studio.validate=()=>validate()
+    studio.saveNow=()=>doSave()
+    // Keep editing after "can't be saved yet": the inline error, and focus
+    // on the field it is about.
+    studio.showProblem=()=>{
+      const problem=validate()
+      if(!problem) return
+      err.hidden=false; err.replaceChildren(icon('circle-alert'),h('span',{text:problem}))
+      const at=/instructions/i.test(problem)?instr:name
+      at?.scrollIntoView?.({block:'center'}); at?.focus()
+    }
     function confirmDelete(){
       const a=agentById(d.id)
       if(!a){ studio.drafts.delete('new'); studio.selected=snap.agents[0]?.id||null; studio.built=null; return paintStudio() }
@@ -1005,19 +1113,21 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       confirmBox.hidden=false
       confirmBox.querySelector('button')?.focus()
     }
+    // true when saved, else the reason.
     async function doSave(){
       const problem=validate()
-      if(problem){ err.hidden=false; err.replaceChildren(icon('circle-alert'),h('span',{text:problem})); return }
+      if(problem){ err.hidden=false; err.replaceChildren(icon('circle-alert'),h('span',{text:problem})); return problem }
       save.disabled=true
       const r=await call('save',payload(d))
       save.disabled=false
-      if(r?.error){ err.hidden=false; err.replaceChildren(icon('circle-alert'),h('span',{text:r.error})); return }
+      if(r?.error){ err.hidden=false; err.replaceChildren(icon('circle-alert'),h('span',{text:r.error})); err.scrollIntoView?.({block:'nearest'}); return r.error }
       err.hidden=true
       d.dirty=false
       if(studio.selected==='new'){ studio.drafts.delete('new'); studio.selected=r.id; studio.built=null }
       else studio.drafts.delete(r.id)
       await refresh()
       setText(studio.main.querySelector('.aiSaved')||saved,'Saved.')
+      return true
     }
     function validate(){
       const n=d.name.trim()
@@ -1076,7 +1186,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       h('div',null,followRow,shortRow,adaptRow))
     // Daily limit and idle pause live in Cost; the same inputs (and anchors).
     const idleField=lim('idleMinutes',{min:'1',max:'120',step:'1','aria-label':'Minutes'},1,120,true)
-    const dailyField=lim('dailyUSD',{min:'0.01',max:'500',step:'0.5','aria-label':'Daily limit in dollars'},0.01,500)
+    const dailyField=lim('dailyUSD',{min:'0.01',max:'500',step:'any','aria-label':'Daily limit in dollars'},0.01,500)
     const idleRow=avRow('Pause when nobody asks for',()=>`The connection closes. Click ${nm()} to play.`,[idleField,h('span',{class:'oa-hint',text:'min'})])
     const dailyRow=avRow('Daily limit, $',()=>`${nm()} pauses when today's spend reaches it.`,dailyField)
     const costSec=v2sec('secCost','Cost','Nothing is sent while it is paused or gone',
@@ -2488,5 +2598,5 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     update()
   }
   mountStudio()
-  return {peer,tile,update,reset,open:(from,id)=>popover.open(from,id),refresh}
+  return {peer,tile,update,reset,open:(from,id)=>popover.open(from,id),refresh,leave}
 }

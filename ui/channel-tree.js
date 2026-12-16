@@ -10,7 +10,7 @@ const el=(tag,cls,text='')=>{
 }
 
 // Session.snapshot supplies a preorder walk, not parent IDs. Keep IDs as strings.
-function branches(state,unread){
+function branches(state,unread,listed=()=>true){
   const roots=[], stack=[], byId=new Map()
   for(const channel of state.channels){
     stack.length=Math.min(stack.length,channel.depth)
@@ -25,7 +25,7 @@ function branches(state,unread){
       if(branch.unread) ancestor.childUnread=true
     }
   }
-  for(const p of state.people) byId.get(p.channel)?.people.push(p)
+  for(const p of state.people) if(listed(p)) byId.get(p.channel)?.people.push(p)
   return {roots,byId}
 }
 
@@ -62,7 +62,7 @@ const DRAG_THRESHOLD=6
 // join(c): join voice in that channel (moving there first when needed);
 // browsing(): connected with voice off, so voice rows offer Join on hover
 // and focus (shell-nav-ux-027 V1).
-export function createChannelTree({choose,renderPeer,openChat,drop,join=null,browsing=()=>false}){
+export function createChannelTree({choose,renderPeer,openChat,drop,join=null,browsing=()=>false,listed=()=>true}){
   const category=document.getElementById('category'), channels=document.getElementById('channels')
   const filter=document.getElementById('filter'), collapsed=new Set()
   let current, byId=new Map(), people=new Map(), last=null
@@ -286,7 +286,7 @@ export function createChannelTree({choose,renderPeer,openChat,drop,join=null,bro
   }
 
   function render(state,room,unread){
-    const tree=branches(state,unread), moved=current!==state.channel
+    const tree=branches(state,unread,listed), moved=current!==state.channel
     byId=tree.byId
     last=[state,room,unread]
     people=new Map(state.people.map(p=>[p.id,p]))
@@ -314,14 +314,17 @@ export function createChannelTree({choose,renderPeer,openChat,drop,join=null,bro
       row.title=c.name
       row.append(channelGlyph(c),el('span','channelName',c.name))
       if(people.length) row.append(el('span','occupancy',people.length))
-      // The app marks your voice row active while its call is showing.
-      if(c.id===current) row.setAttribute('aria-current','true')
+      // Your voice channel, while you are in voice there. Browsing, the
+      // channel you are listed in is not "yours" (Wave 029 SPEC 1.3): its
+      // text is the # row under Text chat.
+      const mine=c.id===current && !voiceOff
+      if(mine) row.setAttribute('aria-current','true')
       if(unread.has(c.id)) row.classList.add('unread')
-      row.setAttribute('aria-label',c.name+(c.locked?', protected':'')+(unread.has(c.id)?', unread':'')+(people.length?`, ${people.length} connected`:''))
+      row.setAttribute('aria-label',c.name+(c.locked?', protected':'')+(unread.has(c.id)?', unread':'')+(people.length?`, ${people.length} in voice`:''))
       row.onclick=()=>choose(c)
       group.append(row)
       // Your voice channel also carries its text chat, one click away.
-      if(c.id===current){
+      if(mine){
         const chat=el('button','rowChat')
         chat.type='button'
         chat.title=`Open #${c.name} chat`

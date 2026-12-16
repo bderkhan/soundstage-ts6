@@ -12,7 +12,6 @@
 #server[role=button]:hover{background:var(--oa-s3)}
 #server[role=button]:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:-2px}
 #server .snChev{display:inline-block;flex:none;width:16px;height:16px;color:var(--oa-ink2)}
-#server>.roleChip{align-self:start;margin:0;max-inline-size:100%}
 /* Two-line items (Leave voice, Disconnect): name, then what it does. */
 #modMenu [role=menuitem].is-two{display:flex;align-items:flex-start;gap:10px;padding:7px 10px;white-space:normal;flex:none}
 #modMenu [role=menuitem].is-two>.icon{flex:none;width:16px;height:16px;margin-top:2px;color:var(--oa-ink2)}
@@ -36,9 +35,30 @@
 .sn-vp[data-state=joining] #ping{color:var(--oa-ink)}
 .sn-vp:not([data-state=live]) #ping .icon{display:block;flex:none;width:14px;height:14px}
 .sn-vp #ping{white-space:nowrap}
-/* Browsing: the dock only says where you are; the channel tree and the
-   browse line are where you join (contract §3.5, VIS M6). */
-#voicePanel[data-state=browse] .sn-leave{display:none}
+/* Browse (Wave 029 SPEC 1.5): the strip says where you are and offers Join
+   voice; voice diagnostics wait for voice. */
+#voicePanel[data-state=browse] #connectionInfo{display:none}
+/* Mic, sound and record wait for voice: disabled and neutral, never amber. */
+main:not(.snInVoice) footer :is(#mic,#ears,#record)[disabled]{background:transparent;color:var(--oa-ink3);opacity:.55}
+/* Disconnect, right of your name (SPEC 1.5). */
+footer .controls button#me{flex-basis:calc(100% - 40px);width:calc(100% - 40px)}
+footer .controls button#meLeave{display:grid;place-items:center;flex:none;width:32px;height:32px;margin-block:4px;padding:0;border:0;border-radius:var(--oa-r-ctl);background:transparent;color:var(--oa-ink2)}
+footer .controls button#meLeave[hidden]{display:none}
+footer .controls button#meLeave:hover{background:var(--oa-s3);color:var(--oa-ink)}
+footer .controls button#meLeave:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:-2px}
+footer .controls button#meLeave .icon{width:18px;height:18px}
+footer .controls:has(>#meLeave[hidden]) button#me{flex-basis:100%;width:100%}
+/* Compact: Join voice in the tally slot while the dock is folded away (SPEC 1.6). */
+.sn-bar>.sn-joinvoice{flex:none;align-self:center;gap:6px;margin-inline:4px}
+.sn-bar>.sn-joinvoice[hidden]{display:none}
+.sn-joinvoice .icon{width:15px;height:15px}
+article header.fit3 .sn-joinvoice{padding-inline:8px}
+article header.fit3 .sn-joinvoice .lbl{display:none}
+/* People: who is in voice, who is not (SPEC 1.4). */
+#people>.peopleGroup{margin:0;padding:14px 16px 6px;color:var(--oa-ink3);font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;font-stretch:normal;text-align:start}
+#people>.peopleGroup:first-child{padding-top:6px}
+#people .item.notInVoice{color:var(--oa-ink3)}
+#people .item.notInVoice .avatar{opacity:.6}
 /* Leave voice / Join voice: labelled, in the dock and the call bar. */
 #voicePanel .sn-leave{display:inline-flex;align-items:center;gap:6px;width:auto;height:30px;padding:0 10px;border-radius:var(--oa-r-ctl);background:var(--oa-s3);color:var(--oa-ink);font-size:13px;font-weight:600;white-space:nowrap;flex:none}
 #voicePanel .sn-leave:hover{background:var(--oa-s4);color:var(--oa-ink)}
@@ -114,6 +134,8 @@ main.snSolo>:not(article,nav,#homeSide){display:none}
 main.snSolo article{grid-column:3/-1}
 main.snSolo .sn-bar>:not(.sn-wtabs,#snEditor){display:none}
 main.snSolo .sn-bar>.sn-wtabs{display:flex}
+/* Home's editor in voice: the on-air rack rides in this bar (Wave 029 SPEC 2.3). */
+main.snSolo .sn-bar>#tally[data-ride]{display:flex}
 
 /* ---------- Right column (Chat, People, Files, Sounds): one at a time ---------- */
 .sn-col{background:var(--oa-s1);display:flex;flex-direction:column;min-width:0;min-height:0;box-shadow:inset 1px 0 var(--oa-rule)}

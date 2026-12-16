@@ -213,7 +213,7 @@ export function createModeration({api,select,onPoke,user={}}){
         inVoice() && user.leaveVoice && ['Leave voice',()=>user.leaveVoice(),'',`You stay on ${state.server}.`,'phone'],
         user.savedPassword?.() && ['Forget saved password',()=>void user.forgetPassword?.()],
         // Disconnect is always the last item, with what it does (shell-nav V1).
-        user.disconnect && ['Disconnect',()=>user.disconnect(),'danger',`Leave ${state.server}. Voice and chat stop.`,'unplug'],
+        user.disconnect && ['Disconnect',()=>user.disconnect(),'danger',`Leave ${state.server}. Voice and chat stop.`,'log-out'],
       ])
     }
     if(t.empty) return keep([

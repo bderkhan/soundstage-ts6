@@ -909,14 +909,34 @@ async function external(executable) {
   })
   const log = []
   for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => log.push(...String(chunk).split('\n')) && log.splice(0, Math.max(0, log.length - 40)))
-  const exited = new Promise(resolve => child.once('exit', (code, signal) => resolve({code, signal})))
+  let next = 0, buffer = '', ended = null
+  const pending = new Map(), handlers = []
+  // The last DevTools calls, printed when the run fails, so a stall names
+  // its step (Windows CI 49708744343 stalled with no clue where).
+  const trail = []
+  const started = Date.now()
+  const note = text => { trail.push(`${((Date.now() - started) / 1000).toFixed(1)} s ${text}`); if (trail.length > 16) trail.shift() }
+  const explain = () => { if (trail.length) console.error('Last DevTools calls:\n  ' + trail.join('\n  ')); if (log.length) console.error('Application output:\n' + log.filter(Boolean).slice(-20).join('\n')) }
+  // A call that can no longer be answered fails at once instead of waiting
+  // for the deadline: the app exited, or the page crashed or went away.
+  const failAll = reason => { ended ??= reason; for (const waiter of pending.values()) waiter.reject(Error(reason)); pending.clear() }
+  const exited = new Promise(resolve => child.once('exit', (code, signal) => { failAll(`the application exited (${code ?? signal})`); resolve({code, signal}) }))
   const kill = () => {
     if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'])
     else try { process.kill(-child.pid, 'SIGKILL') } catch { /* gone */ }
   }
-  const deadline = setTimeout(() => { console.error('Smoke timed out'); kill() }, DEADLINE)
-  let next = 0, buffer = ''
-  const pending = new Map(), handlers = []
+  // Past the deadline nothing may keep this process alive (the update
+  // stand-in's server, a call that never returns): report, stop the app,
+  // and exit with a failure.
+  const deadline = setTimeout(() => {
+    console.error('Smoke timed out')
+    explain()
+    kill()
+    failAll('the smoke test timed out')
+    process.exitCode = 1
+    void releases.close()
+    setTimeout(() => process.exit(1), 5000)
+  }, DEADLINE)
   child.stdio[4].setEncoding('utf8')
   child.stdio[4].on('data', chunk => {
     buffer += chunk
@@ -928,13 +948,23 @@ async function external(executable) {
       else for (const handler of handlers) handler(message)
     }
   })
+  // Every call answers within CALL_MS or fails with its name.
+  const CALL_MS = 30000
   const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
-    pending.set(++next, {resolve, reject})
-    child.stdio[3].write(JSON.stringify({id: next, method, params, sessionId}) + '\0')
+    if (ended) return reject(Error(ended))
+    const id = ++next
+    note(method + (method === 'Runtime.evaluate' ? ' ' + String(params.expression).replace(/\s+/g, ' ').slice(0, 110) : ''))
+    const timer = setTimeout(() => { pending.delete(id); reject(Error(`DevTools ${method} got no answer in ${CALL_MS / 1000} s`)) }, CALL_MS)
+    pending.set(id, {resolve: v => { clearTimeout(timer); resolve(v) }, reject: e => { clearTimeout(timer); reject(e) }})
+    child.stdio[3].write(JSON.stringify({id, method, params, sessionId}) + '\0')
   })
   try {
     const errors = [], requests = []
     let attached
+    handlers.push(({method, params, sessionId}) => {
+      if (method === 'Inspector.targetCrashed' && sessionId === attached) failAll('the page crashed')
+      if (method === 'Target.detachedFromTarget' && params.sessionId === attached) failAll('the page went away (detached)')
+    })
     const pageReady = new Promise(resolve => handlers.push(async ({method, params, sessionId}) => {
       if (method === 'Target.attachedToTarget') {
         const {sessionId: id, targetInfo, waitingForDebugger} = params
@@ -952,13 +982,16 @@ async function external(executable) {
     // The window may load before this attaches; the net log covers startup.
     const version = await send('Browser.getVersion')
     await send('Target.setAutoAttach', {autoAttach: true, waitForDebuggerOnStart: true, flatten: true})
-    await pageReady
+    await Promise.race([pageReady, sleep(CALL_MS).then(() => { throw Error(ended ?? `no page attached in ${CALL_MS / 1000} s`) })])
     const evaluate = async expression => {
       const {result, exceptionDetails} = await send('Runtime.evaluate', {expression, awaitPromise: true, returnByValue: true}, attached)
       if (exceptionDetails) throw Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
       return result.value
     }
-    await new Promise(resolve => { const poll = async () => (await evaluate(`location.pathname.endsWith('/ui/index.html') && document.readyState === 'complete'`)) ? resolve() : setTimeout(poll, 100); poll() })
+    // A failed probe ends the run with its error (it used to leave this wait hanging).
+    for (const end = Date.now() + CALL_MS; !(await evaluate(`location.pathname.endsWith('/ui/index.html') && document.readyState === 'complete'`)); await sleep(100)) {
+      if (Date.now() > end) throw Error(`the main page did not load (showing ${await evaluate(`location.pathname.split('/').pop() + ' ' + document.readyState`).catch(() => '?')})`)
+    }
     const page = {
       eval: code => evaluate(typeof code === 'function' ? `(${code})()` : code),
       escape: async () => { for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', {type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27}, attached) },
@@ -1007,7 +1040,7 @@ async function external(executable) {
     return report('packaged', {storage, pages, network, linux, files, mediaStudio, updates, checks: result.r, join})
   } catch (error) {
     kill()
-    if (log.length) console.error(log.filter(Boolean).slice(-20).join('\n'))
+    explain()
     throw error
   } finally {
     clearTimeout(deadline)
@@ -1026,5 +1059,7 @@ if (process.versions.electron && process.type === 'browser') {
 } else {
   const app = option('app')
   if (!app) throw Error('Usage: node scripts/smoke.cjs --app=<Soundstage executable>, or npx electron scripts/smoke.cjs')
+  // A failure until proven otherwise: a run that stops early never passes.
+  process.exitCode = 1
   external(path.resolve(app)).then(passed => { process.exitCode = passed ? 0 : 1 }, error => { console.error(error); process.exitCode = 1 })
 }

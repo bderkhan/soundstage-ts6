@@ -410,17 +410,21 @@ new ResizeObserver(()=>{
   if($('browseLine').hidden || !r.height) document.documentElement.style.removeProperty('--sn-toast-top')
   else document.documentElement.style.setProperty('--sn-toast-top',`${Math.round(r.bottom+8)}px`)
 }).observe($('browseLine'))
+// Wave 029 (design SPEC 1.6): the dock strip says it, so the page banner is
+// gone. Where the channel list (and its dock) is folded away, a small Join
+// voice sits in the top bar's tally slot instead.
 function browseLine(){
-  const show=!!state && !inVoice && view==='place' && room===state.channel && !onStage()
-  $('browseLine').hidden=!show
+  $('browseLine').hidden=true
+  const b=$('snJoinVoice'), dock=!singlePanel.matches || channelsOpen
+  const show=!!state && !inVoice && !dock && view==='place' && !editorHome
+  if(b.hidden===show) b.hidden=!show
   if(!show) return
-  const name=channelName()
-  const b=el('b','You’re not in voice.')
-  browse.text.replaceChildren(b,` The server lists you in ${name} with sound off. Nobody hears you and you hear nobody.`)
-  const label=voiceBusy ? 'Joining…' : `Join ${name}`
-  if(browse.join.textContent!==label) browse.join.replaceChildren(icon('speaker'),el('span',label))
-  browse.join.disabled=voiceBusy
+  const name=channelName(), label=voiceBusy ? 'Joining…' : 'Join voice'
+  if(b.dataset.label!==label){ b.dataset.label=label; b.replaceChildren(icon('speaker'),el('span',label,'lbl')) }
+  b.title=`Join voice in ${name}`; b.setAttribute('aria-label',b.title)
+  b.disabled=voiceBusy
 }
+$('snJoinVoice').onclick=()=>void joinVoice()
 // One header row with a ⋯ overflow and a fit ladder (ui/call-header.js).
 mountCallHeader({$,main,connected:()=>!!state})
 // In voice: show the call. In Browse: the chat of the channel you are listed in.
@@ -479,7 +483,8 @@ function reset(){
   call?.destroy();call=null
   // The Clip editor tab (and its unsaved edit) outlives the connection; the
   // place and its right column do not.
-  view='place'; panel=null; panelBefore=null; laidOut=''; layout.kind=''
+  // On Home it stays on screen (a disconnect from the tray or the server).
+  view=editorHome?'editor':'place'; panel=null; panelBefore=null; laidOut=''; layout.kind=''
   drafts.clear();positions.clear();channelsOpen=!singlePanel.matches
   state=previous=room=null
   pendingJoin=null; selection++
@@ -510,6 +515,8 @@ function reset(){
   document.querySelectorAll('dialog[open]').forEach(d=>d.close('cancel'))
   $('browseLine').hidden=true
   main.classList.remove('inCall','snInVoice','snViewerOnly','snEditor','withChat','withMembers','withFiles','withSounds','wideCall','snSolo')
+  showEditorAlone()
+  if(editorHome) paintTabs()
   // No live session: modules that watch main[data-live] reset (they watched
   // main[hidden] before the Home shell kept main on screen).
   delete main.dataset.live
@@ -538,7 +545,15 @@ const servers=createServers({el,warn,say:text=>moderation.say(text),identities:i
   openIdentity:from=>identity.open(from)})
 const tree=createChannelTree({choose,renderPeer,openChat:()=>openChannelChat(),drop:dropMember,
   // V1 Quiet browse: Join on a voice row's hover / focus (move there, then join).
-  join:c=>{ if(view==='editor'){ leaveEditorTab(); layout() } void joinVoiceAt(c) },browsing:()=>!!state && !inVoice})
+  join:c=>{ if(view==='editor'){ leaveEditorTab(); layout() } void joinVoiceAt(c) },browsing:()=>!!state && !inVoice,
+  listed:p=>inTree(p)})
+// Wave 029 (design SPEC 1.3): the voice list shows people in voice. You
+// while browsing, and anyone with input and output hardware off
+// (TeamSpeak's sound-off, how Browse looks on the wire), are not under a
+// channel; AI companions and anyone streaming here stay. People lists
+// everyone, in two groups.
+function voiceOn(p){ return p.id===state?.self ? inVoice : !(p.inputHardware===false && p.outputHardware===false) }
+function inTree(p){ return voiceOn(p) || !!p.ai || (p.id!==state?.self && !!call?.streamsOf?.(p.id)?.length) }
 // ---- Clip editor as a top-bar tab (shell-nav-ux-027 Option A) ----
 // section#editor sits in the content area (article): the rail, channel
 // list, dock and this bar stay; nothing is inert, nothing covers the body.
@@ -550,7 +565,7 @@ const tree=createChannelTree({choose,renderPeer,openChat:()=>openChannelChat(),d
 // The tab's × (or Ctrl+W while it shows) runs the editor's close(); Esc never
 // closes it. Pop out (later) is api.editor('open', handoff) (editor-window.mjs).
 // The module loads on first open (it brings the media engine), not at start.
-let clipEditor=null, editorTab=false, editorTitle='', editorSaving=null
+let clipEditor=null, editorTab=false, editorTitle='', editorSaving=null, editorHome=false
 async function mountEditor(){
   if(clipEditor) return clipEditor
   try {
@@ -580,14 +595,17 @@ async function openEditor(arg){
   }
   // The right column closes while the editor shows and comes back after
   // (shell-nav-ux-027 §3.3); leaveEditorTab() restores panelBefore.
-  // Home while connected: the editor opens beside the server, as usual.
-  if(state && servers.shell==='home') servers.home(false)
-  // Back to an editor that is already open (Home › Clip editor): no reload.
-  const reopen=editorTab && !arg && !state
+  // Clips are this PC's (Videos/Soundstage Clips), not a server's: opened
+  // from Home (connected or not, in voice or not) the editor shows inside
+  // Home and never moves you into a server or touches voice (Wave 029).
+  // From a server it is the tab beside the place, as before.
+  editorHome=!state || servers.shell==='home'
+  // Back to an editor that is already open: no reload, same edit.
+  const reopen=editorTab && !arg
   if(view!=='editor'){ panelBefore=panel; panel=null }
   editorTab=true; view='editor'
   // Under 1160 px the channel list folds for the editor (Channels shows it).
-  if(singlePanel.matches) channelsOpen=false
+  if(singlePanel.matches && !editorHome) channelsOpen=false
   if(state) layout()
   showEditorAlone()
   paintTabs()
@@ -597,29 +615,39 @@ async function openEditor(arg){
   await ed.open(arg)
   ed.focus?.()
 }
-// Before you connect there is no place: the editor shows beside the rail and
-// the Home sidebar (Home › Clip editor); its × goes back to Home.
+// The editor on Home: beside the rail and the Home sidebar (Home › Clip
+// editor); its × goes back to Home.
 function showEditorAlone(){
-  if(state) return
+  if(!editorHome) return
   main.classList.add('snSolo','snEditor')
   $('editor').hidden=false
   editorPlace(true)
+  homeTally()
 }
 // Home sidebar: which place shows (Home or the Clip editor).
 function editorPlace(on){
   if(on) $('editorPlace').setAttribute('aria-current','page'); else $('editorPlace').removeAttribute('aria-current')
   if(on) $('homePlace').removeAttribute('aria-current'); else $('homePlace').setAttribute('aria-current','page')
 }
-// Home (rail or sidebar) while the editor shows alone: the editor keeps its
-// state; Home › Clip editor comes back to it.
-document.addEventListener('soundstage:home',()=>{
-  if(state || view!=='editor') return
-  view='place'
-  main.classList.remove('snSolo','snEditor')
-  $('editor').hidden=true
+// The editor leaves Home: the Home pane shows again (Home › Home), or the
+// shell moved on (joining, a server, a password ask). The editor keeps its
+// state; Home › Clip editor (or the server's tab) comes back to it.
+function leaveEditorHome(){
+  if(!editorHome) return
+  editorHome=false
+  main.classList.toggle('snSolo',editorHome)
   editorPlace(false)
+  if(view==='editor'){
+    leaveEditorTab()
+    main.classList.remove('snEditor')
+    $('editor').hidden=true
+  }
+  if(state) layout()
   paintTabs()
-})
+  homeTally()
+}
+document.addEventListener('soundstage:home',()=>leaveEditorHome())
+document.addEventListener('soundstage:shell',e=>{ if(e.detail!=='home') leaveEditorHome() })
 // Switch to the place tab; the editor keeps its state.
 function leaveEditorTab(){
   if(view!=='editor') return
@@ -638,11 +666,15 @@ function dropEditorTab(){
   editorTab=false; editorTitle=''; editorSaving=null
   if(was) leaveEditorTab()
   $('editor').hidden=true
-  if(!state){
+  if(editorHome || !state){
+    editorHome=false
     main.classList.remove('snSolo','snEditor')
     editorPlace(false)
     servers.paint()
-    ;($('editorOpen').checkVisibility?.() ? $('editorOpen') : $('editorPlace')).focus()
+    if(state) layout()
+    homeTally()
+    // The Home sidebar's Clip editor row (SPEC 2.3); under 900 px, Home's link.
+    ;($('editorPlace').checkVisibility?.() ? $('editorPlace') : $('editorOpen')).focus()
     return
   }
   layout()
@@ -680,10 +712,10 @@ function paintTabs(){
   const label=!state ? '' : $('title').textContent || 'Channel'
   const kind=!state ? '' : onStageFor('place') ? 'speaker' : room===state.channel ? 'hash' : room==='server' ? 'megaphone' : 'chat'
   const ed=editorSaving===null ? 'Clip editor' : editorSaving<0 ? 'Saving…' : `Saving ${editorSaving}%`
-  const key=[label,kind,ed,editorTitle,view,!!state].join('|')
+  const key=[label,kind,ed,editorTitle,view,!!state,editorHome].join('|')
   if(key===tabsKey) return
   tabsKey=key
-  tabs.place.hidden=!state
+  tabs.place.hidden=!state || editorHome
   tabs.place.replaceChildren(icon(kind || 'hash'),el('span',label,'lbl'))
   // Named even when a tight bar shows it icon-only (fit ladder, desktop.css).
   tabs.place.title=label; tabs.place.setAttribute('aria-label',label)
@@ -853,7 +885,7 @@ async function start(record,save,send,{muted=false}={}){
     if(prefs.get('connectMode')==='voice'){ joining=v; void autoVoice() }
     // The browse line already says it on the channel page (VIS M5); only the
     // Clip editor tab, which hides that page, needs the toast.
-    else if(view==='editor') moderation.say('Connected with voice off. Pick a channel to join voice.')
+    else if(view==='editor' && !editorHome) moderation.say('Connected with voice off. Pick a channel to join voice.')
   }
   return error
 }
@@ -968,6 +1000,7 @@ async function disconnect(){
   // A recording keeps its last chunk: save and close it, then leave.
   if(recorder.active){ await recorder.finish(); if(!state || connecting) return }
   pending('Disconnecting…')
+  const key=servers.current?.key
   reset()
   let error
   try {error=await api.request('disconnect')} catch {error=true}
@@ -975,7 +1008,12 @@ async function disconnect(){
   if(error){
     servers.fatal('Could not disconnect. Restart Soundstage before joining a server again.')
     $('connect').disabled=true
+    return
   }
+  // Home, with focus on that server's rail button (Wave 029 SPEC 1.7), unless
+  // something else took focus meanwhile.
+  if(!state && key && !document.activeElement?.closest?.('dialog[open],input,textarea,select,[contenteditable]'))
+    [...document.querySelectorAll('#serverRail .sh-srv')].find(b=>b.dataset.key===key)?.focus()
 }
 // #leave (dock) and #hangup (call bar): Join voice while browsing, Leave voice while in it.
 $('leave').onclick=()=>{ if(inVoice) void leaveVoice(); else void joinVoice() }
@@ -1231,7 +1269,7 @@ function channels(){
 }
 function render(){
   main.dataset.live='1'
-  main.classList.remove('snSolo')
+  main.classList.toggle('snSolo',editorHome)
   // Home's "Last joined" row and the rail tooltip follow your channel; the
   // server's own name is the display name when there is no alias.
   servers.where(state.channels.find(c=>c.id===state.channel)?.name ?? '',state.server)
@@ -1242,16 +1280,15 @@ function render(){
   serverHeader($('server'),state)
   const serverIcon=$('server').querySelector(':scope>.tsServerIcon')
   if(serverIcon) serverLine.prepend(serverIcon)
-  // Your role, always in view ("You: Guest"). Not an admin: it opens
-  // Become admin; an admin: your profile.
+  // "Admin" when this server makes you one, nothing otherwise (Wave 029:
+  // Bder; design SPEC 1.2): a small bug on a second line under the name,
+  // inside the same 52 px header, part of #server (it opens the server
+  // menu). Become admin… stays in the server menu and the profile card.
   const role=roleOf(state)
-  if(role){
-    const chip=el('button',`You: ${role.text}`,'roleChip'+(role.admin?' admin':''))
-    chip.id='roleChip'; chip.type='button'
-    chip.title=role.admin?`${state.server} gives you: ${role.text}`:`${state.server} treats you as ${role.text}. Become admin…`
-    chip.setAttribute('aria-haspopup','dialog')
-    chip.onclick=e=>{ e.stopPropagation(); if(role.admin) userPop.open(); else becomeAdmin.open(chip) }
-    $('server').append(chip)
+  if(role?.admin){
+    const bug=el('span','Admin','snAdmin'); bug.id='roleChip'
+    serverLine.append(el('span','','snBrk'),bug)
+    $('server').title+=` · You’re an admin here (${role.names.join(', ')})`
   }
   const ch=state.channels.find(c=>c.id===state.channel)
   voicePanel(ch)
@@ -1269,11 +1306,14 @@ function render(){
   $('people').replaceChildren(); $('stage').replaceChildren()
   peopleHead.small.textContent=`${state.people.length} online`
   chatHead.small.textContent=room===state.channel?`#${ch?.name || 'channel'}`:roomLabel(room) || ''
+  // People: IN VOICE then NOT IN VOICE (design SPEC 1.4); empty groups omitted.
+  const groups={on:[],off:[]}, count={on:0,off:0}
   for(const p of state.people){
-    const me=p.id===state.self
+    const me=p.id===state.self, live=voiceOn(p)
     if(me){
       const name=el('span',p.name,'meName')
-      name.append(el('small',p.deaf?'Deafened':p.muted?'Muted':'Mic on'))
+      // In voice: your mic; browsing: your presence (never Muted out of voice).
+      name.append(el('small',inVoice?(p.deaf?'Deafened':p.muted?'Muted':'Mic on'):p.isAway?(p.awayMessage?`Away: ${p.awayMessage}`:'Away'):'Online'))
       $('me').replaceChildren(avatar(p.name,p),name)
       userPop.me(p)
     }
@@ -1282,17 +1322,19 @@ function render(){
       const id=`dm:${p.id}`; threads.set(id,p.name); select(id)
     })
     item.id='member'+p.id
-    item.title=(me?`${p.name} (you) · Voice settings`:`Message ${shown(p)}`)+(p.deaf?' · Deafened':p.muted?' · Muted':'')
+    item.title=(me?`${p.name} (you) · Voice settings`:`Message ${shown(p)}`)+(!live?' · Not in voice':p.deaf?' · Deafened':p.muted?' · Muted':'')
     item.setAttribute('aria-label',item.title)
+    item.classList.toggle('notInVoice',!live)
     if(!me) userNotes.paint(item,p)
-    if(p.deaf || p.muted) item.append(icon(p.deaf?'headphoneOff':'mute'))
-    item.prepend(avatar(p.name,p)); badges(item,p); aiAgents.peer(item,p); $('people').append(item)
+    if(live && (p.deaf || p.muted)) item.append(icon(p.deaf?'headphoneOff':'mute'))
+    item.prepend(avatar(p.name,p)); badges(item,p); aiAgents.peer(item,p)
+    const list=live?groups.on:groups.off; count[live?'on':'off']++
     if(me) item.onclick=()=>$('prefs').click()
-    if(!me && p.channel===state.channel){
+    if(!me && live && p.channel===state.channel){
       // 0-200 % and Mute locally, saved by the member's UID.
       const {toggle,panel}=pro.member(p,item)
-      const group=el('div','','memberRow');group.append(item,toggle);$('people').append(group,panel)
-    }
+      const group=el('div','','memberRow');group.append(item,toggle);list.push(group,panel)
+    }else list.push(item)
     if(!me) pro.markLocal(item,p)
     if(p.channel===state.channel && room===state.channel){
       const tile=el('div','','tile'), label=el('b',shown(p))
@@ -1306,20 +1348,39 @@ function render(){
       if(!me) pro.markLocal(tile,p,label)
     }
   }
+  const head=(text,n)=>{ const h=el('h3',`${text} — ${n}`,'peopleGroup'); h.setAttribute('role','presentation'); return h }
+  if(count.on) $('people').append(head('In voice',count.on),...groups.on)
+  if(count.off) $('people').append(head('Not in voice',count.off),...groups.off)
   messageAvatars()
   channels(); controls(); layout()
 }
-// The dock's voice panel: In voice (live) / Joining… / Not in voice, and
-// what Leave voice / Join does.
+// The dock's voice strip says where you are (Wave 029 design SPEC 1.5):
+// In voice · <channel> [Leave voice] / Joining voice… / Not in voice ·
+// Chatting in #<channel> [Join voice].
 function voicePanel(ch=state?.channels.find(c=>c.id===state.channel)){
   const name=ch?.name || 'Voice', vp=$('voicePanel')
   const s=voiceBusy && !inVoice ? 'joining' : inVoice ? 'live' : 'browse'
   vp.dataset.state=s
-  const head={live:'In voice',joining:'Joining…',browse:'Not in voice'}[s]
+  const head={live:'In voice',joining:'Joining voice…',browse:'Not in voice'}[s]
   if($('ping').textContent!==head) $('ping').replaceChildren(icon(s==='live'?'bars':'speakerOff'),head)
-  const sub=s==='browse' ? 'Pick a voice channel to join' : name
+  const sub=s==='browse' ? `Chatting in #${ch?.name || 'channel'}` : name
   if($('where').textContent!==sub) $('where').textContent=sub
+  connectionTitle()
 }
+// Browsing, the strip's tooltip is the honesty note: other TeamSpeak apps
+// draw you in the channel with sound off.
+function connectionTitle(){
+  if(!state) return
+  const ch=state.channels.find(c=>c.id===state.channel)?.name || 'your channel'
+  $('connection').title=!inVoice ? `Connected to ${servers.name(servers.current) || state.server} with voice off. Other TeamSpeak apps may still show you in ${ch} with sound off.`
+    : (state.ping!=null?Math.round(state.ping)+' ms · ':'')+'Show the call'
+}
+$('ping').setAttribute('aria-live','polite'); $('where').setAttribute('aria-live','polite')
+// Disconnect, right of your name (SPEC 1.5): asks first only when voice, a
+// recording or your share would stop; then Home.
+const meLeave=el('button','','meLeave'); meLeave.id='meLeave'; meLeave.type='button'
+$('me').after(meLeave)
+meLeave.onclick=()=>askDisconnect()
 function message(m){
   const node=el('div','','message'), body=el('div')
   const last=$('messages').lastElementChild
@@ -1361,7 +1422,7 @@ function messageAvatars(){
 function showMessages(){
   const log=$('messages'); log.replaceChildren()
   const intro=el('div','','threadIntro'),channel=room===state.channel,server=room==='server'
-  const lead=channel?'This is the start of #'+$('title').textContent+' for this session. Everyone in your voice channel can read and send here.'
+  const lead=channel?'This is the start of #'+$('title').textContent+' for this session. Everyone in '+$('title').textContent+' can read and send here, in voice or not.'
     :server?`Broadcasts reach everyone on ${state.server}. Most servers only let admins send them; to talk with your channel, use #${channelName()}.`
     :'Only messages received during this connection are shown.'
   intro.append(icon(channel?'hash':server?'megaphone':'chat'),el('h2',(channel?'Welcome to #':'')+$('title').textContent),el('p',lead))
@@ -1397,24 +1458,42 @@ $('composer').onsubmit=async e=>{
     warn(error)
   }else if(target==='server' && room==='server') hideDenied()
 }
+// Home's Clip editor in voice keeps the on-air rack in its bar (Wave 029
+// SPEC 2.3): Home's voice dock moves #tally into #homeBar, which the editor
+// covers, so it rides in the top bar while the editor shows, then goes back.
+function homeTally(){
+  const t=$('tally'), home=$('homeBar'), docked=$('homeSide').hasAttribute('data-voice')
+  const want=docked && editorHome && view==='editor'
+  if(want && t.parentElement===home){ homeTally.next=t.nextSibling; $('snTabs').after(t); t.dataset.ride='1' }
+  else if(!want && t.dataset.ride){
+    delete t.dataset.ride
+    if(docked) home.insertBefore(t,homeTally.next?.parentNode===home?homeTally.next:null)
+  }
+}
+new MutationObserver(()=>homeTally()).observe($('homeSide'),{attributes:true,attributeFilter:['data-voice']})
 function controls(){
-  // Browse: microphone and sound are off at the server; these wait for Join voice.
+  homeTally()
+  // Browse: microphone and sound are off at the server; these wait for Join
+  // voice, disabled and neutral (never amber: SPEC 1.5).
   const gate=!inVoice
-  const label=gate?'Join voice to use this':!voice.muted?'Mute':unmuting?'Cancel unmute':input.ready?'Unmute':'Microphone lost · choose one in Voice settings'
+  const label=gate?'Join voice to use your microphone':!voice.muted?'Mute':unmuting?'Cancel unmute':input.ready?'Unmute':'Microphone lost · choose one in Voice settings'
   for(const id of ['mic','callMic']){
     glyph($(id),voice.muted?'mute':'mic',label);$(id).disabled=gate || (busy && !unmuting) || voice.deaf
-    $(id).classList.toggle('off',voice.muted)
+    $(id).classList.toggle('off',voice.muted && !gate)
   }
   for(const id of ['ears','callAudio']){
-    glyph($(id),voice.deaf?'headphoneOff':'headphones',gate?'Join voice to use this':voice.deaf?'Undeafen':'Deafen');$(id).disabled=gate || busy
-    $(id).classList.toggle('off',voice.deaf)
+    glyph($(id),voice.deaf?'headphoneOff':'headphones',gate?'Join voice to use sound':voice.deaf?'Undeafen':'Deafen');$(id).disabled=gate || busy
+    $(id).classList.toggle('off',voice.deaf && !gate)
   }
+  // Disconnect beside your name, whenever connected.
+  const out=$('meLeave')
+  if(out){ out.hidden=!state; if(state) glyph(out,'log-out',`Disconnect from ${servers.name(servers.current) || state.server}`) }
   // One labelled voice button: Join voice while browsing, Leave voice while
-  // in it (it never disconnects; Disconnect is in the server-name menu).
+  // in it (it never disconnects; Disconnect is beside your name).
   const vlabel=gate?(voiceBusy?'Joining…':'Join voice'):'Leave voice'
   for(const id of ['leave','hangup']){
     const b=$(id)
-    if(b.dataset.label!==vlabel){ b.dataset.label=vlabel; b.replaceChildren(icon(gate?'headphones':'phone'),el('span',vlabel,'lbl')) }
+    if(b.dataset.label!==vlabel){ b.dataset.label=vlabel; b.replaceChildren(icon(gate?'speaker':'phone'),el('span',vlabel,'lbl')) }
     b.title=gate?`Join voice in ${channelName()}`:'Leave voice. You stay on the server.'
     b.setAttribute('aria-label',b.title)
     b.disabled=voiceBusy
@@ -1423,8 +1502,8 @@ function controls(){
   if(state) voicePanel()
   $('hangup').hidden=gate
   browseLine()
-  for(const id of ['record','callRecord']) if($(id) && gate && !recorder.active){ $(id).disabled=true; $(id).title='Join voice to use this' }
-  else if($(id) && !gate && $(id).title==='Join voice to use this'){ $(id).disabled=false; $(id).removeAttribute('title') }
+  for(const id of ['record','callRecord']) if($(id) && gate && !recorder.active){ $(id).disabled=true; $(id).title='Join voice to record' }
+  else if($(id) && !gate && $(id).title==='Join voice to record'){ $(id).disabled=false; $(id).removeAttribute('title') }
   micCue(!input.ready,input.chosen.label)
   tally.mic({muted:voice.muted,deaf:voice.deaf,unmuting,lost:!input.ready,disabled:$('mic').disabled})
   desktop.status({connected:!!state,muted:voice.muted,deaf:voice.deaf,away:!!state?.people.find(p=>p.id===state.self)?.isAway,micLocked:$('mic').disabled,busy})
@@ -1557,6 +1636,9 @@ for(const t of settingsTabs){
   t.replaceChildren(icon(t.dataset.icon || 'settings'),label)
 }
 function settingsTab(tab,focus=false){
+  // Leaving AI agents with an edited agent asks first (Wave 029 SPEC 3.3);
+  // the tab change runs after Save or Discard.
+  if(tab!==$('settingsTabAgents') && !aiAgents.leave(()=>settingsTab(tab,focus))) return
   for(const t of settingsTabs){
     const on=t===tab
     t.setAttribute('aria-selected',String(on)); t.tabIndex=on?0:-1
@@ -1715,7 +1797,7 @@ window.onkeydown=e=>{
   const dialog=document.querySelector('dialog[open]')
   if(editorTab && !dialog && !e.altKey && !e.metaKey && e.ctrlKey && !e.repeat){
     if(e.code==='KeyW' && !e.shiftKey && view==='editor'){ e.preventDefault(); void closeEditorTab(); return }
-    if(e.key==='Tab' && state){
+    if(e.key==='Tab' && state && !editorHome){
       e.preventDefault()
       if(view==='editor'){ leaveEditorTab(); layout(); tabs.place.focus() } else void openEditor().then(()=>tabs.editor.focus())
       return
@@ -1800,9 +1882,8 @@ api.listen((kind,value)=>{
       pro.called(call)
     }
     const key=JSON.stringify([state.server,state.channel,state.channels,state.people,state.fileScope])
-    // The dock's voice panel: In voice / Joining… / Not in voice (V1).
+    // The dock's voice strip (and its tooltip) follow every roster.
     voicePanel()
-    $('connection').title=(state.ping!=null?Math.round(state.ping)+' ms · ':'')+(inVoice?'Show the call':'Show the channel chat')
     if(previous===key) return
     previous=key
     if(lostRecipient) return pauseChat('The private recipient left or changed identity.')

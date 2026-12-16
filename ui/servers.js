@@ -977,7 +977,7 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
   const shell=()=>current?(homeView?'home':'connected'):phase
   function goHome(){
     closeMenus()
-    if(current){ homeView=true; paint(); $('homeBack').focus(); return }
+    if(current){ document.dispatchEvent(new CustomEvent('soundstage:home')); homeView=true; paint(); $('homeBack').focus(); return }
     if(phase==='connecting') return
     if(phase==='ask' || phase==='failed'){ phase='home'; target=null; clearInterval(retryTimer) }
     document.dispatchEvent(new CustomEvent('soundstage:home'))
@@ -1025,7 +1025,7 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
     if(!current) return
     const state=w.deaf?', deafened':w.muted?', muted':''
     $('homeLead').replaceChildren(...(w.voice?['You’re in voice in ',el('b',w.channel || 'your channel'),`${state}.`]
-      :['You’re listed in ',el('b',w.channel || 'a channel'),' with voice off. Pick another server on the left to switch.']))
+      :['Connected with voice off, chatting in ',el('b','#'+(w.channel || 'a channel')),'. Pick another server on the left to switch.']))
   }
   // Mute, deafen and voice changes (app.js controls()) while Home shows.
   document.addEventListener('soundstage:voice',()=>{ if(current && shell()==='home') paintLive() })

@@ -63,9 +63,11 @@ jobs:
         run: bash scripts/no-left-bars.sh ui
       - name: Launch Windows UI
         if: runner.os == 'Windows'
+        timeout-minutes: 6
         run: npx --no-install electron scripts/smoke.cjs
       - name: Launch Linux UI
         if: runner.os == 'Linux'
+        timeout-minutes: 6
         run: xvfb-run -a -s "-screen 0 1280x800x24 -nolisten tcp" npx --no-install electron scripts/smoke.cjs --password-store=basic
       - if: runner.os == 'Windows'
         name: Build Windows loopback helper (MinGW-w64)
@@ -82,6 +84,8 @@ jobs:
         run: node scripts/privacy-guard.cjs --asar release/win-unpacked/resources/app.asar
       - name: Install, open and remove the Windows build
         if: runner.os == 'Windows'
+        # A stalled app fails this step quickly instead of using up the job.
+        timeout-minutes: 10
         shell: pwsh
         run: |
           $setup = Get-Item release/*-Setup-x64.exe
@@ -90,7 +94,11 @@ jobs:
           $install = Start-Process $setup.FullName -ArgumentList '/S' -PassThru -Wait
           if ($install.ExitCode -ne 0) { throw 'Installer failed' }
           $exe = Join-Path $folder 'Soundstage.exe'
+          # The window check uses the default profile: no update check to
+          # GitHub from CI (the smoke test checks updates against a stand-in).
+          $env:SOUNDSTAGE_UPDATES = 'off'
           $app = Start-Process $exe -PassThru
+          Remove-Item Env:SOUNDSTAGE_UPDATES
           for ($i=0; $i -lt 30 -and !$app.HasExited; $i++) {
             Start-Sleep -Seconds 1
             $app.Refresh()
@@ -122,12 +130,14 @@ jobs:
           node scripts/privacy-guard.cjs --dir "$RUNNER_TEMP/deb-root"
       - name: Open the built AppImage
         if: runner.os == 'Linux'
+        timeout-minutes: 8
         run: |
           (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE"/release/*.AppImage --appimage-extract >/dev/null)
           node scripts/privacy-guard.cjs --dir "$RUNNER_TEMP/squashfs-root"
           xvfb-run -a -s "-screen 0 1280x800x24 -nolisten tcp" node scripts/smoke.cjs "--app=$RUNNER_TEMP/squashfs-root/AppRun" --password-store=basic
       - name: Install, open and remove the Debian package
         if: runner.os == 'Linux'
+        timeout-minutes: 8
         run: |
           sudo apt-get install -y ./release/*.deb
           test "$(stat -c '%a %U:%G' /usr/lib/soundstage-ts6/chrome-sandbox)" = '4755 root:root'

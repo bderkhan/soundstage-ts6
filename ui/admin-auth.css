@@ -2,12 +2,13 @@
    Browse ("not in voice") peers, quick group lists in menus, TeamSpeak
    identity list. On Air tokens only; no left-edge bars, no colour literals. */
 
-/* ---- Role chip beside the server name ("You: Guest") */
-#server .roleChip{display:inline-flex;align-items:center;height:var(--oa-bug);margin-inline-start:8px;padding:0 8px;border:0;border-radius:var(--oa-r-bug);
-  background:var(--oa-attn);color:var(--oa-attn-ink);font:inherit;font-size:var(--oa-t-12);font-weight:700;font-stretch:var(--oa-w-cnd);letter-spacing:.04em;
-  text-transform:uppercase;white-space:nowrap;max-inline-size:14em;overflow:hidden;text-overflow:ellipsis;cursor:pointer;vertical-align:middle}
-#server .roleChip.admin{background:var(--oa-s3);color:var(--oa-ink2)}
-#server .roleChip:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+/* ---- "Admin" bug under the server name (admins only; Wave 029 SPEC 1.2):
+   line 1 = icon + name + chevron, line 2 = the bug, all inside 52 px. */
+#server .snLine:has(>.snAdmin){flex-wrap:wrap;row-gap:3px;align-content:center}
+#server .snLine>.snBrk{flex-basis:100%;height:0}
+#server .snLine:has(>.snAdmin)>.snName{min-width:3ch;flex:0 1 auto;max-width:calc(100% - 22px)}
+#server .snAdmin{display:inline-flex;align-items:center;flex:none;height:16px;padding:0 6px;border-radius:var(--oa-r-bug);background:var(--oa-s3);color:var(--oa-ink2);
+  font-size:11px;line-height:1;font-weight:700;font-stretch:var(--oa-w-cnd);letter-spacing:.05em;text-transform:uppercase}
 
 /* ---- Become admin sheet */
 .baSheet{inline-size:min(560px,calc(100vw - 32px));max-block-size:calc(100vh - 48px);overflow:auto;padding:20px;border:1px solid var(--oa-edge);

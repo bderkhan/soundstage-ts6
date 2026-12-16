@@ -98,6 +98,9 @@
 /* ---------- Forms (Add, Edit, password ask, first run) ---------- */
 .sh-form{display:grid;gap:12px;min-width:0}
 .sh-form .oa-field>label{font-weight:600;color:var(--oa-ink)}
+/* An error under one field of a two-column row must not stretch the other
+   field's rows (design RC3 D1). */
+.sh-form .oa-field{align-content:start}
 .sh-form .oa-input{height:38px}
 .sh-form .oa-input b{font-weight:500}
 .sh-two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}

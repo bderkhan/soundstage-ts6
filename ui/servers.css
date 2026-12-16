@@ -10,9 +10,10 @@
    #homeView across 3-4; the connected shell's columns stay out of view. */
 #homeSide{grid-column:2;grid-row:1/-1}
 #homeView{grid-column:3/-1;grid-row:1/-1;display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--oa-s2);position:relative}
-main[data-sh]:not([data-sh=connected])>:not(nav,#homeSide,#homeView){display:none}
+main[data-sh]:not([data-sh=connected]):not(.snSolo)>:not(nav,#homeSide,#homeView){display:none}
 main[data-sh=connected]>:is(#homeSide,#homeView){display:none}
-/* The Clip editor before you join: beside the rail and the Home sidebar. */
+/* The Clip editor on Home: beside the rail and the Home sidebar (the rule
+   above leaves .snSolo alone, so shell-nav.css decides what shows). */
 main.snSolo:not([data-sh=connected])>article{display:grid}
 main.snSolo:not([data-sh=connected])>#homeView{display:none}
 .compact-only{display:none}
