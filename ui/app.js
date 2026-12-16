@@ -28,6 +28,7 @@ import {createUpdater} from './updater.js'
 import {mountUpdateHome} from './update-home.js'
 import {createOverlay} from './overlay-control.js'
 import {createChatSearch} from './chat-search.js'
+import {createUnread} from './unread.js'
 import {createUserPop} from './user-pop.js'
 import {createAvatars} from './avatars.js'
 import {createOfflineMessages} from './offline-messages.js'
@@ -197,8 +198,8 @@ media=createMediaLibrary({api,warn,
 // Per-user volume by UID, input gain, PTT release delay, stream ducking,
 // notification volume and quiet mode (ui/user-audio.js).
 const pro=createUserAudio({$,voice:()=>voice,state:()=>state,call:()=>call,serverUnmute:p=>moderation.serverUnmute(p),serverMute:(p,m)=>moderation.serverMute(p,m),warn})
-const drafts=new Map(), positions=new Map()
-const extras=createChatExtras({api,$,warn,current:()=>({state,room,viewing:!$('conversation').hidden}),rerender:()=>{if(state && room) showMessages()}})
+const drafts=new Map()
+const extras=createChatExtras({api,$,warn,current:()=>({state,room,viewing:$('conversation').checkVisibility()}),rerender:()=>{if(state && room) showMessages()}})
 chimes.muted=()=>!voice || voice.deaf || !!safeMode?.mutesChimes()
 const singlePanel=matchMedia('(max-width: 1159px)')
 channelsOpen=!singlePanel.matches
@@ -334,12 +335,10 @@ function layout(){
     if(b.title!==label){ b.title=label; b.setAttribute('aria-label',label) }
   }
   $('snEditor').setAttribute('aria-pressed',String(editorTab))
-  if(!pane.hidden){
-    if(unread.delete(room)) channels()
-    $('snChat').classList.remove('unread')
-    if(key!==laidOut) restoreScroll()
-  }
+  // Showing a conversation is not reading it (ui/unread.js decides that).
+  if(!pane.hidden && key!==laidOut) restoreScroll()
   laidOut=key
+  reader.check()
   paintTabs()
   browseLine()
   extras.scope()
@@ -358,14 +357,10 @@ $('toggleChannels').onclick=()=>{
   if(channelsOpen && singlePanel.matches) panel=null
   layout()
 }
-function saveScroll(){
-  const log=$('messages')
-  if(room && !$('conversation').hidden) positions.set(room,log.scrollHeight-log.scrollTop-log.clientHeight<90?Infinity:log.scrollTop)
-}
-function restoreScroll(){
-  const log=$('messages')
-  log.scrollTop=Math.min(positions.get(room)??Infinity,log.scrollHeight)
-}
+// Where you were reading each room (following the newest message or a spot
+// scrolled back) lives in ui/unread.js, with its unseen messages.
+function saveScroll(){ reader.save(room) }
+function restoreScroll(){ reader.restore(room) }
 // A channel file opened from Files (Media A): it plays in the content area,
 // for the channel you are in.
 function viewerChanged(on){
@@ -437,14 +432,9 @@ $('server').setAttribute('role','button')
 $('server').setAttribute('aria-haspopup','menu')
 $('server').onclick=e=>{ if(!e.target.closest('button')) moderation.serverMenu($('server')) }
 $('server').onkeydown=e=>{ if((e.key==='Enter' || e.key===' ') && e.target===$('server')){ e.preventDefault(); moderation.serverMenu($('server')) } }
-const history=new Map(), threads=new Map(), unread=new Set(), timers=new Map(), counts=new Map()
-// Unread counts ride on the unread set: a count only means something while
-// its room is still unread, so a cleared room starts again from one.
-function markUnread(id){
-  if(!unread.has(id)) counts.set(id,0)
-  unread.add(id); counts.set(id,(counts.get(id)||0)+1)
-}
-const unreadCount=id=>unread.has(id)?counts.get(id)||1:0
+const history=new Map(), threads=new Map(), timers=new Map()
+// Unseen received messages per room (ui/unread.js): the rows' counts.
+const unreadCount=id=>reader.count(id)
 // Local nicknames (ui/user-notes.js) are display only: threads, requests and
 // copies keep the real server nickname.
 const shown=p=>p.id===state?.self?p.name:userNotes.displayName(p)
@@ -486,7 +476,7 @@ function reset(){
   // place and its right column do not.
   // On Home it stays on screen (a disconnect from the tray or the server).
   view=editorHome?'editor':'place'; panel=null; panelBefore=null; laidOut=''; layout.kind=''
-  drafts.clear();positions.clear();channelsOpen=!singlePanel.matches
+  drafts.clear();reader.reset();channelsOpen=!singlePanel.matches
   state=previous=room=null
   pendingJoin=null; selection++
   joining=null
@@ -500,7 +490,7 @@ function reset(){
   board.reset()
   voice?.close(); voice=null
   busy=unmuting=false
-  history.clear(); threads.clear(); unread.clear(); counts.clear(); hideDenied()
+  history.clear(); threads.clear(); hideDenied()
   for (const id of timers.values()) clearTimeout(id)
   timers.clear()
   overlay.reset()
@@ -509,7 +499,7 @@ function reset(){
   // Clip That: the replay worker (and its RAM ring) ends here; no flag request.
   clipThat.reset()
   lockedChannel=null
-  $('snChat').classList.remove('unread')
+  reader.check()
   $('notice').hidden=true
   for (const id of ['filter','text','key','password','privilegeKey']) $(id).value=''
   for (const id of ['messages','channels','people','stage','dms']) $(id).replaceChildren()
@@ -745,7 +735,9 @@ const userPop=createUserPop({api,state:()=>state,avatar,server:()=>servers.curre
   closeOthers:()=>diag.closeInfo(),openSettings:()=>$('prefs').click(),openSheet:()=>diag.openSheet(),openIdentity:from=>identity.open(from),
   role:p=>roleOf(state,p),becomeAdmin:from=>becomeAdmin.open(from)})
 // Ctrl+F in the visible conversation.
-const search=createChatSearch({$,current:()=>({state,room}),visible:()=>main.dataset.sh==='connected' && !$('conversation').hidden})
+const search=createChatSearch({$,current:()=>({state,room}),visible:()=>main.dataset.sh==='connected' && !$('conversation').hidden,changed:()=>reader.check()})
+// First unread / Latest and the New messages line (Wave 029).
+const reader=createUnread({$,current:()=>({room}),searching:()=>search.busy,changed:()=>{ if(state) channels() }})
 const whisper=createWhisper({api,warn,activity:speaking,voice:()=>voice,state:()=>state,pttCode:()=>ptt.code})
 // [lane-talk] Moderated voice: Listen only + Request to speak (ui/talk-request.js).
 const talk=createTalkRequest({api,warn,state:()=>state,inVoice:()=>inVoice && !voiceBusy})
@@ -1039,13 +1031,14 @@ function select(id,{keepView=false}={}){
   // Picking any channel or DM shows that place; an open Clip editor tab
   // stays open with its state (shell-nav-ux-027 §3.3).
   if(view==='editor' && !keepView) leaveEditorTab()
-  room=id; unread.delete(room)
+  room=id
   hideDenied()
   $('text').blur(); $('text').value=drafts.get(id)??''
   // Only inactive conversations have a cached draft. The composer owns this one.
   drafts.delete(id)
   $('text').disabled=$('send').disabled=!id
   render(); showMessages(); restoreScroll()
+  reader.check()
 }
 // The # row, the chat button on your voice channel and the scope banner all
 // open the text chat of the channel you are in: the page while browsing,
@@ -1244,13 +1237,13 @@ const liveHere=new Set()
 // Direct messages only: the server-wide broadcast has its own row below.
 function closeThread(id){
   if(room===id) select(state.channel)
-  threads.delete(id); unread.delete(id)
+  threads.delete(id); reader.forget(id)
   channels()
   $('channelChatBtn').focus()
 }
 function channels(){
   liveHere.clear()
-  tree.render(state,room,unread)
+  tree.render(state,room,reader.unread)
   if(!$('stopShare').hidden) liveHere.add(state.self)
   overlay.update(state,liveHere)
   $('dms').replaceChildren()
@@ -1393,6 +1386,8 @@ function message(m){
   const last=$('messages').lastElementChild
   if(last?.sender===m.author && m.at-last.at<300000) node.classList.add('follow')
   node.sender=m.author;node.at=m.at
+  // Arrival order and what Find filters on (ui/unread.js, ui/chat-search.js).
+  node.seq=m.seq; node.own=!!m.own; node.links=!!m.links
   const text=richMessage(m.text,{...extras.rich(m),message:m})
   // Streamer Mode hides direct message text (category 'dm').
   if(String(m.room).startsWith('dm:')) text.setAttribute('data-sensitive','dm')
@@ -1437,6 +1432,7 @@ function showMessages(){
   date.append(el('span',new Date().toLocaleDateString([],{month:'long',day:'numeric',year:'numeric'})))
   log.append(intro,date)
   for (const m of history.get(room)||[]) message(m)
+  reader.rendered(room)
   log.scrollTop=log.scrollHeight
   search.refresh()
 }
@@ -1866,7 +1862,7 @@ api.listen((kind,value)=>{
     let lostRecipient=false
     for(const p of state?.people||[]) if(!value.people.some(q=>q.id===p.id && q.ref===p.ref)) {
       const key='dm:'+p.id
-      history.delete(key);threads.delete(key);unread.delete(key);drafts.delete(key);positions.delete(key);voice.forget(p.id)
+      history.delete(key);threads.delete(key);reader.forget(key);drafts.delete(key);voice.forget(p.id)
       if(room===key) lostRecipient=true
     }
     extras.roster(state,value)
@@ -1915,18 +1911,20 @@ api.listen((kind,value)=>{
     if(!value.own) value.uid=state?.people.find(p=>p.id===value.from && p.name===value.author)?.uid ?? ''
     extras.received(value)
     // Quiet mode holds back overlay chat toasts (chimes check it themselves).
-    if(!chimes.quiet) overlay.chat(value,room===id && !$('conversation').hidden && document.hasFocus())
+    if(!chimes.quiet) overlay.chat(value,room===id && $('conversation').checkVisibility() && document.hasFocus())
     const list=history.get(id)||[]
     value.at=Date.now()
     value.time=appearance.time(value.at)
+    reader.stamp(value)
     list.push(value); history.set(id,list.slice(-300))
     if(room===id){
-      const log=$('messages'), nearEnd=log.scrollHeight-log.scrollTop-log.clientHeight<90
+      // Following is decided before the row is appended.
+      const log=$('messages'), follow=reader.following()
       message(value);if(log.childElementCount>302) log.children[2].remove()
       search.refresh()
-      if($('conversation').hidden && !value.own){markUnread(id);$('snChat').classList.add('unread')}
-      else if(nearEnd || value.own) log.scrollTop=log.scrollHeight
-    }else if(!value.own) markUnread(id)
+      if(follow || value.own) log.scrollTop=log.scrollHeight
+    }
+    reader.arrived(value,id)
     if(state) channels()
   }
 })

@@ -1,0 +1,31 @@
+/* Keep the reader's place (Wave 029, Discord audit §1, design Option B):
+   one in-flow strip above the composer and a quiet "New messages" line
+   above the first unseen row. On Air tokens only. */
+#unreadBar{display:flex;align-items:center;gap:4px;flex:none;box-sizing:border-box;height:36px;margin:8px 16px 0;padding:0 2px 0 12px;
+  background:var(--oa-s3);border-radius:var(--oa-r-ctl);color:var(--oa-ink);font-size:var(--oa-t-13);line-height:16px;container:urbar/inline-size}
+#unreadBar[hidden]{display:none}
+:root:is([data-theme=onyx],[data-theme=ash]) #unreadBar{box-shadow:inset 0 0 0 1px var(--oa-rule)}
+.withChat #unreadBar{margin:8px 12px 0}
+.urCount{flex:1;min-width:0;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.urShort{display:none}
+main #unreadBar button{flex:none;min-width:32px;height:32px;padding:0 8px;background:none;color:var(--oa-ink);font-size:var(--oa-t-13);font-weight:600;white-space:nowrap}
+main #unreadBar button:hover{background:var(--oa-s4);color:var(--oa-ink)}
+/* Narrow side chat: "99+ new"; the full count stays the accessible name. */
+@container urbar (max-width:287px){
+  .urLong{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  .urShort{display:inline}
+  main #unreadBar button{padding:0 6px}
+}
+
+/* The line rides on the first unseen message (never its own log child, so
+   the 300-row trim stays positional); its row shows author and time. */
+#messages>.message.urStart{margin-top:49px}
+.withChat #messages>.message.urStart{margin-top:40px}
+.urLine{position:absolute;inset-inline:16px;top:-32px;height:20px;display:flex;align-items:center;gap:8px;
+  font-size:var(--oa-t-12);font-weight:600;line-height:16px;color:var(--oa-ink2);white-space:nowrap;user-select:none;pointer-events:none}
+.urLine::before,.urLine::after{content:'';flex:1;min-width:12px;height:1px;background:var(--oa-edge)}
+.urLine>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.withChat .urLine{inset-inline:12px;top:-30px}
+
+/* Channels folded away (narrow windows): its button says something waits. */
+.wideCall:has(#sidebar :is(.unread,.hasUnread)) #toggleChannels:after{content:'';position:absolute;top:4px;right:4px;width:8px;height:8px;border-radius:50%;background:var(--oa-plate);box-shadow:0 0 0 2px var(--oa-s3)}

@@ -24,3 +24,27 @@ main #chatSearchOpen[aria-expanded=true]{background:var(--oa-s3);color:var(--oa-
 #messages mark.chatHit.active{background:var(--oa-plate);color:var(--oa-plate-ink);box-shadow:0 0 0 2px var(--oa-plate)}
 .withChat #chatSearch{margin:8px 10px 0}
 @media(prefers-reduced-motion:no-preference){#messages mark.chatHit{transition:background-color var(--oa-dur-hover) linear}}
+
+/* Filter (Wave 029): one disclosure in the bar; its row shows only while
+   choosing. Selected = plate (inversion), as everywhere in On Air. */
+main #chatSearch button[hidden],main #chatSearchFilters button[hidden],.csfN[hidden]{display:none}
+main #chatSearch #chatSearchFilter{width:auto;min-width:28px;gap:4px;padding:5px 6px}
+main #chatSearch #chatSearchFilter[aria-expanded=true]{background:var(--oa-s3);color:var(--oa-ink)}
+main #chatSearch #chatSearchFilter.on{color:var(--oa-ink)}
+.csfN{min-width:16px;height:16px;padding:0 4px;border-radius:var(--oa-r-bug);background:var(--oa-plate);color:var(--oa-plate-ink);font-size:var(--oa-t-12);font-weight:700;line-height:16px;font-variant-numeric:tabular-nums;text-align:center}
+main #chatSearch #chatSearchClear{width:auto;padding:0 8px;color:var(--oa-ink);font-size:var(--oa-t-13);white-space:nowrap}
+#chatSearchFilters{flex:none;margin:4px 16px 0;padding:8px 10px 6px;background:var(--oa-s2);border-radius:var(--oa-r-ctl);box-shadow:inset 0 0 0 1px var(--oa-edge)}
+#chatSearchFilters[hidden]{display:none}
+.withChat #chatSearchFilters{margin:4px 10px 0}
+.csfRow{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.csfFrom{display:flex;align-items:center;gap:6px;min-width:0;margin:0;font-size:var(--oa-t-13);font-weight:600;color:var(--oa-ink2)}
+main #chatSearchFrom{width:auto;max-width:180px;min-width:0;height:28px;margin:0;padding:0 6px;background:var(--oa-s3);color:var(--oa-ink);font-size:var(--oa-t-13);border-radius:var(--oa-r-ctl);box-shadow:inset 0 0 0 1px var(--oa-edge);text-overflow:ellipsis}
+main #chatSearchFilters button{flex:none;height:28px;padding:0 10px;background:var(--oa-s3);color:var(--oa-ink2);font-size:var(--oa-t-13);font-weight:600;white-space:nowrap}
+main #chatSearchFilters button:enabled:hover{background:var(--oa-s4);color:var(--oa-ink)}
+main #chatSearchFilters button[aria-pressed=true]{background:var(--oa-plate);color:var(--oa-plate-ink)}
+main #chatSearchFilters #chatSearchReset{background:none;color:var(--oa-ink)}
+main #chatSearchFilters button:disabled{opacity:.45;cursor:default}
+#chatSearchFilters p{margin:6px 0 0;font-size:var(--oa-t-12);line-height:16px;color:var(--oa-ink3);text-align:start}
+/* Filters only: whole messages are the matches; nothing is hidden. */
+#messages>.message.chatHitMsg{box-shadow:inset 0 0 0 1px var(--oa-edge)}
+#messages>.message.chatHitMsg.chatHitOn{background:var(--oa-s3);box-shadow:inset 0 0 0 2px var(--oa-plate)}
