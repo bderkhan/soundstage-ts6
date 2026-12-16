@@ -517,6 +517,9 @@ function reset(){
   main.classList.remove('inCall','snInVoice','snViewerOnly','snEditor','withChat','withMembers','withFiles','withSounds','wideCall','snSolo')
   showEditorAlone()
   if(editorHome) paintTabs()
+  // Nothing about the old session survives onto Home (a toast saying
+  // "Still connected", a move notice): the session toast clears.
+  const toast=$('modStatus'); if(toast){ toast.hidden=true; toast.textContent='' }
   // No live session: modules that watch main[data-live] reset (they watched
   // main[hidden] before the Home shell kept main on screen).
   delete main.dataset.live
@@ -983,9 +986,9 @@ async function leaveVoice(){
   const to=servers.current?.leaveChannel, folded=to?.toLocaleLowerCase()
   const ch=to && (state.channels.find(c=>c.name===to) ?? state.channels.find(c=>c.name.toLocaleLowerCase()===folded))
   if(ch && ch.id!==state.channel) void join(ch.id,{saved:ch.locked})
-  // A neutral 6 s toast (shell-nav V1), never a warning.
-  moderation.say(ch && ch.id!==state.channel ? `You left voice. Moving you to ${ch.name}. Still connected to ${state.server}.`
-    : `You left voice. Still connected to ${state.server}. Chat, files and the channel list keep working.`,6000)
+  // No toast: the dock strip already says "Not in voice" (Wave 029 SPEC 1.7).
+  // Only a move to the "When I leave voice, go to" channel is announced.
+  if(ch && ch.id!==state.channel) moderation.say(`Left voice. Moving you to ${ch.name}.`,6000)
 }
 // Disconnect, asked first while it would cut something off (voice, a
 // recording, your screen share); otherwise at once. Never the default of
@@ -1635,16 +1638,18 @@ for(const t of settingsTabs){
   label.className='lbl'; label.append(...t.childNodes)
   t.replaceChildren(icon(t.dataset.icon || 'settings'),label)
 }
-function settingsTab(tab,focus=false){
-  // Leaving AI agents with an edited agent asks first (Wave 029 SPEC 3.3);
-  // the tab change runs after Save or Discard.
-  if(tab!==$('settingsTabAgents') && !aiAgents.leave(()=>settingsTab(tab,focus))) return
+// false: an edited AI agent asks first (Wave 029 SPEC 3.3); the change (and
+// then()) runs after Save or Discard, never after Keep editing.
+function settingsTab(tab,focus=false,then=null){
+  if(tab!==$('settingsTabAgents') && !aiAgents.leave(()=>settingsTab(tab,focus,then))) return false
   for(const t of settingsTabs){
     const on=t===tab
     t.setAttribute('aria-selected',String(on)); t.tabIndex=on?0:-1
     $(t.getAttribute('aria-controls')).hidden=!on
   }
   if(focus) tab.focus()
+  then?.()
+  return true
 }
 for(const t of settingsTabs){
   t.onclick=()=>settingsTab(t)
@@ -1892,7 +1897,10 @@ api.listen((kind,value)=>{
     if(changed) pendingJoin=null
     if(first){ select(state.channel,{keepView:true}); clipAsk.connected(); return defaultChannel() }
     if(requested) return select(state.channel)
-    if(changed && wasChannel) return pauseChat('Your voice channel changed.')
+    // Moved by someone else while reading your channel's chat: the page
+    // follows to the new channel's chat (Wave 029 SPEC 1.7), unless you were
+    // typing, so a draft never goes to a room you didn't pick.
+    if(changed && wasChannel) return $('text').value.trim() ? pauseChat('Your channel changed.') : select(state.channel)
     render()
   }
   if(kind==='chat'){

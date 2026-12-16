@@ -588,7 +588,9 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
   }
   // true: go ahead now; false: the question is open and runs next() after.
   function leave(next){
-    if(!studio.root || !$('settings')?.open || pane.hidden || studio.view!=='agent' || snap.locked) return true
+    // The AI agents tab is the selected one (its pane may be covered by
+    // Settings search results, which still leave the editor).
+    if(!studio.root || !$('settings')?.open || tab.getAttribute('aria-selected')!=='true' || studio.view!=='agent' || snap.locked) return true
     const k=studio.selected, d=k && studio.drafts.get(k)
     if(!d) return true
     // Untouched: a New agent goes away; a saved agent's draft equals the

@@ -272,5 +272,7 @@
 .aiLeave::backdrop{background:var(--oa-dim)}
 .aiLeave h2{margin:0;font-stretch:var(--oa-w-cnd);font-size:var(--oa-t-17);font-weight:700;line-height:1.2;text-align:start}
 .aiLeave p{margin:0;font-size:14px;line-height:1.45;color:var(--oa-ink2);text-align:start;text-wrap:pretty}
-.aiLeave p.aiLeaveErr{color:var(--oa-attn-text)}
+.aiLeave p.aiLeaveErr{display:flex;align-items:flex-start;gap:8px;color:var(--oa-attn-text)}
+.aiLeave p.aiLeaveErr[hidden]{display:none}
+.aiLeave .aiLeaveErr .icon{flex:none;width:16px;height:16px;margin-top:2px}
 .aiLeaveActs{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:8px}

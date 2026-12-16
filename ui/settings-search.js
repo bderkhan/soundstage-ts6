@@ -269,11 +269,18 @@ export function mountSettingsSearch({settingsTab, connected = () => false} = {})
     if (h.gate?.off) return say(`${h.title}. ${h.gate.text}`)
     const tab = $(tabOf.get(e.tab).tab)
     hideResults()
-    mode = 'landed'
-    settingsTab(tab)
-    back.hidden = false
-    back.lastChild.textContent = `Back to ${plural(flat.length, 'result')}`
-    land(e, h)
+    // Settings may ask first (an edited AI agent: Save / Discard / Keep
+    // editing); landing waits for the tab change, once.
+    let done = false
+    const landed = () => {
+      if (done) return
+      done = true
+      mode = 'landed'
+      back.hidden = false
+      back.lastChild.textContent = `Back to ${plural(flat.length, 'result')}`
+      land(e, h)
+    }
+    if (settingsTab(tab, false, landed) !== false) landed()
   }
   function land(e, h) {
     unland()

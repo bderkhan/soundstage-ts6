@@ -44,6 +44,9 @@ main:not(.snInVoice) footer :is(#mic,#ears,#record)[disabled]{background:transpa
 footer .controls button#me{flex-basis:calc(100% - 40px);width:calc(100% - 40px)}
 footer .controls button#meLeave{display:grid;place-items:center;flex:none;width:32px;height:32px;margin-block:4px;padding:0;border:0;border-radius:var(--oa-r-ctl);background:transparent;color:var(--oa-ink2)}
 footer .controls button#meLeave[hidden]{display:none}
+/* Narrow sidebar (< 222 px): the other footer buttons drop to 28 px; this one
+   stays 32 (SPEC 1.5) and #me shrinks. */
+#sidebar.apNarrow footer .controls button#meLeave{width:32px;height:32px;padding:0}
 footer .controls button#meLeave:hover{background:var(--oa-s3);color:var(--oa-ink)}
 footer .controls button#meLeave:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:-2px}
 footer .controls button#meLeave .icon{width:18px;height:18px}
