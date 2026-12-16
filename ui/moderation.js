@@ -375,6 +375,10 @@ export function createModeration({api,select,onPoke,user={}}){
     if(whisperItem){ whisperItem.onclick=()=>{whisper.toggle(p);refresh()}; menu.append(whisperItem) }
     add(['Poke…',()=>poke(p)])
     add(['User Info…',()=>userInfo(p)])
+    // They asked to speak (hand badge): answering is one click, not a trip
+    // into Moderate. The server decides whether you may grant it.
+    const asking=livePerson(p)
+    if(asking?.talkRequest && !asking.isTalker) add(['Give talk power',()=>void setTalker(p,true)])
     menu.append(sep())
     // Rarer per-person actions: a message for later, local alias and note
     // (also in User Info), copies, and Report (for everyone).
