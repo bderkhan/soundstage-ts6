@@ -1,5 +1,5 @@
 // Invites (plan-ts6-platform-026 §2.1, contract-026 §6). Three surfaces:
-//  - Invite people (#inviteBtn beside the server name, or a channel's menu):
+//  - Invite people (the server menu, or a channel’s menu):
 //    a 1-click temporary invite as the hero action, the plain link (never a
 //    password), the password alone, and link + password behind a one-time
 //    confirmation that Streamer Mode blocks outright. Every copy runs in main
@@ -38,11 +38,6 @@ export function mountInvites({join,leave,warn,serverName,stops=()=>[]}){
   const stopped=()=>{ try { return stops().map(s=>s.text) } catch { return [] } }
   const main=document.querySelector('main')
   let state=null, channel=null, hours=24, busy=false, confirming=false
-
-  // ---- Opener beside the server name (header#server)
-  const opener=el('button',{id:'inviteBtn',type:'button',title:'Invite people','aria-label':'Invite people','aria-haspopup':'dialog'},uiIcon('user-plus'))
-  $('server').after(opener)
-  opener.onclick=()=>openInvite()
 
   // ---- Invite people dialog
   const dialog=el('dialog',{id:'inviteDialog',class:'oa invDialog','aria-labelledby':'inviteTitle','aria-describedby':'inviteLead'})

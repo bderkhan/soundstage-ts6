@@ -6,7 +6,6 @@
    the top bar's More menu; the old header opener is never shown. The
    header's only shortcut is the Offline messages envelope
    (offline-messages.css). */
-#inviteBtn{display:none}
 
 dialog.invDialog{width:min(520px,calc(100vw - 48px));padding:20px 24px 22px}
 @media (prefers-reduced-motion:no-preference){dialog.invDialog[open]{animation:inv-in var(--oa-dur-ui) var(--oa-ease) both}}

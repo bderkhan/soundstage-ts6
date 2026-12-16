@@ -1,6 +1,6 @@
 import {icon} from './icons.js'
 // Channel facts for the voice row's hover/focus detail (topic, Limit, Talk power…).
-import {detailOf as rowDetail} from './channel-facts.js'
+import {detailOf as rowDetail,factsOf} from './channel-facts.js'
 import {userNotes} from './user-notes.js'
 // Channel icons (TeamSpeak built-in or the server's own; the lock wins).
 import {channelGlyph} from './ts-icons.js'
@@ -222,9 +222,9 @@ export function createChannelTree({choose,renderPeer,openChat,drop,join=null,bro
   const stack=filter.closest('.stack')
   let selected, origin, scrollTop, unwind, shownPeople=new Map()
 
-  // One short detail line under a channel result, or null. The channel facts
-  // (ui/channel-facts.js factsOf(channel)) plug in here.
-  const detailOf=()=>null
+  // One short detail line under a channel result (the same facts as the voice
+  // row's tooltip: Limit N, Talk power N, Default, Temporary), or null.
+  const detailOf=c=>factsOf(c).join(' · ') || null
   // What Enter (or a click) does with this channel, as app.js choose() does it.
   function verbOf(c){
     if(!browsing()) return c.id===current?'Show channel':'Switch'

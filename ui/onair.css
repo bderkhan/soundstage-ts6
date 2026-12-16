@@ -39,6 +39,8 @@
 .oa-btn:active,.oa-btn.is-active{background:var(--oa-s4);transform:translateY(1px)}
 .oa-btn--primary{background:var(--oa-plate);color:var(--oa-plate-ink)}
 .oa-btn--primary:hover,.oa-btn--primary.is-hover{background:color-mix(in srgb,var(--oa-plate) 86%,var(--oa-s4))}
+/* desktop.css `main button:hover` sets ink; primary keeps its plate ink. */
+main .oa-btn--primary:hover,main .oa-btn--primary.is-hover{color:var(--oa-plate-ink)}
 .oa-btn--quiet{background:none;color:var(--oa-ink2);padding:0 8px}
 .oa-btn--quiet:hover,.oa-btn--quiet.is-hover{background:var(--oa-s3);color:var(--oa-ink)}
 .oa-btn--outline{background:none;box-shadow:inset 0 0 0 1.5px var(--oa-edge)}

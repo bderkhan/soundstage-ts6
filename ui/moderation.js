@@ -544,7 +544,7 @@ export function createModeration({api,select,onPoke,user={}}){
   async function setTalker(p,talker){
     const r=await request({op:'setTalker',client:p.id,ref:p.ref,talker})
     if(r.error) alertBox('Talk power not changed',/\b1538\b/.test(r.error)?'Only in channels that need talk power.':r.error)
-    else say(talker?`${r.value.name} can talk in any channel now.`:`${r.value.name}’s talk power override was removed.`)
+    else say(talker?`${r.value.name} can talk in ${r.value.channel||'their channel'} now, until they leave it.`:`${r.value.name}’s talk power override was removed.`)
   }
   // ---- Channel quick settings
   async function makeDefault(c){

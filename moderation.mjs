@@ -314,7 +314,8 @@ const operations={
     const p=memberOf(session,arg)
     if (typeof arg.talker!=='boolean') throw new Refused('Invalid request.')
     await editClient(session.client,p.id,{isTalker:arg.talker},COMMAND)
-    return {name:short(p.nickname,60),talker:arg.talker}
+    // The talker flag is per room: the server clears it when they move.
+    return {name:short(p.nickname,60),talker:arg.talker,channel:short(session.client.view.channel(p.channelID)?.name ?? '',60)}
   },
   // Someone into the channel you are in (a channel password you joined with
   // is reused; the server checks the move).
