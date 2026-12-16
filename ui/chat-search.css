@@ -48,3 +48,13 @@ main #chatSearchFilters button:disabled{opacity:.45;cursor:default}
 /* Filters only: whole messages are the matches; nothing is hidden. */
 #messages>.message.chatHitMsg{box-shadow:inset 0 0 0 1px var(--oa-edge)}
 #messages>.message.chatHitMsg.chatHitOn{background:var(--oa-s3);box-shadow:inset 0 0 0 2px var(--oa-plate)}
+
+/* Narrow bar (side chat column, compact window) with no results: "No
+   matches here." and Clear filters move to a second line under the field,
+   so the query keeps its width and Close stays in the bar (design RC2). */
+#chatSearch{flex-wrap:wrap;container:csbar/inline-size}
+@container csbar (max-width:480px){
+  #chatSearch.none>#chatSearchInput{flex:1 1 96px}
+  #chatSearch.none>#chatSearchCount{order:10;flex:1 1 calc(100% - 128px);min-width:0;padding:0 0 3px 21px;text-align:start;white-space:normal}
+  #chatSearch.none>#chatSearchClear{order:11;height:24px;margin-bottom:3px}
+}

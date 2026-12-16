@@ -136,8 +136,10 @@ function renderMic(){
     :m.lost && m.muted?{tone:'attn',icon:'mute',text:'No mic',label:'Microphone lost. Choose one in Voice settings, then unmute.',action:()=>micActions.toggle()}
     :m.unmuting?{tone:'attn',icon:'mute',text:'Muted',label:'Cancel unmute',action:()=>micActions.toggle()}
     :m.muted?{tone:'attn',icon:'mute',text:'Muted',label:'Muted. Unmute',action:()=>micActions.toggle()}
-    :talking?{tone:'live',icon:'mic',text:'Mic',label:'Microphone on, transmitting. Mute',action:()=>micActions.toggle()}
-    :{tone:'off',icon:'mic',text:'Mic',label:'Microphone on. Mute',action:()=>micActions.toggle()}
+    // Listen only (server truth, ui/talk-request.js): the tally still shows
+    // real input, but never says the room hears it.
+    :talking?{tone:'live',icon:'mic',text:'Mic',label:m.listen?'Microphone picking up your voice. Listen only: the room can’t hear you. Mute':'Microphone on, transmitting. Mute',action:()=>micActions.toggle()}
+    :{tone:'off',icon:'mic',text:'Mic',label:m.listen?'Microphone on. Listen only: the room can’t hear you. Mute':'Microphone on. Mute',action:()=>micActions.toggle()}
   state.disabled=!!m.disabled && !m.deaf
   set('mic',state)
 }
@@ -172,7 +174,7 @@ export const tally=Object.freeze({
     if(slot==='mic' && !state) return renderMic()
     set(slot,state)
   },
-  // app.js: current voice controls ({muted, deaf, unmuting, lost, disabled}).
+  // app.js: current voice controls ({muted, deaf, unmuting, lost, disabled, listen}).
   mic(next){ mic={...mic,...next}; renderMic() },
   // app.js: one call per transmitted voice frame; clears 260 ms after the last.
   talking(){

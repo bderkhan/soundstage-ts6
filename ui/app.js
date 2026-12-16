@@ -452,6 +452,9 @@ function speaking(id){
   if (id==='self') idle.activity('voice')
   if (!state) return
   if (id==='self') tally.talking()
+  // Listen only: the server drops your voice in this room, so no speaking
+  // ring says it hears you (the MIC tally above still shows real input).
+  if (id==='self' && talk.listening()) return
   const peer=id==='self'?state.self:id
   const nodes=[$('tile'+peer),$('participant'+peer),$('member'+peer),peer===state.self && $('me')].filter(Boolean)
   nodes.forEach(n=>n.classList.add('talking'))
@@ -1509,7 +1512,7 @@ function controls(){
   else if($(id) && !gate && $(id).title==='Join voice to record'){ $(id).disabled=false; $(id).removeAttribute('title') }
   talk.update() // [lane-talk]
   micCue(!input.ready,input.chosen.label)
-  tally.mic({muted:voice.muted,deaf:voice.deaf,unmuting,lost:!input.ready,disabled:$('mic').disabled})
+  tally.mic({muted:voice.muted,deaf:voice.deaf,unmuting,lost:!input.ready,disabled:$('mic').disabled,listen:talk.listening()})
   desktop.status({connected:!!state,muted:voice.muted,deaf:voice.deaf,away:!!state?.people.find(p=>p.id===state.self)?.isAway,micLocked:$('mic').disabled,busy})
   // Home while in voice follows mute, deafen and voice (ui/servers.js).
   document.dispatchEvent(new CustomEvent('soundstage:voice'))

@@ -22,3 +22,12 @@
 /* A requesting member (tree row, People row): hand badge next to the presence bugs. */
 .badge.tqBadge{color:var(--oa-ink)}
 .badge.tqBadge .icon{width:13px;height:13px}
+
+/* Folded channels (compact window): the Listen only / Request sent state as
+   a header chip beside the tally; it opens the drawer on the request control. */
+#talkChip{display:none;flex:none;gap:5px;min-width:0;padding:0 9px}
+#snBar:has(#toggleChannels[aria-expanded=false]) #talkChip:not([hidden]){display:inline-flex}
+#talkChip .icon{flex:none;width:14px;height:14px;color:var(--oa-attn-text)}
+#talkChip[data-state=pending] .icon{color:var(--oa-ink2)}
+#talkChip:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+@container snbar (max-width:560px){#talkChip>span{display:none}#talkChip{padding:0 7px}}

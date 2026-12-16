@@ -45,6 +45,20 @@ export function createTalkRequest({api,warn,state,inVoice}){
   const acts=el('div','tqActs'); acts.append(ask,cancel)
   line.append(head,why,form,acts)
   $('voicePanel')?.after(line)
+  // Compact window (channels folded into a drawer, design RC1 #3): the same
+  // state as a header chip beside the tally; it opens the drawer on the
+  // request control, so Listen only / Request sent is never out of sight.
+  const chip=el('button','oa-btn oa-btn--sm tqChip'); chip.type='button'; chip.id='talkChip'; chip.hidden=true
+  const chipText=el('span')
+  chip.append(svg('ear'),chipText)
+  $('tally')?.after(chip)
+  chip.onclick=()=>{
+    const toggle=$('toggleChannels')
+    if(toggle && toggle.getAttribute('aria-expanded')!=='true') toggle.click()
+    requestAnimationFrame(()=>(!ask.hidden?ask:!cancel.hidden?cancel:line).focus?.())
+  }
+  // listenNow: in voice where the server says you can't speak (no ring).
+  let listenNow=false
   // composing: the room the reason form was opened for (closed on any move).
   let composing=null, sending=false, want=null, sentAt=0, autoKey='', prev=null
   const me=s=>s?.people.find(p=>p.id===s.self)
@@ -99,13 +113,18 @@ export function createTalkRequest({api,warn,state,inVoice}){
     if(!pending) autoKey=''
     if(composing!==null && (!s || composing!==s.channel || !v || st!=='listen' || pending)) composing=null
     const show=v && (st==='listen' || pending)
-    line.hidden=!show
-    micTitle(v && st==='listen',pending,ch?.name || 'this room')
+    line.hidden=chip.hidden=!show
+    listenNow=v && st==='listen'
+    micTitle(listenNow,pending,ch?.name || 'this room')
     if(!show) return
     const name=ch?.name || 'this room'
-    line.dataset.state=pending?'pending':composing!==null?'ask':'listen'
+    line.dataset.state=chip.dataset.state=pending?'pending':composing!==null?'ask':'listen'
     mark.replaceChildren(svg(pending?'hand':'ear'))
     title.textContent=pending?'Request sent':'Listen only'
+    chip.firstChild.replaceWith(svg(pending?'hand':'ear'))
+    chipText.textContent=title.textContent
+    chip.title=pending?`Request sent. Waiting for a host in ${name}. Open to cancel.`:`Listen only: others in ${name} can’t hear you. Open to request to speak.`
+    chip.setAttribute('aria-label',chip.title)
     const msg=p.talkRequestMsg
     why.textContent=pending ? `Waiting for a host in ${name} to let you speak.`+(msg?` Your reason: “${msg}”`:'')
       : `Only people with talk power can speak in ${name}. Others can’t hear you.`
@@ -132,5 +151,7 @@ export function createTalkRequest({api,warn,state,inVoice}){
     const label=node.getAttribute('aria-label')
     if(label) node.setAttribute('aria-label',label+', '+words)
   }
-  return {update,mark:markPerson}
+  // listening(): the room can't hear you right now (server truth), so your
+  // own speaking ring stays off; the MIC tally still shows real input.
+  return {update,mark:markPerson,listening:()=>listenNow}
 }
