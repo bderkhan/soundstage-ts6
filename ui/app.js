@@ -4,7 +4,7 @@ import {icon,glyph} from './icons.js'
 import {createCall} from './call.js'
 import './speaker-cue.js'
 import {micCue} from './mic-cue.js'
-import {createServers} from './servers.js'
+import {createServers,BUSY} from './servers.js'
 import {createMediaLibrary} from './media-library.js'
 import {createClipAsk} from './clip-access.js'
 import {richMessage} from './rich-message.js'
@@ -143,7 +143,7 @@ $('becomeAdminConnect').onclick=()=>becomeAdmin.open($('becomeAdminConnect'))
 // (joinInvite below), the server's banner/host button/host message, the
 // Settings › Account rows for profile, banners and icons, and the link
 // handler row in Settings › Behavior.
-const invites=mountInvites({join:arg=>joinInvite(arg),warn,serverName:()=>state?.server})
+const invites=mountInvites({join:arg=>joinInvite(arg),warn,serverName:()=>servers.current?servers.name(servers.current):state?.server,stops:()=>servers.stops()})
 const branding=mountBranding({warn})
 mountProfile($('settingsSlotProfile'))
 mountProtocolSetting($('settingsSlotProtocol'))
@@ -794,13 +794,15 @@ async function joinInvite(arg){
     if(r?.error || r?.confirm){ clearTimeout(inviteMove); inviteMove=null }
     return r?.confirm ? {error:'Open the link again to join.'} : r
   }
-  if(state || voice) await disconnect()
-  if(state || voice || connecting || servers.busy) return {error:'Disconnect from the current server first.'}
   // A link's server joins as an unsaved disc ("Save to the rail" in its menu).
+  // Through the same gate as every other join: the invite card was the
+  // confirmation (it names the server you leave and what stops), so the
+  // gate leaves the current server, then joins.
   const record={address:arg.address,nickname:arg.nickname,key:endpoint(arg.address),label:'',defaultChannel:'',leaveChannel:'',identityId:''}
   inviteMove=setTimeout(()=>{inviteMove=null},20000)
   let reply
-  await servers.attempt(record,()=>start(record,false,async()=>reply=await api.invite('join',{id:arg.id,nickname:arg.nickname,useSuggestedNickname:arg.useSuggestedNickname,redeemToken:arg.redeemToken,disconnect:true})),{from:'invite'})
+  const error=await servers.gate(record,{from:'invite',confirmed:true,run:()=>start(record,false,async()=>reply=await api.invite('join',{id:arg.id,nickname:arg.nickname,useSuggestedNickname:arg.useSuggestedNickname,redeemToken:arg.redeemToken,disconnect:true}))})
+  if(error===BUSY) return {error:BUSY}
   return reply ?? {error:'Joining failed.'}
 }
 // Connect (or an invite's Join): voice first, then send(), then go live.
@@ -808,6 +810,9 @@ async function joinInvite(arg){
 // {error}|{value} (invite('join')). muted: stay muted whatever "Join servers
 // muted" says (Behavior's Connect to a server). Returns the error, if any.
 async function start(record,save,send,{muted=false}={}){
+  // Never over a live session (wave028 F1): its voice, roster and shell
+  // stay as they are; the caller (servers.gate) leaves first.
+  if(state || connecting) return BUSY
   $('notice').hidden=true
   pending('Connecting…')
   let error, reply
@@ -823,7 +828,7 @@ async function start(record,save,send,{muted=false}={}){
     autoJoin=record.defaultChannel?{name:record.defaultChannel,voice}:null
     inVoice=false
     reply=await send()
-    error=typeof reply==='string' ? reply : reply?.error ?? (reply?.confirm ? 'Disconnect from the current server first.' : null)
+    error=typeof reply==='string' ? reply : reply?.error ?? (reply?.confirm ? BUSY : null)
   } catch {error='Unable to initialize the desktop client.'}
   pending()
   if(error){

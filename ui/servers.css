@@ -84,6 +84,21 @@ details>summary.sh-more:focus-visible{outline:var(--oa-focus-w) solid var(--oa-f
 /* A field's error scrolls into view clear of the sticky dialog buttons (design M2). */
 .sh-err{scroll-margin-block:16px 88px}
 
+/* ---- Add while connected (design F1 contract). "Joining leaves <name>."
+   reads like #homeTopic; the confirm band replaces the footer and uses
+   #switchPop's lead and stop list (server-home.css .sh-pop tokens). */
+.sh-leaves{font-size:13px;font-weight:400;color:var(--oa-ink3);margin:0}
+.sh-band{display:flex;flex-direction:column;gap:10px;padding-top:12px;border-top:1px solid var(--oa-rule)}
+.sh-band>p{font-size:13.5px;color:var(--oa-ink2);line-height:var(--oa-lh);margin:0}
+.sh-band ul{margin:0;padding:0;list-style:none;display:grid;gap:4px}
+.sh-band li{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--oa-ink)}
+.sh-band li .ic{width:15px;height:15px;flex:none;color:var(--oa-ink3)}
+.sh-band li .ic.live{color:var(--oa-live-text)}.sh-band li .ic.rec{color:var(--oa-rec)}
+#addSwitchStay:focus{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+dialog.sh-dlg .sh-band{position:sticky;bottom:0;z-index:1;background:var(--oa-s1);padding-bottom:18px}
+dialog.sh-dlg .sh-band .sh-actions{position:static;padding:0;background:none}
+@media (max-height:640px){dialog.sh-dlg .sh-band{padding-bottom:12px;gap:8px}}
+
 /* ---- Native dialogs (Add, Edit, Forget/Disconnect). */
 dialog.sh-dlg{max-width:calc(100vw - 32px);max-height:calc(100vh - 32px);overflow:auto;overscroll-behavior:contain;border:0;color:var(--oa-ink)}
 dialog.sh-dlg:not([open]){display:none}

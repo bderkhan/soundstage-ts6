@@ -20,6 +20,9 @@ const storageKey='soundstage.servers.v1'
 // server's own name (virtualserver_name) from the last successful join.
 const LABEL_MAX=40, CHANNEL_MAX=40, NAME_MAX=80, IDENTITY=/^[0-9a-f]{16}$/
 const STEPS=['find','reach','login','channels']
+// Main still has the last session (its connect() answers Busy): never shown
+// as a network error (wave028 F1). main.mjs sends the same words.
+export const BUSY='Still closing the last connection. Try again in a moment.'
 // An optional text field: trimmed, bounded, no control or direction characters.
 // undefined = invalid; '' = not set.
 function optional(value,max){
@@ -263,6 +266,8 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
     savePw.checked=true
     more.open=!!(record?.label || record?.defaultChannel || record?.leaveChannel)
     clearErrors()
+    hideBand(false)
+    paintLeaves()
     if(unavailable) formError.textContent='Saved servers are unavailable on this PC right now. You can still join.'
   }
   form.oninput=()=>{ if(!unavailable) clearErrors() }
@@ -321,13 +326,18 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
   form.onsubmit=e=>{
     e.preventDefault()
     if(running || broken || $('connect').disabled) return
+    const confirmed=bandConfirmed
+    bandConfirmed=false
     const record=read()
     if(!record || duplicate(record)) return
+    const inline=form.parentElement===$('homeFirst'), origin=inline?'first':'add'
+    // Connected and something would stop: ask in the form first (the fields
+    // stay as typed until Switch).
+    if(current && !confirmed && stops().length) return showBand(stops())
     const typed=password.value, privilegeKey=$('privilegeKey').value.trim(), remember=savePw.checked
-    const inline=form.parentElement===$('homeFirst')
     password.value=''; $('privilegeKey').value=''
     if(addDialog.open) addDialog.close()
-    void join(record,{password:typed,remember,privilegeKey,from:inline?'first':'add'})
+    void gate(record,{password:typed,remember,privilegeKey,from:origin,confirmed:true})
   }
   $('addSaveOnly').onclick=async()=>{
     const record=read()
@@ -528,6 +538,13 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
     }
     return out
   }
+  // One stop list, the same markup in #switchPop and the Add form's band.
+  const stopRows=items=>items.map(i=>{
+    const li=el('li'), svg=ic(STOPS[i.kind][0])
+    if(STOPS[i.kind][1]) svg.classList.add(STOPS[i.kind][1])
+    li.append(svg,el('span',i.text))
+    return li
+  })
   let popFor=null, popAnchor=null
   function switchPop(record,anchor,items){
     tipHide()
@@ -535,12 +552,7 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
     popFor=record; popAnchor=anchor
     $('switchTitle').textContent=`Switch to ${serverName(record)}?`
     $('switchLead').textContent=`This leaves ${serverName(current)} and stops:`
-    $('switchList').replaceChildren(...items.map(i=>{
-      const li=el('li'), svg=ic(STOPS[i.kind][0])
-      if(STOPS[i.kind][1]) svg.classList.add(STOPS[i.kind][1])
-      li.append(svg,el('span',i.text))
-      return li
-    }))
+    $('switchList').replaceChildren(...stopRows(items))
     anchor.setAttribute('aria-expanded','true')
     pop.showPopover()
     const r=anchor.getBoundingClientRect(), m=pop.getBoundingClientRect()
@@ -555,29 +567,83 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
     popFor=popAnchor=null
   })
   $('switchStay').onclick=()=>pop.hidePopover()
-  $('switchGo').onclick=()=>{ const record=popFor; pop.hidePopover(); if(record) void switchTo(record) }
+  $('switchGo').onclick=()=>{ const record=popFor; pop.hidePopover(); if(record) void gate(record,{from:'rail',confirmed:true}) }
 
-  // ---- Clicks (§3.4)
-  async function switchTo(record){
-    await disconnect()
-    if(!current) return join(record)
-  }
-  async function click(record){
+  // ---- Clicks (§3.4) and the one gate every join goes through (wave028 F1).
+  // Rail, Add dialog, first-run form, ask card, Try again and invites all
+  // call gate(). It decides: show the current server (same one), ask first
+  // (something would stop: the rail's #switchPop, the form's confirm band;
+  // invites confirm in their own card), leave then join, or join. Main is
+  // never live while this page thinks it isn't: a join while connected
+  // always leaves first, and a refused one says Busy, never "no answer".
+  let leftFrom=null
+  async function gate(record,{from:origin='rail',confirmed=false,anchor=null,run=null,...opts}={}){
     if(broken) return
+    leftFrom=null
     if(phase==='connecting' && running){
       if(target?.key===record.key) return
       cancelled=true
       await cancel()
       await running
-      return join(record)
-    }
+    }else if(running) return busyNote(origin)
     if(current){
-      if(current.key===record.key){ homeView=false; paint(); place(); return }
-      const items=stops(), anchor=railButton(record)
-      if(items.length && anchor) return switchPop(record,anchor,items)
-      return switchTo(record)
+      if(current.key===record.key){ if(origin==='rail'){ homeView=false; paint(); place() } return }
+      const items=stops()
+      if(items.length && !confirmed){
+        const at=anchor ?? railButton(record)
+        if(origin==='rail' && at) return switchPop(record,at,items)
+        if(origin==='add' || origin==='first') return showBand(items)
+      }
+      const old=current
+      await disconnect()
+      // Main still holds the session (disconnect failed or is still running).
+      if(current) return busyNote(origin)
+      leftFrom=old
     }
-    return join(record)
+    return run ? attempt(record,run,{from:origin}) : join(record,{...opts,from:origin})
+  }
+  const click=record=>gate(record,{from:'rail'})
+  // Busy: the last connection is still closing. Never a network error.
+  function busyNote(origin){
+    if(origin==='add' || origin==='first'){
+      if(form.parentElement===$('addSlot') && !addDialog.open) addDialog.showModal()
+      formError.textContent=BUSY
+      $('connect').focus({preventScroll:true})
+    }else warn(BUSY)
+    return BUSY
+  }
+  // What a failure after a switch adds: you are no longer on the old server.
+  const leftNote=()=>leftFrom?` You’ve left ${serverName(leftFrom)}${isSaved(leftFrom)?'; it’s still on the left':''}.`:''
+
+  // ---- The Add form's own switch question (design F1 contract): the
+  // footer becomes a band with #switchPop's lead and stop list; Stay
+  // (focused) or Escape brings the footer back, Switch joins.
+  const band=$('addSwitch'), footer=form.querySelector(':scope>.sh-actions')
+  let bandConfirmed=false
+  function showBand(items){
+    if(form.parentElement===$('addSlot') && !addDialog.open) addDialog.showModal()
+    $('addSwitchLead').textContent=`This leaves ${serverName(current)} and stops:`
+    $('addSwitchList').replaceChildren(...stopRows(items))
+    band.hidden=false; footer.hidden=true; $('addLeaves').hidden=true
+    requestAnimationFrame(()=>band.scrollIntoView({block:'nearest'}))
+    $('addSwitchStay').focus({preventScroll:true})
+  }
+  function hideBand(focus=true){
+    if(band.hidden) return
+    band.hidden=true; footer.hidden=false
+    paintLeaves()
+    if(focus) $('connect').focus({preventScroll:true})
+  }
+  $('addSwitchStay').onclick=()=>hideBand()
+  $('addSwitchGo').onclick=()=>{ bandConfirmed=true; hideBand(false); form.requestSubmit() }
+  addDialog.addEventListener('cancel',e=>{ if(!band.hidden){ e.preventDefault(); hideBand() } })
+  form.addEventListener('keydown',e=>{ if(e.key==='Escape' && !band.hidden){ e.preventDefault(); e.stopPropagation(); hideBand() } })
+  addDialog.addEventListener('close',()=>hideBand(false))
+  // "Joining leaves <name>." under the form while you're connected.
+  function paintLeaves(){
+    const n=$('addLeaves')
+    n.textContent=current?`Joining leaves ${serverName(current)}.`:''
+    n.hidden=!current || !band.hidden
   }
   // Join: the saved password unless one is typed (main never hands it here).
   function join(record,{password:typed='',remember=true,privilegeKey='',from:origin='rail'}={}){
@@ -589,7 +655,7 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
   }
   // One attempt at a time: the Joining pane, then the result decides the shell.
   async function attempt(record,run,{from:origin='rail'}={}){
-    if(running || broken) return 'Busy'
+    if(running || broken) return BUSY
     closeMenus(); tipHide()
     cancelled=false; from=origin; phase='connecting'; target=record; homeView=false
     stage='find'; waitEnd=0; clearInterval(waitTimer); clearInterval(retryTimer); startedAt=Date.now()
@@ -626,9 +692,18 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
   // ---- After a failed attempt: ask, the Add form again, or a failure card.
   const PASSWORD=/^(Incorrect server password\.|The saved password was refused)/
   function fail(record,error,origin){
+    const form_=origin==='add' || origin==='first'
+    // Busy (main is still closing the last session): a form-level line or a
+    // note; the shell keeps showing whatever is really connected.
+    if(error===BUSY){
+      if(form_) return backToForm(BUSY,null)
+      if(!current){ phase='home'; target=null; paint() }
+      warn(BUSY)
+      return
+    }
     if(PASSWORD.test(error)){
       const refused=error.startsWith('The saved')
-      if(origin==='add' || origin==='first') return backToForm('That password was refused. Check it with the server owner.',password)
+      if(form_) return backToForm('That password was refused. Check it with the server owner.'+leftNote(),password)
       if(origin==='ask'){
         phase='ask'; target=record; paint()
         $('askError').textContent='That password was refused. Check it with the server owner.'
@@ -640,7 +715,8 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
       if(!refused && isSaved(record)) update(saved.map(s=>s.key===record.key?{...s,needsPw:true}:s))
       return ask(record,refused)
     }
-    if(origin==='add' || origin==='first') return backToForm(failure(record,error).line,error.startsWith('Enter a host')?address:error==='Nickname is taken.'?nick:null)
+    // An address that doesn't work or doesn't answer is about the address field.
+    if(form_){ const f=failure(record,error); return backToForm(f.line+leftNote(),error.startsWith('Enter a host') || f.host?address:error==='Nickname is taken.'?nick:null) }
     showFailure(record,error)
   }
   function backToForm(text,field){
@@ -672,7 +748,7 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
     const typed=$('askPassword').value
     if(!typed){ $('askError').textContent='Enter the server password.'; $('askPassword').focus(); return }
     $('askPassword').value=''
-    void join(target,{password:typed,remember:$('askSave').checked,from:'ask'})
+    void gate(target,{password:typed,remember:$('askSave').checked,from:'ask'})
   }
   // Cancel keeps the old saved password (never deleted silently).
   $('askCancel').onclick=()=>{ const was=target; phase='home'; target=null; paint(); (railButton(was) ?? $('home')).focus() }
@@ -725,7 +801,7 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
   }
   $('failRetry').onclick=()=>{
     if(failAction==='identity'){ openIdentity?.($('failRetry')); return }
-    if(target && !broken) void join(target,{from:'retry'})
+    if(target && !broken) void gate(target,{from:'retry'})
   }
   $('failClose').onclick=()=>{ const was=target; phase='home'; target=null; clearInterval(retryTimer); paint(); (railButton(was) ?? $('home')).focus() }
   $('failEdit').onclick=()=>edit(target)
@@ -957,6 +1033,7 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
     const sh=shell()
     main.dataset.sh=sh
     placeForm()
+    paintLeaves()
     renderRail()
     const home=$('home')
     if(sh==='home' || sh==='failed') home.setAttribute('aria-current','page'); else home.removeAttribute('aria-current')
@@ -1083,7 +1160,7 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
     if(current) name=serverName(current)
     confirm(`Disconnect from ${name}?`,'','Voice, chat and any recording stop.'+(hasPassword(current)?' Your password is saved, so joining again takes one click.':''),'Disconnect',accept)
   }
-  return {connected,left,ended,fatal,confirmDisconnect,refreshSaved,attempt,join,click,paint,openAdd,
+  return {connected,left,ended,fatal,confirmDisconnect,refreshSaved,attempt,join,click,gate,stops,name:serverName,paint,openAdd,
     stage:stageAt,wait:waitFor,where:at,
     get current(){return current},
     get busy(){return !!running || broken},

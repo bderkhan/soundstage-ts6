@@ -142,6 +142,9 @@
       </div>
     </details>
     <p id="loginError" class="sh-err" role="alert"></p>
+    <p id="addLeaves" class="sh-leaves" hidden></p>
+    <div id="addSwitch" class="sh-band" role="group" aria-labelledby="addSwitchLead" hidden><p id="addSwitchLead"></p><ul id="addSwitchList"></ul>
+      <div class="sh-actions"><button type="button" class="oa-btn oa-btn--quiet" id="addSwitchStay">Stay</button><button type="button" class="oa-btn oa-btn--primary" id="addSwitchGo">Switch</button></div></div>
     <div class="sh-actions"><button type="button" class="oa-btn oa-btn--quiet sh-left" id="addSaveOnly">Save without joining</button><button type="button" class="oa-btn" id="addCancel">Cancel</button><button type="submit" class="oa-btn oa-btn--primary" id="connect">Join</button></div>
   </form></div>
 </dialog>
@@ -152,7 +155,7 @@
       <div class="oa-field"><label for="editAlias">Name on the rail</label><div class="oa-input"><input id="editAlias" maxlength="40" placeholder="Optional" autocomplete="off" spellcheck="false"></div></div>
       <div class="oa-field"><label for="editNick">Nickname</label><div class="oa-input"><input id="editNick" maxlength="30" minlength="3" required autocomplete="off" spellcheck="false"></div></div>
     </div>
-    <div class="oa-field"><label for="editAddress">Server address</label><div class="oa-input"><input id="editAddress" data-sensitive="address" maxlength="256" required autocomplete="off" spellcheck="false"></div><p class="sh-meta" id="editAddressNote" hidden>The saved password stays with the old address and is removed.</p></div>
+    <div class="oa-field"><label for="editAddress">Server address</label><div class="oa-input"><input id="editAddress" data-sensitive="address" maxlength="256" required autocomplete="off" spellcheck="false"></div><p class="sh-meta" id="editAddressNote" hidden>The saved password belongs to the old address, so it’ll be removed.</p></div>
     <div class="oa-field"><span class="sh-label" id="editPwLabel">Password</span><div class="sh-pwline" id="editPassword" role="group" aria-labelledby="editPwLabel"></div></div>
     <div class="sh-two">
       <div class="oa-field"><label for="editIdentity">Identity</label><div class="oa-input"><select id="editIdentity"></select></div></div>

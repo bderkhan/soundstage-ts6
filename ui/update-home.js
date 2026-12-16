@@ -92,9 +92,15 @@ export function mountUpdateHome({api,updater,inVoice,say,warn}){
     if(kind(v)==='deb') return void updater.open(button)
     updater.restartNow(button)
   }
-  // "Updated to v…" after an update: 8 s, or gone on any interaction.
+  // "Updated to v…" after an update: 8 s, or gone on any interaction. Same
+  // placement rule as the ready toast (design N1): only on plain Home, never
+  // over the first-run form; held back until then.
+  let updatedFor=null, hideDone=()=>{}
   function updated(v){
-    if(updatedShown || !v?.updatedFrom) return
+    if(updatedShown || !(v?.updatedFrom || updatedFor)) return
+    if(v?.updatedFrom) updatedFor=v
+    if(!roomy()) return
+    v=updatedFor
     updatedShown=true
     $('updatedToastTitle').textContent=`Updated to v${v.version}`
     done.hidden=false
@@ -103,6 +109,7 @@ export function mountUpdateHome({api,updater,inVoice,say,warn}){
       clearTimeout(doneTimer); done.hidden=true
       removeEventListener('pointerdown',gone,true); removeEventListener('keydown',gone,true)
     }
+    hideDone=()=>gone()
     doneTimer=setTimeout(gone,8000)
     setTimeout(()=>{ addEventListener('pointerdown',gone,true); addEventListener('keydown',gone,true) },0)
     $('updatedToastNotes').onclick=()=>{ gone(); void updater.open(button) }
@@ -110,9 +117,10 @@ export function mountUpdateHome({api,updater,inVoice,say,warn}){
   updater.onView(v=>{ paint(v); updated(v) })
   // Leaving Home, joining voice, or a dialog: the toast goes at once; a toast
   // held back shows when you are back on plain Home.
-  document.addEventListener('soundstage:shell',()=>paint())
-  document.addEventListener('soundstage:voice',()=>paint())
-  setInterval(()=>{ if(toasted!==ready(updater.view)?.version || !toast.hidden) paint() },2000)
+  const again=()=>{ paint(); updated(null); if(!done.hidden && !roomy()) hideDone() }
+  document.addEventListener('soundstage:shell',again)
+  document.addEventListener('soundstage:voice',again)
+  setInterval(()=>{ if(toasted!==ready(updater.view)?.version || !toast.hidden || (updatedFor && !updatedShown)) again() },2000)
   paint()
   return {paint}
 }

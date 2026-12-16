@@ -33,7 +33,9 @@ const HOURS=[[1,'1 hour'],[24,'24 hours'],[168,'7 days']]
 const span=h=>HOURS.find(([v])=>v===h)?.[1] ?? `${h} hours`
 
 // join(arg): app.js start-up through invite('join'); leave(): app.js disconnect.
-export function mountInvites({join,leave,warn,serverName}){
+// stops(): what leaving the current server would stop (servers.js), as text.
+export function mountInvites({join,leave,warn,serverName,stops=()=>[]}){
+  const stopped=()=>{ try { return stops().map(s=>s.text) } catch { return [] } }
   const main=document.querySelector('main')
   let state=null, channel=null, hours=24, busy=false, confirming=false
 
@@ -203,7 +205,9 @@ export function mountInvites({join,leave,warn,serverName}){
       where,
       flags.length>0 && el('ul',{class:'invFlags'},...flags.map(([i,t])=>el('li',{},uiIcon(i),el('span',{text:t})))),
       p.localOnly && el('p',{class:'oa-hint',text:'This address may only work on its owner’s network.'}),
-      p.connected && !p.sameServer && el('div',{class:'oa-note'},uiIcon('circle-alert'),el('span',{},'Joining disconnects you from ',el('bdi',{text:serverName()||'the server you’re on'}),'.')),
+      // What leaving stops, as the rail's switch question lists it (wave028 F1).
+      p.connected && !p.sameServer && el('div',{class:'oa-note'},uiIcon('circle-alert'),el('span',{},'Joining disconnects you from ',el('bdi',{text:serverName()||'the server you’re on'}),
+        ...(stopped().length?[' and stops: ',stopped().join(', ')]:[]),'.')),
       p.sameServer && el('p',{class:'oa-hint',text:'You’re already on this server. Join moves you to the channel without reconnecting.'}),
       !p.sameServer && el('label',{class:'invField',for:'inviteNick'},el('span',{text:'Your nickname'}),nick),
       suggested && el('label',{class:'invCheck',for:'inviteUseNick'},suggested,el('span',{},'Use the link’s nickname “',el('bdi',{text:p.suggestedNickname}),'”')),

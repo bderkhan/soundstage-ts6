@@ -270,6 +270,29 @@ async function publish(temp,dir,name) {
   }
   fail('Too many earlier downloads with this name. Remove some and try again.')
 }
+// A verified copy from an earlier run (the names publish() gives, same size
+// and SHA-256) is used again instead of downloading another one: a .deb that
+// isn't installed yet would otherwise save a fresh copy on every launch and
+// every 6 h (wave028 QA RC2 LOW). Read through one opened handle that must
+// still be the named regular file (no symlink, no swap).
+async function earlier(dir,name,size,expected) {
+  const ext=extname(name), stem=name.slice(0,name.length-ext.length)
+  for (let i=0;i<100;i++) {
+    const file=join(dir,i ? `${stem}-${i}${ext}` : name)
+    const stat=await fsp.lstat(file).catch(()=>null)
+    if (!stat?.isFile() || stat.size!==size) continue
+    let handle
+    try {
+      handle=await fsp.open(file,constants.O_RDONLY|(constants.O_NOFOLLOW ?? 0))
+      const open=await handle.stat()
+      if (open.ino!==stat.ino || open.dev!==stat.dev || open.size!==size) continue
+      const hash=createHash('sha256')
+      for await (const chunk of handle.createReadStream({autoClose:false})) hash.update(chunk)
+      if (hash.digest('hex')===expected) return file
+    } catch { /* unreadable: not ours to reuse */ } finally { await handle?.close().catch(()=>{}) }
+  }
+  return null
+}
 async function downloads() {
   const dir=app.getPath('downloads')
   await fsp.mkdir(dir,{recursive:true})
@@ -378,7 +401,7 @@ export function installUpdater({win,page,trusted,connected,disconnect}) {
     downloading=controller
     progress={received:0,total:job.asset.size}
     set({status:'downloading'})
-    let temp
+    let temp, reused=false
     try {
       if (rules.refused) fail('Updates are unavailable.')
       // The checksum list first: a release without a matching line never downloads.
@@ -407,55 +430,67 @@ export function installUpdater({win,page,trusted,connected,disconnect}) {
         await fsp.mkdir(stageDir(),{recursive:true,mode:0o700})
         dir=stageDir()
       } else dir=await downloads()
-      temp??=await createTemp(dir,job.asset.name)
-      partial=temp.path
-      const res=await request(rules,job.asset.url,{signal,accept:'application/octet-stream',idle:30000})
-      const length=res.headers['content-length']===undefined ? null : Number(res.headers['content-length'])
-      if (length!==null && length!==job.asset.size) { res.destroy(); fail('The download size does not match the release. Nothing was kept.') }
-      const hash=createHash('sha256')
-      let received=0
-      try {
-        for await (const chunk of res) {
-          received+=chunk.length
-          if (received>job.asset.size) fail('The download is larger than the release file. Nothing was kept.')
-          hash.update(chunk)
-          await temp.handle.write(chunk)
-          progress={received,total:job.asset.size}
-          emit(false)
+      if (kind==='deb' || kind==='portable' || kind==='appimage-copy') {
+        const kept=await earlier(dir,job.asset.name,job.asset.size,expected)
+        if (kept) {
+          if (temp) { await temp.handle?.close().catch(()=>{}); await removeQuietly(temp.path); temp=undefined }
+          ready={kind:kind==='appimage-copy' ? 'portable' : kind,file:kept,name:basename(kept),sha256:expected,size:job.asset.size,version:job.version,reused:true}
+          progress=null
+          set({status:'ready',note:kind==='appimage-copy' ? 'The AppImage folder is not writable, so the update was saved to Downloads instead.' : null})
+          reused=true
         }
-      } catch (err) {
-        if (signal.aborted || err instanceof UpdateError) throw err
-        fail('The download was interrupted. Nothing was kept.')
       }
-      if (received!==job.asset.size) fail('The download was incomplete. Nothing was kept.')
-      const digest=hash.digest('hex')
-      if (digest!==expected) fail('The download did not match its published SHA-256 checksum and was deleted.')
-      await temp.handle.sync()
-      // The name must still be the file just written (no swap, no symlink).
-      const [open,named]=await Promise.all([temp.handle.stat(),fsp.lstat(temp.path)])
-      if (!named.isFile() || named.ino!==open.ino || named.dev!==open.dev || open.size!==job.asset.size) fail('The downloaded file changed while saving and was deleted.')
-      await temp.handle.chmod(kind==='deb' ? 0o644 : kind==='nsis' ? 0o600 : 0o755)
-      await temp.handle.close()
-      temp.handle=null
-      let file=temp.path
-      if (kind==='appimage') ready={kind,file,target:process.env.APPIMAGE}
-      else {
-        file=await publish(temp.path,dir,job.asset.name)
-        ready={kind:kind==='appimage-copy' ? 'portable' : kind,file}
+      if (!reused) {
+        temp??=await createTemp(dir,job.asset.name)
+        partial=temp.path
+        const res=await request(rules,job.asset.url,{signal,accept:'application/octet-stream',idle:30000})
+        const length=res.headers['content-length']===undefined ? null : Number(res.headers['content-length'])
+        if (length!==null && length!==job.asset.size) { res.destroy(); fail('The download size does not match the release. Nothing was kept.') }
+        const hash=createHash('sha256')
+        let received=0
+        try {
+          for await (const chunk of res) {
+            received+=chunk.length
+            if (received>job.asset.size) fail('The download is larger than the release file. Nothing was kept.')
+            hash.update(chunk)
+            await temp.handle.write(chunk)
+            progress={received,total:job.asset.size}
+            emit(false)
+          }
+        } catch (err) {
+          if (signal.aborted || err instanceof UpdateError) throw err
+          fail('The download was interrupted. Nothing was kept.')
+        }
+        if (received!==job.asset.size) fail('The download was incomplete. Nothing was kept.')
+        const digest=hash.digest('hex')
+        if (digest!==expected) fail('The download did not match its published SHA-256 checksum and was deleted.')
+        await temp.handle.sync()
+        // The name must still be the file just written (no swap, no symlink).
+        const [open,named]=await Promise.all([temp.handle.stat(),fsp.lstat(temp.path)])
+        if (!named.isFile() || named.ino!==open.ino || named.dev!==open.dev || open.size!==job.asset.size) fail('The downloaded file changed while saving and was deleted.')
+        await temp.handle.chmod(kind==='deb' ? 0o644 : kind==='nsis' ? 0o600 : 0o755)
+        await temp.handle.close()
+        temp.handle=null
+        let file=temp.path
+        if (kind==='appimage') ready={kind,file,target:process.env.APPIMAGE}
+        else {
+          file=await publish(temp.path,dir,job.asset.name)
+          ready={kind:kind==='appimage-copy' ? 'portable' : kind,file}
+        }
+        temp=undefined
+        // Shown name: the release file (an AppImage waits under a private temp name).
+        Object.assign(ready,{name:kind==='appimage' ? job.asset.name : basename(file),sha256:digest,size:job.asset.size,version:job.version})
+        if (kind==='nsis') {
+          // The manifest goes last: a staged installer without one is ignored.
+          await writeJson(join(dir,MANIFEST),{v:1,version:job.version,name:basename(file),sha256:digest,size:job.asset.size,attempts:0})
+          ready.staged=true
+          await writeSettings({from:version}).catch(()=>{})
+        }
+        // Automatic: the AppImage on disk becomes the new version now.
+        if (kind==='appimage' && auto && !offByEnv()) await replaceAppImage()
+        progress=null
+        set({status:'ready',note:kind==='appimage-copy' ? 'The AppImage folder is not writable, so the update was saved to Downloads instead.' : null})
       }
-      temp=undefined
-      // Shown name: the release file (an AppImage waits under a private temp name).
-      Object.assign(ready,{name:kind==='appimage' ? job.asset.name : basename(file),sha256:digest,size:job.asset.size,version:job.version})
-      if (kind==='nsis') {
-        // The manifest goes last: a staged installer without one is ignored.
-        await writeJson(join(dir,MANIFEST),{v:1,version:job.version,name:basename(file),sha256:digest,size:job.asset.size,attempts:0})
-        ready.staged=true
-        await writeSettings({from:version}).catch(()=>{})
-      }
-      // Automatic: the AppImage on disk becomes the new version now.
-      if (kind==='appimage' && auto && !offByEnv()) await replaceAppImage()
-      progress=null
-      set({status:'ready',note:kind==='appimage-copy' ? 'The AppImage folder is not writable, so the update was saved to Downloads instead.' : null})
     } catch (err) {
       progress=null
       const cancelled=signal.aborted

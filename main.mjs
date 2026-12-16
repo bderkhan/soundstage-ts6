@@ -250,6 +250,7 @@ async function joinChannel(arg) {
   }
   return null
 }
+const BUSY='Still closing the last connection. Try again in a moment.'
 // 521 "too many clones": this identity is still on the server, almost always
 // your own last session after a crash, kill or sleep; beta15 drops it ~20 s
 // after it stopped answering (wave028 QA MEDIUM-3).
@@ -300,6 +301,9 @@ ipcMain.handle('action',async(e,kind,arg)=>{
     if (kind==='connect' && err?.code===1028 && err.savedPassword) return 'The saved password was refused. Enter the new one.'
     if (kind==='connect' && err?.code===781 && err.defaultChannelPassword) return 'The saved password for your default channel was refused. Remove the saved password for this server, then connect again.'
     if (err?.message==='Not in voice') return 'Join voice to use this.'
+    // A connect while the last session is still closing (wave028 F1): never
+    // reported as a network error. ui/servers.js BUSY has the same words.
+    if (kind==='connect' && err?.message==='Busy') return BUSY
     return errors[err.code] || (kind==='connect' && refusal(err)) || (err.message==='Identity locked' ? 'Your saved identity is locked. Open Identity to recover it.' : kind==='connect' ? 'Connection failed. Check server, password and nickname.' : 'Request failed. Check permissions and connection.')
   }
 })
@@ -472,6 +476,7 @@ async function openWindow() {
   invites.install({win,page,session:()=>active,streamer,leave,connect:options=>connect(options),
     describe:err=>err?.name==='InvalidAddressError' ? 'Enter a hostname or IP with an optional port (1–65535).'
       : err instanceof HostMessageQuit ? `The server closed the connection with this message: ${plain(err.text,300) || '(no text)'}`
+      : err?.message==='Busy' ? BUSY
       : errors[err?.code] || refusal(err) || (err?.message==='Identity locked' ? 'Your saved identity is locked. Open Identity to recover it.' : 'Connection failed. Check server, password and nickname.')})
   provide('invite',invites.handle)
   provide('protocol',installProtocolHandler({app,userData}).handle)
