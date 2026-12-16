@@ -106,12 +106,17 @@ jobs:
           }
           if ($app.HasExited -or $app.MainWindowTitle -ne 'Soundstage') { throw 'Installed window not found' }
           if (!$app.CloseMainWindow() -or !$app.WaitForExit(15000)) { throw 'Could not close app' }
+          # Start at sign-in is on by default: the first run added the Run value
+          # that opens this Soundstage.exe with its window (no --background).
+          $run = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name Soundstage -ErrorAction SilentlyContinue).Soundstage
+          if (!$run -or !$run.Contains($exe) -or $run.Contains('--background')) { throw "Start at sign-in default missing or wrong: $run" }
           node scripts/smoke.cjs "--app=$exe"
           if ($LASTEXITCODE -ne 0) { throw 'Installed build failed the desktop smoke test' }
           node scripts/privacy-guard.cjs --dir $folder
           if ($LASTEXITCODE -ne 0) { throw 'Installed build failed the privacy guard' }
           $remove = Start-Process (Join-Path $folder 'Uninstall.exe') -ArgumentList '/S' -PassThru -Wait
           if ($remove.ExitCode -ne 0 -or (Test-Path $exe) -or (Test-Path (Join-Path $folder 'resources\native'))) { throw 'Uninstall failed' }
+          if (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name Soundstage -ErrorAction SilentlyContinue) { throw 'Uninstall left the startup entry' }
       - name: Build Linux packages
         if: runner.os == 'Linux'
         run: |

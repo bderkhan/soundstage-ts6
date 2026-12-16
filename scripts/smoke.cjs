@@ -35,6 +35,27 @@ function autostartSnapshot() {
   const file = path.join(base, 'autostart', 'soundstage-ts6.desktop')
   try { const s = fs.statSync(file); return {file, exists: true, size: s.size, mtimeMs: s.mtimeMs} } catch { return {file, exists: false} }
 }
+// Start at sign-in is on by default for installed copies only (tray-hotkeys.mjs
+// settleStartupDefault): Windows Setup (Uninstall.exe beside the executable)
+// and the installed .deb (/usr/bin/soundstage-ts6 runs it). Source runs and
+// unpacked, extracted or portable builds write no startup entry.
+let startupExpected = 'off'
+function installedCopy(executable) {
+  if (process.platform === 'win32') return !process.env.PORTABLE_EXECUTABLE_FILE && fs.existsSync(path.join(path.dirname(executable), 'Uninstall.exe'))
+  try { return fs.realpathSync('/usr/bin/soundstage-ts6') === fs.realpathSync(executable) } catch { return false }
+}
+// The Windows Run value Settings › Behavior writes (HKCU, per user).
+const RUN_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
+function windowsRunValue() {
+  const {spawnSync} = require('node:child_process')
+  const r = spawnSync('reg', ['query', RUN_KEY, '/v', 'Soundstage'], {encoding: 'utf8'})
+  return r.status === 0 ? (/Soundstage\s+REG_\w+\s+(.*)$/m.exec(r.stdout)?.[1]?.trim() ?? '') : null
+}
+function removeWindowsRunValue() {
+  const {spawnSync} = require('node:child_process')
+  spawnSync('reg', ['delete', RUN_KEY, '/v', 'Soundstage', '/f'], {stdio: 'ignore'})
+  spawnSync('reg', ['delete', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run', '/v', 'Soundstage', '/f'], {stdio: 'ignore'})
+}
 // Checks after the walkthrough are collected, so one run reports every failure.
 const failures = []
 const expect = new Proxy(assert, {get: (target, name) => (...args) => {
@@ -521,11 +542,13 @@ function check({r, seen}, secrets) {
   expect.deepEqual(s.qol, {micClicks: true, preview: true, stored: null, collapsed: null}, 'mic clicks on by default, nothing stored')
   expect.deepEqual(s.appTabs, ['Appearance', 'Behavior', 'Notifications and chat', 'Overlay', 'Account'], 'Settings App group: Appearance, Behavior, Notifications and chat, Overlay, Account')
   const {startupNote, version, ...behavior} = r.behavior ?? {}
-  expect.deepEqual(behavior, {startup: 'off', connectRow: false, updateAuto: 'true', close: 'quit', tray: 'false', trayLocked: false, ask: 'true',
-    awayAfter: '0', awayOnLock: 'false', awayMute: 'false', awayMuteDisabled: true, startupState: '', protocol: true, stored: {desktop: null, updater: null, qol: null}},
-  'Behavior on a fresh profile: Stay closed, Don’t connect, no startup check, Quit on close, no tray, ask before quitting, Auto-Away off; nothing stored')
+  const {startupState, ...rest} = behavior
+  expect.deepEqual(rest, {startup: startupExpected, connectRow: false, updateAuto: 'true', close: 'quit', tray: 'false', trayLocked: false, ask: 'true',
+    awayAfter: '0', awayOnLock: 'false', awayMute: 'false', awayMuteDisabled: true, protocol: true, stored: {desktop: null, updater: null, qol: null}},
+  `Behavior on a fresh profile: start at sign-in ${startupExpected === 'open' ? 'Open (installed default)' : 'Stay closed (not installed)'}, updates on, Quit on close, no tray, ask before quitting, Auto-Away off; nothing stored`)
+  expect.ok(startupExpected === 'open' ? /^On\. /.test(startupState ?? '') : startupState === '', `start at sign-in status line (${startupState})`)
   // Source runs and the portable build say why startup is unavailable; installed builds have no note.
-  expect.ok(startupNote === '' || /^Not available (when running from source|in the portable app|in this copy of Soundstage)\./.test(startupNote), `startup availability note (${startupNote})`)
+  expect.ok(startupExpected === 'open' ? startupNote === '' : /^Not available (when running from source|in the portable app|in this copy of Soundstage)\./.test(startupNote), `startup availability note (${startupNote})`)
   // Packaged runs keep updates on (pointed at the loopback stand-in, which has
   // no releases): the automatic check ~3 s after load may already have
   // answered when Behavior is read. The request count is checked below.
@@ -870,9 +893,10 @@ async function inProcess(profile) {
   win.close()
   await quitting
   const desktop = {calls: desktopCalls, activity: activity(), shortcutsRegistered: ['CommandOrControl+Shift+O', 'CommandOrControl+Shift+M', 'CommandOrControl+Shift+D'].filter(a => globalShortcut.isRegistered(a))}
-  expect.deepEqual(desktop, {calls: [], activity: {traysCreated: 0, registerCalls: 0, trays: 0, shortcuts: 0, loginChanges: 0, autostartWrites: 0, notifications: 0}, shortcutsRegistered: []},
-    'fresh profile: no tray, no global shortcut, no login item change, no autostart write, no notification; close quits')
-  expect.deepEqual(autostartSnapshot(), autostartBefore, 'fresh profile: the autostart entry is untouched (absent unless it was there before)')
+  expect.deepEqual(desktop, {calls: [], activity: {traysCreated: 0, registerCalls: 0, trays: 0, shortcuts: 0, loginChanges: 0, autostartWrites: 0, notifications: 0, startupDefaults: 0}, shortcutsRegistered: []},
+    'fresh profile from source: no tray, no global shortcut, no login item change, no autostart write (startup default is for installed copies only), no notification; close quits')
+  expect.deepEqual(autostartSnapshot(), autostartBefore, 'fresh profile from source: the autostart entry is untouched (absent unless it was there before)')
+  expect.equal(fs.existsSync(path.join(profile, 'startup.json')), false, 'source run: no startup default marker')
   const input = app.getAppMetrics().filter(m => m.type === 'Utility' && (m.serviceName || m.name) === 'Soundstage Input').length
   expect.deepEqual({hotkeys: hotkeys.activity(), native: native.activity(), input},
     {hotkeys: {workersStarted: 0, workers: 0, workerMessages: 0, workerErrors: 0, portalSessions: 0, portalOpen: 0, delivered: 0}, native: {resolved: 0, loaded: 0}, input: 0},
@@ -904,6 +928,15 @@ async function external(executable) {
   const releases = await releaseMock()
   const env = {...process.env, SOUNDSTAGE_UPDATE_URL: releases.url}
   delete env.SOUNDSTAGE_UPDATES
+  // Start at sign-in: on by default for an installed copy. On Linux the
+  // autostart file lands in this run's own config folder (never the user's);
+  // on Windows the per-user Run value is read before and after, and removed
+  // again when this run created it.
+  const installed = installedCopy(executable)
+  startupExpected = installed ? 'open' : 'off'
+  const linuxConfig = path.join(profile, 'xdg-config')
+  if (process.platform !== 'win32') { fs.mkdirSync(linuxConfig, {mode: 0o700}); env.XDG_CONFIG_HOME = linuxConfig }
+  const runBefore = process.platform === 'win32' ? windowsRunValue() : null
   const child = spawn(executable, ['--remote-debugging-pipe', `--user-data-dir=${profile}`, `--log-net-log=${netFile}`, ...extra], {
     stdio: ['ignore', 'pipe', 'pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32', env,
   })
@@ -965,15 +998,24 @@ async function external(executable) {
       if (method === 'Inspector.targetCrashed' && sessionId === attached) failAll('the page crashed')
       if (method === 'Target.detachedFromTarget' && params.sessionId === attached) failAll('the page went away (detached)')
     })
-    const pageReady = new Promise(resolve => handlers.push(async ({method, params, sessionId}) => {
+    // A target attached with waitForDebuggerOnStart is paused: send the
+    // enables and the resume together and only then wait for the answers.
+    // Waiting for Runtime.enable before resuming left Windows CI 49745471366
+    // with no answer in 30 s (the paused renderer never replied). A failed
+    // call rejects pageReady instead of escaping as an uncaught exception,
+    // so the failure trail is printed.
+    const pageReady = new Promise((resolve, reject) => handlers.push(({method, params, sessionId}) => {
       if (method === 'Target.attachedToTarget') {
         const {sessionId: id, targetInfo, waitingForDebugger} = params
+        const calls = []
         if (targetInfo.type === 'page' && !attached) {
           attached = id
-          await Promise.all([send('Runtime.enable', {}, id), send('Network.enable', {}, id), send('Page.enable', {}, id)])
+          calls.push(send('Runtime.enable', {}, id), send('Network.enable', {}, id), send('Page.enable', {}, id))
         }
-        if (waitingForDebugger) await send('Runtime.runIfWaitingForDebugger', {}, id)
-        if (attached === id) resolve()
+        if (waitingForDebugger) calls.push(send('Runtime.runIfWaitingForDebugger', {}, id))
+        const done = Promise.all(calls)
+        if (attached === id) done.then(() => resolve(), reject)
+        else done.catch(() => { /* another target went away */ })
       } else if (sessionId === attached) {
         if (method === 'Runtime.exceptionThrown' || (method === 'Runtime.consoleAPICalled' && params.type === 'error')) errors.push(method)
         if (method === 'Network.requestWillBeSent' && !/^(file|data|blob|devtools|chrome|ssmedia):/.test(params.request.url)) requests.push(new URL(params.request.url).protocol)
@@ -1037,7 +1079,34 @@ async function external(executable) {
     const files = scanProfile(profile, storage, [])
     const mediaStudio = mediaFiles(profile)
     expect.deepEqual(mediaStudio, {mediaCache: 0, edits: 0, serverClips: false}, 'fresh profile: no media-cache file, no project, no clip-sharing record')
-    return report('packaged', {storage, pages, network, linux, files, mediaStudio, updates, checks: result.r, join})
+    // Start at sign-in default: what this run left in the OS and its marker.
+    let marker = null
+    try { marker = JSON.parse(fs.readFileSync(path.join(profile, 'startup.json'), 'utf8')) } catch { /* none */ }
+    let startup
+    if (process.platform === 'win32') {
+      const after = windowsRunValue()
+      startup = {installed, before: runBefore !== null, after: after !== null, marker: marker?.settled ?? null}
+      if (installed) {
+        expect.ok(after !== null && after.toLowerCase().includes(path.resolve(executable).toLowerCase()) && !after.includes('--background'), `installed: Run value Soundstage opens this Soundstage.exe with its window (${after})`)
+        expect.equal(marker?.settled, runBefore === null ? 'default' : 'existing', 'installed: startup default settled once (added now, or an existing entry kept)')
+      } else {
+        expect.equal(after, runBefore, 'not installed: Run value untouched')
+        expect.equal(marker, null, 'not installed: no startup default marker')
+      }
+      if (runBefore === null && after !== null) removeWindowsRunValue()
+    } else {
+      const file = path.join(linuxConfig, 'autostart', 'soundstage-ts6.desktop')
+      const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null
+      startup = {installed, file: text !== null, marker: marker?.settled ?? null}
+      if (installed) {
+        expect.ok(text !== null && /^Exec=\/usr\/bin\/soundstage-ts6$/m.test(text) && /^X-GNOME-Autostart-enabled=true$/m.test(text), 'installed .deb: autostart entry opens /usr/bin/soundstage-ts6 with its window')
+        expect.equal(marker?.settled, 'default', 'installed .deb: startup default settled once')
+      } else {
+        expect.equal(text, null, 'not installed: no autostart entry')
+        expect.equal(marker, null, 'not installed: no startup default marker')
+      }
+    }
+    return report('packaged', {storage, pages, network, linux, files, mediaStudio, updates, startup, checks: result.r, join})
   } catch (error) {
     kill()
     explain()

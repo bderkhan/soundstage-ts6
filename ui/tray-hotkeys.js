@@ -2,8 +2,9 @@
 // Away rows of Settings › Keybinds choose, and the bridge to main
 // (tray-hotkeys.mjs). Written only when the user changes something, so a
 // fresh profile stores nothing and main creates no tray, registers no
-// shortcut, writes no startup entry and shows no notification. Main
-// re-validates everything it receives.
+// shortcut and shows no notification. (Main itself turns on Open at sign-in
+// once for an installed copy; see settleStartupDefault in tray-hotkeys.mjs.)
+// Main re-validates everything it receives.
 //   startup        'off' | 'open' | 'background'  (what was last chosen; the
 //                  page always shows what the OS reports)
 //   closeTo        'quit' | 'tray'                 (was minimizeToTray)

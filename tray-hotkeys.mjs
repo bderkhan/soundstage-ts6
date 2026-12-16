@@ -7,10 +7,12 @@ import {installMode} from './updater.mjs'
 
 // Settings → Behavior and the global Toggle Mute / Deafen / Away keys:
 // system tray, what closing the window does, the quit confirmation, the OS
-// startup entry and the first-run launch facts. Everything is off until the
-// user turns it on (soundstage.desktop.v1, written by the page only on a
-// change): by default there is no Tray, no global shortcut, no login item
-// or autostart file, no notification, and closing the window quits.
+// startup entry and the first-run launch facts. One default is on: an
+// installed copy (Windows Setup, .deb, AppImage) opens with its window when
+// you sign in, set once per profile (settleStartupDefault). Everything else
+// is off until the user turns it on (soundstage.desktop.v1, written by the
+// page only on a change): by default there is no Tray, no global shortcut,
+// no notification, and closing the window quits.
 //
 // The tray menu and the hotkeys never act on the session directly: they ask
 // the page to press the same Mute, Deafen, Away and Disconnect controls a
@@ -41,7 +43,7 @@ export const STARTUP = ['off', 'open', 'background']
 // Totals for this process (read by scripts/smoke.cjs): trays created and
 // shortcut registrations attempted, plus what exists right now; OS startup
 // changes (Windows login item, Linux autostart file) and notifications shown.
-const totals = {traysCreated: 0, registerCalls: 0, trays: 0, shortcuts: 0, loginChanges: 0, autostartWrites: 0, notifications: 0}
+const totals = {traysCreated: 0, registerCalls: 0, trays: 0, shortcuts: 0, loginChanges: 0, autostartWrites: 0, notifications: 0, startupDefaults: 0}
 export const activity = () => ({...totals})
 
 // One spelling per combination: Control for CommandOrControl (Windows/Linux),
@@ -189,11 +191,49 @@ export function windowsStartup(login = app, exe = process.execPath) {
 }
 
 // What this copy can do: nsis (Windows installed), deb, appimage; portable,
-// unsupported and source builds get an honest note instead.
+// unsupported and source builds get an honest note instead. "deb" is only
+// the installed package (/usr/bin/soundstage-ts6 runs this executable): an
+// unpacked or extracted build has nothing a login could start.
+export const DEB_LAUNCHER = '/usr/bin/soundstage-ts6'
+function debInstalled(exe = process.execPath) {
+  try { return fs.realpathSync(DEB_LAUNCHER) === fs.realpathSync(exe) } catch { return false }
+}
 function startupSupport(mode = installMode()) {
   if (mode === 'nsis') return {supported: true, os: 'windows'}
-  if (mode === 'deb' || mode === 'appimage') return {supported: true, os: 'linux'}
+  if (mode === 'deb') return {supported: debInstalled(), os: 'linux'}
+  if (mode === 'appimage') return {supported: !!linuxLauncher(mode), os: 'linux'}
   return {supported: false, os: process.platform === 'win32' ? 'windows' : 'linux'}
+}
+
+// Default ON (owner direction 2026-12-16): the first run of an installed
+// copy adds an Open startup entry, once per profile. <userData>/startup.json
+// records that the default is settled; from then on only the user's choice
+// in Settings › Behavior changes the entry, so Stay closed or Open in the
+// background survives restarts and upgrades. An entry that already exists,
+// or one the desktop or Windows Startup apps turned off, is kept as it is.
+// Nothing is written when the OS entry cannot be read (tried again next run).
+export const STARTUP_DEFAULT = 'open'
+export const STARTUP_MARKER = 'startup.json'
+function readMarker(file) {
+  try { const v = JSON.parse(fs.readFileSync(file, 'utf8')); return v && typeof v === 'object' && v.v === 1 ? v : null } catch { return null }
+}
+function writeMarker(file, settled) {
+  const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
+  try {
+    fs.writeFileSync(tmp, JSON.stringify({v: 1, settled}) + '\n', {mode: 0o600, flag: 'wx'})
+    fs.renameSync(tmp, file)
+  } catch { try { fs.unlinkSync(tmp) } catch { /* gone */ } }
+}
+export function settleStartupDefault({file, read, write}) {
+  if (readMarker(file)) return 'settled'
+  let now
+  try { now = read() } catch { return 'unreadable' }
+  if (!now || now.unreadable) return 'unreadable'
+  if (now.value !== 'off' || now.external) { writeMarker(file, 'existing'); return 'existing' }
+  try { write(STARTUP_DEFAULT) } catch { return 'refused' }
+  totals.startupDefaults++
+  writeMarker(file, 'default')
+  return 'default'
 }
 function linuxLauncher(mode) {
   if (mode === 'deb') return '/usr/bin/soundstage-ts6'
@@ -465,19 +505,23 @@ export function installTrayHotkeys({win, trusted, isLive, overlayHotkey = () => 
       return {...base, value: now.value, external: !!now.external, ...(now.unreadable ? {unreadable: true} : {}), ...extra}
     } catch { return {...base, unreadable: true, ...extra} }
   }
+  function writeStartup(value) {
+    if (windows) return windows.write(value)
+    const exec = linuxLauncher(mode)
+    if (value !== 'off' && !exec) throw Error('no launcher')
+    writeAutostart(value, exec)
+  }
+  const marker = join(app.getPath('userData'), STARTUP_MARKER)
   function setStartup(value) {
     if (!support.supported) return startupView({error: 'unsupported'})
     if (!STARTUP.includes(value)) return startupView({error: 'invalid'})
-    try {
-      if (windows) windows.write(value)
-      else {
-        const exec = linuxLauncher(mode)
-        if (value !== 'off' && !exec) throw Error('no launcher')
-        writeAutostart(value, exec)
-      }
-    } catch { return startupView({error: 'refused'}) }
+    try { writeStartup(value) } catch { return startupView({error: 'refused'}) }
+    // The user chose: the first-run default never applies after this.
+    writeMarker(marker, 'user')
     return startupView()
   }
+  // On by default for installed copies (see settleStartupDefault).
+  if (support.supported) settleStartupDefault({file: marker, read: () => windows ? windows.read() : readAutostart(), write: writeStartup})
 
   // Launch facts for the page, true only on the first page load of this
   // process (never after a reload or crash recovery). Soundstage never
