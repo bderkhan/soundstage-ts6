@@ -409,7 +409,9 @@ export const windowReady=primary ? app.whenReady().then(openWindow) : Promise.re
 windowReady.catch(()=>app.exit(1))
 async function openWindow() {
   // A verified Windows update staged by an earlier run installs now, before
-  // any window (its installer shows progress and reopens Soundstage).
+  // any window (its installer shows progress and reopens Soundstage; from
+  // the sign-in entry silently, reopening in the background). A link launch
+  // opens its link; that update installs when you quit (updater.mjs).
   if (await applyStagedUpdate({background,invite:process.argv.some(a=>/^(?:ts3server|tsserver):/i.test(a))}).catch(()=>false)) {
     app.exit(0)
     return

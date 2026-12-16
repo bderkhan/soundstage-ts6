@@ -100,7 +100,7 @@ export function createUpdater({api,openers,indicators,connected,openBehavior=()=
   function autoText(v){
     if(v?.autoOffByEnv || !autoOn()) return 'Automatic updates are off. Soundstage checks only when you select Check for updates.'
     return v?.selfUpdating===false ? 'Soundstage checks for updates when it starts and tells you when a new version is available.'
-      : 'Soundstage updates itself: it checks when it starts, downloads new versions in the background and installs them when you are not in a call.'
+      : 'Soundstage updates itself: it downloads new versions in the background and installs them when you quit, or the next time it starts. Never during a call.'
   }
   function save(){
     try { localStorage.setItem(storageEntry,JSON.stringify({v:1,skipped:prefs.skipped})) } catch { /* memory only */ }
@@ -135,7 +135,7 @@ export function createUpdater({api,openers,indicators,connected,openBehavior=()=
       case 'downloading': return `Downloading v${r?.version}…`
       case 'ready': return v.ready?.kind==='deb' ? `v${v.ready.version} is downloaded and verified. Install it with your package manager.`
         : v.ready?.applied ? `v${v.ready.version} is installed. Restart Soundstage to start using it.`
-        : v.ready?.staged ? `v${v.ready.version} is downloaded and verified. It installs the next time Soundstage starts, or restart now.`
+        : v.ready?.staged ? `v${v.ready.version} is downloaded and verified. It installs when you quit Soundstage, or restart now.`
         : `v${v.ready?.version} is downloaded and verified. Ready to install.`
       case 'installing': return 'Starting the update…'
       case 'error': return 'The last check did not finish.'

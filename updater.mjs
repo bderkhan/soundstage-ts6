@@ -1,9 +1,13 @@
 // In-app updates. Automatic by default (like Discord): one quiet check a few
-// seconds after startup; a newer release is downloaded in the background and
+// seconds after startup, then whenever 6 hours have passed (also checked
+// when the PC wakes up); a newer release is downloaded in the background and
 // checked against the release's SHA-256 checksums before it can be used.
 //   Windows installer: the verified installer waits in <userData>/pending-update
-//     and runs at the next launch, before the window opens (its own progress
-//     window, then Soundstage reopens), or at once with "Restart to update".
+//     and runs silently when you quit Soundstage (never while Windows signs
+//     out or shuts down), or at the next launch before the window opens (its
+//     own progress window, then Soundstage reopens; from the sign-in entry
+//     silently, reopening in the background), or at once with "Restart to
+//     update". A TeamSpeak link launch opens its link; the update waits.
 //   Linux AppImage: the verified file replaces the AppImage on disk right away
 //     (the running copy keeps working); the next start is the new version.
 //   Windows portable, Debian package, source builds: never replaced silently;
@@ -14,12 +18,12 @@
 // run (automated offline tests) without changing it. The page never supplies
 // a URL or a path: this module owns the release address, file names and
 // locations, and touches nothing else in userData.
-import {app, BrowserWindow, ipcMain, shell} from 'electron'
+import {app, BrowserWindow, ipcMain, powerMonitor, shell} from 'electron'
 import https from 'node:https'
 import http from 'node:http'
 import {createHash, randomBytes} from 'node:crypto'
 import {spawn} from 'node:child_process'
-import {constants, createReadStream, existsSync, lstatSync, promises as fsp, readFileSync, rmSync} from 'node:fs'
+import {closeSync, constants, createReadStream, existsSync, fsyncSync, lstatSync, openSync, promises as fsp, readFileSync, readSync, renameSync, rmSync, writeSync} from 'node:fs'
 import {basename, dirname, extname, isAbsolute, join} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {requestInstanceLock} from './protocol-handler.mjs'
@@ -198,36 +202,53 @@ async function writeJson(file,value) {
 }
 const stageDir=()=>userFile(STAGE)
 const dropStage=()=>fsp.rm(stageDir(),{recursive:true,force:true}).catch(()=>{})
+function parseManifest(text) {
+  const m=JSON.parse(text)
+  const v=parseVersion(m?.version)
+  if (!v || typeof m.name!=='string' || basename(m.name)!==m.name || !/^[0-9a-f]{64}$/.test(m.sha256 ?? '') || !Number.isSafeInteger(m.size) || m.size<=0) return {bad:true}
+  return {...m,v,attempts:Number.isInteger(m.attempts) ? m.attempts : 0}
+}
 async function readManifest() {
   try {
     const file=join(stageDir(),MANIFEST), stat=await fsp.lstat(file)
     if (!stat.isFile() || stat.size>4096) return null
-    const m=JSON.parse(await fsp.readFile(file,'utf8'))
-    const v=parseVersion(m?.version)
-    if (!v || typeof m.name!=='string' || basename(m.name)!==m.name || !/^[0-9a-f]{64}$/.test(m.sha256 ?? '') || !Number.isSafeInteger(m.size) || m.size<=0) return {bad:true}
-    return {...m,v,attempts:Number.isInteger(m.attempts) ? m.attempts : 0}
+    return parseManifest(await fsp.readFile(file,'utf8'))
   } catch (err) { return err?.code==='ENOENT' ? null : {bad:true} }
 }
+// One more try counted before an installer runs: two that never finished
+// (or failed) and the stage is dropped at the next start.
+const counted=m=>({v:1,version:m.version,name:m.name,sha256:m.sha256,size:m.size,attempts:m.attempts+1})
 // Before the main window opens (Windows installer builds only): runs a
 // verified installer staged by an earlier run and answers true when this
 // process should quit. A staged update older than or equal to this build
 // (it already installed), a switched-off one, a damaged one or one that
-// failed twice is removed. Launches from the login entry (--background) or
-// a TeamSpeak link wait for a normal start.
+// failed twice is removed. A normal start shows the update card and the
+// installer's progress, then Soundstage opens again. The sign-in entry
+// (--background) installs silently and reopens in the background (installer
+// /BACKGROUND). A TeamSpeak link launch opens its link at once: the update
+// installs when you quit (or at the next start) instead, so joining a server
+// never waits for an installer and the link never passes through one.
 export async function applyStagedUpdate({background=false,invite=false}={}) {
   if (installMode()!=='nsis' || offByEnv()) return false
   const m=await readManifest()
   if (!m) return false
   if (m.bad || !readAuto() || compareVersions(m.v,current)<=0 || m.attempts>=2) { await dropStage(); return false }
-  if (background || invite) return false
+  if (invite) return false
   const file=join(stageDir(),m.name)
   try {
     const stat=await fsp.lstat(file)
     if (!stat.isFile() || stat.size!==m.size || await sha256(file)!==m.sha256) throw Error('changed')
   } catch { await dropStage(); return false }
+  if (background) {
+    try {
+      await writeJson(join(stageDir(),MANIFEST),counted(m))
+      await launch(file,['/S','/BACKGROUND'])
+      return true
+    } catch { return false }
+  }
   let splash
   try {
-    await writeJson(join(stageDir(),MANIFEST),{v:1,version:m.version,name:m.name,sha256:m.sha256,size:m.size,attempts:m.attempts+1})
+    await writeJson(join(stageDir(),MANIFEST),counted(m))
     splash=await showSplash(m.version)
     // The installer shows its own progress window, closes it and opens
     // Soundstage again (/LAUNCH); it waits for this process to exit.
@@ -319,6 +340,38 @@ function launch(file,args) {
     child.once('spawn',()=>{ child.unref(); resolve() })
   })
 }
+// Synchronous versions for quit time, when nothing asynchronous may still run.
+function sha256Sync(path) {
+  const hash=createHash('sha256'), buf=Buffer.allocUnsafe(1<<20), fd=openSync(path,constants.O_RDONLY|(constants.O_NOFOLLOW ?? 0))
+  try { for (let n; (n=readSync(fd,buf,0,buf.length,null))>0;) hash.update(buf.subarray(0,n)) } finally { closeSync(fd) }
+  return hash.digest('hex')
+}
+function writeJsonSync(file,value) {
+  const temp=join(dirname(file),`.${basename(file)}.${randomBytes(6).toString('hex')}.part`)
+  const fd=openSync(temp,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|(constants.O_NOFOLLOW ?? 0),0o600)
+  try { writeSync(fd,JSON.stringify(value)); fsyncSync(fd) } finally { closeSync(fd) }
+  try { renameSync(temp,file) } catch (err) { rmSync(temp,{force:true}); throw err }
+}
+// Quit (Windows installer builds, updates automatic): the verified staged
+// installer starts silently (/S: no window, no relaunch) and installs once
+// this process has exited (it waits up to 15 s for the files). Answers
+// whether it started. Every failure leaves the stage for the next start.
+function installStagedAtQuit() {
+  try {
+    const dir=stageDir(), file=join(dir,MANIFEST), stat=lstatSync(file)
+    if (!stat.isFile() || stat.size>4096) return false
+    const m=parseManifest(readFileSync(file,'utf8'))
+    // Already installed, damaged or failed twice: the next start removes it.
+    if (m.bad || compareVersions(m.v,current)<=0 || m.attempts>=2) return false
+    const exe=join(dir,m.name), st=lstatSync(exe)
+    if (!st.isFile() || st.size!==m.size || sha256Sync(exe)!==m.sha256) return false
+    writeJsonSync(file,counted(m))
+    const child=spawn(exe,['/S'],{detached:true,stdio:'ignore',env:launchEnv(),cwd:dir,windowsHide:true})
+    child.once('error',()=>{})
+    child.unref()
+    return true
+  } catch { return false }
+}
 
 export function installUpdater({win,page,trusted,connected,disconnect}) {
   const mode=installMode()
@@ -329,7 +382,9 @@ export function installUpdater({win,page,trusted,connected,disconnect}) {
   // was staged or applied): the page says so once; the marker is cleared.
   const was=parseVersion(readSettings().from)
   const updatedFrom=was && compareVersions(current,was)>0 ? was.text : null
-  if (was) void writeSettings({from:null}).catch(()=>{})
+  // Kept while a staged installer still waits (a link launch, or one that
+  // has not run yet), so the start after it installs still says "Updated".
+  if (was && (updatedFrom || !existsSync(stageDir()))) void writeSettings({from:null}).catch(()=>{})
   // Which builds update themselves (download + install without a click).
   const self=mode==='nsis' || mode==='appimage'
   const view=()=>({version,mode,modeLabel:MODES[mode],status,error,note,test:!!source().test,
@@ -349,7 +404,24 @@ export function installUpdater({win,page,trusted,connected,disconnect}) {
   }
   const set=changes=>{ status=changes.status ?? status; error=changes.error ?? null; note=changes.note ?? null; emit() }
 
+  // A verified installer staged by an earlier run that did not install it
+  // at start (a link launch, or the start that just ran it failed once) is
+  // this run's ready update: no second download, and quitting installs it.
+  // Checks wait for this.
+  const adopted=(async()=>{
+    if (mode!=='nsis' || !auto || offByEnv()) return
+    const m=await readManifest()
+    if (!m || m.bad || compareVersions(m.v,current)<=0 || m.attempts>=2) return
+    const file=join(stageDir(),m.name)
+    const stat=await fsp.lstat(file).catch(()=>null)
+    if (!stat?.isFile() || stat.size!==m.size || await sha256(file).catch(()=>null)!==m.sha256) return
+    if (status!=='idle' || ready) return
+    ready={kind:'nsis',file,name:m.name,sha256:m.sha256,size:m.size,version:m.version,staged:true}
+    set({status:'ready'})
+  })().catch(()=>{})
+
   async function check() {
+    await adopted
     if (checking) return checking
     if (downloading || installing || status==='ready') return view()
     if (Date.now()-lastCheck<3000) return view()
@@ -583,12 +655,23 @@ export function installUpdater({win,page,trusted,connected,disconnect}) {
       if (status==='available' && pending && (self || mode==='portable' || mode==='deb')) await fetchFile()
     } finally { quiet=false; emit() }
   }
-  // A few seconds after the page first loads, then every 6 hours.
+  // A few seconds after the page first loads; then once 6 hours have passed
+  // since the last check (automatic or Check now, failed ones included) by
+  // the wall clock, since timers stand still while the PC sleeps. Looked at
+  // every 15 minutes and 20 s after the PC wakes up (time for the network to
+  // come back), so waking often never checks more often than that.
+  const EVERY=6*3600*1000, WAKE_MS=20000
+  let wake=null
+  const due=()=>{
+    const age=Date.now()-lastCheck
+    if (!lastCheck || age>=EVERY || age<0) void autoRun()
+  }
   win.webContents.once('did-finish-load',()=>{
     if (autoUsed) return
     autoUsed=true
     setTimeout(()=>{ void autoRun() },3000)
-    setInterval(()=>{ void autoRun() },6*3600*1000).unref?.()
+    setInterval(due,15*60*1000).unref?.()
+    powerMonitor.on('resume',()=>{ clearTimeout(wake); wake=setTimeout(due,WAKE_MS) })
   })
   ipcMain.handle('updater',async(e,op,arg)=>{
     if (!trusted(e)) return {error:'Unavailable'}
@@ -639,6 +722,24 @@ export function installUpdater({win,page,trusted,connected,disconnect}) {
       // automatic; otherwise it goes, as an unused download does.
       if (ready.kind==='nsis' && (!auto || offByEnv())) { try { rmSync(stageDir(),{recursive:true,force:true}) } catch { /* left for the next start */ } }
     }
+  })
+  // Windows signing out or shutting down (and Linux/macOS shutdown) is never
+  // a quit that installs: nothing may hold it up or be cut off half-way.
+  // The next start installs instead. A sign-out another app cancelled
+  // (query-session-end with no session-end) counts for a minute.
+  let ended=false, endingAt=0
+  win.on('query-session-end',()=>{ endingAt=Date.now() })
+  win.on('session-end',()=>{ ended=true })
+  powerMonitor.on('shutdown',()=>{ ended=true })
+  const ending=()=>ended || (endingAt>0 && Date.now()-endingAt<60000)
+  // A normal quit (the window closed with "Close: Quit", the tray's Quit,
+  // Quit in the crash prompt...; never closing to the tray) installs the
+  // staged Windows update silently, so the next launch is already new.
+  // 'quit' is the last, uncancellable step: by then every window is closed
+  // and the server connection is gone. Restart to update ran its own.
+  app.once('quit',()=>{
+    if (mode!=='nsis' || !auto || offByEnv() || ending() || installing || ready?.launched) return
+    if (installStagedAtQuit() && ready) ready.launched=true
   })
   return {view}
 }
