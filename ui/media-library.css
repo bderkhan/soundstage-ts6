@@ -265,3 +265,30 @@ input.ml-vol{width:72px;flex:none;margin:0;padding:0;height:16px;accent-color:va
 #mlStage .ml-stagemsg .oa-btn{padding:0 12px}
 
 @media (max-height:640px){.ml-space{gap:6px;padding:10px 14px}.ml-filter{padding:8px 14px 6px}}
+
+/* ---------- Folders (wave029): breadcrumb + filter over the listed files ---------- */
+.ml-crumbs{display:flex;align-items:center;gap:4px;min-width:0;height:28px}
+.ml-crumbs[hidden]{display:none}
+#sideFiles .ml-crumbs .ml-up{width:28px;height:28px;flex:none;margin-inline-start:-6px}
+#sideFiles .ml-crumbs .ml-up .ic{width:16px;height:16px}
+.ml-trail{display:flex;align-items:center;min-width:0;margin:0;padding:0;list-style:none;font-size:13px}
+.ml-trail>li{display:flex;align-items:center;min-width:0;flex:0 1 auto}
+.ml-trail>li:last-child{flex:0 0 auto;max-width:60%}
+.ml-trail>li+li::before{content:"\203A";flex:none;padding:0 5px;color:var(--oa-ink3)}
+.ml-crumb{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#sideFiles button.ml-crumb{display:block;height:24px;padding:0 4px;border-radius:3px;background:none;color:var(--oa-ink2);font-size:13px;font-weight:500;text-align:start}
+#sideFiles button.ml-crumb:hover{background:var(--oa-s3);color:var(--oa-ink)}
+span.ml-crumb{padding:0 4px;color:var(--oa-ink);font-weight:700}
+.ml-find{height:32px;gap:6px;padding:0 4px 0 10px}
+.ml-find>.ic{margin-left:0;width:15px;height:15px;flex:none;color:var(--oa-ink3)}
+.ml-find.is-on>.ic:first-child{color:var(--oa-ink2)}
+.ml-find input{all:unset;flex:1;min-width:0;height:100%;font:inherit;color:var(--oa-ink)}
+.ml-find input::placeholder{color:var(--oa-ink3)}
+#sideFiles .ml-find .oa-icbtn{width:26px;height:26px;flex:none}
+#sideFiles .ml-find .oa-icbtn .ic{width:14px;height:14px;margin:0;color:var(--oa-ink2)}
+#sideFiles .ml-find .oa-icbtn[hidden]{display:none}
+.ml-size.is-unknown{color:var(--oa-ink3)}
+.ml-none__head{font-size:13.5px;font-weight:600;color:var(--oa-ink)}
+.ml-state .ml-none__head+.oa-hint{margin:0;text-align:start}
+.ml-none__acts{display:flex;gap:6px;flex-wrap:wrap}
+@media (max-height:640px){.ml-find{height:30px}}
