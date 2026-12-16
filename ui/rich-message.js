@@ -29,8 +29,9 @@ export function mentions(text,nick){
   }
   return found
 }
+// Never inside code, markup or a web address (clickable or not).
 function highlight(body,nick){
-  const walk=document.createTreeWalker(body,NodeFilter.SHOW_TEXT,{acceptNode:n=>n.parentElement.closest('code,.richMark,.richLink')?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT})
+  const walk=document.createTreeWalker(body,NodeFilter.SHOW_TEXT,{acceptNode:n=>n.parentElement.closest('code,.richMark,.richLink,.richAddr')?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT})
   const nodes=[]
   while(walk.nextNode()) nodes.push(walk.currentNode)
   for(const node of nodes){
@@ -44,6 +45,15 @@ function highlight(body,nick){
     }
     if(ranges.length) body.mentioned=true
   }
+}
+// Links off: the address stays plain text in a bare span, so a mention is
+// never found inside it and the Links filter still knows it is there.
+function plainAddress(text){
+  if(!webAddress(text)) return text
+  const node=document.createElement('span')
+  node.className='richAddr'
+  node.textContent=text
+  return node
 }
 function link(text){
   const url=webAddress(text)
@@ -67,7 +77,7 @@ function inline(parent,line,links){
   for(const match of line.matchAll(tokens)){
     const [token,ticks,literal,address]=match, i=match.index, end=i+token.length
     if(address){
-      parent.append(line.slice(start,i),links?link(address):address)
+      parent.append(line.slice(start,i),links?link(address):plainAddress(address))
       start=end
       continue
     }
@@ -128,6 +138,26 @@ export function registerDecorator(fn){
 // highlight (sets body.mentioned). Both only wrap text, never change it.
 // options.message: the chat message being rendered, for decorators.
 export function richMessage(text,{links=false,mention,message}={}){
+  const body=format(text,links)
+  if(mention) highlight(body,mention)
+  for(const fn of [...decorators]){
+    try { fn(body,{text,message,links,mention}) } catch { /* the message renders without it */ }
+  }
+  return body
+}
+// What a received message holds for the reader, decided once at arrival so
+// the highlight, the Mentions me filter and the mention sound agree (Wave
+// 029): mention = the given nickname outside code, markup and web addresses,
+// exactly where richMessage would highlight it; links = parsed http(s)
+// addresses outside code, whether or not links are clickable. Nothing is
+// fetched; decorators do not run.
+export function analyze(text,nick){
+  if(typeof text!=='string' || !text) return {mention:false,links:false}
+  const body=format(text,false)
+  if(nick) highlight(body,nick)
+  return {mention:!!body.mentioned,links:!!body.querySelector('.richAddr')}
+}
+function format(text,links){
   const body=document.createElement('p')
   body.className='richMessage'
   // Keep the separators themselves, including CRLF and trailing blank lines.
@@ -156,10 +186,6 @@ export function richMessage(text,{links=false,mention,message}={}){
       inline(quote,line.slice(prefix?.[0].length),links)
       body.append(quote)
     }else inline(body,line,links)
-  }
-  if(mention) highlight(body,mention)
-  for(const fn of [...decorators]){
-    try { fn(body,{text,message,links,mention}) } catch { /* the message renders without it */ }
   }
   return body
 }
