@@ -1,8 +1,9 @@
 import {icon} from './icons.js'
+// Channel facts for the voice row's hover/focus detail (topic, Limit, Talk power…).
+import {detailOf as rowDetail} from './channel-facts.js'
 import {userNotes} from './user-notes.js'
 // Channel icons (TeamSpeak built-in or the server's own; the lock wins).
 import {channelGlyph} from './ts-icons.js'
-import {detailOf} from './channel-facts.js'
 
 const el=(tag,cls,text='')=>{
   const node=document.createElement(tag)
@@ -314,7 +315,7 @@ export function createChannelTree({choose,renderPeer,openChat,drop,join=null,bro
       branch.row=row
       // Hover/focus detail: topic and channel facts (Limit, Talk power,
       // Default, Temporary). The row itself stays about voice: no badges.
-      const detail=detailOf(c)
+      const detail=rowDetail(c)
       row.title=c.name+(detail?'\n'+detail:'')
       if(detail) row.setAttribute('aria-description',detail)
       row.append(channelGlyph(c),el('span','channelName',c.name))
