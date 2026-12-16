@@ -264,10 +264,13 @@ export function createModeration({api,select,onPoke,user={}}){
         return b
       }))
     }
+    // Inside a flyout the panel grows or shrinks: keep it inside the window.
+    const refit=()=>{ const panel=head.closest('.av-sub'); if(panel?.isConnected) place(panel) }
     head.onclick=()=>{
       const open=box.hidden
       box.hidden=!open; head.setAttribute('aria-expanded',String(open))
-      if(open && !loaded) void load()
+      if(open && !loaded) void load().then(refit)
+      refit()
       if(open) box.querySelector('button')?.focus()
     }
     head.onkeydown=e=>{

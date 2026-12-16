@@ -523,6 +523,9 @@ export function createServerAdmin({api}){
   iconButton.onclick=()=>openIconPicker({kind:'server',name:server,icon:serverIcon})
   info.refresh.after(iconButton)
   const span=s=>{const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return d?`${d} d ${h} h`:h?`${h} h ${m} min`:`${m} min`}
+  // Welcome and host messages use TeamSpeak BBCode ([URL]…[/URL], [B]…):
+  // shown as plain text without the tags (still never markup or links).
+  const plain=t=>String(t ?? '').replace(/\[\/?(?:url|b|i|u|s|color|size|center|left|right|img|hr)(?:=[^\]]*)?\]/gi,'').trim()
   function renderInfo(){
     const d=data.info
     info.body.replaceChildren()
@@ -531,11 +534,11 @@ export function createServerAdmin({api}){
     const facts=[['Name',d.name],['Version',d.version],['Platform',d.platform],['Uptime',d.uptime!=null?span(d.uptime):null],
       ['Slots',d.clients!=null && d.maxClients!=null?`${d.clients} of ${d.maxClients} used`+(d.reserved?` · ${d.reserved} reserved`:''):d.maxClients!=null?`${d.maxClients} slots`:null],
       ['Channels',d.channels!=null?String(d.channels):null],['Created',d.created?clock(d.created*1000):null]].filter(([,v])=>v!=null && v!=='')
-    info.body.append(el('dl',{class:'adminFactsList'},...facts.flatMap(([k,v])=>[el('dt',{text:k}),el('dd',{},el('bdi',{text:v}))])),
-      el('h3',{text:'Welcome message'}),el('p',{class:'adminWelcome',text:d.welcome||'No welcome message.'}),
-      d.hostMessage && el('h3',{text:'Host message'}),d.hostMessage && el('p',{class:'adminWelcome',text:d.hostMessage}),
+    info.body.append(...[el('dl',{class:'adminFactsList'},...facts.flatMap(([k,v])=>[el('dt',{text:k}),el('dd',{},el('bdi',{text:v}))])),
+      el('h3',{text:'Welcome message'}),el('p',{class:'adminWelcome',text:plain(d.welcome)||'No welcome message.'}),
+      plain(d.hostMessage) && el('h3',{text:'Host message'}),plain(d.hostMessage) && el('p',{class:'adminWelcome',text:plain(d.hostMessage)}),
       // What the server refused, in its own words, after what it did say.
-      ...d.notes.map(n=>el('p',{class:'adminHint',text:n})))
+      ...d.notes.map(n=>el('p',{class:'adminHint',text:n}))].filter(Boolean))
     if(infoForm.hidden){ infoName.value=d.name ?? ''; infoWelcome.value=d.welcome ?? '' }
   }
   const loadInfo=()=>load('info',info,'serverInfo',renderInfo,'Loading server info…')
