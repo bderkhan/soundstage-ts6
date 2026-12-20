@@ -29,7 +29,13 @@
 // desc (built per provider): {url, headers, rateIn, rateOut, model, session
 // (the session.update message), update(instructions) -> message, transcribe
 // (bool: session asks for input transcription), maxOutput (bool: the
-// response cap field is accepted), resume ({kind:'xai', id}|null), probe}.
+// response cap field is accepted), resume ({kind:'xai', id}|null), probe,
+// and optional: truncate:false (no conversation.item.truncate), quiet
+// (RegExp of non-fatal error codes to ignore), autoTurns (the server takes
+// turns by itself, e.g. spicy-live-2: commit ends the turn with a silence
+// tail instead of commit + response.create, barge-in stops playback here).
+// SpicyAPI extras: 'spicy.usage' {cost_usd} -> usage {usd}; after
+// 'spicy.session_expired' the close reports 'down' (one fresh session).
 import {ProviderError, closeKind, socket} from './endpoints.mjs'
 
 const b64 = int16 => Buffer.from(int16.buffer, int16.byteOffset, int16.byteLength).toString('base64')
@@ -57,14 +63,15 @@ const errorKind = code => /model|not[_ ]?found|unknown/i.test(code) ? 'notFound'
 export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}) {
   const ws = await openWithProbe(t, desc.url, {headers: desc.headers, signal}, desc.probe, desc.model)
   let closed = false, responding = false, pending = false, itemId = null, inSamples = 0, outSamples = 0, transcript = '', configured = false
-  let conversationId = null, resumeChecked = false, seeded = false
+  let conversationId = null, resumeChecked = false, seeded = false, expired = false
   const tags = [], items = new Map()
   const send = message => { if (!closed && ws.readyState === 1) ws.send(JSON.stringify(message)) }
   // Native resume asked for but not confirmed: carry the conversation as text.
   const seedNow = () => { if (!seeded && desc.seedInstructions && desc.update) { seeded = true; send(desc.update(desc.seedInstructions)) } }
+  let closedByUs = false
   const close = (code = 1000) => {
     if (closed) return
-    closed = true
+    closed = true; closedByUs = true
     try { ws.close(code) } catch {}
   }
   let settle
@@ -76,7 +83,8 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
   ready.catch(() => {})
   signal?.addEventListener('abort', () => close(), {once: true})
   ws.addEventListener('close', event => {
-    const kind = closeKind(event.code)
+    // The provider's time limit (not ours, not a Pause): one fresh session.
+    const kind = expired && !closedByUs ? 'down' : closeKind(event.code)
     closed = true
     // Refused before the session was configured: a bad model, key or quota.
     settle(new ProviderError(t.provider, kind === 'refused' ? 'refused' : kind === 'rate' ? 'rate' : kind ? 'down' : 'request'))
@@ -140,10 +148,18 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
         if (wasResponding) onEvent('done', {status: event.response?.status ?? 'completed'})
         break
       }
+      case 'spicy.usage': {
+        const usd = Number(event.cost_usd)
+        if (Number.isFinite(usd) && usd >= 0 && usd < 100) onEvent('usage', {usd})
+        break
+      }
+      case 'spicy.session_expired': expired = true; break
       case 'error': {
         const code = String(event.error?.code ?? event.error?.type ?? '')
         // Cancelling with nothing to cancel, or a reply already running, is harmless.
         if (/no_active_response|response_cancel_not_active|cancel|already_has_active_response/i.test(code)) break
+        // Events this provider does not take (the session goes on).
+        if (desc.quiet?.test(code)) break
         const error = new ProviderError(t.provider, errorKind(code))
         if (!configured) settle(error)
         onEvent('error', error.message)
@@ -159,10 +175,21 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
   }
   await ready
   if (desc.resume?.id && !resumeChecked) seedNow()
+  // Server-side turns: ~0.8 s of silence after the speaker's last frame lets
+  // its VAD end the turn (TeamSpeak sends nothing while nobody talks).
+  const tail = () => {
+    const chunk = Math.round(desc.rateIn / 10)
+    for (let i = 0; i < 8; i++) send({type: 'input_audio_buffer.append', audio: b64(new Int16Array(chunk))})
+  }
   return {
     rateIn: desc.rateIn, rateOut: desc.rateOut,
     ready: Promise.resolve(),
     hears: desc.transcribe ? 'transcript' : null,
+    // A server that answers by itself can't keep speech as unanswered context.
+    ...(desc.autoTurns ? {contextAudio: false} : {}),
+    // Instructions fixed when the session opened (SpicyAPI): a new persona
+    // needs a fresh session.
+    fixedInstructions: !desc.update,
     get resume() { return conversationId ? {kind: 'xai', id: conversationId} : null },
     get speaking() { return responding },
     get busy() { return responding || pending },
@@ -172,22 +199,31 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
       send({type: 'input_audio_buffer.append', audio: b64(int16)})
     },
     commit({speaker, respond = true, group = false, tag} = {}) {
+      if (desc.autoTurns) {
+        // Transcript lines still map to the asker; respond:false is not
+        // possible here (the runtime gates by name on this PC instead).
+        tags.push(tag ?? null); if (tags.length > 32) tags.shift()
+        if (respond) tail()
+        return
+      }
       if (speaker) send({type: 'conversation.item.create', item: {type: 'message', role: 'user', content: [{type: 'input_text', text: `[Speaker: ${speaker}]`}]}})
       if (desc.transcribe) { tags.push(tag ?? null); if (tags.length > 32) tags.shift(); if (items.size > 64) items.delete(items.keys().next().value) }
       send({type: 'input_audio_buffer.commit'})
       if (respond) reply(group)
     },
-    respond({group = false} = {}) { if (!responding && !pending) reply(group) },
-    discard() { send({type: 'input_audio_buffer.clear'}) },
+    respond({group = false} = {}) { if (desc.autoTurns) return tail(); if (!responding && !pending) reply(group) },
+    discard() { if (!desc.autoTurns) send({type: 'input_audio_buffer.clear'}) },
     ask(text, {speaker, group = false} = {}) {
       send({type: 'conversation.item.create', item: {type: 'message', role: 'user', content: [{type: 'input_text', text: speaker ? `${speaker}: ${text}` : text}]}})
       reply(group)
     },
     cancel({playedMs = 0} = {}) {
       const wasResponding = responding || pending
+      // Deltas of the stopped reply are dropped here until the next one
+      // (responding stays false), also where the server ignores the cancel.
       responding = false; pending = false
-      send({type: 'response.cancel'})
-      if (itemId) send({type: 'conversation.item.truncate', item_id: itemId, content_index: 0, audio_end_ms: Math.max(0, Math.round(playedMs))})
+      if (!desc.autoTurns) send({type: 'response.cancel'})
+      if (itemId && desc.truncate !== false) send({type: 'conversation.item.truncate', item_id: itemId, content_index: 0, audio_end_ms: Math.max(0, Math.round(playedMs))})
       return wasResponding
     },
     // A room note (1:1 <-> group) rides along with the instructions.

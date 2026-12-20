@@ -731,7 +731,7 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
   function scheduleSleep(inst) {
     clearTimeout(inst.sleepTimer)
     if (!inst.group || gateOf(inst) !== 'hybrid' || !inst.adapter || inst.paused) return
-    const ms = providers.BILLING[voiceKind(inst)] === 'minutes' ? inst.agent.followUpSec * 1000 + 600 : WARM_MS
+    const ms = providers.idleBilled(voiceKind(inst), inst.agent.voice.model) ? inst.agent.followUpSec * 1000 + 600 : WARM_MS
     inst.sleepTimer = setTimeout(() => {
       if (!inst.group || gateOf(inst) !== 'hybrid' || inst.paused || inst.left || !inst.adapter) return
       if (speakingNow(inst) || inst.adapter.busy || inst.floor) return scheduleSleep(inst)
@@ -1066,7 +1066,8 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
   async function applySaved(inst, prev) {
     const fresh = store.agent(inst.agent.id)
     if (!fresh || inst.left) return {ok: true}
-    const swap = sessionKey(prev) !== sessionKey(fresh)
+    // A provider that fixes the persona per session (SpicyAPI) gets a fresh one.
+    const swap = sessionKey(prev) !== sessionKey(fresh) || (!!inst.adapter?.fixedInstructions && prev?.instructions !== fresh.instructions)
     const oldName = inst.providerName ?? providerNameOf(prev)
     inst.agent = fresh
     const nowVoice = fresh.mode !== 'text'

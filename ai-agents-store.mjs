@@ -64,7 +64,8 @@ function model(value, fallback = '') {
 }
 function voiceId(value, fallback = '') {
   if (value === undefined || value === null || value === '') return fallback
-  if (typeof value !== 'string' || value.length > 64 || !/^[\w.-]+$/.test(value)) refuse('Choose a voice from the list.')
+  // Voice IDs, or preset names with single inner spaces (SpicyAPI "Bella Bright").
+  if (typeof value !== 'string' || value.length > 64 || !/^[\w.-]+(?: [\w.-]+)*$/.test(value)) refuse('Choose a voice from the list.')
   return value
 }
 export function validKey(key, provider) {
@@ -242,7 +243,7 @@ export function createAgentStore() {
     return {
       id: before?.id ?? newId('a'), name: name(input.name ?? before?.name), color, mode,
       engine: mode === 'text' ? 'text' : vp === 'pipeline' ? 'pipeline' : 'realtime',
-      text: {credentialId: textCred, model: textModel, maxTokens: Math.round(num(t.maxTokens, 16, 4000, 400)), temperature: num(t.temperature, 0, 2, 0.7), api: pick(t.api, ['responses', 'chat'], tp === 'compat' || tp === 'google' ? 'chat' : 'responses')},
+      text: {credentialId: textCred, model: textModel, maxTokens: Math.round(num(t.maxTokens, 16, 4000, 400)), temperature: num(t.temperature, 0, 2, 0.7), api: pick(t.api, ['responses', 'chat'], tp === 'compat' || tp === 'google' || tp === 'spicyapi' ? 'chat' : 'responses')},
       voice: {provider: vp, credentialId: voiceCred, model: voiceModel, voice: voiceId(v.voice, DEFAULTS[vp]?.voice ?? ''),
         elevenAgentId: before?.voice?.elevenAgentId ?? null, elevenSynced: before?.voice?.elevenSynced ?? null,
         stt: {credentialId: sttCred, model: model(stt.model, '')}, tts: {credentialId: ttsCred, voice: voiceId(tts.voice, ''), model: model(tts.model, '')}},

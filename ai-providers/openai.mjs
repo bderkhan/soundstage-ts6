@@ -78,8 +78,10 @@ export async function responses({t, key, model, system, messages, maxTokens, tem
 }
 
 // POST {base}/v1/chat/completions (OpenAI, xAI legacy, OpenAI-compatible).
-export async function chat({t, key, model, system, messages, maxTokens, temperature, signal, onDelta, path = '/v1/chat/completions', headers = key ? auth(key) : {}}) {
-  const body = {model, stream: true, stream_options: {include_usage: true}, max_tokens: maxTokens,
+// usageOption:false leaves stream_options out (providers that always send
+// usage in the final chunk, e.g. SpicyAPI, and may refuse unknown fields).
+export async function chat({t, key, model, system, messages, maxTokens, temperature, signal, onDelta, path = '/v1/chat/completions', headers = key ? auth(key) : {}, usageOption = true}) {
+  const body = {model, stream: true, ...(usageOption ? {stream_options: {include_usage: true}} : {}), max_tokens: maxTokens,
     messages: [...(system ? [{role: 'system', content: system}] : []), ...messages.map(m => ({role: roleOf(m.role), content: m.content}))]}
   if (Number.isFinite(temperature)) body.temperature = temperature
   const response = await request(t, `${t.http}${path}`, {method: 'POST', headers: {...headers, 'Content-Type': 'application/json', Accept: 'text/event-stream'}, body: JSON.stringify(body), signal})

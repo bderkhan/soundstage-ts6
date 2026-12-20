@@ -7,8 +7,9 @@
 //   TTS: ElevenLabs multi-context WebSocket (48 kHz, eleven_v4_turbo),
 //        OpenAI "Realtime-mini speak" (a Realtime session, 24 kHz; replaces
 //        /audio/speech gpt-4o-mini-tts / tts-1*, shut down 2027-01-06),
-//        Cartesia Sonic /tts/bytes (24 kHz), or OpenAI-compatible
-//        /audio/speech (24 kHz).
+//        Cartesia Sonic /tts/bytes (24 kHz), SpicyAPI /v1/audio/speech
+//        (streamed 24 kHz PCM, or a decoded WAV clip for Spicy Voice 1),
+//        or OpenAI-compatible /audio/speech (24 kHz).
 // The LLM reply streams into a sentence chunker that feeds TTS. Barge-in
 // aborts the LLM request (its socket closes) and the TTS piece/context.
 // The conversation lives in the runtime (`history`, passed in), so Pause
@@ -17,6 +18,7 @@ import * as eleven from './elevenlabs.mjs'
 import * as openai from './openai.mjs'
 import * as compat from './compat.mjs'
 import * as cartesia from './cartesia.mjs'
+import * as spicyapi from './spicyapi.mjs'
 
 const MAX_BUFFER_S = 15
 const HISTORY = 12
@@ -95,7 +97,7 @@ export async function createPipeline({stt, llm, tts, system, maxTokens, signal, 
     let o = 0
     for (const b of buffer) { pcm.set(b, o); o += b.length }
     buffer = []; buffered = 0
-    const lib = stt.kind === 'compat' ? compat : stt.kind === 'cartesia' ? cartesia : openai
+    const lib = stt.kind === 'compat' ? compat : stt.kind === 'cartesia' ? cartesia : stt.kind === 'spicyapi' ? spicyapi : openai
     return lib.transcribe({t: stt.t, key: stt.key, model: stt.model, pcm, rate: rateIn, signal: lifeSignal})
   }
   const remember = entry => { history.push(entry); while (history.length > HISTORY) history.shift() }
@@ -112,7 +114,7 @@ export async function createPipeline({stt, llm, tts, system, maxTokens, signal, 
         const onPcm = (pcm, rate) => { if (!t.cancelled) { t.audio = true; onAudio(pcm, rate) } }
         if (realtimeSpeak) await (await realtimeSpeaker()).speak(piece, onPcm, turnSignal)
         else {
-          const lib = tts.kind === 'compat' ? compat : tts.kind === 'cartesia' ? cartesia : openai
+          const lib = tts.kind === 'compat' ? compat : tts.kind === 'cartesia' ? cartesia : tts.kind === 'spicyapi' ? spicyapi : openai
           await lib.speech({t: tts.t, key: tts.key, model: tts.model, voice: tts.voice, input: piece, signal: turnSignal, onPcm})
         }
       })
