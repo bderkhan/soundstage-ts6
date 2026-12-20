@@ -166,7 +166,7 @@ function mixer({ live = false, onTicks = () => {}, onVolume = () => {} } = {}) {
       row.tick.disabled = !!item.off || !item.ticked && atMax
       row.check.classList.toggle('is-off', !item.ticked)
       if (item.ticked !== !!row.check.firstChild) row.check.replaceChildren(...item.ticked ? [icon('check')] : [])
-      row.note.textContent = item.gone ?? (item.waiting ? 'Not playing right now · added when it starts' : item.inside ? `Included with ${item.inside}` : item.untracked ? 'No alert on close' : item.quiet ? 'Not playing right now' : '')
+      row.note.textContent = item.gone ?? (item.waiting ? 'Not playing right now · added when it starts' : item.inside ? `Included with ${item.inside}` : item.untracked ? 'Soundstage can’t tell when this app closes' : item.quiet ? 'Not playing right now' : '')
       row.note.hidden = !row.note.textContent
       row.meter.hidden = !metered || !!(item.gone || item.waiting || item.inside)
       row.node.className = `mx__r${item.ticked ? '' : ' is-off'}${item.gone ? ' is-gone' : ''}${item.waiting ? ' is-wait' : ''}`
