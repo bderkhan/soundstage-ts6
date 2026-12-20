@@ -212,7 +212,9 @@ export function createPins({api,$,warn,current,history,select,askLink}){
     // A failed read never empties what was shown; it says why.
     lists.set(s.key,r?.error ? {...entry,loading:false,loaded:Date.now(),error:r.error,blind:r.refused==='read',again:false} : {...entry,pins:(r.pins ?? []).map(cleanPin).filter(Boolean),at:r.at,loading:false,loaded:Date.now(),error:'',blind:false,again:false})
     // Rights changed while this read was out: its answer may be stale.
-    if(entry.again){ const l=lists.get(s.key); if(l.error) lists.set(s.key,{...l,refused:false,loaded:0}); if(where()?.scopes.some(x=>x.key===s.key)) return void load(s,true) }
+    // (The grant already cleared the old refusal on this entry; a refusal
+    // set since then is newer than the grant and stays.)
+    if(entry.again){ const l=lists.get(s.key); if(l.error) lists.set(s.key,{...l,loaded:0}); if(where()?.scopes.some(x=>x.key===s.key)) return void load(s,true) }
     paint()
   }
   api.pinsEvents?.(value=>{
