@@ -19,18 +19,22 @@ import {createPortalShortcuts, portalTrigger} from './portal-shortcuts.mjs'
 // a release the engine made itself: worker gone, lock, suspend, recorder,
 // disconnect), and status views without key codes. Every hold that was
 // delivered down gets its release. Nothing runs on a fresh profile.
-export const HOLDS = ['ptt', 'ptw']
+// ws1..ws8: named whisper sets (ui/whisper-sets.js). The page says which set
+// a slot is on this server; the desktop and the hook only know the slot.
+export const SETS = Array.from({length: 8}, (_, i) => 'ws' + (i + 1))
+export const HOLDS = ['ptt', 'ptw', ...SETS]
 export const SLOTS = Array.from({length: 24}, (_, i) => 'sb' + (i + 1))
 export const PRESSES = ['clip', 'clipKeep', 'sbStop', 'mute', 'deafen', 'away', 'aiToggle', ...SLOTS]
-export const ACTIONS = [...HOLDS, ...PRESSES]
+// Sets last: on a clash the key you set for an action everywhere wins.
+export const ACTIONS = ['ptt', 'ptw', ...PRESSES, ...SETS]
 const DESKTOP = ['mute', 'deafen', 'away']
 // Presses main handles itself (onPress); the page gets no hotkey event for them.
 const MAIN = ['aiToggle']
 const NAMES = {ptt: 'Push to talk', ptw: 'Push to whisper', clip: 'Clip That', clipKeep: 'Keep the last clip off chat', sbStop: 'Stop all sounds', mute: 'Toggle mute', deafen: 'Toggle deafen', away: 'Toggle away', aiToggle: 'Pause/Play my AI agents'}
-const nameOf = action => NAMES[action] ?? `Soundboard slot ${action.slice(2)}`
+const nameOf = action => NAMES[action] ?? (SETS.includes(action) ? 'Whisper set ' : 'Soundboard slot ') + action.slice(2)
 // Stable portal ids: binding never changes the set (sb1..sb12 only, to keep
 // the desktop's dialog short).
-const PORTAL_IDS = ['ptt', 'ptw', 'clip', 'clipKeep', 'sbStop', 'mute', 'deafen', 'away', 'aiToggle', ...SLOTS.slice(0, 12)]
+const PORTAL_IDS = ['ptt', 'ptw', 'clip', 'clipKeep', 'sbStop', 'mute', 'deafen', 'away', 'aiToggle', ...SLOTS.slice(0, 12), ...SETS]
 export const APP_ID = 'io.github.soundstage_ts6.Soundstage'
 
 // DOM KeyboardEvent.code -> libuiohook key code (from uiohook-napi's
@@ -251,7 +255,7 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
       return {id, description: `Soundstage: ${nameOf(id)}`, trigger: bind ? portalTrigger(bind.code, bind.mods) : ''}
     })
   }
-  async function openPortal(keys) {
+  async function openPortal() {
     const p = portal = createPortalShortcuts({appId: APP_ID,
       onEdge: (id, down, {forced}) => {
         if (p !== portal) return
@@ -279,7 +283,8 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
       if (p !== portal) return
       portalState = 'open'
       // Confirmed once before: bind again quietly (the desktop keeps the triggers).
-      if (config.portalSetup) await bindPortal(keys)
+      // Keys as they are now: a whisper set's arrive just after connecting.
+      if (config.portalSetup) await bindPortal(plan().keys)
       else needsSetup = true
     } catch (e) {
       if (p !== portal) return
@@ -340,7 +345,7 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
     // Portal: Wayland, while connected and something wants it.
     const wantPortal = live && wayland && (Object.keys(keys).length > 0 || DESKTOP.some(a => desktopWanted[a]))
     if (!wantPortal) { if (portal) closePortal() }
-    else if (!portal && portalState !== 'error') void openPortal(keys)
+    else if (!portal && portalState !== 'error') void openPortal()
     // Suspended or locked: no new presses, and nothing stays held.
     if (recorderOpen() || locked) releaseHolds()
     notify()
@@ -435,7 +440,8 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
   }
 
   // Lock, sleep and app teardown release everything and pause the hook.
-  const pause = () => { if (!locked) { locked = true; sync() } }
+  // release: keys held in our own window (the page lets go of a whisper).
+  const pause = () => { if (!locked) { locked = true; sync(); send({release: true}) } }
   const resume = () => { if (locked) { locked = false; sync() } }
   for (const name of ['lock-screen', 'suspend']) powerMonitor.on(name, pause)
   for (const name of ['unlock-screen', 'resume']) powerMonitor.on(name, resume)
