@@ -5,7 +5,8 @@
 // ui/hotkeys-settings.js; this file only draws. Built from DOM nodes only.
 import {hotkeys} from './hotkeys.js'
 import {icon} from './icons.js'
-import {MAX_MEMBERS,MAX_ROOMS,MAX_SETS,NAME_MAX,physical,resolveSet,roomPaths,setAction,summary} from './whisper-sets.js'
+import {MAX_MEMBERS,MAX_ROOMS,MAX_SETS,NAME_MAX,physical,resolveRadio,resolveSet,roomPaths,setAction,summary} from './whisper-sets.js'
+import {denial} from './denial.js'
 
 const $=id=>document.getElementById(id)
 function h(tag,attrs={},...kids){
@@ -92,8 +93,9 @@ export function mountWhisperSets({whisper,keybinds,state}){
       c.name.textContent=set.name; c.edit.setAttribute('aria-label',`Edit ${set.name}`)
       c.key.textContent=set.bind?hotkeys.label(set.bind):'No key'
       c.key.classList.toggle('none',!set.bind)
-      c.text.textContent=problem?`${summary(r)} · ${problem}`:r.count || !set.bind?summary(r):`${summary(r)}. The key does nothing until someone in the set is here.`
-      c.text.classList.toggle('warn',!r.count || !!problem)
+      const empty=!r.count && !r.partial
+      c.text.textContent=problem?`${summary(r)} · ${problem}`:!empty || !set.bind?summary(r):`${summary(r)}. The key does nothing until someone in the set is here.`
+      c.text.classList.toggle('warn',empty || !!problem)
       paintReview(c.review,set,r)
     }
     order(panelList,sets.list.map(s=>cards.get(s.id).node))
@@ -119,7 +121,7 @@ export function mountWhisperSets({whisper,keybinds,state}){
   const rowNew=h('button',{type:'button',class:'oa-btn',id:'wsNew',text:'New set',onclick:()=>edit()})
   keybinds?.addSection(h('section',{class:'hk-section ws-section',id:'wsSets','aria-labelledby':'wsSetsHead'},
     h('div',{class:'hk-shead'},h('h4',{class:'hk-h',id:'wsSetsHead',text:'Whisper sets'}),rowNew),
-    h('p',{class:'hk-sub',text:'Hold a set’s key to talk only to its people. Your room can’t hear you while the key is down.'}),rowNote,rowList))
+    h('p',{class:'hk-sub',text:'Hold a set’s key to route your voice to its people, rooms or radio instead of talking to your room.'}),rowNote,rowList))
   const rows=new Map()
   function keyRow(id){
     const set=()=>sets.get(id)
@@ -159,13 +161,47 @@ export function mountWhisperSets({whisper,keybinds,state}){
   const keySlot=h('div',{class:'ws-keyslot'}), error=h('p',{class:'oa-err',id:'wsError',role:'alert'})
   const title=h('h2',{id:'wsTitle'}), save=h('button',{type:'submit',class:'oa-btn oa-btn--primary',id:'wsSave'})
   const del=h('button',{type:'button',class:'oa-btn oa-btn--quiet sh-left',id:'wsDelete',text:'Delete set'})
+  // People and Rooms share a direct list; Radio replaces it only on save.
+  const kinds=h('div',{class:'oa-seg',role:'radiogroup','aria-label':'Whisper targets'})
+  kinds.onkeydown=e=>{
+    const step={ArrowLeft:-1,ArrowUp:-1,ArrowRight:1,ArrowDown:1}[e.key]
+    if(!step) return
+    e.preventDefault()
+    const buttons=[...kinds.children], next=buttons[(buttons.indexOf(e.target)+buttons.length+step)%buttons.length]
+    next.click(); next.focus()
+  }
+  for(const kind of ['People','Rooms','Radio']){
+    const b=h('button',{type:'button',role:'radio',text:kind,onclick:()=>{ draft.tab=kind; error.textContent=''; paintDraft() }})
+    kinds.append(b)
+  }
+  const radio=h('fieldset',{class:'ws-radio'},h('legend',{text:'Talk to'}))
+  const choices=[['commander','Commanders'],['server','A server group'],['sub','Everyone in the rooms under mine'],['parent','Everyone in the room above mine'],['all','Everyone on the server']]
+  const places={all:'Anywhere on the server',current:'In my room',family:'My room and the rooms under it'}
+  const groups=h('select',{class:'rsel','aria-label':'Server group'})
+  const options=choices.map(([key,text])=>{
+    const pick=h('input',{type:'radio',name:'wsRadio',value:key}), count=h('span',{class:'ws-count'})
+    const row=h('div',{class:'ws-target'},h('label',{},pick,h('bdi',{text}),count))
+    pick.onchange=()=>{ draft.choice=key; error.textContent=''; paintDraft() }
+    const where=h('select',{class:'rsel','aria-label':text+' where'})
+    if(key==='server') row.append(groups)
+    if(key==='server' || key==='commander'){
+      for(const scope of Object.keys(places)) if(key==='commander' || scope!=='family') where.add(new Option(places[scope],scope))
+      where.onchange=()=>{ draft[key]=where.value; paintDraft() }
+      row.append(where)
+    }
+    radio.append(row)
+    return {key,pick,count,where}
+  })
+  groups.onchange=()=>{ draft.group=draft.groups.find(g=>g.id===groups.value); error.textContent=''; paintDraft() }
+  const warning=h('div',{class:'ws-warning'})
+  const help=h('p',{class:'ws-hint',text:'Only people in voice get it, not people just browsing. Away people still get it. Deafened people, and anyone who needs more whisper power than you, don’t — and the server won’t say.'})
   const form=h('form',{class:'ws-form',novalidate:true},
     h('div',{class:'oa-field'},h('label',{for:'wsName',text:'Name'}),h('div',{class:'oa-input'},nameInput)),
-    h('div',{class:'oa-input ws-find'},find),
+    kinds,radio,h('div',{class:'oa-input ws-find'},find),
     h('div',{class:'ws-lists'},
       h('fieldset',{},h('legend',{text:'People'}),peopleList),
       h('fieldset',{},h('legend',{text:'Rooms'}),h('p',{class:'ws-hint',text:'Everyone in the room hears you, whoever that is.'}),roomList)),
-    draftSum,h('section',{class:'ws-key','aria-label':'Key to hold'},keySlot),error,
+    draftSum,help,warning,h('section',{class:'ws-key','aria-label':'Key to hold'},keySlot),error,
     h('div',{class:'sh-actions'},del,h('button',{type:'button',class:'oa-btn',id:'wsCancel',text:'Cancel',onclick:()=>editor.close()}),save))
   const editor=h('dialog',{class:'sh-dlg ws-editor',id:'whisperSetEditor','aria-labelledby':'wsTitle'},h('div',{class:'sh-dlghd'},title),form)
   document.body.append(editor)
@@ -175,7 +211,10 @@ export function mountWhisperSets({whisper,keybinds,state}){
   function edit(id=null){
     const set=id && sets.get(id)
     if(!state() || !sets.ready || (!set && !sets.freeSlot)) return
-    draft={id,slot:set?.slot ?? sets.freeSlot,bind:set?.bind ?? null,members:new Map(),rooms:new Map(),old:new Map()}
+    const g=set?.group
+    draft={id,slot:set?.slot ?? sets.freeSlot,bind:set?.bind ?? null,members:new Map(),rooms:new Map(),old:new Map(),
+      tab:g?'Radio':set?.rooms.length && !set.members.length?'Rooms':'People',choice:g?.type==='everyone'?g.scope:g?.type ?? 'commander',
+      commander:g?.type==='commander'?g.scope:'all',server:g?.type==='server'?g.scope:'all',group:g?.type==='server'?g:null}
     if(set){
       for(const m of set.members) draft.members.set(m.uid,m)
       for(const x of resolved(set).rooms){
@@ -205,9 +244,63 @@ export function mountWhisperSets({whisper,keybinds,state}){
     box.onchange=()=>{ toggle(box.checked); paintDraft() }
     return node
   }
+  async function loadGroups(mine){
+    mine.groups=[]
+    groups.replaceChildren(new Option('Loading groups…','')); groups.disabled=true
+    const result=await whisper.radioGroups().catch(()=>null)
+    if(draft!==mine) return
+    const list=result?.value?.serverGroups
+    mine.groups=list ?? []
+    const selected=mine.group?.id
+    mine.group=mine.groups.find(g=>g.id===selected)
+    const prompt=!list?'Groups unavailable':!list.length?'No regular groups':selected?'Choose another group':'Choose a group'
+    groups.replaceChildren(new Option(prompt,''),...mine.groups.map(g=>new Option(g.name,g.id)))
+    groups.value=mine.group?.id ?? ''; groups.disabled=!list?.length
+    if(!list) mine.denied=denial({title:'Couldn’t list server groups.',text:'Try reopening this set or ask an admin.',detail:result?.detail})
+    paintDraft()
+  }
+  function rule(key){
+    if(key==='server') return {type:key,scope:draft.server,id:draft.group?.id,name:draft.group?.name}
+    return key==='commander'?{type:key,scope:draft.commander}:{type:'everyone',scope:key}
+  }
+  function paintRadio(s){
+    if(draft.choice==='server' && !draft.groups) void loadGroups(draft)
+    let selected
+    for(const {key,pick,count,where} of options){
+      const g=rule(key), ready=key!=='server' || !!g.id
+      const r=ready && resolveRadio(g,s)
+      pick.checked=key===draft.choice
+      if(pick.checked) selected=r
+      count.textContent=r?r.inVoice:'Choose a group'
+      for(const option of where.options){
+        const n=ready && resolveRadio({...g,scope:option.value},s)
+        const text=places[option.value]+(n?` · ${n.inVoice}`:'')
+        if(option.text!==text) option.text=text
+      }
+      where.value=g.scope
+    }
+    warning.replaceChildren()
+    if(!selected){
+      draftSum.textContent='Choose a server group to see who’s in voice.'
+      if(draft.denied) warning.append(draft.denied)
+      return
+    }
+    const {route,count,partial,why}=selected
+    draftSum.textContent=`Routes to ${route}. Numbers are who’s in voice there now${partial?' in the rooms you can see; others may match too':''}. TeamSpeak doesn’t confirm who heard you.`
+    if(!count && !partial) warning.append(denial({title:why,text:'Nobody will hear this radio right now.'}))
+  }
   function paintDraft(){
     const s=state()
     if(!draft || !s) return
+    const radioOn=draft.tab==='Radio'
+    for(const b of kinds.children){
+      b.setAttribute('aria-checked',String(draft.tab===b.textContent))
+      b.tabIndex=draft.tab===b.textContent?0:-1
+    }
+    radio.hidden=help.hidden=warning.hidden=!radioOn
+    find.parentNode.hidden=roomList.parentNode.parentNode.hidden=radioOn
+    peopleList.parentNode.hidden=draft.tab!=='People'; roomList.parentNode.hidden=draft.tab!=='Rooms'
+    if(radioOn) return paintRadio(s)
     const focused=document.activeElement?.closest?.('.ws-editor label.ws-pick')?.dataset.key
     const wanted=find.value.trim().toLocaleLowerCase(), hit=(...t)=>!wanted || t.some(x=>x.toLocaleLowerCase().includes(wanted))
     const where=new Map(s.channels.map(c=>[c.id,c.name])), people=new Map()
@@ -240,8 +333,12 @@ export function mountWhisperSets({whisper,keybinds,state}){
   form.onsubmit=e=>{
     e.preventDefault()
     if(!draft) return
-    const patch={name:nameInput.value,members:[...draft.members.values()],rooms:list(),bind:draft.bind}
-    const done=!patch.members.length && !patch.rooms.length ? {error:'Pick at least one person or room.'}
+    const group=draft.tab==='Radio'?rule(draft.choice):null
+    if(group?.type==='server' && (!group.id || groups.disabled)){
+      error.textContent='Choose a server group.'; groups.focus(); error.scrollIntoView({block:'center'}); return
+    }
+    const patch={name:nameInput.value,members:[...draft.members.values()],rooms:list(),group,bind:draft.bind}
+    const done=!group && !patch.members.length && !patch.rooms.length ? {error:'Pick at least one person or room.'}
       : draft.id ? sets.update(draft.id,patch) : sets.create(patch)
     if(done.error){ error.textContent=done.error; if(sets.nameError(nameInput.value,draft.id)) nameInput.focus(); return }
     editor.close()
