@@ -1,24 +1,32 @@
-// In-app updates. Automatic by default (like Discord): one quiet check a few
-// seconds after startup, then whenever 6 hours have passed (also checked
-// when the PC wakes up); a newer release is downloaded in the background and
-// checked against the release's SHA-256 checksums before it can be used.
-//   Windows installer: the verified installer waits in <userData>/pending-update
-//     and runs silently when you quit Soundstage (never while Windows signs
-//     out or shuts down), or at the next launch before the window opens (its
-//     own progress window, then Soundstage reopens; from the sign-in entry
-//     silently, reopening in the background), or at once with "Restart to
-//     update". A TeamSpeak link launch opens its link; the update waits.
-//   Linux AppImage: the verified file replaces the AppImage on disk right away
-//     (the running copy keeps working); the next start is the new version.
-//   Windows portable, Debian package, source builds: never replaced silently;
-//     the check only says a new version is available.
-// Never during a call: nothing restarts while you are connected. The switch
-// lives in main (<userData>/updates.json, on unless turned off) so it works
-// before the page loads; SOUNDSTAGE_UPDATES=off turns everything off for one
-// run (automated offline tests) without changing it. The page never supplies
-// a URL or a path: this module owns the release address, file names and
-// locations, and touches nothing else in userData.
-import {app, BrowserWindow, ipcMain, powerMonitor, shell} from 'electron'
+// In-app updates. Three modes, kept in main (<userData>/updates.json) so they
+// work before the page loads:
+//   auto    (default) nothing to click. Every normal start first shows the
+//           slate (ui/update-splash.html): Check, Download, Install, Start.
+//           While Soundstage runs, a newer release is also looked for every
+//           6 hours and when the PC wakes up, downloaded and verified in the
+//           background, and installed when you quit or at the next start.
+//   ask     the same download and check in the background; the page asks
+//           before anything installs.
+//   manual  no request at all until you select Check for updates.
+// What installing means depends on the build:
+//   Windows Setup: the verified installer waits in <userData>/pending-update
+//     and runs silently (/S; never its own window): with /LAUNCH it reopens
+//     Soundstage, from the sign-in entry in the background (/BACKGROUND), at
+//     quit (/S alone; never while Windows signs out or shuts down) not at all.
+//   Linux AppImage: the verified file replaces the AppImage on disk and the
+//     new one starts.
+//   Windows portable, Debian package: never replaced by Soundstage and no
+//     slate; the verified file is saved to Downloads for you. Source builds:
+//     git pull.
+// The slate stays on screen while files are replaced: Setup shows a picture
+// of it (slate.bmp, /SLATE) and the new AppImage draws its own before this
+// process goes (updater-relay.json).
+// Never during a call: nothing installs or restarts while you are connected,
+// and a TeamSpeak link opens at once. SOUNDSTAGE_UPDATES=off turns everything
+// off for one run (automated offline tests) without changing the mode. The
+// page never supplies a URL or a path: this module owns the release address,
+// file names and locations, and touches nothing else in userData.
+import {app, BrowserWindow, ipcMain, powerMonitor, screen, shell} from 'electron'
 import https from 'node:https'
 import http from 'node:http'
 import {createHash, randomBytes} from 'node:crypto'
@@ -56,6 +64,8 @@ export function compareVersions(a,b) {
   return 0
 }
 const current=parseVersion(version)
+// What's New: bundled, so it shows without any request (whats-new.json).
+const HIGHLIGHTS=(()=>{ try { return JSON.parse(readFileSync(join(import.meta.dirname,'whats-new.json'),'utf8')).releases } catch { return [] } })()
 
 // How this copy was installed decides which release file it can use.
 export function installMode() {
@@ -169,15 +179,26 @@ async function createTemp(dir,stem) {
 }
 const removeQuietly=path=>path ? fsp.rm(path,{force:true}).catch(()=>{}) : Promise.resolve()
 
-// ---- The automatic-update switch and the staged Windows installer.
-const SETTINGS='updates.json', STAGE='pending-update', MANIFEST='manifest.json'
+// ---- <userData>/updates.json, the staged update and the attempts cap.
+const SETTINGS='updates.json', STAGE='pending-update', MANIFEST='manifest.json', SLATE='slate.bmp', RELAY='updater-relay.json'
+const POLICIES=['auto','ask','manual']
+// An update that didn't install this often is left to you for a day: a
+// failing installer must never loop between closing and reopening Soundstage.
+const MAX_TRIES=2, TRY_AGAIN=24*3600*1000
 const userFile=name=>join(app.getPath('userData'),name)
+const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 // SOUNDSTAGE_UPDATES=off (main-process environment): no automatic check,
-// download or install in this run. The saved switch is not changed.
+// download or install in this run. The saved choice is not changed.
 export const offByEnv=()=>/^(?:off|0|false|no)$/i.test(process.env.SOUNDSTAGE_UPDATES ?? '')
-// updates.json: {v:1, auto, from?}. auto: on unless the user turned it off
-// (a missing or damaged file means on). from: the version that was running
-// when an update was staged or applied, so the next start can say "Updated".
+// updates.json: {v:1, auto, mode, from?, seen?, updated?, tries?}.
+//   mode  auto | ask | manual. Missing or damaged: auto, unless an older
+//         build saved auto:false (then manual). auto mirrors it for those.
+//   from  the version that was running when an update was staged or applied,
+//         so the next start knows it was updated.
+//   seen  the newest version whose What's New was shown, or the first
+//         version this profile ran (a fresh install has nothing new).
+//   updated {from,at}: the last update, for What's New.
+//   tries {version,n,at}: installs started for a version and not yet proven.
 function readSettings() {
   try {
     const file=userFile(SETTINGS), stat=lstatSync(file)
@@ -186,11 +207,25 @@ function readSettings() {
     return data?.v===1 ? data : {}
   } catch { return {} }
 }
-export const readAuto=()=>readSettings().auto!==false
-async function writeSettings(changes) {
-  const now=readSettings(), next={v:1,auto:now.auto!==false,...(parseVersion(now.from) ? {from:now.from} : {}),...changes}
-  if (next.from===null) delete next.from
-  await writeJson(userFile(SETTINGS),next)
+const policyOf=data=>POLICIES.includes(data.mode) ? data.mode : data.auto===false ? 'manual' : 'auto'
+const triesOf=(data,v)=>{
+  const t=data.tries
+  return t?.version===v && Number.isInteger(t.n) && Math.abs(Date.now()-t.at)<TRY_AGAIN ? t.n : 0
+}
+function merged(changes) {
+  const now=readSettings(), want={...now,...changes}, mode=policyOf({...now,...('mode' in changes ? {mode:changes.mode} : {})})
+  const next={v:1,auto:mode!=='manual',mode}
+  for (const name of ['from','seen']) if (parseVersion(want[name])) next[name]=want[name]
+  if (parseVersion(want.updated?.from) && Number.isFinite(want.updated.at)) next.updated={from:want.updated.from,at:want.updated.at}
+  if (parseVersion(want.tries?.version) && triesOf(want,want.tries.version)) next.tries=want.tries
+  return next
+}
+// One write at a time: each reads what the one before it saved.
+let writing=Promise.resolve()
+function writeSettings(changes) {
+  const run=writing.then(()=>writeJson(userFile(SETTINGS),merged(typeof changes==='function' ? changes(readSettings()) : changes)))
+  writing=run.catch(()=>{})
+  return run
 }
 // Small JSON files, 0600, written whole (temp + fsync + rename).
 async function writeJson(file,value) {
@@ -218,62 +253,93 @@ async function readManifest() {
 // One more try counted before an installer runs: two that never finished
 // (or failed) and the stage is dropped at the next start.
 const counted=m=>({v:1,version:m.version,name:m.name,sha256:m.sha256,size:m.size,attempts:m.attempts+1})
-// Before the main window opens (Windows installer builds only): runs a
-// verified installer staged by an earlier run and answers true when this
-// process should quit. A staged update older than or equal to this build
-// (it already installed), a switched-off one, a damaged one or one that
-// failed twice is removed. A normal start shows the update card and the
-// installer's progress, then Soundstage opens again. The sign-in entry
-// (--background) installs silently and reopens in the background (installer
-// /BACKGROUND). A TeamSpeak link launch opens its link at once: the update
-// installs when you quit (or at the next start) instead, so joining a server
-// never waits for an installer and the link never passes through one.
-export async function applyStagedUpdate({background=false,invite=false}={}) {
-  if (installMode()!=='nsis' || offByEnv()) return false
+// The update staged by an earlier run, for the builds that install it. One
+// that is already installed, damaged, not this build's file or failed twice
+// is removed here.
+async function stagedUpdate(mode) {
   const m=await readManifest()
-  if (!m) return false
-  if (m.bad || !readAuto() || compareVersions(m.v,current)<=0 || m.attempts>=2) { await dropStage(); return false }
-  if (invite) return false
-  const file=join(stageDir(),m.name)
-  try {
-    const stat=await fsp.lstat(file)
-    if (!stat.isFile() || stat.size!==m.size || await sha256(file)!==m.sha256) throw Error('changed')
-  } catch { await dropStage(); return false }
-  if (background) {
-    try {
-      await writeJson(join(stageDir(),MANIFEST),counted(m))
-      await launch(file,['/S','/BACKGROUND'])
-      return true
-    } catch { return false }
-  }
-  let splash
-  try {
-    await writeJson(join(stageDir(),MANIFEST),counted(m))
-    splash=await showSplash(m.version)
-    // The installer shows its own progress window, closes it and opens
-    // Soundstage again (/LAUNCH); it waits for this process to exit.
-    await launch(file,['/LAUNCH'])
-    // Long enough to read; then this process exits so the files are free.
-    await new Promise(resolve=>setTimeout(resolve,1500))
-    return true
-  } catch {
-    if (splash && !splash.isDestroyed()) splash.destroy()
-    return false
-  }
+  if (!m) return null
+  if (m.bad || compareVersions(m.v,current)<=0 || m.attempts>=MAX_TRIES || !assetNames(mode,m.version).includes(m.name)) { await dropStage(); return null }
+  return {...m,file:join(stageDir(),m.name)}
 }
-// The On Air "Updating vA to vB" card (ui/update-splash.html): local page,
-// sandboxed, no preload, no navigation.
-async function showSplash(to) {
-  const splash=new BrowserWindow({width:480,height:270,frame:false,resizable:false,maximizable:false,minimizable:false,fullscreenable:false,
-    show:false,center:true,title:'Updating Soundstage',backgroundColor:'#0b1526',
-    webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}})
-  splash.webContents.on('will-navigate',e=>e.preventDefault())
-  splash.webContents.setWindowOpenHandler(()=>({action:'deny'}))
-  splash.once('ready-to-show',()=>{ if (!splash.isDestroyed()) splash.show() })
-  const url=pathToFileURL(join(import.meta.dirname,'ui/update-splash.html'))
-  url.search=new URLSearchParams({from:version,to}).toString()
-  await splash.loadURL(url.href).catch(()=>{})
-  return splash
+// Checked before every use, not only after the download.
+async function intact(m) {
+  try {
+    const stat=await fsp.lstat(m.file)
+    return stat.isFile() && stat.size===m.size && await sha256(m.file)===m.sha256
+  } catch { return false }
+}
+// ---- The slate (ui/update-splash.html): a local page, sandboxed, no
+// preload, no navigation. Main sends it a stage and versions only; its one
+// control (#open) says "open Soundstage now" as an in-page hash change.
+// theme: only for the first moments of a restarted AppImage, which must not
+// open this profile's page storage while the old process still has it.
+const CHECK_MS=4000, STALL_MS=15000, SHOWN_MS=500, LAST_MS=350, FAILED_MS=2000, SWAP_MS=12000
+const SLATE_W=480, SLATE_H=270
+function updaterWindow(theme) {
+  const icon=process.platform==='linux' ? {icon:app.isPackaged ? join(process.resourcesPath,'icon.png') : join(import.meta.dirname,'assets/icon.png')} : {}
+  const area=screen.getPrimaryDisplay().workArea
+  const w=new BrowserWindow({width:SLATE_W,height:SLATE_H,x:area.x+Math.round((area.width-SLATE_W)/2),y:area.y+Math.round((area.height-SLATE_H)/2),
+    frame:false,resizable:false,maximizable:false,minimizable:false,fullscreenable:false,show:false,title:'Soundstage',backgroundColor:'#070e1c',...icon,
+    webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,...(theme ? {partition:'slate'} : {})}})
+  w.removeMenu()
+  w.webContents.on('will-navigate',e=>e.preventDefault())
+  w.webContents.setWindowOpenHandler(()=>({action:'deny'}))
+  const run=code=>w.webContents.executeJavaScript(code)
+  let loaded=false, state=null, shownAt=0, stagedAt=0, ours=false, seen
+  const onScreen=new Promise(resolve=>{ seen=resolve })
+  const push=()=>{ if (loaded && state && !w.isDestroyed()) run(`showStage(${JSON.stringify(state)})`).catch(()=>{}) }
+  const closed=new Promise(resolve=>w.on('closed',()=>{ seen(); if (!ours) resolve('closed') }))
+  const openNow=new Promise(resolve=>w.webContents.on('did-navigate-in-page',(_,url)=>{ if (url.endsWith('#open')) resolve('open') }))
+  w.webContents.once('did-finish-load',()=>{ loaded=true; push() })
+  w.once('ready-to-show',()=>{ if (!w.isDestroyed()) { shownAt=Date.now(); w.show(); seen() } })
+  const page=pathToFileURL(join(import.meta.dirname,'ui/update-splash.html'))
+  if (theme) page.search=`theme=${theme}`
+  void w.loadURL(page.href).catch(()=>{})
+  return {closed,openNow,
+    stage(next) { if (next.stage!==state?.stage) stagedAt=Date.now(); state={from:version,...next}; push() },
+    shown:ms=>Promise.race([onScreen,wait(ms)]),
+    // Once it shows, it neither flashes by nor skips its last words; a window
+    // that isn't on screen yet is never waited for.
+    async settle() { const left=Math.max(shownAt+SHOWN_MS,stagedAt+LAST_MS)-Date.now(); if (shownAt && left>0) await wait(left) },
+    theme:()=>Promise.race([run('document.documentElement.dataset.theme'),wait(500)]).then(t=>THEMES.includes(t) ? t : 'dark',()=>'dark'),
+    // What it shows right now as a bitmap file, and where (physical pixels):
+    // the switch that lets Setup keep the same picture on the same spot.
+    async picture(file) {
+      await Promise.race([run('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(1))))'),wait(400)])
+      const take=()=>w.webContents.capturePage(), image=await take().catch(()=>wait(150).then(take)), {width,height}=image.getSize()
+      await fsp.writeFile(file,bitmapFile(image.toBitmap(),width,height),{mode:0o600})
+      const {x,y}=process.platform==='win32' ? screen.dipToScreenRect(w,w.getBounds()) : w.getBounds()
+      return `/SLATE=${x},${y},${width},${height}`
+    },
+    close() { ours=true; if (!w.isDestroyed()) w.destroy() }}
+}
+const THEMES=['dark','onyx','ash']
+// BGRA pixels, top row first, to a 24-bit BMP (what Setup can draw).
+function bitmapFile(pixels,width,height) {
+  if (!width || !height || pixels.length!==width*height*4) throw Error('No picture')
+  const row=(width*3+3)&~3, out=Buffer.alloc(54+row*height)
+  out.write('BM'); out.writeUInt32LE(out.length,2); out.writeUInt32LE(54,10); out.writeUInt32LE(40,14)
+  out.writeInt32LE(width,18); out.writeInt32LE(height,22); out.writeUInt16LE(1,26); out.writeUInt16LE(24,28)
+  for (let y=0;y<height;y++) for (let x=0, from=y*width*4, to=54+(height-1-y)*row;x<width;x++, from+=4, to+=3) pixels.copy(out,to,from,from+3)
+  return out
+}
+// The process that takes over removes this file once its own slate is on
+// screen; only then does ours go. Also when it ends early, or takes too long.
+async function takenOver(child,file) {
+  for (const end=Date.now()+SWAP_MS;Date.now()<end && child.exitCode===null && existsSync(file);) await wait(50)
+  await removeQuietly(file)
+}
+const alive=pid=>{ try { process.kill(pid,0); return true } catch (err) { return err.code==='EPERM' } }
+async function readRelay() {
+  const file=userFile(RELAY)
+  if (!existsSync(file)) return null
+  try {
+    const r=JSON.parse(await fsp.readFile(file,'utf8'))
+    if (Number.isInteger(r.pid) && r.pid>1 && r.pid!==process.pid && Math.abs(Date.now()-r.at)<60000 && alive(r.pid)) return {pid:r.pid,theme:THEMES.includes(r.theme) ? r.theme : 'dark'}
+  } catch { /* not ours */ }
+  await removeQuietly(file)
+  return null
 }
 // Publish under the release name without replacing anything already there.
 async function publish(temp,dir,name) {
@@ -319,6 +385,36 @@ async function downloads() {
   await fsp.mkdir(dir,{recursive:true})
   return dir
 }
+// The running AppImage's file can be replaced: a regular file in a folder
+// this user may write to.
+async function replaceable() {
+  const target=process.env.APPIMAGE
+  if (!isAbsolute(target ?? '') || !(await fsp.lstat(target).catch(()=>null))?.isFile()) return false
+  try {
+    const temp=await createTemp(dirname(target),basename(target))
+    await temp.handle.close()
+    await removeQuietly(temp.path)
+    return true
+  } catch { return false }
+}
+// The verified AppImage takes the running one's place: an atomic rename (the
+// running copy keeps working from its mount), or across file systems a
+// checked copy beside it, then the rename.
+async function replaceFile(file,target,digest) {
+  if (!(await fsp.lstat(target).catch(()=>null))?.isFile()) fail('The AppImage was moved or replaced. The update was kept.')
+  await fsp.chmod(file,0o755)
+  try { await fsp.rename(file,target); return } catch (err) { if (err.code!=='EXDEV') throw err }
+  const temp=await createTemp(dirname(target),basename(target))
+  try {
+    const hash=createHash('sha256')
+    for await (const chunk of createReadStream(file)) { hash.update(chunk); await temp.handle.write(chunk) }
+    if (hash.digest('hex')!==digest) fail('The downloaded update changed on disk.')
+    await temp.handle.sync()
+    await temp.handle.chmod(0o755)
+    await temp.handle.close()
+    await fsp.rename(temp.path,target)
+  } catch (err) { await temp.handle.close().catch(()=>{}); await removeQuietly(temp.path); throw err }
+}
 // The launched process must not inherit the old AppImage mount or the test hook.
 function launchEnv() {
   const env={...process.env}, mount=env.APPDIR
@@ -330,6 +426,13 @@ function launchEnv() {
   }
   return env
 }
+// Setup's "/S /LAUNCH" with the slate beside it (as slate.bmp).
+async function setupArgs(card) {
+  try { return ['/S','/LAUNCH',await card.picture(join(stageDir(),SLATE))] } catch { return ['/S','/LAUNCH'] }
+}
+// The new AppImage gets the switches you started this one with (a profile
+// folder, for example), never a TeamSpeak link.
+const relaunchArgs=background=>app.isPackaged ? process.argv.slice(1).filter(a=>!/^(?:ts3server|tsserver):/i.test(a) && (background || a!=='--background')) : []
 function launch(file,args) {
   return new Promise((resolve,reject)=>{
     // The new AppImage (or portable build) shares this profile: it must not
@@ -337,7 +440,7 @@ function launch(file,args) {
     app.releaseSingleInstanceLock()
     const child=spawn(file,args,{detached:true,stdio:'ignore',env:launchEnv(),cwd:dirname(file),windowsHide:false})
     child.once('error',()=>{ requestInstanceLock(app,{v:1}); reject(new UpdateError('Could not start the update. It was kept so you can open it yourself.')) })
-    child.once('spawn',()=>{ child.unref(); resolve() })
+    child.once('spawn',()=>{ child.unref(); resolve(child) })
   })
 }
 // Synchronous versions for quit time, when nothing asynchronous may still run.
@@ -352,7 +455,8 @@ function writeJsonSync(file,value) {
   try { writeSync(fd,JSON.stringify(value)); fsyncSync(fd) } finally { closeSync(fd) }
   try { renameSync(temp,file) } catch (err) { rmSync(temp,{force:true}); throw err }
 }
-// Quit (Windows installer builds, updates automatic): the verified staged
+const oneMore=(data,v)=>({tries:{version:v,n:triesOf(data,v)+1,at:Date.now()}})
+// Quit (Windows installer builds, automatic mode): the verified staged
 // installer starts silently (/S: no window, no relaunch) and installs once
 // this process has exited (it waits up to 15 s for the files). Answers
 // whether it started. Every failure leaves the stage for the next start.
@@ -360,12 +464,13 @@ function installStagedAtQuit() {
   try {
     const dir=stageDir(), file=join(dir,MANIFEST), stat=lstatSync(file)
     if (!stat.isFile() || stat.size>4096) return false
-    const m=parseManifest(readFileSync(file,'utf8'))
+    const m=parseManifest(readFileSync(file,'utf8')), saved=readSettings()
     // Already installed, damaged or failed twice: the next start removes it.
-    if (m.bad || compareVersions(m.v,current)<=0 || m.attempts>=2) return false
+    if (m.bad || compareVersions(m.v,current)<=0 || m.attempts>=MAX_TRIES || triesOf(saved,m.version)>=MAX_TRIES) return false
     const exe=join(dir,m.name), st=lstatSync(exe)
     if (!st.isFile() || st.size!==m.size || sha256Sync(exe)!==m.sha256) return false
     writeJsonSync(file,counted(m))
+    writeJsonSync(userFile(SETTINGS),merged(oneMore(saved,m.version)))
     const child=spawn(exe,['/S'],{detached:true,stdio:'ignore',env:launchEnv(),cwd:dir,windowsHide:true})
     child.once('error',()=>{})
     child.unref()
@@ -373,52 +478,89 @@ function installStagedAtQuit() {
   } catch { return false }
 }
 
-export function installUpdater({win,page,trusted,connected,disconnect}) {
+// ---- The engine: one per run, made before any window, so a check or a
+// download begun under the slate carries on once Soundstage is open.
+function createEngine() {
   const mode=installMode()
-  let status='idle', error=null, note=null, release=null, progress=null, ready=null
-  let checking=null, downloading=null, installing=false, autoUsed=false, lastCheck=0, pending=null, emitted=0, timer, partial=null
-  let auto=readAuto(), quiet=false
-  // Updated since the last run (from updates.json, written when the update
-  // was staged or applied): the page says so once; the marker is cleared.
-  const was=parseVersion(readSettings().from)
-  const updatedFrom=was && compareVersions(current,was)>0 ? was.text : null
-  // Kept while a staged installer still waits (a link launch, or one that
-  // has not run yet), so the start after it installs still says "Updated".
-  if (was && (updatedFrom || !existsSync(stageDir()))) void writeSettings({from:null}).catch(()=>{})
-  // Which builds update themselves (download + install without a click).
+  // Which builds install an update themselves; the rest keep the file for you.
   const self=mode==='nsis' || mode==='appimage'
+  const saved=readSettings()
+  let policy=policyOf(saved), tries=saved
+  let status='idle', error=null, note=null, release=null, progress=null, ready=null
+  let checking=null, downloading=null, installing=false, lastCheck=0, checkedAt=null, failed=false, pending=null, partial=null
+  let quiet=false, starting=false, linked=false, installFailed=null, adopted=null, card=null, emitted=0, timer
+  const watchers=new Set()
+  const spent=v=>triesOf(tries,v)>=MAX_TRIES
+  const was=parseVersion(saved.from)
+  let updatedFrom=was && compareVersions(current,was)>0 ? was.text : null
+  // Kept here too: the page may ask before settleFrom() has saved it.
+  const updated=updatedFrom ? {from:updatedFrom,at:Date.now()} : saved.updated ?? null
+
+  // Automatic needs a build that can install; these two download and tell you.
+  const effective=()=>policy==='auto' && (mode==='portable' || mode==='deb') ? 'ask' : policy
+
+  // ---- What's New: releases up to this one, and those new to this profile.
+  // A profile with no record is fresh, unless an older build already kept
+  // page storage here (updated by hand): then only this version is new.
+  const releases=(Array.isArray(HIGHLIGHTS) ? HIGHLIGHTS : []).map(r=>({...r,v:parseVersion(r.version)})).filter(r=>r.v && compareVersions(r.v,current)<=0).sort((a,b)=>compareVersions(b.v,a.v))
+  const seen=parseVersion(saved.seen), base=seen ?? (updatedFrom ? was : null)
+  const usedBefore=!!was || existsSync(userFile('Local Storage'))
+  let news=base ? releases.filter(r=>compareVersions(r.v,base)>0) : usedBefore ? releases.filter(r=>compareVersions(r.v,current)===0) : []
+  if (!news.length && (!seen || compareVersions(seen,current)<0)) void writeSettings({seen:version}).catch(()=>{})
+  function markSeen() {
+    if (!news.length) return
+    news=[]
+    updatedFrom=null // told, with what changed
+    void writeSettings({seen:version}).catch(()=>{})
+    emit()
+  }
+
   const view=()=>({version,mode,modeLabel:MODES[mode],status,error,note,test:!!source().test,
-    auto,autoOffByEnv:offByEnv(),selfUpdating:self,quiet,updatedFrom,
-    release:release && {...release},progress:progress && {...progress},
+    policy:effective(),autoOffByEnv:offByEnv(),selfUpdating:self,updatedFrom,checkedAt,failedAt:failed ? lastCheck || null : null,
+    // installFailed {version,code}: Setup (its exit code) or the AppImage swap
+    // did not work at this start. whatsNewOpens: never over a link you opened.
+    installFailed,whatsNew:news[0]?.version ?? null,whatsNewOpens:!linked,
+    // gaveUp: it didn't install twice, so only you start it again today.
+    release:release && {...release,gaveUp:self && release.newer && spent(release.version)},progress:progress && {...progress},
     ready:ready && {kind:ready.kind,name:ready.name,folder:ready.kind==='appimage' || ready.staged ? null : dirname(ready.file),
       command:ready.kind==='deb' ? `sudo apt install ${shellPath(ready.file)}` : null,sha256:ready.sha256,version:ready.version,
-      // staged: the Windows installer waits for the next start; applied: the
-      // AppImage on disk is already the new version (restart to use it).
+      // staged: verified and waiting in the profile; applied: the AppImage
+      // on disk is already the new version (restart to use it).
       staged:!!ready.staged,applied:!!ready.applied}})
-  const emit=(force=true)=>{
+  function emit(force=true) {
     clearTimeout(timer)
     const now=Date.now()
     if (!force && now-emitted<120) { timer=setTimeout(emit,120-(now-emitted)); return }
     emitted=now
-    if (!win.isDestroyed() && win.webContents.getURL()===page) win.webContents.send('updater',view())
+    for (const fn of watchers) fn()
   }
+  const watch=fn=>{ watchers.add(fn); return ()=>watchers.delete(fn) }
   const set=changes=>{ status=changes.status ?? status; error=changes.error ?? null; note=changes.note ?? null; emit() }
-
-  // A verified installer staged by an earlier run that did not install it
-  // at start (a link launch, or the start that just ran it failed once) is
-  // this run's ready update: no second download, and quitting installs it.
-  // Checks wait for this.
-  const adopted=(async()=>{
-    if (mode!=='nsis' || !auto || offByEnv()) return
+  // Counted on disk before anything runs; if that can't be saved, nothing
+  // runs (an uncounted installer could loop).
+  async function countTry(v) {
     const m=await readManifest()
-    if (!m || m.bad || compareVersions(m.v,current)<=0 || m.attempts>=2) return
-    const file=join(stageDir(),m.name)
-    const stat=await fsp.lstat(file).catch(()=>null)
-    if (!stat?.isFile() || stat.size!==m.size || await sha256(file).catch(()=>null)!==m.sha256) return
-    if (status!=='idle' || ready) return
-    ready={kind:'nsis',file,name:m.name,sha256:m.sha256,size:m.size,version:m.version,staged:true}
-    set({status:'ready'})
-  })().catch(()=>{})
+    if (m && !m.bad && m.version===v) await writeJson(join(stageDir(),MANIFEST),counted(m))
+    await writeSettings(now=>oneMore(now,v))
+    tries=readSettings()
+  }
+  const fromStage=m=>({kind:mode,file:m.file,name:m.name,sha256:m.sha256,size:m.size,version:m.version,staged:true,
+    ...(mode==='appimage' ? {target:process.env.APPIMAGE} : {})})
+
+  // A verified update staged by an earlier run that isn't installed yet (Ask
+  // and Manual, a link launch, or a start that just failed to install it) is
+  // this run's ready update: no second download. Checks wait for this.
+  function adopt() {
+    adopted=(async()=>{
+      if (!self || offByEnv()) return
+      const m=await stagedUpdate(mode)
+      if (!m || !await intact(m)) return
+      if (ready || downloading || checking || (release?.newer && compareVersions(parseVersion(release.version),m.v)>0)) return
+      ready=fromStage(m)
+      set({status:'ready'})
+      if (policy==='auto') await replaceNow()
+    })().catch(()=>{})
+  }
 
   async function check() {
     await adopted
@@ -434,6 +576,8 @@ export function installUpdater({win,page,trusted,connected,disconnect}) {
         let list
         try { list=JSON.parse(await text(rules,rules.url,{signal,accept:'application/vnd.github+json',limit:MAX_JSON})) } catch (err) { if (err instanceof SyntaxError) fail('GitHub returned an unexpected answer.'); throw err }
         if (!Array.isArray(list)) fail('GitHub returned an unexpected answer.')
+        failed=false
+        checkedAt=Date.now()
         let best
         for (const r of list.slice(0,50)) {
           if (!r || typeof r!=='object' || r.draft===true) continue
@@ -460,6 +604,7 @@ export function installUpdater({win,page,trusted,connected,disconnect}) {
         // Never a downgrade or a reinstall: an older or equal newest release is only shown.
         set(newer ? {status:'available'} : {status:'current',note:compareVersions(v,current)<0 ? `The newest published release, v${v.text}, is older than this build and is not offered.` : null})
       } catch (err) {
+        failed=true
         set({status:'error',error:friendly(err)})
       } finally { lastCheck=Date.now(); checking=null }
       return view()
@@ -471,6 +616,7 @@ export function installUpdater({win,page,trusted,connected,disconnect}) {
     if (status!=='available' || !pending || downloading || installing) return view()
     const job=pending, rules=source(), controller=new AbortController(), signal=controller.signal
     downloading=controller
+    installFailed=null
     progress={received:0,total:job.asset.size}
     set({status:'downloading'})
     let temp, reused=false
@@ -481,39 +627,28 @@ export function installUpdater({win,page,trusted,connected,disconnect}) {
       const expected=checksumFor(sums,job.names.includes(job.asset.name) ? job.names : [job.asset.name])
       if (!expected) fail(`SHA256SUMS.txt has no single checksum for ${job.asset.name}. Nothing was downloaded.`)
       if (job.asset.digest && job.asset.digest!==`sha256:${expected}`) fail('GitHub and SHA256SUMS.txt disagree about this file. Nothing was downloaded.')
-      // Where the verified file goes. An AppImage is replaced in place, so it
-      // downloads beside itself (same file system, atomic rename).
+      // Where the verified file goes: one staged update at a time, private to
+      // this profile, for the builds that install it; Downloads for the rest.
       let dir, kind=mode
-      if (mode==='appimage') {
-        const target=process.env.APPIMAGE
-        const stat=isAbsolute(target) ? await fsp.lstat(target).catch(()=>null) : null
-        if (stat?.isFile()) {
-          try { temp=await createTemp(dirname(target),basename(target)); dir=dirname(target) } catch { temp=undefined }
-        }
-        if (!temp) { kind='appimage-copy'; dir=await downloads() }
-      } else if (mode==='portable') {
-        const exe=process.env.PORTABLE_EXECUTABLE_FILE
-        dir=typeof exe==='string' && isAbsolute(exe) ? dirname(exe) : await downloads()
-        try { temp=await createTemp(dir,job.asset.name) } catch { dir=await downloads() }
-      } else if (mode==='nsis') {
-        // One staged installer at a time, private to this profile: it waits
-        // here for the next start (or Restart to update).
+      if (mode==='appimage' && !await replaceable()) { kind='appimage-copy'; dir=await downloads() }
+      else if (self) {
         await dropStage()
         await fsp.mkdir(stageDir(),{recursive:true,mode:0o700})
         dir=stageDir()
       } else dir=await downloads()
-      if (kind==='deb' || kind==='portable' || kind==='appimage-copy') {
+      const staged=self && kind!=='appimage-copy'
+      const copied=kind==='appimage-copy' ? 'The AppImage folder is not writable, so the update was saved to Downloads instead.' : null
+      if (!staged) {
         const kept=await earlier(dir,job.asset.name,job.asset.size,expected)
         if (kept) {
-          if (temp) { await temp.handle?.close().catch(()=>{}); await removeQuietly(temp.path); temp=undefined }
           ready={kind:kind==='appimage-copy' ? 'portable' : kind,file:kept,name:basename(kept),sha256:expected,size:job.asset.size,version:job.version,reused:true}
           progress=null
-          set({status:'ready',note:kind==='appimage-copy' ? 'The AppImage folder is not writable, so the update was saved to Downloads instead.' : null})
+          set({status:'ready',note:copied})
           reused=true
         }
       }
       if (!reused) {
-        temp??=await createTemp(dir,job.asset.name)
+        temp=await createTemp(dir,job.asset.name)
         partial=temp.path
         const res=await request(rules,job.asset.url,{signal,accept:'application/octet-stream',idle:30000})
         const length=res.headers['content-length']===undefined ? null : Number(res.headers['content-length'])
@@ -543,29 +678,25 @@ export function installUpdater({win,page,trusted,connected,disconnect}) {
         await temp.handle.chmod(kind==='deb' ? 0o644 : kind==='nsis' ? 0o600 : 0o755)
         await temp.handle.close()
         temp.handle=null
-        let file=temp.path
-        if (kind==='appimage') ready={kind,file,target:process.env.APPIMAGE}
-        else {
-          file=await publish(temp.path,dir,job.asset.name)
-          ready={kind:kind==='appimage-copy' ? 'portable' : kind,file}
-        }
+        const file=await publish(temp.path,dir,job.asset.name)
         temp=undefined
-        // Shown name: the release file (an AppImage waits under a private temp name).
-        Object.assign(ready,{name:kind==='appimage' ? job.asset.name : basename(file),sha256:digest,size:job.asset.size,version:job.version})
-        if (kind==='nsis') {
-          // The manifest goes last: a staged installer without one is ignored.
-          await writeJson(join(dir,MANIFEST),{v:1,version:job.version,name:basename(file),sha256:digest,size:job.asset.size,attempts:0})
-          ready.staged=true
+        const found={file,name:basename(file),sha256:digest,size:job.asset.size,version:job.version}
+        if (staged) {
+          // The manifest goes last: a staged file without one is ignored.
+          await writeJson(join(dir,MANIFEST),{v:1,version:job.version,name:found.name,sha256:digest,size:job.asset.size,attempts:0})
           await writeSettings({from:version}).catch(()=>{})
-        }
-        // Automatic: the AppImage on disk becomes the new version now.
-        if (kind==='appimage' && auto && !offByEnv()) await replaceAppImage()
+          ready=fromStage(found)
+          // Automatic: the AppImage on disk becomes the new version now (the
+          // slate does it as its own step).
+          if (policy==='auto' && !offByEnv() && !starting) await replaceNow()
+        } else ready={kind:kind==='appimage-copy' ? 'portable' : kind,...found}
         progress=null
-        set({status:'ready',note:kind==='appimage-copy' ? 'The AppImage folder is not writable, so the update was saved to Downloads instead.' : null})
+        set({status:'ready',note:copied})
       }
     } catch (err) {
       progress=null
       const cancelled=signal.aborted
+      if (!cancelled) failed=true
       set({status:'available',error:cancelled ? null : friendly(err),note:cancelled ? 'Download cancelled. Nothing was kept.' : null})
     } finally {
       if (temp) { await temp.handle?.close().catch(()=>{}); await removeQuietly(temp.path) }
@@ -576,152 +707,299 @@ export function installUpdater({win,page,trusted,connected,disconnect}) {
     return view()
   }
 
-  // The verified AppImage replaces the running one's file (atomic rename in
-  // the same folder). This copy keeps running from its mount; the next start,
-  // or Restart to update, is the new version.
-  async function replaceAppImage() {
-    const job=ready
-    if (job?.kind!=='appimage' || job.applied) return
-    try {
-      const stat=await fsp.lstat(job.target)
-      if (!stat.isFile()) fail('The AppImage was moved or replaced.')
-      if (await sha256(job.file)!==job.sha256) fail('The downloaded update changed on disk.')
-      await fsp.chmod(job.file,0o755)
-      await fsp.rename(job.file,job.target)
-      job.file=job.target
-      job.applied=true
-      await writeSettings({from:version}).catch(()=>{})
-    } catch {
-      // Left for the manual Install & Restart (which checks again).
+  // The verified, staged AppImage replaces the running one's file. This copy
+  // keeps running; the next start, or a restart, is the new version.
+  async function replaceAppImage(job) {
+    if (await sha256(job.file).catch(()=>null)!==job.sha256) {
+      await dropStage()
+      ready=null
+      fail('The downloaded update changed on disk and was deleted. Download it again.')
     }
+    await countTry(job.version)
+    await replaceFile(job.file,job.target,job.sha256)
+    Object.assign(job,{file:job.target,applied:true,staged:false})
+    await dropStage()
   }
-  async function install(arg) {
+  // The automatic one never reports: what it could not do stays staged for
+  // Restart and update, which checks again and says why.
+  async function replaceNow() {
+    if (ready?.kind!=='appimage' || ready.applied || installing || spent(ready.version)) return
+    try { await replaceAppImage(ready); emit() } catch { /* still staged */ }
+  }
+
+  // The automatic run (Automatic and Ask): never blocking anything. Windows
+  // Setup and AppImage stage the verified file (Automatic replaces the
+  // AppImage at once); portable and Debian keep it for you. Failures
+  // (offline, GitHub limits) stay quiet and wait for the next try. Source
+  // builds check only against the loopback test hook.
+  async function autoRun() {
+    if (policy==='manual' || offByEnv() || mode==='unsupported' || (mode==='source' && !source().test)) return
+    if (downloading || installing || status==='ready') return
+    quiet=true
+    try {
+      // Not again right after the slate's own check.
+      if (status!=='available' || Date.now()-lastCheck>60000) await check()
+      if (policy!=='manual' && status==='available' && pending && (self || mode==='portable' || mode==='deb') && !spent(pending.version)) await fetchFile()
+    } finally { quiet=false; emit() }
+  }
+
+  // Before the main window (Windows Setup and AppImage): answers true when
+  // this process should quit because the new version is starting. Automatic:
+  // a staged update installs at once; otherwise the slate checks, downloads,
+  // verifies and installs, and every problem (offline, no answer in 4 s, a
+  // download that stands still) opens Soundstage instead; what was begun
+  // carries on in the background. The first start of a new version, and one
+  // after Setup failed, only say so. The sign-in entry (--background) shows
+  // nothing and only installs what is already here. A TeamSpeak link opens at
+  // once: the update installs when you quit or at the next start, so the link
+  // never passes through an installer.
+  async function start({background=false,invite=false,failed:code=null}={}) {
+    linked=invite
+    if (!self || offByEnv()) return false
+    const done=async (stage,ms=0)=>{
+      starting=false
+      card??=updaterWindow()
+      card.stage(stage)
+      if (ms) { await card.shown(3000); await wait(ms) } else await card.settle()
+      return false
+    }
+    const relay=mode==='appimage' ? await readRelay() : null
+    if (relay) {
+      card=updaterWindow(relay.theme)
+      card.stage({stage:'starting',updated:!!updatedFrom})
+      await card.shown(3000)
+      await removeQuietly(userFile(RELAY))
+      // The old process lets go of the profile before a page opens it here.
+      for (const end=Date.now()+8000;Date.now()<end && alive(relay.pid);) await wait(50)
+    }
+    const had=await readManifest()
+    let m=await stagedUpdate(mode)
+    if (invite) return false
+    if (code!==null && mode==='nsis' && had?.version && !had.bad && compareVersions(had.v,current)>0) {
+      installFailed={version:had.version,code}
+      return background ? false : done({stage:'failed'},FAILED_MS)
+    }
+    if (!m && updatedFrom && !background) return done({stage:'starting',updated:true})
+    if (policy!=='auto') return false
+    // Failed twice: kept, but only Restart and update runs it.
+    if (m && spent(m.version)) return false
+    if (m && !await intact(m)) { await dropStage(); m=null }
+    if (background) {
+      if (!m) return false
+      try {
+        if (mode==='nsis') { await countTry(m.version); await launch(m.file,['/S','/BACKGROUND']) }
+        else { const job=fromStage(m); await replaceAppImage(job); await launch(job.target,relaunchArgs(true)) }
+        return true
+      } catch { return false }
+    }
+    // An AppImage that can't be replaced: open now, the background check follows.
+    if (!m && (source().refused || (mode==='appimage' && !await replaceable()))) return false
+    card=updaterWindow()
+    starting=true
+    try {
+      if (!m) {
+        card.stage({stage:'checking'})
+        const first=await Promise.race([check(),card.closed,wait(CHECK_MS)])
+        if (first==='closed') return true
+        if (status!=='available' || !pending || spent(pending.version)) return await done({stage:'starting',current:status==='current'})
+        const to=pending.version
+        const show=()=>{ if (progress) card.stage({stage:progress.received<progress.total ? 'downloading' : 'verifying',to,...progress}) }
+        const stop=watch(show)
+        let moved=Date.now(), last=0, tick
+        const stalled=new Promise(resolve=>{ tick=setInterval(()=>{
+          if (progress && progress.received!==last) { last=progress.received; moved=Date.now() }
+          else if (Date.now()-moved>=STALL_MS) resolve('stalled')
+        },500) })
+        const job=fetchFile()
+        const how=await Promise.race([job,card.openNow,card.closed,stalled])
+        clearInterval(tick); stop()
+        if (how==='closed') { downloading?.abort(); await Promise.race([job,wait(1000)]); return true }
+        // Still downloading: it carries on behind Soundstage. Failed: the
+        // background check tries again; Settings says what happened.
+        if (status!=='ready' || !(m=await stagedUpdate(mode))) return await done({stage:'starting',later:!!downloading})
+      }
+      card.stage({stage:'installing',to:m.version})
+      if (!await intact(m)) { await dropStage(); ready=null; status='idle'; return await done({stage:'starting'}) }
+      try { await swap(ready ?? fromStage(m)) }
+      catch { installFailed={version:m.version,code:null}; return await done({stage:'failed'},FAILED_MS) }
+      return true
+    } catch { return await done({stage:'starting'}) }
+  }
+  // Installs the verified update under the slate and starts the new version.
+  // Ends when the slate has passed on, so this process can go unnoticed.
+  async function swap(job) {
+    await card.shown(2000)
+    await card.settle()
+    if (job.kind==='nsis') {
+      await countTry(job.version)
+      await takenOver(await launch(job.file,await setupArgs(card)),join(stageDir(),SLATE))
+      return
+    }
+    if (!job.applied) await replaceAppImage(job)
+    ready=job
+    status='ready'
+    await writeJson(userFile(RELAY),{pid:process.pid,theme:await card.theme(),at:Date.now()})
+    try { await takenOver(await launch(job.target,relaunchArgs(false)),userFile(RELAY)) }
+    catch (err) { await removeQuietly(userFile(RELAY)); throw err }
+  }
+
+  async function install(confirmed,{connected,disconnect,win}) {
     if (status!=='ready' || !ready || installing) return {...view(),error:status==='ready' ? null : 'No verified update is ready.'}
     if (ready.kind==='deb') return {...view(),error:'Install the Debian package with the command shown.'}
-    if (connected() && arg?.disconnect!==true) return {...view(),confirm:true}
+    if (connected() && !confirmed) return {...view(),confirm:true}
     installing=true
     const job=ready
     set({status:'installing'})
     try {
-      if (job.applied) {
-        // Already on disk: only a restart is left.
-        await disconnect()
-        await launch(job.target,[])
-        job.launched=true
-        setTimeout(()=>app.quit(),150)
-        return view()
-      }
       // Checked again right before use, while you are still connected.
-      if (await sha256(job.file)!==job.sha256) {
+      if (!job.applied && await sha256(job.file).catch(()=>null)!==job.sha256) {
         await removeQuietly(job.file)
         if (job.staged) await dropStage()
         ready=null
         fail('The downloaded update changed on disk and was deleted. Download it again.')
       }
       await disconnect()
-      if (job.kind==='appimage') {
-        const stat=await fsp.lstat(job.target)
-        if (!stat.isFile()) fail('The AppImage was moved or replaced. The update was kept so you can use it yourself.')
-        await fsp.chmod(job.file,0o755)
-        await fsp.rename(job.file,job.target)
-        job.file=job.target
-        await launch(job.target,[])
-      } else if (job.kind==='nsis') await launch(job.file,['/LAUNCH'])
-      else await launch(job.file,[])
+      installFailed=null
+      if (job.kind==='portable') {
+        await launch(job.file,[])
+        job.launched=true
+        setTimeout(()=>app.quit(),150)
+        return view()
+      }
+      // The slate takes the window's place until the new version's opens.
+      card=updaterWindow()
+      card.stage({stage:'installing',to:job.version})
+      await card.shown(2000)
+      if (!win.isDestroyed()) win.hide()
+      await swap(job)
       job.launched=true
-      setTimeout(()=>app.quit(),150)
+      setTimeout(()=>app.quit(),0)
       return view()
     } catch (err) {
       installing=false
+      card?.close()
+      if (!win.isDestroyed() && !win.isVisible()) win.show()
       set({status:ready ? 'ready' : pending ? 'available' : 'idle',error:friendly(err)})
       return view()
     }
   }
 
-  // The automatic run: never blocking anything. Windows Setup stages the
-  // verified installer, AppImage replaces its file; portable and Debian keep
-  // the verified file for you. Failures (offline, GitHub limits) stay quiet
-  // and wait for the next try. Source builds check only against the
-  // loopback test hook.
-  async function autoRun() {
-    if (!auto || offByEnv() || mode==='unsupported' || (mode==='source' && !source().test)) return
-    if (checking || downloading || installing || status==='ready') return
-    quiet=true
-    try {
-      await check()
-      // Every installable build downloads and verifies in the background;
-      // only Windows Setup and AppImage install themselves. Portable keeps
-      // the new file beside itself, Debian in Downloads.
-      if (status==='available' && pending && (self || mode==='portable' || mode==='deb')) await fetchFile()
-    } finally { quiet=false; emit() }
+  async function choose(next) {
+    if (!POLICIES.includes(next) || (next==='auto' && !self)) return
+    const before=policy
+    policy=next
+    await writeSettings({mode:next})
+    // Manual: nothing automatic goes on. A verified update that is already
+    // here stays; it just never installs by itself.
+    if (policy==='manual' && quiet) downloading?.abort()
+    if (policy==='auto') await replaceNow()
+    if (before==='manual' && policy!=='manual') void autoRun()
+    emit()
   }
-  // A few seconds after the page first loads; then once 6 hours have passed
-  // since the last check (automatic or Check now, failed ones included) by
-  // the wall clock, since timers stand still while the PC sleeps. Looked at
-  // every 15 minutes and 20 s after the PC wakes up (time for the network to
-  // come back), so waking often never checks more often than that.
-  const EVERY=6*3600*1000, WAKE_MS=20000
-  let wake=null
+
+  // An unfinished download goes on quit; a verified one stays. Synchronous:
+  // the process may exit before an asynchronous removal runs.
+  app.on('before-quit',()=>{
+    downloading?.abort()
+    try { if (partial) rmSync(partial,{force:true}) } catch { /* left for the next download */ }
+  })
+  return {mode,self,view,watch,emit,check,fetchFile,autoRun,start,adopt,install,choose,markSeen,
+    cancel() { downloading?.abort() },
+    reveal() {
+      if (status!=='ready' || !ready || ready.staged || ready.applied) return
+      // Without a FileManager1 D-Bus service, Linux showItemInFolder falls
+      // back to opening the parent of the folder; open the folder itself.
+      if (process.platform==='linux') return shell.openPath(dirname(ready.file))
+      shell.showItemInFolder(ready.file)
+    },
+    releases:()=>({version,fresh:news.map(r=>r.version),updated,releases:releases.map(({v,...r})=>structuredClone(r))}),
+    get showing() { return !!card },
+    closeCard() { card?.close(); card=null },
+    // Setup may still have run from there when this version first started.
+    async sweep() {
+      const m=existsSync(stageDir()) ? await readManifest() : false
+      if (m!==false && !downloading && !installing && !ready?.staged && (!m || m.bad || compareVersions(m.v,current)<=0)) await dropStage()
+    },
+    // Updated since the last run: told once, then cleared. Kept while a
+    // staged update still waits, so the start after it installs still knows.
+    // What's New keeps its own starting point until it has been shown.
+    settleFrom() { if (was && (updatedFrom || !existsSync(stageDir()))) void writeSettings(now=>({from:null,...(updatedFrom ? {updated} : {}),...(news.length && !now.seen && updatedFrom ? {seen:updatedFrom} : {})})).catch(()=>{}) },
+    get policy() { return policy }, get status() { return status }, get failed() { return failed }, get lastCheck() { return lastCheck },
+    quitInstall() { if (mode==='nsis' && policy==='auto' && !offByEnv() && !installing && !ready?.launched && installStagedAtQuit() && ready) ready.launched=true }}
+}
+let engine
+export function startUpdates(options) { engine=createEngine(); return engine.start(options) }
+// The slate is on screen: the main window shows once it has something to show.
+export const updaterShowing=()=>!!engine?.showing
+
+export function installUpdater({win,page,trusted,connected,disconnect}) {
+  engine??=createEngine()
+  const e=engine, view=e.view
+  // The main window takes the slate's place once it is drawn (or after 8 s).
+  if (e.showing) {
+    let over=false
+    const open=()=>{
+      if (over) return
+      over=true
+      if (!win.isDestroyed()) win.show()
+      setTimeout(()=>e.closeCard(),120)
+    }
+    win.once('ready-to-show',open)
+    setTimeout(open,8000)
+  }
+  setTimeout(()=>void e.sweep(),30000).unref?.()
+  e.adopt()
+  e.settleFrom()
+  e.watch(()=>{ if (!win.isDestroyed() && win.webContents.getURL()===page) win.webContents.send('updater',view()) })
+  const installable=()=>e.status==='available' && (e.self || e.mode==='portable' || e.mode==='deb')
+  // A few seconds after the page first loads, unless the slate just
+  // checked; then once 6 hours have passed since the last check (automatic
+  // or Check for updates) by the wall clock, since timers stand still while the PC
+  // sleeps. A failed one is tried again after a minute (the network is often
+  // late after sign-in), then hourly. Looked at every 15 minutes and 20 s
+  // after the PC wakes up (time for the network to come back), so waking
+  // often never checks more often than that.
+  const EVERY=6*3600*1000, RETRY=3600*1000, WAKE_MS=20000
+  let used=false, wake=null
   const due=()=>{
-    const age=Date.now()-lastCheck
-    if (!lastCheck || age>=EVERY || age<0) void autoRun()
+    const age=Date.now()-e.lastCheck
+    if (!e.lastCheck || age>=(e.failed ? RETRY : EVERY) || age<0) void e.autoRun()
   }
   win.webContents.once('did-finish-load',()=>{
-    if (autoUsed) return
-    autoUsed=true
-    setTimeout(()=>{ void autoRun() },3000)
+    if (used) return
+    used=true
+    setTimeout(async()=>{
+      if (!e.lastCheck || e.failed || (installable() && !view().release.gaveUp)) await e.autoRun()
+      if (e.failed) setTimeout(()=>{ if (e.failed) void e.autoRun() },60000).unref?.()
+    },3000)
     setInterval(due,15*60*1000).unref?.()
     powerMonitor.on('resume',()=>{ clearTimeout(wake); wake=setTimeout(due,WAKE_MS) })
   })
-  ipcMain.handle('updater',async(e,op,arg)=>{
-    if (!trusted(e)) return {error:'Unavailable'}
+  ipcMain.handle('updater',async(event,op,arg)=>{
+    if (!trusted(event)) return {error:'Unavailable'}
     try {
       if (op==='state') return view()
-      // Check now while updates are automatic does what the automatic run
-      // does: a newer installable release downloads and verifies at once
-      // (wave028 design L5). With automatic updates off it only checks.
+      // Check for updates in Automatic and Ask does what the automatic run does: a
+      // newer installable release downloads and verifies at once (wave028
+      // design L5). In Manual it only checks; Download is its own press.
       if (op==='check') {
-        const checked=await check()
-        if (arg?.download===true && auto && !offByEnv() && status==='available' && pending && (self || mode==='portable' || mode==='deb')) return await fetchFile()
-        return checked
+        const checked=await e.check()
+        return e.policy!=='manual' && !offByEnv() && installable() ? await e.fetchFile() : checked
       }
-      // Settings: "Update automatically" (on unless turned off).
-      if (op==='set-auto') {
-        auto=arg?.on===true
-        await writeSettings({auto})
-        // Off: a staged Windows installer is not run at the next start.
-        if (!auto && ready?.staged) { ready=null; await dropStage(); set({status:pending ? 'available' : 'idle'}) }
-        emit()
-        return view()
+      if (op==='set-mode') { await e.choose(arg?.mode); return view() }
+      // install: "Download and install" is one press (Manual). Connected, the
+      // page asks first.
+      if (op==='download') {
+        const got=await e.fetchFile()
+        return arg?.install===true && e.self && e.status==='ready' ? await e.install(false,{connected,disconnect,win}) : got
       }
-      if (op==='download') return await fetchFile()
-      if (op==='cancel') { downloading?.abort(); return view() }
-      if (op==='install') return await install(arg)
-      if (op==='reveal') {
-        if (status==='ready' && ready && ready.kind!=='appimage') {
-          // Without a FileManager1 D-Bus service, Linux showItemInFolder falls
-          // back to opening the parent of the folder; open the folder itself.
-          if (process.platform==='linux') await shell.openPath(dirname(ready.file))
-          else shell.showItemInFolder(ready.file)
-        }
-        return view()
-      }
+      if (op==='cancel') { e.cancel(); return view() }
+      if (op==='install') return await e.install(arg?.disconnect===true,{connected,disconnect,win})
+      if (op==='reveal') { await e.reveal(); return view() }
+      if (op==='whats-new') return e.releases()
+      if (op==='whats-new-seen') { e.markSeen(); return view() }
     } catch { return {...view(),error:'The update request failed.'} }
     return {error:'Unavailable'}
-  })
-  // Unused downloads beside an AppImage or in a private temp folder go away on
-  // quit; files saved for you (Downloads, portable folder) stay.
-  // Synchronous: the process may exit before an asynchronous removal runs.
-  app.on('before-quit',()=>{
-    downloading?.abort()
-    const drop=path=>{ try { if (path) rmSync(path,{force:true}) } catch { /* left for the OS temp cleaner */ } }
-    drop(partial)
-    if (ready && !ready.launched) {
-      if (ready.kind==='appimage' && !ready.applied) drop(ready.file)
-      // A staged installer waits for the next start while updates are
-      // automatic; otherwise it goes, as an unused download does.
-      if (ready.kind==='nsis' && (!auto || offByEnv())) { try { rmSync(stageDir(),{recursive:true,force:true}) } catch { /* left for the next start */ } }
-    }
   })
   // Windows signing out or shutting down (and Linux/macOS shutdown) is never
   // a quit that installs: nothing may hold it up or be cut off half-way.
@@ -732,14 +1010,11 @@ export function installUpdater({win,page,trusted,connected,disconnect}) {
   win.on('session-end',()=>{ ended=true })
   powerMonitor.on('shutdown',()=>{ ended=true })
   const ending=()=>ended || (endingAt>0 && Date.now()-endingAt<60000)
-  // A normal quit (the window closed with "Close: Quit", the tray's Quit,
-  // Quit in the crash prompt...; never closing to the tray) installs the
-  // staged Windows update silently, so the next launch is already new.
-  // 'quit' is the last, uncancellable step: by then every window is closed
-  // and the server connection is gone. Restart to update ran its own.
-  app.once('quit',()=>{
-    if (mode!=='nsis' || !auto || offByEnv() || ending() || installing || ready?.launched) return
-    if (installStagedAtQuit() && ready) ready.launched=true
-  })
+  // Automatic: a normal quit (the window closed with "Close: Quit", the
+  // tray's Quit, Quit in the crash prompt...; never closing to the tray)
+  // installs the staged Windows update silently, so the next launch is
+  // already new. 'quit' is the last, uncancellable step: by then every window
+  // is closed and the server connection is gone. Restart and update ran its own.
+  app.once('quit',()=>{ if (!ending()) e.quitInstall() })
   return {view}
 }

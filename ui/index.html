@@ -184,7 +184,7 @@
   <h3 id="switchTitle"></h3><p id="switchLead"></p><ul id="switchList"></ul>
   <div class="sh-actions"><button type="button" class="oa-btn" id="switchStay">Stay</button><button type="button" class="oa-btn" id="switchGo">Switch</button></div>
 </div>
-<div id="updateToast" class="sh-toast" role="status" hidden><button type="button" class="oa-icbtn" id="updateToastClose" aria-label="Dismiss" title="Dismiss"></button><span class="sh-ti" id="updateToastIcon"></span><b id="updateToastTitle"></b><p id="updateToastText"></p><div class="sh-actions"><button type="button" class="oa-btn oa-btn--sm oa-btn--primary" id="updateToastRestart">Restart now</button><button type="button" class="oa-btn oa-btn--sm oa-btn--quiet" id="updateToastNotes">What’s new</button></div></div>
+<div id="updateToast" class="sh-toast is-ask" role="status" hidden><button type="button" class="oa-icbtn" id="updateToastClose" aria-label="Dismiss" title="Dismiss"></button><span class="sh-ti" id="updateToastIcon"></span><b id="updateToastTitle">Update ready</b><p id="updateToastText"></p><div class="sh-actions"><button type="button" class="oa-btn oa-btn--sm oa-btn--primary" id="updateToastRestart"></button><button type="button" class="oa-btn oa-btn--sm oa-btn--quiet" id="updateToastLater">Later</button></div></div>
 <div id="updatedToast" class="sh-toast" role="status" hidden><span class="sh-ti" id="updatedToastIcon"></span><b id="updatedToastTitle"></b><p>Your servers, passwords and identity are as you left them.</p><div class="sh-actions"><button type="button" class="oa-btn oa-btn--sm oa-btn--quiet" id="updatedToastNotes">What’s new</button></div></div>
 <dialog id="locked"><form method="dialog"><h2>Channel password</h2><p id="keyNote" class="aaNote" hidden></p><input type="password" id="key" autocomplete="off" aria-label="Channel password"><label class="aaCheck" id="keyRememberRow" hidden><input type="checkbox" id="keyRemember">Remember this channel’s password</label><button type="button" id="keyCancel">Cancel</button> <button class="primary" value="join">Join</button></form></dialog>
 <dialog id="settings" aria-labelledby="settingsTitle"><form method="dialog" class="settingsShell" novalidate>
@@ -245,7 +245,7 @@
     <!-- Settings › Behavior (design-behavior-027): the day in order. Copy that
          differs on Linux is switched by ui/behavior.js; nothing here runs or
          stores anything until the user changes it. -->
-    <section id="settingsBehavior" class="settingsPane" role="tabpanel" aria-labelledby="settingsTabBehavior" hidden><div class="settingsPageHead"><h3>Behavior</h3><p id="bhLead">What Soundstage does when you sign in, when it opens, when you close it and when you step away. Nothing runs in the background until you choose it here.</p></div>
+    <section id="settingsBehavior" class="settingsPane" role="tabpanel" aria-labelledby="settingsTabBehavior" hidden><div class="settingsPageHead"><h3>Behavior</h3><p id="bhLead">What Soundstage does when you sign in, when it opens, how it updates, when you close it and when you step away.</p></div>
       <div class="bh-page">
         <section class="bh-sect" aria-labelledby="bhSignH"><h4 class="bh-h" id="bhSignH">When you sign in to Windows</h4>
           <div class="bh-ans" id="bhStartup" role="radiogroup" aria-labelledby="bhSignH">
@@ -256,11 +256,14 @@
           <div class="oa-note" id="bhStartupNote" hidden><span id="bhStartupNoteText"></span></div>
           <p class="bh-state" id="bhStartupState" role="status" hidden></p>
         </section>
-        <section class="bh-sect" aria-labelledby="bhOpenH"><h4 class="bh-h" id="bhOpenH">When Soundstage opens</h4>
-          <div class="bh-row is-first" id="bhUpdateRow"><div><b id="bhUpdL">Update automatically</b><span class="oa-hint" id="bhUpdH">Downloads new versions in the background, checks each file against the release’s SHA-256 list, and installs them when you quit Soundstage or the next time it starts. Never during a call.</span></div>
-            <div class="bh-ctl"><button type="button" class="oa-switch" role="switch" id="updateAuto" aria-checked="true" aria-labelledby="bhUpdL" aria-describedby="bhUpdH"></button></div>
-            <div class="bh-sub"><span id="bhVersion" role="status"></span><button type="button" class="oa-btn oa-btn--sm oa-btn--outline" id="bhCheckNow" aria-haspopup="dialog">Check now</button><button type="button" class="oa-btn oa-btn--sm oa-btn--quiet" id="bhSeeNew" aria-haspopup="dialog" hidden>Release notes</button></div>
-            <p class="bh-state is-attn" id="bhUpdateError" role="alert" hidden></p></div>
+        <section class="bh-sect" aria-labelledby="bhUpH"><h4 class="bh-h" id="bhUpH">Updates</h4>
+          <div class="bh-ans up-modes" id="updateAuto" role="radiogroup" aria-labelledby="bhUpH">
+            <div class="bh-a" role="radio" id="updateAuto-auto" data-value="auto" aria-checked="true" tabindex="0"><span class="oa-radio"></span><b>Automatic</b><small id="bhUpdAuto">Downloads in the background and installs when Soundstage starts. Nothing to click. Never during a call.</small></div>
+            <div class="bh-a" role="radio" id="updateAuto-ask" data-value="ask" aria-checked="false" tabindex="-1"><span class="oa-radio"></span><b>Download, then ask</b><small id="bhUpdAsk">Downloads in the background. You choose when to restart and install.</small></div>
+            <div class="bh-a" role="radio" id="updateAuto-manual" data-value="manual" aria-checked="false" tabindex="-1"><span class="oa-radio"></span><b>Manual</b><small>Never checks or downloads by itself. Use Check for updates below.</small></div>
+          </div>
+          <div class="oa-note" id="bhUpdNote" hidden><span><b id="bhUpdNoteLead"></b> <span id="bhUpdNoteText"></span></span></div>
+          <div class="up-status" id="bhUpdateRow"><span id="bhVersion" role="status"></span><span class="oa-meter" id="bhUpdMeter" hidden><i></i></span><span class="btns"><button type="button" class="oa-btn oa-btn--sm oa-btn--primary" id="bhUpdGo" hidden></button><button type="button" class="oa-btn oa-btn--sm oa-btn--outline" id="bhCheckNow">Check for updates</button><button type="button" class="oa-btn oa-btn--sm oa-btn--quiet" id="bhSeeNew" aria-haspopup="dialog" hidden></button><button type="button" class="oa-btn oa-btn--sm oa-btn--quiet" id="bhWhatsNew">What’s new</button></span></div>
         </section>
         <section class="bh-sect" aria-labelledby="bhCloseH"><h4 class="bh-h" id="bhCloseH">When you close the window</h4>
           <div class="bh-ans" id="bhClose" role="radiogroup" aria-labelledby="bhCloseH">

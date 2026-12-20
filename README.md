@@ -27,7 +27,7 @@ Connect directly to any TeamSpeak 6 server you choose. No account, no hosted gat
 
 | Platform | File | What it is |
 | --- | --- | --- |
-| Windows x64 | `Soundstage-0.1.2-alpha.7-Setup-x64.exe` | Per-user installer with safe atomic upgrades, Start menu & desktop shortcuts, and 1-click in-app updates |
+| Windows x64 | `Soundstage-0.1.2-alpha.7-Setup-x64.exe` | Per-user installer with safe atomic upgrades, Start menu & desktop shortcuts, and automatic in-app updates |
 | Windows x64 | `Soundstage-0.1.2-alpha.7-Portable-x64.exe` | Standalone executable; no installer required |
 | Debian / Ubuntu x64 | `soundstage-ts6_0.1.2~alpha.7_amd64.deb` | System package with the root-owned setuid Chromium sandbox helper and desktop entry |
 | Linux x64 | `Soundstage-0.1.2-alpha.7.AppImage` | Single-file package with atomic self-replacing in-app updates (needs FUSE 2 & sandbox) |
@@ -39,13 +39,15 @@ Verify your download before running it:
 
 ### Upgrading & In-App Updates
 
-- **Reinstalling or upgrading on Windows:** Run the new `Setup-x64.exe` directly over an older version. Setup verifies Soundstage is closed (waiting up to 15 s if launched by an update), stages the entire new build, verifies `app.asar`'s SHA-256 checksum, backs up the old files, atomically swaps in the new version, and removes the staging folder. If anything fails partway, it automatically restores the previous version. Your identities, saved servers, soundboard clips, and settings in `%APPDATA%\Soundstage` are never touched.
+- **Reinstalling or upgrading on Windows:** Run the new `Setup-x64.exe` directly over an older version. Setup verifies Soundstage is closed (waiting up to 30 s if launched by an update), stages the entire new build, verifies `app.asar`'s SHA-256 checksum, backs up the old files, atomically swaps in the new version, and removes the staging folder. If anything fails partway, it automatically restores the previous version. Your identities, saved servers, soundboard clips, and settings in `%APPDATA%\Soundstage` are never touched.
 - **Upgrading on Linux:** Install the new `.deb` with `sudo apt install ~/Downloads/soundstage-ts6_*.deb` (or wherever you saved it) to replace `/usr/lib/soundstage-ts6` cleanly in place, or replace your `.AppImage` file.
-- **Automatic updates (on by default):** A few seconds after Soundstage starts, and every 6 hours while it runs, it asks GitHub Releases for a newer version and downloads it in the background. Every download is checked against the release's `SHA256SUMS.txt` (and GitHub's own digest) before it can be used; a file that doesn't match is deleted. Nothing ever restarts while you're connected to a server, so a call is never interrupted:
-  - **Windows Setup:** the verified installer waits in your profile and installs the next time you start Soundstage (a short "Updating" card, then the installer's progress window, then Soundstage opens again), or right away with **Restart to update**.
-  - **Linux AppImage:** the verified file replaces your `.AppImage` on disk at once (the running copy keeps working); the next start is the new version.
-  - **Windows Portable & `.deb`:** these can't replace themselves. The verified file is saved for you (next to the portable `.exe`, or in Downloads for the `.deb`) with a one-click launch / copyable `sudo apt install <full path>` command.
-  - Offline, GitHub unreachable or rate-limited: nothing happens until the next try. Turn it off in **Settings → Behavior → Update automatically**; **Check now** and the **Updates** dialog still work on demand. Your identities, saved servers, saved passwords and settings are never touched by an update.
+- **Updates, three ways (Settings → Behavior → Updates):**
+  - **Automatic (default):** when Soundstage starts, one small Soundstage window shows Check, Download, Install, Start and then the app, with nothing to click and no installer window. The check gives up after 4 seconds; offline, rate-limited or stalled, Soundstage simply opens, and a download that is still running finishes in the background. While it runs, it looks again every 6 hours and installs what it found when you quit or at the next start.
+  - **Download, then ask:** downloads in the background; you choose when to **Restart and update**.
+  - **Manual:** no update request at all until you press **Check for updates**.
+- **What each build can do:** Windows Setup and the Linux AppImage replace themselves (the AppImage file is swapped atomically). The Windows Portable app and the `.deb` can't: Soundstage saves the verified file to Downloads for you to open, and shows a copyable `sudo apt install <full path>` command for the `.deb`. Source runs update with `git pull`.
+- **Always checked, never in the way:** every download is verified against the release's `SHA256SUMS.txt` (and GitHub's own digest) before it can be used; a file that doesn't match is deleted. Nothing restarts while you're connected to a server, at Windows sign-out, or in front of a TeamSpeak link you opened. An update that fails twice is left for you to start. Your identities, saved servers, saved passwords and settings are never touched.
+- **What's new:** a page on Home with the highlights of each version, bundled with the app. It opens once after an update.
 
 ### Quick Start
 
@@ -181,13 +183,13 @@ Press **Ctrl+/** or **?** inside Soundstage for the complete interactive shortcu
 
 This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it, except the automatic update check described below, which you can turn off.
 
-- **Blank first run, one network request at startup:** Home with an empty Add form and no server contacted until you click one. The only automatic connection is the update check to GitHub Releases (turn it off in Settings → Behavior). The automated smoke test proves the update check goes only to its (test) release address and otherwise enforces **0 network sockets and an empty Chromium NetLog** on fresh profiles; `SOUNDSTAGE_UPDATES=off` disables automatic updates for one run (used by offline tests) without changing your setting.
+- **Blank first run, one network request at startup:** Home with an empty Add form and no server contacted until you click one. The only automatic connection is the update check to GitHub Releases (choose Manual in Settings → Behavior to stop it). The automated smoke test proves the update check goes only to its (test) release address and otherwise enforces **0 network sockets and an empty Chromium NetLog** on fresh profiles; `SOUNDSTAGE_UPDATES=off` disables automatic updates for one run (used by offline tests) without changing your setting.
 - **No accounts, no telemetry:** Soundstage connects only to the TeamSpeak 6 servers you add, to GitHub Releases for updates (no personal data, a normal HTTPS request with a `Soundstage/<version>` user agent), and to AI providers you explicitly configure with your own key.
 - **Encrypted local stores (`0600`):** Identities (`identities.bin`), AI keys (`ai-agents.bin`), and saved server/channel passwords (`server-passwords.bin`, saved by default once a server accepts them; untick **Save password on this PC** to keep one out) are encrypted via Windows DPAPI or your Linux keyring (`safeStorage`) in the main process only, falling back honestly to memory-only when no keyring is unlocked.
 - **Strict Chromium sandbox:** Always on with context isolation and strict Content Security Policy; Soundstage refuses to run without a working sandbox.
 - **Ephemeral media caches:** Clip That buffers strictly in RAM (0 SSD writes); large >64 MB server previews use AES-256-CTR ciphertext with a RAM-only key swept on close, disconnect, crash, or startup.
 - **Local data location:** `%APPDATA%\Soundstage` on Windows and `~/.config/Soundstage` on Linux. Upgrading, reinstalling, and uninstalling preserve your profile; delete the folder yourself to wipe all local data.
-- **Third-party services:** Unless you turn automatic updates off, Soundstage queries GitHub Releases (`api.github.com`, and GitHub's release download hosts when a new version exists; governed by the [GitHub Privacy Statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)). If you configure a bring-your-own-key AI provider, requests go directly to the provider you choose under that provider's privacy policy.
+- **Third-party services:** Unless you choose Manual updates, Soundstage queries GitHub Releases (`api.github.com`, and GitHub's release download hosts when a new version exists; governed by the [GitHub Privacy Statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)). If you configure a bring-your-own-key AI provider, requests go directly to the provider you choose under that provider's privacy policy.
 
 ---
 

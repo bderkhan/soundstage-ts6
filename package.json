@@ -52,6 +52,7 @@
       "avatars.mjs",
       "offline-messages.mjs",
       "updater.mjs",
+      "whats-new.json",
       "overlay.mjs",
       "overlay-preload.cjs",
       "tray-hotkeys.mjs",

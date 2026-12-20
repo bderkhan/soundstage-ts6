@@ -13,7 +13,7 @@ import {moderate} from './moderation.mjs'
 import {administer} from './server-admin.mjs'
 import {installAvatars} from './avatars.mjs'
 import {offlineMessages} from './offline-messages.mjs'
-import {installUpdater, applyStagedUpdate} from './updater.mjs'
+import {installUpdater, startUpdates, updaterShowing} from './updater.mjs'
 import {installOverlay} from './overlay.mjs'
 import {installTrayHotkeys} from './tray-hotkeys.mjs'
 import {installIdle} from './idle.mjs'
@@ -452,11 +452,15 @@ protocol.registerSchemesAsPrivileged([MEDIA_SCHEME_PRIVILEGES])
 export const windowReady=primary ? app.whenReady().then(openWindow) : Promise.resolve()
 windowReady.catch(()=>app.exit(1))
 async function openWindow() {
-  // A verified Windows update staged by an earlier run installs now, before
-  // any window (its installer shows progress and reopens Soundstage; from
-  // the sign-in entry silently, reopening in the background). A link launch
-  // opens its link; that update installs when you quit (updater.mjs).
-  if (await applyStagedUpdate({background,invite:process.argv.some(a=>/^(?:ts3server|tsserver):/i.test(a))}).catch(()=>false)) {
+  // Automatic updates come first (updater.mjs): the slate checks, downloads,
+  // verifies and installs, then the new version starts and this process
+  // quits; up to date, offline or slow simply opens Soundstage, and the slate
+  // stays until the window below is drawn (installUpdater). From the sign-in
+  // entry a staged update installs with no window; a link launch opens its
+  // link and that update installs when you quit. Setup adds
+  // --update-failed=<its exit code> when it had to leave this version as it was.
+  const failed=process.argv.map(a=>/^--update-failed=(\d{1,5})$/.exec(a)).find(Boolean)
+  if (await startUpdates({background,invite:process.argv.some(a=>/^(?:ts3server|tsserver):/i.test(a)),failed:failed ? +failed[1] : null}).catch(()=>false)) {
     app.exit(0)
     return
   }
@@ -468,7 +472,7 @@ async function openWindow() {
   // Behavior › "Open in the background": only the login entry adds
   // --background. The window starts hidden; tray-hotkeys.mjs keeps it hidden
   // with the tray on, or shows it minimized. A manual launch always shows it.
-  win=new BrowserWindow({width:1210,height:780,minWidth:840,minHeight:570,show:!background,autoHideMenuBar:true,backgroundColor:'#14161c',webPreferences:{preload:join(import.meta.dirname,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}})
+  win=new BrowserWindow({width:1210,height:780,minWidth:840,minHeight:570,show:!background && !updaterShowing(),autoHideMenuBar:true,backgroundColor:'#14161c',webPreferences:{preload:join(import.meta.dirname,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}})
   // Ctrl+W belongs to the page: it closes the Clip editor tab, else nothing
   // (qa-wave027 MEDIUM-1). This window's menu is Electron's default without
   // Window > Close (the item behind Ctrl+W; setIgnoreMenuShortcuts did not
@@ -581,8 +585,8 @@ async function openWindow() {
   editorWindow=installEditorWindow({main:()=>win,mainIO:()=>mediaIO,library:()=>mediaLibrary,userData})
   provide('editor',editorWindow.handle)
   win.on('closed',()=>editorWindow.close())
-  // Updates are automatic unless turned off (updater.mjs); nothing restarts
-  // while connected. Installing while connected needs the
+  // Updates are automatic unless changed (updater.mjs); this also closes the
+  // update slate. Nothing restarts while connected. Installing while connected needs the
   // page's explicit "disconnect and install" choice; then this disconnects
   // cleanly (the page returns to the start screen) before the update starts.
   installUpdater({win,page,trusted,connected:()=>connecting || !!active,disconnect:async()=>{

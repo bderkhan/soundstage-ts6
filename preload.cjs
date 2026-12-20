@@ -38,12 +38,12 @@ if (main) window.addEventListener('click',e=>{
   confirmed={href:document.getElementById('linkHref')?.textContent,at:performance.now()}
 },true)
 // Updates: the page names an operation only, never an address or a path.
-// The automatic check runs in main (updater.mjs, on unless turned off);
-// manual actions and the Update automatically switch need a live gesture.
+// Automatic work runs in main (updater.mjs); manual actions and the choice
+// of mode need a live gesture. What's New: the bundled notes, and "shown".
 function updater(op,flag) {
-  if (['check','download','install','reveal','set-auto'].includes(op) && !navigator.userActivation.isActive) return Promise.resolve({error:'Select the button again to continue.'})
-  if (!['state','check','download','cancel','install','reveal','set-auto'].includes(op)) return Promise.resolve({error:'Unavailable'})
-  return ipcRenderer.invoke('updater',op,op==='install' ? {disconnect:flag===true} : op==='set-auto' ? {on:flag===true} : op==='check' ? {download:flag===true} : undefined)
+  if (['check','download','install','reveal','set-mode'].includes(op) && !navigator.userActivation.isActive) return Promise.resolve({error:'Select the button again to continue.'})
+  if (!['state','check','download','cancel','install','reveal','set-mode','whats-new','whats-new-seen'].includes(op)) return Promise.resolve({error:'Unavailable'})
+  return ipcRenderer.invoke('updater',op,op==='install' ? {disconnect:flag===true} : op==='download' ? {install:flag===true} : op==='set-mode' ? {mode:String(flag)} : undefined)
 }
 // Local recording: the Save dialog opens only from a live user gesture; chunks
 // and stop go to main, which writes only behind a confirmed recording flag.

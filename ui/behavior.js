@@ -1,8 +1,7 @@
 // Settings › Behavior (design-behavior-027): the day in order.
 //   When you sign in      #bhStartup  off | open | background, read back from
 //                         the OS (tray-hotkeys.mjs) each time the pane opens
-//   When Soundstage opens #updateAuto, #bhVersion (Soundstage never connects
-//                         to a server by itself: you click one on the rail)
+//   Updates               #updateAuto auto | ask | manual, #bhUpdateRow
 //   When you close        #bhClose quit | tray, #dkTray, #bhAskQuit, and the
 //                         quit confirmation <dialog id="quitConfirm">
 //   When you step away    Auto-Away (ui/idle.js owns those controls)
@@ -32,7 +31,8 @@ function radiogroup(group,pick){
   function set(value){
     for(const r of radios){ const on=r.dataset.value===value; r.setAttribute('aria-checked',String(on)); r.tabIndex=on?0:-1 }
   }
-  const choose=r=>{ if(!disabled() && r.getAttribute('aria-checked')!=='true'){ set(r.dataset.value); pick(r.dataset.value) } }
+  const off=r=>disabled() || r.getAttribute('aria-disabled')==='true'
+  const choose=r=>{ if(!off(r) && r.getAttribute('aria-checked')!=='true'){ set(r.dataset.value); pick(r.dataset.value) } }
   for(const r of radios) r.addEventListener('click',()=>{ choose(r); r.focus() })
   group.addEventListener('keydown',e=>{
     const i=radios.indexOf(document.activeElement)
@@ -42,8 +42,11 @@ function radiogroup(group,pick){
     if(next===undefined) return
     e.preventDefault()
     if(disabled()) return
-    const r=radios[(next+n)%n]
-    choose(r); r.focus()
+    // Past an answer this copy can't give (aria-disabled).
+    const step=e.key==='ArrowLeft' || e.key==='ArrowUp' || e.key==='End' ? -1 : 1
+    let k=(next+n)%n
+    for(let i=0;i<n && off(radios[k]);i++) k=(k+step+n)%n
+    choose(radios[k]); radios[k].focus()
   })
   return {set,radios,get value(){ return radios.find(r=>r.getAttribute('aria-checked')==='true')?.dataset.value }}
 }
@@ -56,17 +59,18 @@ function stateLine(node,kind,text,alert=false){
   node.replaceChildren(...(text?[svg(kind==='ok'?'circle-check':kind==='attn'?'circle-alert':'info'),el('span',{text})]:[]))
 }
 
-export function mountBehavior({desktop,updater,live=()=>[]}){
+export function mountBehavior({desktop,updater,live=()=>[],inVoice=()=>false}){
   const pane=$('settingsBehavior'), dialog=$('settings')
   if(!pane) return null
   // ---------- copy that differs on Linux ----------
   if(!WINDOWS){
     $('bhSignH').textContent='When you log in'
-    $('bhLead').textContent='What Soundstage does when you log in, when it opens, when you close it and when you step away. Nothing runs in the background until you choose it here.'
+    $('bhLead').textContent='What Soundstage does when you log in, when it opens, how it updates, when you close it and when you step away.'
     $('bhAskH').textContent='Only while you’re in voice, sharing, recording or Clip That is holding a replay. Logging out or shutting down never waits.'
     $('bhLockH').textContent='Works where your desktop reports a locked session.'
   }
   $('bhStartupNote').prepend(svg('info'))
+  $('bhUpdNote').prepend(svg('info'))
   $('bhTrayNote').prepend(svg('triangle-alert'))
   $('bhTrayWhy').prepend(svg('lock'))
   $('bhCheckNow').prepend(svg('refresh'))
@@ -131,90 +135,113 @@ export function mountBehavior({desktop,updater,live=()=>[]}){
     paintStartup()
   }
 
-  // ---------- When Soundstage opens ----------
-  const auto=$('updateAuto'), version=$('bhVersion'), seeNew=$('bhSeeNew'), updateError=$('bhUpdateError')
-  // A status separator that a wrap puts at the start of a line is hidden
-  // (all shown, measured, then hidden; width changes re-run it).
-  function seps(){
-    const t=version.querySelector('.bhVt')
-    if(!t || !t.isConnected || !t.getClientRects().length) return
-    const all=[...t.querySelectorAll('.bhSep')]
-    for(const s of all) s.style.visibility='', s.style.display=''
-    const box=t.getBoundingClientRect()
-    const lead=all.filter(s=>{ const r=s.getClientRects(); const q=[...r].find(x=>x.width>1) ?? r[0]; return q && q.top>box.top+2 && q.left<=box.left+2 })
-    for(const s of lead) s.style.display='none'
+  // ---------- Updates (wave030-expanded 2.1) ----------
+  const updates=radiogroup($('updateAuto'),mode=>{ void updater.setPolicy(mode); paintVersion() })
+  const version=$('bhVersion'), statusRow=$('bhUpdateRow'), go=$('bhUpdGo'), check=$('bhCheckNow'), seeNew=$('bhSeeNew'), meter=$('bhUpdMeter')
+  const clock=at=>{
+    const t=window.soundstageAppearance?.time?.(at) ?? new Date(at).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})
+    return /[^\d:\s]/.test(t) ? t.replace(/^0(?=\d)/,'') : t
   }
-  new ResizeObserver(seps).observe(version.parentElement ?? version)
-  // wave028-ux §3.11 status line: "Up to date · v… · checked 2 minutes ago",
-  // or what is happening, or (amber) why it could not check or update.
-  const ago=at=>{
-    const s=Math.max(0,Math.round((Date.now()-at)/1000))
-    if(s<45) return 'just now'
-    if(s<5400) return `${Math.max(1,Math.round(s/60))} minute${Math.round(s/60)===1?'':'s'} ago`
-    if(new Date(at).toDateString()===new Date().toDateString()){
-      const clock=window.soundstageAppearance?.time?.(at) ?? new Date(at).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})
-      return `today at ${/[^\d:\s]/.test(clock)?clock.replace(/^0(?=\d)/,''):clock}`
+  const when=at=>new Date(at).toDateString()===new Date().toDateString() ? `today at ${clock(at)}` : `on ${new Date(at).toLocaleDateString()}`
+  const mb=(bytes,total=bytes)=>(bytes/1048576).toFixed(total<10485760 ? 1 : 0)
+  const INSTALLED={nsis:'Windows installer',portable:'Windows portable app',appimage:'Linux AppImage',deb:'Debian package',source:'running from source'}
+  // What this copy can do, said where you choose (SPEC 2.1 table).
+  const NOTE={
+    portable:['The portable app can’t update itself.','It runs from a temporary copy that Windows rebuilds each time, so nothing can be replaced while it runs. Install Soundstage with the Setup file for automatic updates.'],
+    deb:['Installed with your package manager.','Soundstage can download the new .deb and open it in your software installer, but it can’t install it for you.'],
+    source:['Running from source.','Update with git pull. Automatic and Download, then ask need the AppImage, the .deb or the Windows installer.'],
+    unsupported:['This copy of Soundstage can’t update itself.','Install it with the Setup file, the AppImage or the .deb.'],
+  }
+  function paintModes(v){
+    updates.set(updater.policy)
+    const keeps=v?.mode==='portable' || v?.mode==='deb', none=!!v && !v.selfUpdating && !keeps, auto=$('updateAuto-auto')
+    if(none) $('updateAuto').setAttribute('aria-disabled','true'); else $('updateAuto').removeAttribute('aria-disabled')
+    auto.classList.toggle('is-na',keeps)
+    if(keeps) auto.setAttribute('aria-disabled','true'); else auto.removeAttribute('aria-disabled')
+    $('bhUpdAuto').textContent=v?.mode==='portable' ? 'Needs the installed app. See below.' : v?.mode==='deb' ? 'Installed by your package manager.'
+      : 'Downloads in the background and installs when Soundstage starts. Nothing to click. Never during a call.'
+    $('bhUpdAsk').textContent=v?.mode==='portable' ? 'Saves the new portable file to Downloads and tells you. You open it.' : v?.mode==='deb' ? 'Saves the new .deb to Downloads and tells you. You open it.'
+      : 'Downloads in the background. You choose when to restart and install.'
+    const [lead,text]=NOTE[v?.mode] ?? ['','']
+    $('bhUpdNote').hidden=!lead
+    $('bhUpdNoteLead').textContent=lead; $('bhUpdNoteText').textContent=text
+  }
+  // One sentence with real numbers, and what you can do about it. '*' marks
+  // the numbers: say('ready','download',['*0.1.2',' is here.'],'restart').
+  let acts=null
+  function say(kind,mark,parts,act=null,{checks=false,notes=null}={}){
+    statusRow.className='up-status'+(kind ? ' is-'+kind : '')
+    const text=el('span',{},...parts.map(t=>t.startsWith('*') ? el('span',{class:'num',text:t.slice(1)}) : t))
+    // Same words: the node stays, so a screen reader hears a change only.
+    if(version.dataset.said!==kind+mark+text.textContent){ version.dataset.said=kind+mark+text.textContent; version.replaceChildren(svg(mark),text) }
+    acts=act
+    const ACTS={restart:['Restart and update',1],now:['Restart now',0],get:['Download and install',1],save:['Download',1],folder:['Show in folder',0],again:['Try again',0]}
+    go.hidden=!act
+    if(act && go.dataset.act!==act){
+      const [label,primary]=ACTS[act]
+      go.dataset.act=act
+      go.className='oa-btn oa-btn--sm oa-btn--'+(primary ? 'primary' : 'outline')
+      go.replaceChildren(...(act==='folder' ? [svg('folder-open')] : []),label)
     }
-    return `on ${new Date(at).toLocaleDateString()}`
+    check.hidden=!checks
+    seeNew.hidden=!notes
+    if(notes) seeNew.textContent=`What’s new in ${notes.replace(/^[\d.]+-/,'')}`
+    $('bhWhatsNew').hidden=!!notes
+    meter.hidden=mark!=='download' || !updater.view?.progress
   }
   function paintVersion(){
-    setSwitch(auto,updater.autoCheck)
     const v=updater.view
-    if(!v){ version.replaceChildren(); seeNew.hidden=true; updateError.hidden=true; return }
-    // Portable and Debian copies download and check, but can't install themselves.
-    $('bhUpdL').textContent=v.selfUpdating===false?'Check and download updates automatically':'Update automatically'
-    $('bhUpdH').textContent=v.selfUpdating===false
-      ?'Downloads new versions in the background and checks each file against the release’s SHA-256 list. This copy can’t install them by itself, so Soundstage tells you when one is ready.'
-      // An AppImage replaces itself as soon as the download is checked (it
-      // isn't waiting for a quit); Windows Setup installs at quit or next start.
-      :v.mode==='appimage'
-      ?'Downloads new versions in the background, checks each file against the release’s SHA-256 list, and installs them in place. The new version runs the next time Soundstage starts.'
-      :'Downloads new versions in the background, checks each file against the release’s SHA-256 list, and installs them when you quit Soundstage or the next time it starts. Never during a call.'
-    const num=el('span',{class:'num',text:`v${v.version}`})
-    const r=v.release, ready=v.status==='ready' || v.status==='installing' ? v.ready : null
-    seeNew.hidden=!r
-    // Failures: no connection (silent at launch, said here) or a bad file.
-    const failed=v.status==='error' || (v.error && v.status!=='checking')
-    const offline=failed && /reach GitHub|did not answer|limiting update checks/.test(v.error ?? '')
-    const text=!failed ? '' : /checksum|did not match|changed (on disk|while saving)/i.test(v.error ?? '') ? 'The download didn’t match its checksum and was deleted. Soundstage will try again.'
-      : offline ? `Couldn’t check: no connection.${updater.autoCheck && !v.autoOffByEnv?' Tries again in 6 hours.':''}`
-      : `Couldn’t update: ${v.error ?? 'the last check did not finish.'}`
-    updateError.hidden=!text
-    if(text) updateError.replaceChildren(svg('circle-alert'),el('span',{text}))
-    const ok=()=>{ const s=svg('circle-check'); s.classList.add('ok'); return s }
-    // One row: the check (if any) beside the first text line; the text wraps
-    // as a sentence, and a " · " that would start a wrapped line is dropped
-    // (design RC1 #4; seps() measures after layout and on resize).
-    const vset=(...kids)=>{
-      const mark=kids[0] instanceof SVGElement ? kids.shift() : null
-      const parts=[]
-      for(const k of kids){
-        if(typeof k!=='string'){ parts.push(k); continue }
-        k.split(' · ').forEach((s,i)=>{ if(i) parts.push(el('span',{class:'bhSep',text:' · '})); if(s) parts.push(s) })
-      }
-      version.replaceChildren(...(mark?[mark]:[]),el('span',{class:'bhVt'},...parts))
-      seps()
+    paintModes(v)
+    if(!v) return say('','info',['…'])
+    const r=v.release, ready=v.status==='ready' || v.status==='installing' ? v.ready : null, manual=updater.policy==='manual', me=`*${v.version}`
+    const auto=updater.policy==='auto' && !r?.gaveUp && !v.installFailed
+    if(v.mode==='source' && !v.test) return say('','info',['Soundstage ',me,', running from source.'])
+    if(v.status==='checking') return say('','refresh',['Checking for updates…'])
+    if(v.status==='downloading'){
+      const p=v.progress ?? {received:0,total:0}
+      say('','download',['Downloading ',`*${r?.version ?? ''}`,' · ',`*${mb(p.received,p.total)}`,' of ',`*${mb(p.total)} MB`])
+      meter.firstElementChild.style.width=(p.total ? Math.floor(p.received*100/p.total) : 0)+'%'
+      return
     }
-    if(v.status==='checking') return vset(num,' · checking…')
-    if(v.status==='downloading') return vset(el('b',{text:`Downloading v${r?.version ?? ''}…`}))
-    // Applied (the AppImage on disk is already the new version): installed, not pending.
-    if(ready?.applied) return vset(ok(),el('b',{text:`v${ready.version} is installed`}),' · Restart Soundstage to use the new version.')
-    if(ready) return vset(ok(),el('b',{text:`v${ready.version} is downloaded and checked`}),ready.kind==='deb'||ready.kind==='portable'?'':' · installs when you quit Soundstage')
-    if(v.status==='available' && r?.newer) return vset(el('b',{text:`v${r.version} is available`}),r.installable?'':` · ${r.reason ?? ''}`)
-    const at=updater.checkedAt
-    if(v.status==='current' && at) return vset(ok(),'Up to date · ',num,` · checked ${ago(at)}`)
-    // A failed check keeps the last good one beside it (design L4); a failed
-    // first check or updates off for this run never say "not checked yet"
-    // (QA LOW-3).
-    if(at) return vset(num,` · ${v.modeLabel ?? ''} · last checked ${ago(at)}`)
-    if(v.autoOffByEnv) return vset(num,` · ${v.modeLabel ?? ''} · automatic updates are off for this run (SOUNDSTAGE_UPDATES=off)`)
-    if(failed) return vset(num,` · ${v.modeLabel ?? ''}`)
-    vset(num,` · ${v.modeLabel ?? ''} · not checked yet`)
+    // It didn't install: at this start (Setup's exit code), or twice.
+    if(v.installFailed || (v.status==='available' && r?.gaveUp)){
+      const f=v.installFailed, again=ready ? 'again' : r?.installable ? 'again' : null
+      return say('attn','circle-alert',[`${f?.version ?? r.version} didn’t install${f?.code ? ` (the installer stopped with code ${f.code})` : ''}. Your current version is untouched.`],again,{checks:!again})
+    }
+    if(ready){
+      const it=`*${ready.version}`, notes=r?.newer ? ready.version : null
+      if(ready.kind==='deb') return say('','download',[it,' .deb saved to Downloads. Open it to install with your software installer.'],'folder',{notes})
+      if(ready.kind==='portable') return say('','download',['Soundstage ',it,' saved to Downloads.'],'folder',{notes})
+      if(ready.applied) return say('ok','circle-check',['Installed ',it,' into this AppImage. Restart Soundstage to use it.'],inVoice() ? null : 'now',{notes})
+      if(!auto) return say('ready','download',['Soundstage ',it,' is downloaded and ready to install.'],'restart',{notes})
+      return inVoice() ? say('ready','circle-check',[it,' installs when you leave voice and quit, or the next time Soundstage starts.'],null,{notes})
+        : say('ready','circle-check',[it,' installs the next time Soundstage starts.'],'now',{notes})
+    }
+    if(v.error){
+      const at=v.failedAt ? ` at ${clock(v.failedAt)}` : '', offline=/reach GitHub|did not answer/.test(v.error), limited=/limiting update checks/.test(v.error)
+      const next=manual || v.autoOffByEnv ? 'Press Check for updates to try again.' : 'Soundstage tries again within the hour, or press Check for updates.'
+      return say('attn','circle-alert',[offline ? `Couldn’t reach GitHub${at}. ${next}` : limited ? `GitHub is limiting update checks from your network. ${next}`
+        : /checksum|did not match|changed (on disk|while saving)/i.test(v.error) ? `The download didn’t match its checksum and was deleted. ${next}` : `Couldn’t update: ${v.error}`],null,{checks:true})
+    }
+    if(v.status==='available' && r?.newer){
+      return r.installable ? say('ready','download',['Soundstage ',`*${r.version}`,' is available.'],v.selfUpdating ? 'get' : 'save',{notes:r.version})
+        : say('','info',['Soundstage ',`*${r.version}`,` is available. ${r.reason ?? ''}`],null,{checks:true,notes:r.version})
+    }
+    const how=INSTALLED[v.mode] ?? v.modeLabel ?? '', at=updater.checkedAt
+    if(v.status==='current' && at) return say('ok','circle-check',['Up to date. Soundstage ',me,`, ${how}. Checked ${when(at)}.`],null,{checks:true})
+    say('','info',['Soundstage ',me,`, ${how}. ${v.autoOffByEnv ? 'Automatic updates are off for this run (SOUNDSTAGE_UPDATES=off).' : at ? `Last checked ${when(at)}.` : 'Not checked yet.'}`],null,{checks:true})
   }
-  // "checked 2 minutes ago" stays true while Behavior is open.
-  setInterval(()=>{ if(!pane.hidden && dialog.open) paintVersion() },30000)
-  auto.onclick=()=>{ updater.setAutoCheck(!updater.autoCheck); paintVersion() }
-  $('bhCheckNow').onclick=e=>{ void updater.checkNow(e.currentTarget) }
+  // "today" and voice stay true while Behavior is open.
+  const repaint=()=>{ if(!pane.hidden && dialog.open) paintVersion() }
+  setInterval(repaint,30000)
+  document.addEventListener('soundstage:voice',repaint)
+  check.onclick=()=>{ void updater.check() }
+  go.onclick=()=>{
+    if(acts==='folder') return void updater.reveal()
+    if(acts==='get' || acts==='save') return void updater.download(acts==='get',go)
+    if(acts==='again' && !updater.view?.ready) return void updater.download(true,go)
+    void updater.restartNow(go)
+  }
   seeNew.onclick=e=>{ void updater.open(e.currentTarget) }
   updater.onView(()=>paintVersion())
 
