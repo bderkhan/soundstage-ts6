@@ -1,11 +1,11 @@
-import {icon,glyph} from './icons.js'
+import {icon} from './icons.js'
 import {registerDecorator} from './rich-message.js'
 import {displayName} from './user-notes.js'
 // The message box (Wave 030): what a message may weigh, what became of it,
 // @ name completion, and a pasted picture on its way to the channel's Files.
 // Everything here lives in memory and is gone on disconnect.
 
-const NEAR=800, MAX_KEPT=50, ROWS=50
+const MAX_KEPT=50, ROWS=50
 const encoder=new TextEncoder()
 // How many bytes over the limit a message is (0 or less: it fits), the same
 // for a channel, a private message and a server broadcast. 8192 UTF-8 bytes,
@@ -36,9 +36,10 @@ export function atQuery(value,caret){
   return /^\s|[\n\r@]/.test(query) || [...query].length>30 ? null : {at,query}
 }
 // People for a query: names that start with it, then a later word that does,
-// each with your own channel first. Local nicknames match too. After a space
+// each with the people in voice with you first, then the rest of your channel.
+// Local nicknames match too. After a space
 // only a name that really continues that way still counts.
-export function atMatches(people,query,{self,channel,alias=p=>p.name}={}){
+export function atMatches(people,query,{self,channel,alias=p=>p.name,voice=()=>false}={}){
   const q=fold(query), out=[]
   // A whole name and a space: that name is finished, even if a longer one exists.
   if(/\s$/.test(q) && people.some(p=>fold(p.name)===q.trimEnd())) return out
@@ -46,38 +47,39 @@ export function atMatches(people,query,{self,channel,alias=p=>p.name}={}){
     if(p.id===self || !p.name) continue
     const names=[...new Set([p.name,alias(p)])].map(fold)
     const rank=!q ? 0 : names.some(n=>n.startsWith(q)) ? 0 : !/\s/.test(q) && names.some(n=>n.split(/[\s_.\-|()[\]]+/u).some(w=>w.startsWith(q))) ? 1 : -1
-    if(rank>=0) out.push({p,rank:rank*2+(p.channel===channel?0:1)})
+    if(rank>=0) out.push({p,rank:rank*3+(p.channel!==channel?2:voice(p)?0:1)})
   }
   return out.sort((a,b)=>a.rank-b.rank || a.p.name.localeCompare(b.p.name,undefined,{sensitivity:'base'})).slice(0,ROWS).map(x=>x.p)
 }
 
 // current(): {state, room, selection}. Hooks into the app: pause(reason),
 // denied(text) (the broadcast notice with its way out), sent(room),
-// open(person) (that person's conversation), media() (the Files column).
-export function createComposer({api,$,warn,current,pause,denied,sent,open,media}){
+// open(person) (that person's conversation), media() (the Files column),
+// avatar(name, person) and voiceOn(person) as everywhere else in the app.
+export function createComposer({api,$,warn,avatar,voiceOn,current,pause,denied,sent,open,media}){
   const box=$('text'), form=$('composer')
   let gen=0
   const say=el('div','srOnly'); say.setAttribute('role','status'); document.body.append(say)
   const person=room=>room?.startsWith('dm:') ? current().state?.people.find(p=>'dm:'+p.id===room) : undefined
   const channelName=id=>current().state?.channels.find(c=>c.id===id)?.name || 'channel'
 
-  // ---- byte budget: shown from 800 bytes before the limit
+  // ---- byte budget: shown from 80 % of the limit, "used / limit". The limit
+  // is what this very text can reach: 8,192, less for one full of spaces.
   const meter=el('div','cmpMeter'); meter.id='composeMeter'; meter.hidden=true
-  const meterText=el('span'); meter.append(icon('circle-alert'),meterText)
-  $('typing').after(meter)
+  box.after(meter)
   let over=false
   function update(){
-    const left=0-overBy(box.value), was=over
-    over=left<0
-    meter.hidden=left>NEAR
-    meter.classList.toggle('over',over)
+    const extra=overBy(box.value), used=encoder.encode(box.value).length, limit=used-extra, was=over
+    over=extra>0
+    meter.hidden=used<limit*.8
+    meter.classList.toggle('over',extra>=0)
     if(!meter.hidden){
-      meterText.textContent=over?`${plural(-left,'byte')} too long. Shorten it to send.`:`${plural(left,'byte')} left`
-      meter.title='TeamSpeak counts bytes: emoji, accents and non-Latin letters take 2 to 4 each. In a long message, spaces, slashes and line breaks take 2.'
+      meter.textContent=`${count(used)} / ${count(limit)} bytes`
+      meter.title=(over?`${plural(extra,'byte')} too long. Shorten it to send. `:'')+'TeamSpeak counts bytes: emoji, accents and non-Latin letters take 2 to 4 each. In a long message, spaces, slashes and line breaks take 2.'
     }
     if(over) $('send').setAttribute('aria-disabled','true'); else $('send').removeAttribute('aria-disabled')
     if(over) box.setAttribute('aria-invalid','true'); else box.removeAttribute('aria-invalid')
-    if(over && !was) say.textContent=meterText.textContent
+    if(over && !was) say.textContent=`${plural(extra,'byte')} too long. Shorten it to send.`
   }
   box.addEventListener('input',()=>{ update(); at.look() })
 
@@ -95,7 +97,7 @@ export function createComposer({api,$,warn,current,pause,denied,sent,open,media}
   const deliver=async(to,text)=>{
     const mine=gen
     let r
-    try { r=await api.request('chat',{text,room:to.key,ref:to.ref}) } catch { r={error:'Soundstage lost track of this message.',delivery:'unknown',code:'ipc'} }
+    try { r=await api.request('chat',{text,room:to.key,ref:to.ref}) } catch { r={error:'Soundstage lost track of it.',delivery:'unknown',code:'ipc'} }
     if(mine!==gen) return {stale:true}
     if(typeof r==='string') r={error:r,delivery:'unsent'}
     // No answer, yet the server already showed it to us: it arrived.
@@ -116,7 +118,7 @@ export function createComposer({api,$,warn,current,pause,denied,sent,open,media}
     // text can go back where it was; anything typed since is never touched.
     if(to.kind==='server' && r.code===2568 && current().room==='server' && !box.value){ box.value=text; update(); return denied(text) }
     keep(to,text,r)
-    if(current().room!==to.key) warn(`Your message to ${label(to)} ${r.delivery==='unknown'?'may not have been delivered':'was not sent'}. ${r.error}`)
+    if(current().room!==to.key) warn(`Your message to ${label(to)} ${r.delivery==='unknown'?'may not have arrived':'was not sent'}: ${r.error}`)
   }
 
   // ---- messages that were not (or may not have been) delivered
@@ -126,10 +128,10 @@ export function createComposer({api,$,warn,current,pause,denied,sent,open,media}
   tray.setAttribute('aria-label','Messages not sent')
   $('broadcastDenied').before(tray)
   function keep(to,text,r){
-    const item={to,text,error:r.error,unknown:r.delivery==='unknown',draft:!!r.draft,offline:r.delivery==='unsent',until:r.waitMs?performance.now()+r.waitMs+250:0,busy:false}
+    const item={to,text,error:r.error,unknown:r.delivery==='unknown',until:r.waitMs?performance.now()+r.waitMs+250:0,busy:false}
     kept.push(item)
     if(kept.length>MAX_KEPT) kept.shift()
-    say.textContent=`${title(item)}. ${item.error}`
+    say.textContent=`${title(item)} · ${item.error}`
     paint()
     return item
   }
@@ -154,7 +156,8 @@ export function createComposer({api,$,warn,current,pause,denied,sent,open,media}
   // (you moved, they left or came back as a new entry) or none is open, so
   // the text is never out of reach.
   const here=item=>{ const to=live(item.to), {room}=current(); return !room || !to || to.key===room || to.ref!==item.to.ref }
-  const title=item=>item.unknown?`May not have reached ${label(item.to)}`:item.draft?`Unsent draft to ${label(item.to)}`:`Not sent to ${label(item.to)}`
+  // Named only outside its own conversation, where it isn't plain whose it was.
+  const title=item=>{ const to=item.to.key===current().room?'':' '+label(item.to); return item.unknown?`Not sure it ${to?`reached${to}`:'arrived'}`:`Not sent${to && ' to'+to}` }
   async function retry(item){
     const to=live(item.to)
     if(!to || item.busy || item.unknown || performance.now()<item.until) return
@@ -169,34 +172,35 @@ export function createComposer({api,$,warn,current,pause,denied,sent,open,media}
       if(moved) open(to.person)
       return sent(to.key)
     }
-    Object.assign(item,{to:{...to,person:undefined},error:r.error,unknown:r.delivery==='unknown',draft:false,offline:r.delivery==='unsent',until:r.waitMs?performance.now()+r.waitMs+250:0})
-    say.textContent=`${title(item)}. ${item.error}`
+    Object.assign(item,{to:{...to,person:undefined},error:r.error,unknown:r.delivery==='unknown',until:r.waitMs?performance.now()+r.waitMs+250:0})
+    say.textContent=`${title(item)} · ${item.error}`
     paint()
   }
-  function copy(text,b,back){
+  function copy(text,b){
     let done=false
     const put=e=>{ e.clipboardData.setData('text/plain',text); e.preventDefault(); e.stopImmediatePropagation(); done=true }
     document.addEventListener('copy',put,true)
     try { document.execCommand('copy') } catch { /* told below */ }
     document.removeEventListener('copy',put,true)
     b.textContent=done?'Copied':'Copy failed'; say.textContent=done?'Message copied':'Copy failed. Select the text and press Ctrl+C.'
-    clearTimeout(b.timer); b.timer=setTimeout(()=>{ b.textContent=back },1600)
+    clearTimeout(b.timer); b.timer=setTimeout(()=>{ b.textContent='Copy' },1600)
   }
   // Rows are made once and changed in place: a press is never dropped by a
   // roster update that lands between mouse down and up.
   function row(item){
-    const n=item.node=el('div','cmpKept'), head=el('div','cmpKept__hd'), words=el('div','cmpKept__words')
-    item.ui={title:el('b'),why:el('span','cmpWhy'),text:el('p','cmpKept__text',item.text),
+    const {state}=current(), me=state?.people.find(p=>p.id===state.self)
+    const n=item.node=el('div','cmpKept'), side=el('div','cmpKept__side'), why=el('span','cmpWhy')
+    item.ui={why:el('span'),text:el('p','cmpKept__text',item.text),
       retry:button('oa-btn oa-btn--sm','Retry',()=>void retry(item)),
-      copy:button('oa-btn oa-btn--sm','Copy',()=>copy(item.text,item.ui.copy,'Copy')),
-      drop:button('oa-icbtn cmpX','',()=>forget(item,{focus:true}))}
+      copy:button('oa-btn oa-btn--sm oa-btn--quiet','',()=>copy(item.text,copyText)),
+      drop:button('oa-btn oa-btn--sm oa-btn--quiet','Discard',()=>forget(item,{focus:true}))}
+    const copyText=el('span','','Copy'); item.ui.copy.append(icon('copy'),copyText)
     if(item.to.kind==='dm') item.ui.text.setAttribute('data-sensitive','dm')
-    glyph(item.ui.drop,'close','Discard this copy')
-    words.append(item.ui.title,item.ui.why)
-    head.append(icon('circle-alert'),words,item.ui.drop)
-    const acts=el('div','cmpActs'); acts.append(item.ui.retry,item.ui.copy)
+    why.append(icon('circle-alert'),item.ui.why)
+    const acts=el('div','cmpActs'); acts.append(item.ui.retry,item.ui.copy,item.ui.drop)
+    side.append(item.ui.text,why,acts)
     n.setAttribute('role','group')
-    n.append(head,item.ui.text,acts)
+    n.append(avatar(me?.name ?? '',me),side)
     return n
   }
   const put=(node,text)=>{ if(node.textContent!==text) node.textContent=text }
@@ -205,15 +209,16 @@ export function createComposer({api,$,warn,current,pause,denied,sent,open,media}
     for(const item of show){
       if(!item.node) row(item)
       const to=live(item.to), wait=Math.ceil((item.until-performance.now())/1000), name=title(item)
-      put(item.ui.title,name); item.node.setAttribute('aria-label',name)
+      item.node.setAttribute('aria-label',name)
       const back=to && to.ref!==item.to.ref && item.to.kind==='dm'
-      put(item.ui.why,item.unknown?`${item.error} Check before you send it again: they may already have it.`
+      put(item.ui.why,`${name} · `+(item.unknown?item.error
         :back?`${oneLine(to.name)} is here again with the same identity.`
-        :!to && item.to.kind==='channel'?`You’re in another channel now. Go back to ${label(item.to)} to retry.`
-        :item.error)
+        :!to && item.to.kind==='channel'?`you’re in another channel now. Go back to ${label(item.to)} to retry.`
+        :wait>0 && to?`${oneLine(current().state.server)} says you’re sending too fast. Try in ${wait} s.`
+        :item.error))
       item.ui.retry.hidden=item.unknown || !to
       item.ui.retry.disabled=item.busy || wait>0
-      put(item.ui.retry,item.busy?'Sending':wait>0?`Retry in ${wait} s`:back?`Send to ${oneLine(to.name)}`:'Retry')
+      put(item.ui.retry,item.busy?'Sending':back?`Send to ${oneLine(to.name)}`:'Retry')
       clearTimeout(item.timer)
       if(wait>0) item.timer=setTimeout(paint,250)
     }
@@ -235,30 +240,30 @@ export function createComposer({api,$,warn,current,pause,denied,sent,open,media}
   // typed to them is kept to copy, never left for whoever comes next.
   function left(p){
     if(!box.value.trim()) return
-    keep({key:'dm:'+p.id,kind:'dm',name:p.name,uid:p.uid,ref:p.ref},box.value,{error:'They left the server or changed identity.',delivery:'refused',draft:true})
+    keep({key:'dm:'+p.id,kind:'dm',name:p.name,uid:p.uid,ref:p.ref},box.value,{error:'they left the server or changed identity.',delivery:'refused'})
   }
 
   // ---- @ completion: people on this server, shown with your local nickname
   // and their real one; TeamSpeak has no mention entity, so what goes in is
   // the plain nickname (other Soundstage clients highlight @name).
   const at=(()=>{
-    const list=el('div','cmpAt'); list.id='atList'; list.popover='manual'
+    const pop=el('div','cmpAt'), list=el('div','cmpAt__list'), how=el('p'); list.id='atList'; pop.popover='manual'
     list.setAttribute('role','listbox'); list.setAttribute('aria-label','People')
-    document.body.append(list)
+    pop.append(list,how); document.body.append(pop)
     box.setAttribute('aria-autocomplete','list')
     let found=null, people=[], active=0, dismissed=-1
-    const isOpen=()=>list.matches(':popover-open')
+    const isOpen=()=>pop.matches(':popover-open')
     function close(){
       found=null; people=[]
-      if(isOpen()) list.hidePopover()
+      if(isOpen()) pop.hidePopover()
       box.removeAttribute('aria-activedescendant'); box.removeAttribute('aria-controls')
     }
     function place(){
-      const r=form.getBoundingClientRect(), width=Math.min(320,r.width)
-      list.style.width=`${width}px`
-      list.style.left=`${Math.max(8,Math.min(r.left,innerWidth-width-8))}px`
-      list.style.bottom=`${innerHeight-r.top+4}px`
-      list.style.maxHeight=`${Math.max(96,Math.min(280,r.top-60))}px`
+      const r=form.getBoundingClientRect(), width=Math.min(280,r.width)
+      pop.style.width=`${width}px`
+      pop.style.left=`${Math.max(8,Math.min(r.left,innerWidth-width-8))}px`
+      pop.style.bottom=`${innerHeight-r.top+4}px`
+      pop.style.maxHeight=`${Math.max(96,Math.min(280,r.top-60))}px`
     }
     function mark(i){
       active=(i+people.length)%people.length
@@ -266,6 +271,7 @@ export function createComposer({api,$,warn,current,pause,denied,sent,open,media}
       const n=list.children[active]
       n.scrollIntoView({block:'nearest'})
       box.setAttribute('aria-activedescendant',n.id)
+      put(how,`Tab or Enter inserts @${oneLine(people[active].name)}. Esc closes.`)
     }
     function look(){
       const {state,room}=current()
@@ -273,22 +279,23 @@ export function createComposer({api,$,warn,current,pause,denied,sent,open,media}
       if(!hit){ dismissed=-1; return close() }
       if(hit.at===dismissed) return close()
       dismissed=-1
-      const next=atMatches(state.people,hit.query,{self:state.self,channel:state.channel,alias:displayName})
+      const next=atMatches(state.people,hit.query,{self:state.self,channel:state.channel,alias:displayName,voice:voiceOn})
       if(!next.length) return close()
       const was=people[active]?.ref, same=found?.at===hit.at && found.query===hit.query
       found=hit; people=next
       list.replaceChildren(...next.map((p,i)=>{
         const n=el('div','cmpAt__row'), shown=oneLine(displayName(p)), real=oneLine(p.name)
         n.id='atRow'+i; n.setAttribute('role','option')
-        n.append(el('bdi','cmpAt__name',shown))
+        n.append(avatar(p.name,p),el('bdi','cmpAt__name',shown))
         if(shown!==real) n.append(el('bdi','cmpAt__real',real))
+        n.append(el('small','',p.channel!==state.channel?'on server':voiceOn(p)?'in voice':`in #${oneLine(channelName(p.channel))}`))
         // On the press: the box keeps the caret, and a roster update can't swallow it.
         n.onpointerdown=e=>{ e.preventDefault(); if(e.button===0) pick(p) }
         n.onpointermove=()=>{ if(active!==i) mark(i) }
         return n
       }))
       box.setAttribute('aria-controls',list.id)
-      if(!isOpen()){ list.showPopover(); say.textContent=`${next.length===1?'1 person':`${next.length} people`}. Up and Down to choose, Enter to insert.` }
+      if(!isOpen()){ pop.showPopover(); say.textContent=`${next.length===1?'1 person':`${next.length} people`}. Up and Down to choose, Enter to insert.` }
       place()
       // A roster change keeps the same person chosen; typing starts at the top.
       mark(same ? Math.max(0,people.findIndex(p=>p.ref===was)) : 0)
@@ -340,31 +347,35 @@ export function createComposer({api,$,warn,current,pause,denied,sent,open,media}
     if(focus && !box.disabled) box.focus()
   }
   function paintPic(){
-    card.hidden=!pic || current().room!==pic.channel
+    card.hidden=!pic || current().room!==pic.from
     if(!pic || !pic.ui) return
     const u=pic.ui
-    u.send.disabled=pic.busy; put(u.sendText,pic.busy?'Uploading':'Upload & post')
+    u.send.disabled=pic.busy; put(u.sendText,pic.busy?'Uploading':'Upload and post')
     u.load.hidden=!pic.busy
     u.err.hidden=!pic.error; put(u.errText,pic.error || '')
     card.setAttribute('aria-busy',String(pic.busy))
   }
-  function showPic(r){
-    pic={...r,busy:false,error:''}
+  function showPic(r,from){
+    pic={...r,from,busy:false,error:''}
     const img=el('img'); img.alt='The picture you pasted'; img.src=r.preview
     const frame=el('div','cmpPic__img'); frame.append(img)
-    const h=el('h3','','Upload this picture?'); h.id='pasteTitle'
-    const facts=el('dl'), fact=(k,v)=>facts.append(el('dt','',k),el('dd','',v))
-    fact('To',`#${oneLine(r.channelName)} · Files`)
-    fact('Size',`${r.width} × ${r.height}, ${sizeText(r.bytes)}`)
-    fact('Name',r.name)
-    const who=el('p','',`Anyone who can read #${oneLine(r.channelName)}’s files can open it. A line in chat says it’s there.`)
+    const h=el('h3','','Upload screenshot?'); h.id='pasteTitle'
+    const facts=el('div','cmpPic__facts'); facts.append(el('b','',r.name),el('span','',`${r.width} × ${r.height} · ${sizeText(r.bytes)}`))
+    // Where it goes and who can open it. From a private message or a
+    // broadcast it can only go to the channel, and the card says so first.
+    const {state}=current(), name=oneLine(r.channelName), n=state?.people.filter(p=>p.channel===r.channel && voiceOn(p)).length ?? 0
+    const who=el('div','cmpPic__who'), words=el('span')
+    if(from===r.channel) words.append('Goes to ',el('b','',`#${name}`),' Files, then a link is posted in the chat.',
+      el('small','',`Anyone who can open ${name}’s files can see it, not only ${n>1?`the ${n} people`:'the people'} in voice.`))
+    else words.append(`${from==='server'?'Server broadcasts':'Direct messages'} can’t carry files on TeamSpeak. Upload to `,el('b','',`#${name}`),' Files instead?',
+      el('small','',`Everyone who can open them will see it, and a link is posted in #${name}’s chat.`))
+    who.append(icon('folder'),words)
     const err=el('p','oa-err'), errText=el('span'); err.append(icon('circle-alert'),errText); err.setAttribute('role','alert')
     const load=el('div','oa-load is-busy'); load.append(el('i'))
-    const go=button('oa-btn oa-btn--sm oa-btn--primary','',()=>void postPic()), sendText=el('span'); go.append(sendText)
-    const stop=button('oa-btn oa-btn--sm','Cancel',()=>{ if(pic?.busy) void api.paste('cancel',pic.ref); else closePic({focus:true}) })
+    const go=button('oa-btn oa-btn--primary','',()=>void postPic()), sendText=el('span'); go.append(icon('upload'),sendText)
+    const stop=button('oa-btn','Cancel',()=>{ if(pic?.busy) void api.paste('cancel',pic.ref); else closePic({focus:true}) })
     const acts=el('div','cmpActs'); acts.append(stop,go)
-    const side=el('div','cmpPic__side'); side.append(h,facts,who,err,load,acts)
-    card.replaceChildren(frame,side)
+    card.replaceChildren(h,frame,facts,who,err,load,acts)
     pic.ui={send:go,sendText,load,err,errText}
     paintPic()
     // As the drop card: Cancel has focus, so a stray Enter shares nothing.
@@ -389,7 +400,7 @@ export function createComposer({api,$,warn,current,pause,denied,sent,open,media}
     media()?.posted?.(r.name)
     if(!r.chat) return void (say.textContent='Picture uploaded and posted.')
     // In Files but not in chat: the line is kept like any other message.
-    const item=keep({key:r.channel,kind:'channel',name:p.channelName},r.text,{...r.chat,error:`The picture is in Files. The chat line wasn’t confirmed: ${r.chat.error}`})
+    const item=keep({key:r.channel,kind:'channel',name:p.channelName},r.text,{...r.chat,error:`${r.chat.error} The picture is in Files.`})
     if(!here(item)) warn(item.error)
   }
   box.addEventListener('paste',e=>{
@@ -399,14 +410,14 @@ export function createComposer({api,$,warn,current,pause,denied,sent,open,media}
     e.preventDefault()
     const {state,room}=current()
     if(!state) return
-    if(room!==state.channel) return warn(`${room==='server'?'Server broadcasts':'Private messages'} can’t carry pictures. Open #${oneLine(channelName(state.channel))} to share it with that channel.`)
+    if(!room) return
     if(pic?.busy) return warn('Finish the upload in progress first.')
     const mine=gen, turn=++pasting
     void api.paste('read').catch(()=>({error:'This picture can’t be read.'})).then(r=>{
       if(mine!==gen || turn!==pasting) return
       if(r.error){ if(pic) closePic({discard:false}); return warn(r.error) }
       if(r.channel!==current().state?.channel) return void api.paste('discard',r.ref)
-      showPic(r)
+      showPic(r,room)
     })
   })
 

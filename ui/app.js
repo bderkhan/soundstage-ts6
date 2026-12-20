@@ -206,7 +206,7 @@ const drafts=new Map()
 const extras=createChatExtras({api,$,warn,current:()=>({state,room,viewing:$('conversation').checkVisibility()}),rerender:()=>{if(state && room) showMessages()}})
 chimes.muted=()=>!voice || voice.deaf || !!safeMode?.mutesChimes()
 // [lane-chat] What you type and what became of it (ui/composer.js).
-const composer=createComposer({api,$,warn,current:()=>({state,room}),pause:reason=>pauseChat(reason),denied:text=>showDenied(text,true),
+const composer=createComposer({api,$,warn,avatar,voiceOn,current:()=>({state,room}),pause:reason=>pauseChat(reason),denied:text=>showDenied(text,true),
   sent:id=>{ if(id==='server' && room==='server') hideDenied() },open:p=>{ threads.set('dm:'+p.id,p.name); select('dm:'+p.id) },media:()=>media})
 const singlePanel=matchMedia('(max-width: 1159px)')
 channelsOpen=!singlePanel.matches

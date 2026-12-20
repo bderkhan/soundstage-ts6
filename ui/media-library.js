@@ -1020,7 +1020,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     if(!channel || !to) return {zone,files,text:'Open a channel chat to share a file.'}
     // A channel file is never a private attachment: refuse on a DM or the
     // broadcast, and say where it could go instead.
-    if(zone===chat && room()!==here?.id) return {zone,files,text:`${String(room()).startsWith('dm:')?'Private messages':'Server broadcasts'} can’t carry files.\nOpen ${channel} to share one with that channel.`}
+    if(zone===chat && room()!==here?.id) return {zone,files,text:`${String(room()).startsWith('dm:')?'Direct messages':'Server broadcasts'} can’t carry files on TeamSpeak.\nOpen ${channel} to upload it to that channel’s Files instead.`}
     if(zone===column && reserved(to)) return {zone,files,text:'Soundstage keeps its shared lists in this folder.\nOpen another folder to upload.'}
     if([...data.items].filter(i=>i.kind==='file').length>1) return {zone,files,text:'Drop one file at a time.'}
     if(uploading || transfer || drop || pending) return {zone,files,text:'Finish the current file request first.'}

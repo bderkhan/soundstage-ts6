@@ -12,13 +12,13 @@ import {FileNotice, uploadInternal} from './channel-files.mjs'
 //            gone (checked here before anything is written)
 //   unsent   there was no connection to write it to
 //   unknown  it was written and no answer came back: it may be delivered
-// {error, delivery, code, waitMs?} or null once the server accepted it.
+// {error, delivery, code, waitMs?} (error reads on after "Not sent · ") or null once the server accepted it.
 export async function sendChat(session, arg) {
-  if (!session?.live) return {error: 'Not connected.', delivery: 'unsent', code: 'offline'}
+  if (!session?.live) return {error: 'you’re not connected.', delivery: 'unsent', code: 'offline'}
   const {text, room, ref} = arg ?? {}
-  if (typeof text !== 'string' || !text.trim() || typeof room !== 'string') return {error: 'Nothing to send.', delivery: 'refused', code: 'empty'}
+  if (typeof text !== 'string' || !text.trim() || typeof room !== 'string') return {error: 'there is nothing to send.', delivery: 'refused', code: 'empty'}
   const over = chatOver(text)
-  if (over > 0) return {error: `This message is ${over.toLocaleString('en-US')} byte${over === 1 ? '' : 's'} too long. Shorten it to send.`, delivery: 'refused', code: ErrorCode.ParameterInvalidSize}
+  if (over > 0) return {error: `it’s ${over.toLocaleString('en-US')} byte${over === 1 ? '' : 's'} too long. Shorten it to send.`, delivery: 'refused', code: ErrorCode.ParameterInvalidSize}
   if (room.startsWith('dm:') ? session.bound({room, ref}) === undefined : room !== 'server' && room !== String(session.client.channelID))
     return room.startsWith('dm:') ? {error: GONE, delivery: 'refused', code: 'gone'} : {error: MOVED, delivery: 'refused', code: 'moved'}
   let written = false
@@ -30,20 +30,20 @@ export async function sendChat(session, arg) {
       const waitMs = floodWaitMs(err)
       return {error: refusal(err, room), delivery: 'refused', code: err.code, ...(waitMs === undefined ? {} : {waitMs})}
     }
-    if (!written) return {error: 'The connection dropped before it was sent.', delivery: 'unsent', code: 'offline'}
-    return {error: 'The server didn’t answer.', delivery: 'unknown', code: 'timeout'}
+    if (!written) return {error: 'the connection dropped before it was sent.', delivery: 'unsent', code: 'offline'}
+    return {error: err?.name === 'CommandTimeoutError' ? 'the server didn’t answer.' : 'connection dropped while sending.', delivery: 'unknown', code: 'timeout'}
   }
 }
-const GONE = 'They left the server or changed identity.'
-const MOVED = 'You’re in another channel now.'
+const GONE = 'they left the server or changed identity.'
+const MOVED = 'you’re in another channel now.'
 function refusal(err, room) {
   const wait = floodWaitMs(err)
-  if (wait !== undefined) return 'The server asked you to slow down.'
+  if (wait !== undefined) return 'the server says you’re sending too fast.'
   switch (err.code) {
-    case ErrorCode.PermissionsClientInsufficient: return room === 'server' ? 'Only server admins can broadcast to the whole server.' : room.startsWith('dm:') ? 'The server doesn’t let you message them.' : 'The server doesn’t let you write in this channel.'
+    case ErrorCode.PermissionsClientInsufficient: return room === 'server' ? 'only server admins can broadcast to the whole server.' : room.startsWith('dm:') ? 'the server doesn’t let you message them.' : 'the server doesn’t let you write in this channel.'
     case ErrorCode.ClientInvalidID: return GONE
-    case ErrorCode.ParameterInvalidSize: return 'The server says this message is too long.'
-    default: return 'The server refused this message.'
+    case ErrorCode.ParameterInvalidSize: return 'the server says it’s too long.'
+    default: return 'the server refused it.'
   }
 }
 
@@ -126,7 +126,7 @@ export function installPaste({session, clipboard, nativeImage}) {
     if (!p || p.ref !== ref) return {error: 'Paste the picture again.', gone: true}
     if (p.controller) return {error: 'Already uploading.'}
     if (!s?.live || s !== p.session) { drop(); return {error: 'Not connected.', gone: true} }
-    if (s.client.channelID !== p.cid) return {error: MOVED, gone: true}
+    if (s.client.channelID !== p.cid) return {error: 'You’re in another channel now. Paste the picture again.', gone: true}
     const room = `#${s.client.view.channel(p.cid)?.name ?? 'channel'}`
     const controller = p.controller = new AbortController()
     // The password a successful join used, as clips.mjs does (RAM only).
