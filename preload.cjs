@@ -99,8 +99,9 @@ const streamer = gated('streamer', ['state','arm','disarm','set'], ['disarm','se
 // Global hold keys: bound actions only. The compositor dialog and the key
 // test need a gesture; config restores the saved bindings.
 const hotkeys = gated('hotkeys', ['status','config','portal-setup','test','suspend'], ['portal-setup','test'])
-// Per-app stream audio: lists and releases for a picker/stream id main issued.
-const streamAudio = gated('stream-audio', ['apps','release','state'], [])
+// Per-app stream audio for a picker/stream id main issued: the app list while
+// it is shown, and releases. Changing a live stream's apps needs the gesture.
+const streamAudio = gated('stream-audio', ['watch','unwatch','pick','release','state'], ['pick'])
 // Soundboard: clips are read by id; the page never names a path.
 const soundboardOps = gated('soundboard', ['list','read','import','update','delete','export','reveal'], ['import','update','delete','export','reveal'])
 function soundboard(op,arg) {
@@ -246,7 +247,7 @@ if (main) contextBridge.exposeInMainWorld('stage', {
   hotkeys: (op,arg) => hotkeys(op,arg),
   hotkeyEvents: fn => events('hotkey',fn),
   streamAudio: (op,arg) => streamAudio(op,arg),
-  streamAudioEvents: fn => { if (typeof fn==='function') { events('stream-audio-state',value => fn('state',value)); events('stream-pcm',value => fn('pcm',value)) } },
+  streamAudioEvents: fn => { if (typeof fn==='function') { events('stream-audio-state',value => fn('state',value)); events('stream-pcm',value => fn('pcm',value)); events('stream-audio-apps',value => fn('apps',value)); events('stream-audio-levels',value => fn('levels',value)) } },
   soundboard: (op,arg) => soundboard(op,arg),
   clips: (op,arg) => clips(op,arg),
   clipEars: (op,arg) => clipEars(op,arg),

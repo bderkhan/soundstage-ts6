@@ -1,13 +1,15 @@
-// Per-app stream audio in the page. Main (stream-audio.mjs) starts the
-// source for a share picker; this turns it into the one audio track that is
-// published with the stream:
+// Stream audio in the page. Main (stream-audio.mjs) starts the sources the
+// user ticked; this turns them into the one audio track that is published
+// with the stream:
+//   'pcm': 48 kHz stereo float chunks per app (Windows loopback helpers,
+//     Linux per-stream captures), mixed with each app's volume by
+//     ui/pcm-feed-worklet.js.
 //   'device' (Linux): PipeWire's virtual source "vencord-screen-share", fed
-//     by venmic with only the chosen app (or every app except Soundstage).
-//   'pcm' (Windows): 48 kHz stereo float chunks from the loopback helper,
-//     played by ui/pcm-feed-worklet.js.
+//     by venmic with every app except Soundstage (or, where single streams
+//     cannot be captured, only the ticked apps at one common volume).
 // Both go through a dedicated AudioContext that outputs nowhere
 // (sinkId none) into a MediaStreamAudioDestinationNode, so the published
-// track never ends because its source did: a lost source becomes silence
+// track never ends because a source did: a lost source becomes silence
 // plus a notice, never another source (no microphone substitution).
 // Teardown: the stream's MediaStream going inactive (stop, channel change,
 // disconnect) releases everything here and in main.
@@ -30,31 +32,46 @@ export function hideStreamSources() {
   }
 }
 
+const SILENT = 'Your stream continues without sound. Nothing else is shared instead.'
 const NOTICES = {
-  ERR_WORKER: 'Stream sound stopped: the audio helper closed. Your stream continues without sound.',
-  ERR_TARGET_GONE: 'Stream sound stopped: the app you shared sound from closed. Your stream continues without sound.',
-  ERR_EXIT: 'Stream sound stopped. Your stream continues without sound.',
+  ERR_WORKER: `Stream sound stopped: the audio helper closed. ${SILENT}`,
+  ERR_EXIT: `Stream sound stopped. ${SILENT}`,
 }
-const sessions = new Map() // id -> {ctx, feed?, inputs, onEnded}
-const taps = new Map() // id -> fn(Float32Array): level meters on helper PCM (monitor)
+function appNotice({ app, state, rest }) {
+  const what = state === 'gone' ? `${app.name} closed, so its sound stopped.` : `Couldn’t capture sound from ${app.name}.`
+  return `${what} ${rest ? 'The other apps you picked are still shared.' : SILENT}`
+}
+const sessions = new Map() // id -> {ctx, media, feed?, level?, inputs, volume(name), known, told, onEnded, onNote}
+const lists = new Map() // id -> {onApps, onLevels}: shown app lists
 let listening = false
 function listen() {
   if (listening) return
   listening = true
   window.stage.streamAudioEvents((kind, value) => {
-    // A meter reads the chunk before the stream's worklet takes it over.
-    const tap = taps.get(value?.id)
-    if (tap && kind === 'pcm' && value.pcm instanceof Float32Array) tap(value.pcm)
+    if (kind === 'apps') { for (const list of lists.values()) list.onApps?.(value); return }
+    if (kind === 'levels') { for (const list of lists.values()) list.onLevels?.(value.levels); return }
     const session = sessions.get(value?.id)
+    if (kind === 'state' && value?.app) { lists.get(value.id)?.onState?.(value); if (session) told(session, value); return }
     if (!session) return
-    if (kind === 'pcm' && session.feed && value.pcm instanceof Float32Array) session.feed.port.postMessage(value.pcm, [value.pcm.buffer])
-    else if (kind === 'state' && (value.state === 'ended' || value.state === 'error')) {
+    if (kind === 'pcm' && session.feed && value.pcm instanceof Float32Array) {
+      const { src, app, name, pcm } = value
+      // An app's volume is set before its first sample is.
+      if (!session.known.has(app)) { session.known.set(app, name); session.feed.port.postMessage({ app, gain: session.volume(name) }) }
+      session.feed.port.postMessage({ src, app, pcm }, [pcm.buffer])
+    } else if (kind === 'state' && (value.state === 'ended' || value.state === 'error')) {
       // The published track stays (silent); only its source is gone.
       stopInputs(session)
-      session.feed?.port.postMessage('stop')
+      session.feed?.port.postMessage('clear')
       session.onEnded(NOTICES[value.code] ?? NOTICES.ERR_EXIT)
     }
   })
+}
+// One notice per app that closed or failed.
+function told(session, value) {
+  if (value.state !== 'gone' && value.state !== 'failed') { session.told.delete(value.app.key); return }
+  if (session.told.has(value.app.key)) return
+  session.told.add(value.app.key)
+  session.onNote(appNotice(value))
 }
 const stopInputs = session => { for (const track of session.inputs.splice(0)) track.stop() }
 
@@ -71,13 +88,14 @@ async function findSource(deadline) {
 
 // Adds the stream-audio track for picker/stream id to media and returns it,
 // or null (nothing added; main's grant is released). via is what main
-// reported for id ('device' or 'pcm'). onEnded(message) is called once if the
-// source goes away while sharing.
-export async function attach(media, { id, via, onEnded = () => {} }) {
+// reported for id ('device' or 'pcm'); volume(name) -> 0..1 is an app's
+// volume (name undefined: all of it). onEnded(message) is called once if the
+// sound goes away while sharing, onNote(message) when one app does.
+export async function attach(media, { id, via, volume = () => 1, onEnded = () => {}, onNote = () => {} }) {
   if (sessions.has(id) || (via !== 'device' && via !== 'pcm')) return null
   listen()
   const ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive', sinkId: { type: 'none' } })
-  const session = { ctx, inputs: [], ended: false, onEnded: message => { if (!session.ended) { session.ended = true; onEnded(message) } } }
+  const session = { ctx, media, volume, onNote, known: new Map(), told: new Set(), inputs: [], ended: false, onEnded: message => { if (!session.ended) { session.ended = true; onEnded(message) } } }
   sessions.set(id, session)
   const destination = ctx.createMediaStreamDestination()
   destination.channelCount = 2
@@ -98,7 +116,8 @@ export async function attach(media, { id, via, onEnded = () => {} }) {
       const [sourceTrack] = input.getAudioTracks()
       if (sessions.get(id) !== session || sourceTrack?.getSettings().deviceId !== deviceId) throw new Error('Unexpected stream audio source')
       sourceTrack.addEventListener('ended', () => session.onEnded(NOTICES.ERR_WORKER), { once: true })
-      ctx.createMediaStreamSource(input).connect(destination)
+      session.level = new GainNode(ctx, { gain: volume() })
+      ctx.createMediaStreamSource(input).connect(session.level).connect(destination)
     }
     if (ctx.state !== 'running') await ctx.resume().catch(() => {})
     track = destination.stream.getAudioTracks()[0]
@@ -117,58 +136,16 @@ export async function attach(media, { id, via, onEnded = () => {} }) {
   track.addEventListener('ended', done, { once: true })
   // stop() fires no 'ended' on the track itself: also notice a stopped track.
   session.watch = setInterval(() => { if (track.readyState === 'ended') done() }, 1000)
+  // Apps that closed or failed before this page listened.
+  const { apps = [], wants = [] } = await state({ id }).catch(() => ({}))
+  const rest = wants.length > 0 || apps.some(app => ['live', 'idle', 'included'].includes(app.state))
+  if (sessions.get(id) === session) for (const app of apps) told(session, { app, state: app.state, rest })
   return track
-}
-
-const peakOf = samples => { let peak = 0; for (const v of samples) { const a = v < 0 ? -v : v; if (a > peak) peak = a } return peak }
-// Level meter for the share dialog's preview: onLevel(peak 0..1) about every
-// 100 ms from the sound main already granted to picker id (it starts
-// nothing). Reads the same source the stream will publish, outputs nowhere
-// and sends nothing. Returns {stop()} or null when there is no such source.
-export async function monitor(id, via, onLevel) {
-  if (via === 'pcm') {
-    listen()
-    let peak = 0, last = 0
-    const tap = pcm => {
-      peak = Math.max(peak, peakOf(pcm))
-      const now = performance.now()
-      if (now - last >= 100) { last = now; onLevel(peak); peak = 0 }
-    }
-    taps.set(id, tap)
-    return { stop() { if (taps.get(id) === tap) taps.delete(id) } }
-  }
-  if (via !== 'device') return null
-  const deviceId = await findSource(performance.now() + 3000)
-  if (!deviceId) return null
-  let input
-  try {
-    input = await navigator.mediaDevices.getUserMedia({ audio: {
-      deviceId: { exact: deviceId }, echoCancellation: false, noiseSuppression: false, autoGainControl: false,
-      channelCount: { ideal: 2 }, sampleRate: { ideal: 48000 } } })
-  } catch { return null }
-  const [track] = input.getAudioTracks()
-  // Exactly the stream-audio source, or nothing (never another microphone).
-  if (track?.getSettings().deviceId !== deviceId) { input.getTracks().forEach(t => t.stop()); return null }
-  const ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'playback', sinkId: { type: 'none' } })
-  const analyser = ctx.createAnalyser()
-  analyser.fftSize = 2048
-  ctx.createMediaStreamSource(input).connect(analyser)
-  if (ctx.state !== 'running') await ctx.resume().catch(() => {})
-  const buffer = new Float32Array(analyser.fftSize)
-  const timer = setInterval(() => { analyser.getFloatTimeDomainData(buffer); onLevel(peakOf(buffer)) }, 100)
-  let stopped = false
-  return { stop() {
-    if (stopped) return
-    stopped = true
-    clearInterval(timer)
-    input.getTracks().forEach(t => t.stop())
-    void ctx.close().catch(() => {})
-  } }
 }
 
 // Ends the page side and tells main (no gesture needed).
 export function release(id) {
-  taps.delete(id)
+  lists.delete(id)
   const session = sessions.get(id)
   sessions.delete(id)
   if (session) {
@@ -181,5 +158,35 @@ export function release(id) {
   return window.stage.streamAudio('release', { id }).catch(() => {})
 }
 
+// The sound id behind a published MediaStream, or null (no stream sound).
+export const soundOf = media => [...sessions].find(([, session]) => session.media === media)?.[0] ?? null
+
+// Live volume: of one app by its name, or of everything on 'device'.
+export function setVolume(id, name, value) {
+  const session = sessions.get(id)
+  if (!session) return
+  if (session.level) { if (name === undefined) session.level.gain.setTargetAtTime(value, session.ctx.currentTime, 0.01); return }
+  for (const [app, known] of session.known) if (known === name) session.feed.port.postMessage({ app, gain: value })
+}
+
 export const state = arg => window.stage.streamAudio('state', arg)
-export const apps = id => window.stage.streamAudio('apps', { id })
+// Shows the apps playing sound for picker/stream id until unwatch(id):
+// {apps, levels, volume} or {error, code}. handlers: onApps({apps, error?}),
+// onLevels({key: peak 0..1}), onState({app, state}).
+export async function watch(id, { levels = false, ...handlers } = {}) {
+  listen()
+  lists.set(id, handlers)
+  const result = await window.stage.streamAudio('watch', { id, levels }).catch(() => ({ error: 'Unavailable' }))
+  if (result.error && lists.get(id) === handlers) lists.delete(id)
+  return result
+}
+export function unwatch(id) {
+  if (lists.delete(id)) void window.stage.streamAudio('unwatch', { id }).catch(() => {})
+}
+// Changes the ticked apps of a running stream, on the user's click.
+export async function pick(id, keys, wants, volume) {
+  const session = sessions.get(id)
+  if (session && volume) session.volume = volume
+  if (session?.feed) for (const app of [...session.known.keys()]) if (!keys.includes(app)) { session.known.delete(app); session.feed.port.postMessage({ end: app }) }
+  return window.stage.streamAudio('pick', { id, keys, wants }).catch(() => ({ error: 'Unavailable' }))
+}

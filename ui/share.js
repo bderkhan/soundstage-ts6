@@ -1,22 +1,7 @@
 import { captureStream } from './streams.js'
 import { loadPreset, savePreset, resolutions, frameRates, modes, qualities, describe, videoConstraints, applyPreset, encoding } from './stream-presets.js'
 import * as streamAudio from './stream-audio.js'
-
-// Stream sound choice: {v:1, mode:'none'|'system'|'app', lastApp}. Local,
-// not secret, written only when the user changes it.
-const SOUND_KEY = 'soundstage.streamAudio.v1'
-function loadSound() {
-  try {
-    const value = JSON.parse(localStorage.getItem(SOUND_KEY) ?? 'null')
-    return { mode: ['none', 'system', 'app'].includes(value?.mode) ? value.mode : null,
-      lastApp: typeof value?.lastApp === 'string' ? value.lastApp.slice(0, 120) : '' }
-  } catch { return { mode: null, lastApp: '' } }
-}
-const soundNotes = {
-  app: 'Only that app’s sound is shared. Soundstage’s own sound (this call) is never included.',
-  system: 'Sound from your other apps is shared. Soundstage’s own sound (this call) is left out.',
-  none: ''
-}
+import { pickerSound } from './sound-mix.js'
 
 // Stream names are generic. Window titles and display details stay in this
 // dialog and are never published or signalled.
@@ -187,28 +172,19 @@ export async function chooseSource(signal, warn = () => {}) {
     node('figure', { class: 'share-preview', hidden: '' }, video,
       node('figcaption', {}, 'Live preview · only you can see this', node('span', { class: 'share-size' }))),
     node('fieldset', { class: 'share-quality', 'aria-label': 'Stream quality', hidden: '' }),
-    node('label', { class: 'share-audio', hidden: '' }, 'Sound ', node('select', { name: 'share-sound' }), node('span', {}, '')),
-    // Live level of the granted sound while the preview runs (On Air .oa-*).
-    node('div', { class: 'share-level oa-field', hidden: '' },
-      node('div', { class: 'oa-meter', role: 'meter', 'aria-valuemin': '-60', 'aria-valuemax': '0', 'aria-valuenow': '-60' }, node('i')),
-      node('div', { class: 'oa-hint share-level-hint', 'aria-live': 'polite' })),
     node('div', { class: 'share-actions' }, node('button', {}, 'Cancel'), node('button', { class: 'primary', disabled: '' }, 'Share')))
   const kinds = dialog.querySelector('.share-kinds')
   const list = dialog.querySelector('[role=radiogroup]')
   const status = dialog.querySelector('[role=status]')
-  const audio = dialog.querySelector('.share-audio select')
-  const audioNote = dialog.querySelector('.share-audio span')
   const [cancel, share] = dialog.querySelectorAll('.share-actions button')
   const previewBox = dialog.querySelector('.share-preview')
   const previewVideo = previewBox.querySelector('video')
   const previewSize = previewBox.querySelector('.share-size')
   const quality = dialog.querySelector('.share-quality')
-  const level = dialog.querySelector('.share-level')
-  const levelMeter = level.querySelector('[role=meter]')
-  const levelBar = levelMeter.querySelector('i')
-  const levelHint = level.querySelector('.share-level-hint')
-  level.style.marginTop = '10px'
-  Object.assign(levelBar.style, { width: '100%', transformOrigin: 'left', transform: 'scaleX(0)' })
+  // Stream sound: one summary row above the buttons, and its own panel.
+  const sound = pickerSound(dialog)
+  dialog.querySelector('.share-actions').before(sound.summary)
+  dialog.append(sound.panel)
   // The stored preset applies to this share; a change is saved at once and
   // applied in place to an unconfirmed preview track (no new capture).
   let preset = loadPreset()
@@ -221,78 +197,20 @@ export async function chooseSource(signal, warn = () => {}) {
   let tracks = []
   // Portal preview: the one live track acquired from the system picker.
   let preview
-  // Stream sound: main's capabilities, the Linux app list for this picker
-  // and the saved choice. touched: the user chose in this dialog.
-  let sound = loadSound(), soundCaps, soundApps = [], soundVersion = 0, touched = false, portalMode = false
-  const soundRowHidden = () => audio.parentElement.hidden || !audio.options.length
-  function soundChoice() {
-    if (soundRowHidden()) return { mode: 'none' }
-    const value = audio.value
-    return value.startsWith('app:') ? { mode: 'app', appKey: value.slice(4) } : { mode: ['app', 'system'].includes(value) ? value : 'none' }
-  }
-  function soundHint(note) {
-    audioNote.textContent = note ?? soundNotes[soundChoice().mode] ?? ''
-  }
-  // Fill the Sound select for a source kind ('window', 'screen', 'portal').
-  // Linux lists apps playing sound now (PipeWire); Windows offers the shared
-  // window's app (helper) and all desktop audio except Soundstage.
-  async function soundRow(kind) {
-    const version = ++soundVersion
-    const row = audio.parentElement
-    if (kind === 'camera' || !id) { row.hidden = true; return }
-    soundCaps ??= await streamAudio.state().catch(() => null)
-    if (!active() || version !== soundVersion) return
-    if (!soundCaps?.system) { row.hidden = true; return }
-    let note
-    const options = [['none', 'No sound']]
-    if (soundCaps.platform === 'windows') {
-      if (kind === 'window' && soundCaps.helper) options.push(['app', 'Only the shared window’s app'])
-      options.push(['system', 'All desktop audio except Soundstage'])
-    } else {
-      const listed = await streamAudio.apps(id).catch(() => ({ error: 'Stream audio is unavailable.' }))
-      if (!active() || version !== soundVersion) return
-      soundApps = listed.apps ?? []
-      if (listed.error) note = listed.error
-      else {
-        for (const item of soundApps) options.push([`app:${item.appKey}`, item.name])
-        options.push(['system', 'All apps except Soundstage'])
-        if (!soundApps.length) note = 'No app is playing sound right now. Start it, then select the source type again.'
-      }
-    }
-    audio.replaceChildren(...options.map(([value, text]) => new Option(text, value)))
-    const values = options.map(([value]) => value)
-    const saved = sound.mode === 'app' ? soundApps.find(item => item.name === sound.lastApp) : null
-    audio.value = saved ? `app:${saved.appKey}` : values.includes(sound.mode) ? sound.mode :
-      sound.mode === null && values.includes('app') ? 'app' : 'none'
-    touched = false
-    row.hidden = false
-    soundHint(note)
-  }
-  // Linux: preselect the app whose name appears in the chosen window's title,
-  // unless the user chose in this dialog or saved No sound.
-  function matchSound(title) {
-    if (touched || sound.mode === 'none' || !title) return
-    const lower = title.toLowerCase()
-    const found = soundApps.find(item => item.name.length >= 3 && lower.includes(item.name.toLowerCase()))
-    if (found) { audio.value = `app:${found.appKey}`; soundHint() }
-  }
-  audio.onchange = () => {
-    touched = true
-    const { mode, appKey } = soundChoice()
-    const name = soundApps.find(item => item.appKey === appKey)?.name
-    sound = { mode, lastApp: name ?? sound.lastApp }
-    try { localStorage.setItem(SOUND_KEY, JSON.stringify({ v: 1, ...sound })) } catch { /* not saved */ }
-    soundHint()
-  }
+  let portalMode = false
   // Adds the sound main granted for this picker (if any) to a capture before
   // it is confirmed. Nothing replaces a source that fails: no sound instead.
   async function attachSound(media) {
     const plan = await streamAudio.state({ id }).catch(() => null)
     if (!active() || (plan?.via !== 'device' && plan?.via !== 'pcm')) return
-    const track = await streamAudio.attach(media, { id, via: plan.via, onEnded: message => warn(message) })
+    const track = await streamAudio.attach(media, { id, via: plan.via, volume: sound.volume, onEnded: message => warn(message), onNote: message => warn(message) })
     if (track) tracks = media.getTracks()
     else if (active()) warn('Stream sound could not start, so this stream has no sound. Nothing else was shared instead.')
   }
+  const soundProblem = code => code === 'audio-gone'
+    ? 'The apps you picked for sound have closed. Nothing is shared yet. Open Change in the Sound row, or pick No sound.'
+    : 'Stream sound couldn’t start. Nothing is shared yet. Open Change in the Sound row to choose again, or pick No sound.'
+  let heldStatus = 0 // a sound problem stays readable above the live preview
   const stop = () => tracks.forEach(track => track.stop())
   const active = () => !done && dialog.open
   // reason: 'cancel' (the user), 'expired' (main's time limit) or none.
@@ -303,6 +221,8 @@ export async function chooseSource(signal, warn = () => {}) {
     done = true
     clearTimeout(refresh)
     endPreview()
+    // Main forgets the list with the picker; a stream's sound goes on.
+    if (id) streamAudio.unwatch(id)
     signal?.removeEventListener('abort', abort)
     if (!result) {
       stop()
@@ -318,7 +238,9 @@ export async function chooseSource(signal, warn = () => {}) {
   const abort = () => finish()
   const dismiss = () => finish(null, 'cancel')
   signal?.addEventListener('abort', abort, { once: true })
-  cancel.onclick = dialog.oncancel = dismiss
+  cancel.onclick = dismiss
+  // Esc in the Sound panel goes back to the picker.
+  dialog.oncancel = event => { if (!sound.isOpen()) return dismiss(); event.preventDefault(); sound.back() }
   dialog.onclose = abort
   document.body.append(dialog)
   dialog.showModal()
@@ -326,8 +248,8 @@ export async function chooseSource(signal, warn = () => {}) {
   function clearChoices() {
     revision++
     share.disabled = true
-    // The portal's sound row is chosen before its system picker opens.
-    if (!portalMode) { soundVersion++; audio.parentElement.hidden = true }
+    // The portal's sound row stays: it does not depend on what is picked.
+    if (!portalMode) { sound.hide(); sound.matchWindow({}) }
     list.replaceChildren()
   }
   function press(kind) {
@@ -353,52 +275,9 @@ export async function chooseSource(signal, warn = () => {}) {
     }
   }
 
-  // Sound meter: the level of the sound main granted for this picker, read
-  // while its preview runs (the portal flow previews before publishing; the
-  // window/screen flow grants sound only when Share is selected). After 2 s
-  // of silence from the start it says so; nothing is substituted.
-  const silentMs = 2000, silentPeak = 0.001 // -60 dBFS
-  let meter
-  function stopMeter() {
-    meter?.stop?.()
-    meter = undefined
-    level.hidden = true
-    levelHint.textContent = ''
-    levelBar.style.transform = 'scaleX(0)'
-  }
-  async function startMeter(own) {
-    stopMeter()
-    const chosen = soundChoice()
-    if (chosen.mode === 'none') return
-    const mine = meter = { own }
-    const plan = await streamAudio.state({ id }).catch(() => null)
-    if (meter !== mine || preview !== own || !active() || (plan?.via !== 'device' && plan?.via !== 'pcm')) return
-    const name = chosen.mode === 'app' ? (audio.selectedOptions[0]?.textContent || 'that app') : 'your other apps'
-    levelMeter.setAttribute('aria-label', `Sound level from ${name}`)
-    let started = performance.now(), heard = false, shown = 0
-    const tap = await streamAudio.monitor(id, plan.via, peak => {
-      if (meter !== mine) return
-      const db = peak > 0 ? Math.max(-60, 20 * Math.log10(peak)) : -60
-      // Fast attack, slow fall: readable at 10 updates a second.
-      shown = Math.max((db + 60) / 60, shown - 0.08)
-      levelBar.style.transform = `scaleX(${Math.min(1, shown).toFixed(3)})`
-      levelMeter.setAttribute('aria-valuenow', String(Math.round(db)))
-      levelMeter.setAttribute('aria-valuetext', peak >= silentPeak ? `${Math.round(db)} dB` : 'Silent')
-      if (peak >= silentPeak) { heard = true; levelHint.textContent = '' }
-      else if (!heard && performance.now() - started > silentMs && !levelHint.textContent) {
-        levelHint.textContent = `No sound from ${name} yet. Play something in it, or choose another sound. Nothing else is shared instead.`
-      }
-    })
-    if (!tap) return
-    if (meter !== mine || preview !== own || !active()) return tap.stop()
-    started = performance.now()
-    mine.stop = tap.stop
-    level.hidden = false
-  }
   // Detach the preview UI and frame watchers. Track ownership stays with
   // `tracks`: finish() stops them unless they were confirmed and handed off.
   function endPreview() {
-    stopMeter()
     if (!preview) return
     clearInterval(preview.timer)
     clearTimeout(preview.deadline)
@@ -430,6 +309,7 @@ export async function chooseSource(signal, warn = () => {}) {
     if (!preview || !active() || pending) return
     const ready = fresh()
     share.disabled = !ready
+    if (performance.now() < heldStatus) return
     status.textContent = ready
       ? 'This live preview is exactly what will be shared. Select Share to publish it to the channel. Sharing a whole screen includes notifications.'
       : 'Waiting for the selected window or screen to show frames. Nothing is shared yet.'
@@ -447,7 +327,6 @@ export async function chooseSource(signal, warn = () => {}) {
     requested = source = undefined
     kinds.hidden = false
     quality.disabled = false
-    audio.disabled = false
     void capture('revoke', { id }).catch(() => {})
     status.textContent = note
   }
@@ -487,7 +366,6 @@ export async function chooseSource(signal, warn = () => {}) {
     previewVideo.requestVideoFrameCallback(onFrame)
     previewVideo.play().catch(() => {})
     updatePreview()
-    void startMeter(own)
   }
   // One click, one system picker, one acquisition. The track is previewed
   // locally and only published after the user confirms that same feed.
@@ -505,29 +383,14 @@ export async function chooseSource(signal, warn = () => {}) {
     try {
       await opened
       if (!active() || version !== revision) return
-      // App sound (PipeWire) is linked before the system picker opens.
-      const chosen = soundChoice()
-      audio.disabled = true
-      // The sound choice stays locked while this pick and its preview last.
-      const armed = await capture('portal', { id, audio: chosen.mode, appKey: chosen.appKey })
+      const armed = await capture('portal', { id })
       if (!active() || version !== revision) return
-      if (armed !== true) audio.disabled = false
-      if (armed === 'audio' || armed === 'gone') {
-        pending = false
-        press()
-        requested = source = undefined
-        status.textContent = armed === 'gone' ? 'That app stopped playing. Choose its sound again, then “Window or screen…”.'
-          : 'Couldn’t start sound from that app. Choose another sound option, or No sound, then “Window or screen…”.'
-        void soundRow('portal')
-        return
-      }
       if (armed !== true) throw new Error('busy')
       media = await navigator.mediaDevices.getDisplayMedia({ video: videoConstraints(preset), audio: false })
     } catch (error) {
       if (!active() || version !== revision) return
       const outcome = error?.message === 'busy' ? 'busy' : await capture('revoke', { id }).catch(() => null)
       if (!active() || version !== revision) return
-      audio.disabled = false
       pending = false
       press()
       requested = source = undefined
@@ -550,7 +413,6 @@ export async function chooseSource(signal, warn = () => {}) {
       tracks = []
       press()
       requested = source = undefined
-      audio.disabled = false
       void capture('revoke', { id }).catch(() => {})
       status.textContent = 'Unexpected capture. Nothing was shared.'
       return
@@ -567,11 +429,25 @@ export async function chooseSource(signal, warn = () => {}) {
     share.disabled = true
     kinds.hidden = true
     quality.disabled = true
+    const chosen = sound.grant()
+    sound.hide()
     status.textContent = 'Starting to share…'
     // A quality change made just before Share finishes on the same track.
     await own.tuning
     if (!active()) return
     if (preview !== own) return
+    const granted = await capture('sound', { id, ...chosen }).catch(() => null)
+    if (!active() || preview !== own) return
+    if (granted !== true) {
+      // The preview stays; only the sound has to be chosen again.
+      pending = false
+      kinds.hidden = quality.disabled = false
+      void sound.show(id)
+      share.disabled = !fresh()
+      status.textContent = soundProblem(granted)
+      heldStatus = performance.now() + 8000
+      return
+    }
     await attachSound(media)
     if (!active() || preview !== own) return
     const valid = await capture('finish', { id }).catch(() => null)
@@ -598,7 +474,7 @@ export async function chooseSource(signal, warn = () => {}) {
       screen.remove()
       status.textContent = 'Pick a window or screen in your desktop’s picker. You’ll see a live preview here before anything is shared. Voice stays separate.'
       portalMode = true
-      void soundRow('portal')
+      void sound.show(id)
     }
     kinds.hidden = quality.hidden = false
     capture('watch', { id }).then(completed => {
@@ -634,7 +510,7 @@ export async function chooseSource(signal, warn = () => {}) {
       const advice = source === 'screen' ? 'Everything on the selected screen will be visible, including notifications.' :
         source === 'camera' ? 'Select a camera. Your microphone won’t be shared.' : 'Select one window. Its title won’t be used as the stream name.'
       status.textContent = note ? `${note} ${advice}` : advice
-      void soundRow(source)
+      if (source !== 'camera') void sound.show(id).then(() => { if (requested === 'camera' || !active()) sound.hide() })
     } catch {
       if (version === revision) status.textContent = 'Could not list sources. Check system permissions and try again.'
     }
@@ -646,7 +522,7 @@ export async function chooseSource(signal, warn = () => {}) {
     tracks = []
     kinds.hidden = quality.disabled = false
     if (reason === 'gone') return load('window', 'That window closed. Choose a window again.')
-    if (reason === 'audio') return load(source, 'Couldn’t start that sound source. Choose again, or pick No sound.')
+    if (reason === 'audio' || reason === 'audio-gone') return load(source, soundProblem(reason))
     interrupted = true
     displaysChanged()
   }
@@ -663,16 +539,19 @@ export async function chooseSource(signal, warn = () => {}) {
       pending = true
       await capture('revoke', { id }).catch(() => {})
       pending = false
-      audio.disabled = false
       if (!active()) return
     }
     if (kind === 'portal') return pickPortal()
     load(kind)
   }
-  list.onchange = () => {
+  // A chosen window starts with its own app's sound. Main names the app on
+  // Windows; on Linux its name in the window title does.
+  list.onchange = async () => {
     const checked = list.querySelector(':checked')
     share.disabled = !checked
-    if (source === 'window') matchSound(checked?.closest('label')?.querySelector('bdi')?.textContent)
+    if (source !== 'window' || !checked) return
+    const key = sound.platform() === 'windows' ? await capture('owner', { id, key: checked.value }).catch(() => null) : undefined
+    if (active() && checked.checked && checked.isConnected) sound.matchWindow({ key, title: checked.closest('label').querySelector('bdi').textContent })
   }
   quality.onchange = () => {
     preset = savePreset(controls.read())
@@ -687,22 +566,23 @@ export async function chooseSource(signal, warn = () => {}) {
     const selected = list.querySelector(':checked')
     if (!event.isTrusted || pending || !selected || !active()) return
     const key = selected.value
-    const chosen = soundChoice()
+    const chosen = sound.grant()
     pending = true
     interrupted = false
     clearTimeout(refresh)
     share.disabled = quality.disabled = true
-    kinds.hidden = audio.parentElement.hidden = true
+    kinds.hidden = true
+    sound.hide()
     list.replaceChildren()
     status.textContent = 'Starting capture…'
     try {
-      const granted = await capture('grant', { id, source, key, audio: chosen.mode, appKey: chosen.appKey })
+      const granted = await capture('grant', { id, source, key, ...chosen })
       if (!active()) return abort()
-      if (granted === 'changed' || granted === 'gone' || granted === 'audio') return retry(granted)
+      if (['changed', 'gone', 'audio', 'audio-gone'].includes(granted)) return retry(granted)
       if (granted !== true) return abort()
       // Main started the sound source; Chromium captures it only for
       // Windows system audio (restrictOwnAudio loopback).
-      const plan = chosen.mode === 'none' ? null : await streamAudio.state({ id }).catch(() => null)
+      const plan = chosen.audio === 'none' ? null : await streamAudio.state({ id }).catch(() => null)
       if (!active()) return abort()
       const system = plan?.via === 'loopback'
       const media = await captureStream(source, { audio: system, deviceId: key, constraints: videoConstraints(preset) })
