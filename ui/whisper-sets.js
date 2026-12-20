@@ -123,7 +123,7 @@ export function resolveRadio({type,scope,id,name},s){
   const group=type==='server'?{type,scope,id}:{type,scope}
   const target=type==='commander'?'every commander':type==='server'?`members of ${name}`:'everyone'
   const why=type==='commander'?'No commanders in voice':type==='server'?`Nobody in ${name} is in voice`:'Nobody in voice there'
-  return {radio:true,route:`${target} ${place}`,why,inVoice:`${count} in voice${partial?' in view':''}`,partial,
+  return {radio:true,route:`${target} ${place}`,why,inVoice:`${count} in voice`,partial,
     people:[],rooms:[],count,targets:{group},review:false}
 }
 // set + snapshot -> {people, rooms, targets, count, review}

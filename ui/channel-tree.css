@@ -93,3 +93,5 @@ body.treeDragging,body.treeDragging *{cursor:grabbing!important;user-select:none
 .channelResult.unread:after{content:'';margin-inline-start:auto;width:7px;height:7px;flex:none;border-radius:50%;background:var(--oa-plate)}
 .channelResult[aria-selected=true].unread:after{background:var(--oa-plate-ink)}
 .channelResult[aria-current=true] .icon{color:var(--oa-live)}
+/* w031 design acceptance: CMDR/PRIORITY tags on the wall scrim (Ash had dark ink there). */
+.tile b .tg{color:var(--oa-wall-ink);box-shadow:inset 0 0 0 1.5px var(--oa-wall-ink2)}

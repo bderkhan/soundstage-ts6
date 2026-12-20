@@ -630,9 +630,10 @@ export function createChannelTree({api,choose,renderPeer,openChat,drop,say,quiet
       group.append(row)
       const label=hidden?'Hidden by you':unknown?'Hidden by server':''
       if(hidden){
-        const tail=el('span','st',label)
-        tail.prepend(icon('eyeOff'));row.append(tail)
-        tip(row,{name:'Show who’s here',what:'You hid this room’s people. Click to show them.'})
+        // Icon only (design acceptance): the words cut the room name short.
+        const tail=el('span','st')
+        tail.append(icon('eyeOff'));tail.setAttribute('role','img');tail.setAttribute('aria-label',label);row.append(tail)
+        tip(row,{name:'Hidden by you',what:'You hid this room’s people. Click to show them.'})
       }else if(unknown){
         // Subscribe power isn’t join power. Keep the room button for joining
         // and make the words a separate keyboard-accessible action.
@@ -648,7 +649,8 @@ export function createChannelTree({api,choose,renderPeer,openChat,drop,say,quiet
       const mine=c.id===current && !voiceOff
       if(mine) row.setAttribute('aria-current','true')
       if(unread.has(c.id)) row.classList.add('unread')
-      row.setAttribute('aria-label',c.name+(c.locked?', protected':'')+(unread.has(c.id)?', unread':'')+(follows?', following':'')+(label?`, people: ${label}`:people.length?`, ${people.length} in voice`:''))
+      // Hidden by you: the name is the label ('Quiet Room, hidden by you'); the row shows only the eye-off icon.
+      row.setAttribute('aria-label',c.name+(c.locked?', protected':'')+(unread.has(c.id)?', unread':'')+(follows?', following':'')+(hidden?', hidden by you':label?`, people: ${label}`:people.length?`, ${people.length} in voice`:''))
       row.setAttribute('aria-keyshortcuts','Alt+Shift+ArrowUp Alt+Shift+ArrowDown') // gitleaks:allow (key shortcut names, not a secret)
       row.onclick=()=>hidden?enqueue(c,true):choose(c)
       // Your voice channel also carries its text chat, one click away.

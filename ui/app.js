@@ -1471,7 +1471,8 @@ function render(){
   fitPlaceholder()
   composer.refresh()
   $('people').replaceChildren(); $('stage').replaceChildren()
-  peopleHead.small.textContent=`${state.people.length} online`
+  // Some rooms' people are hidden (by you or the server): count only who is in view.
+  peopleHead.small.textContent=`${state.people.length} ${state.channels.some(c=>c.roster==='unknown' || c.roster==='hidden')?'in view':'online'}`
   chatHead.small.textContent=room===state.channel?`#${ch?.name || 'channel'}`:roomLabel(room) || ''
   // People: IN VOICE then NOT IN VOICE (design SPEC 1.4); empty groups omitted.
   const groups={on:[],off:[]}, count={on:0,off:0}
