@@ -26,12 +26,39 @@ function fail() {
   failed = true
   postMessage({error: true})
 }
+// The recording branch alone can look ahead one frame. Leave ~3 dB for
+// Opus reconstruction peaks, without turning down ordinary speech. Both
+// ends of the gain ramp must fit this frame; the end must also fit the
+// next. Link L/R, and recover at most 0.08 per 20 ms to avoid a gain jump.
+const CEILING = 0.7, RELEASE = 0.08
+function headroom(pcm) {
+  let peak = CEILING
+  if (pcm) for (let i = 0; i < pcm.length; i++) peak = Math.max(peak, Math.abs(pcm[i]))
+  return CEILING / peak
+}
 class Track {
   // Packets from frame `from` on: a Uint8Array, or null while encoding.
   packets = []; waiting = []; tail = 0; time = 0; encoder = null
   constructor(index, input) { this.index = index; this.input = input; this.from = sent }
   get ready() { const n = this.packets.indexOf(null); return n < 0 ? this.packets.length : n }
+  pending = undefined; gain = 1; limit = 1
   add(pcm) {
+    const next = headroom(pcm)
+    this.drain(next)
+    this.pending = pcm ?? null // null is a frame of silence; undefined means no frame yet
+    this.limit = next
+  }
+  drain(next = 1) {
+    let pcm = this.pending
+    if (pcm === undefined) return
+    const start = Math.min(this.gain, this.limit), end = Math.min(this.limit, next, start + RELEASE)
+    if (pcm && (start < 1 || end < 1)) {
+      for (let i = 0; i < FRAME; i++) {
+        const gain = start + (end - start) * i / FRAME
+        pcm[i] *= gain; pcm[i + FRAME] *= gain
+      }
+    }
+    this.gain = end
     if (pcm) this.tail = TAIL
     else if (this.tail) { this.tail--; pcm = new Float32Array(FRAME * 2) }
     if (!pcm) { this.packets.push(EMPTY); return }
@@ -89,7 +116,10 @@ function flush(all = false) {
 async function finish() {
   if (ended) return
   ended = true
-  try { await Promise.all(tracks.map(t => t.encoder?.state === 'configured' ? t.encoder.flush() : null)) } catch { fail() }
+  try {
+    for (const t of tracks) t.drain()
+    await Promise.all(tracks.map(t => t.encoder?.state === 'configured' ? t.encoder.flush() : null))
+  } catch { fail() }
   flush(true)
   for (const t of tracks) if (t.encoder && t.encoder.state !== 'closed') t.encoder.close()
   postMessage({end: true, frames: sent})

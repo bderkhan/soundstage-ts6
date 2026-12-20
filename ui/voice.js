@@ -791,7 +791,20 @@ export class Voice {
           p.played++
           if (this.closed || this.deaf || !this.routed || this.peers.get(id)!==p) return
           const buf=ctx.createBuffer(frame.numberOfChannels,frame.numberOfFrames,frame.sampleRate)
-          for (let i=0;i<buf.numberOfChannels;i++) frame.copyTo(buf.getChannelData(i),{planeIndex:i,format:'f32-planar'})
+          // Opus predictor state can be wrong after a lost packet or a sender
+          // restart (seen >6x full scale). The mix limiter alone would let a
+          // quiet member blast through their volume setting. Scale only those
+          // frames, both channels together, before the fades and member gain.
+          let peak=1
+          for (let i=0;i<buf.numberOfChannels;i++) {
+            const d=buf.getChannelData(i)
+            frame.copyTo(d,{planeIndex:i,format:'f32-planar'})
+            for (let k=0;k<d.length;k++) peak=Math.max(peak,Math.abs(d[k]))
+          }
+          if (peak>1) for (let i=0;i<buf.numberOfChannels;i++) {
+            const d=buf.getChannelData(i)
+            for (let k=0;k<d.length;k++) d[k]/=peak
+          }
           const now=ctx.currentTime
           // A lost frame keeps its time: silence, then this frame fades in.
           if (hole && p.next>now) { p.next+=hole*0.02; p.settle=SETTLE; for (let i=0;i<buf.numberOfChannels;i++) { const d=buf.getChannelData(i); for (let k=0;k<192 && k<d.length;k++) d[k]*=k/192 } }

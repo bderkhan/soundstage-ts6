@@ -38,7 +38,7 @@ export function mountRecSettings({api,openKeybinds}){
     h('section',{class:'recSet'},h('div',{class:'recSet__sw'},h('div',{},h('b',{id:'recAskL',text:'Ask before each recording'}),
       h('p',{class:'oa-hint',id:'recAskH',text:'Off: REC and the hotkey start right away with the choice above. The hotkey never asks.'})),ask)),
     h('section',{class:'recSet'},h('h4',{text:'Keys'}),h('div',{class:'recSet__row'},h('span',{text:'Start or stop'}),keys.recToggle,h('span',{text:'Pause or resume'}),keys.recPause,edit),
-      h('p',{class:'oa-hint',text:'Not set by default. They work while a game has focus, once Global keys is on.'}),
+      h('p',{class:'oa-hint',text:'Not set by default. They work in Soundstage. Turn on Global keys to use them in games.'}),
       h('p',{class:'oa-hint',text:'Sounds: Start, Stop, Pause and Resume are in Notifications and chat, Sound Pack.'})),
     h('div',{class:'oa-note'},ic('circle-alert'),h('span',{text:'Everyone on the server sees that you’re recording until you stop, also while paused.'})))
   function render(){
