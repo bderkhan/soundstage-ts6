@@ -14,45 +14,48 @@ const clock=ms=>{
   return (h?`${h}:${two(m)}`:two(m))+':'+two(s%60)
 }
 const size=bytes=>bytes<1048576?`${Math.max(1,Math.round(bytes/1024))} KB`:`${(bytes/1048576).toFixed(1)} MB`
-function dot(){
-  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg'), c=document.createElementNS(svg.namespaceURI,'circle')
-  svg.setAttribute('viewBox','0 0 24 24'); svg.setAttribute('aria-hidden','true'); svg.setAttribute('class','icon recIcon')
-  c.setAttribute('cx','12'); c.setAttribute('cy','12'); c.setAttribute('r','6')
-  svg.append(c)
-  return svg
-}
 
-export function createRecorder({api,voice,warn,buttons}){
-  let rec=null, busy=false
+// The button is the word REC (wave030-expanded SPEC §1): outlined when idle,
+// red with the time while recording (REC 03:12), unavailable (aria-disabled,
+// never disabled, so it still explains itself) while browsing.
+// channel(): the current channel's name for the tooltip.
+export function createRecorder({api,voice,warn,buttons,channel=()=>'this channel',tip=()=>{}}){
+  let rec=null, busy=false, gated=false
   // Built once: a press is never interrupted by replacing the button's nodes.
   const parts=buttons.map(button=>{
-    const time=document.createElement('span'), word=document.createElement('span'), count=document.createElement('span')
-    time.className='recTime'; word.className='recWord'; count.className='recClock'
-    word.textContent='REC '
-    time.append(word,count)
-    button.classList.add('recordButton')
-    button.replaceChildren(dot(),time)
+    const word=document.createElement('span'), count=document.createElement('span')
+    word.className='recWord'; count.className='recClock t'
+    word.textContent='REC'
+    button.classList.add('recordButton','oa-key')
+    button.replaceChildren(word,count)
+    button.removeAttribute('title')
     button.onclick=()=>void toggle()
     return {button,count}
   })
   function render(){
     const live=!!rec, text=live?clock(performance.now()-rec.started):''
+    const off=!live && (gated || busy) || rec?.state==='stopping'
     for(const {button,count} of parts){
       button.classList.toggle('recording',live)
+      button.classList.toggle('is-rec',live)
       button.classList.toggle('stopping',rec?.state==='stopping')
-      button.disabled=busy || rec?.state==='stopping'
+      if(button.disabled) button.disabled=false
+      button.setAttribute('aria-disabled',String(off))
       if(count.textContent!==text) count.textContent=text
-      const label=live?'Stop recording':'Record'
-      const title=live?'Stop recording · everyone on the server sees that you are recording':'Record this call to a file · everyone on the server will see that you are recording'
-      if(button.title!==title){ button.title=title; button.setAttribute('aria-label',label) }
+      const label=live?'Stop recording':gated?'Record this call. Join voice to record':'Record this call'
+      if(button.getAttribute('aria-label')!==label) button.setAttribute('aria-label',label)
+      tip(button,live
+        ? {name:'Stop recording',what:`Recording for ${text} to Downloads. Stopping saves the file and clears the recording sign everyone sees.`,tone:'rec'}
+        : gated ? {name:'Record this call',what:'Join voice to record.'}
+        : {name:'Record this call',what:`Saves ${channel()}’s voice to a file on this PC. **Everyone on the server sees that you’re recording.**`})
       button.setAttribute('aria-pressed',String(live))
     }
   }
   render()
   async function toggle(){
-    if(rec) return stop(rec)
+    if(rec) return rec.state==='stopping' ? undefined : stop(rec)
     const v=voice()
-    if(!v || busy) return
+    if(!v || busy || gated) return
     if(typeof MediaRecorder==='undefined' || !MediaRecorder.isTypeSupported(MIME)) return warn('Recording is not available on this device.')
     busy=true; render()
     try {
@@ -152,6 +155,10 @@ export function createRecorder({api,voice,warn,buttons}){
   }
   return {
     get active(){ return !!rec },
+    // Browsing (not in voice): unavailable, with the reason in its tooltip.
+    gate(off){ off=!!off; if(off!==gated){ gated=off; render() } },
+    // Channel name changed (tooltip text).
+    refresh(){ render() },
     // Stop and save before leaving: disconnect, server or channel switch.
     finish(message){ return rec ? stop(rec,message) : Promise.resolve() },
     // Main stopped it (it closed the file and cleared the flag).

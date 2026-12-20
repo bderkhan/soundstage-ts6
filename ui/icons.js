@@ -129,6 +129,8 @@ export function glyph(button,name,label){
   const path=svg?.getAttribute('class')==='icon' ? svg.firstElementChild : null
   if(path){ if(path.getAttribute('d')!==paths[name]) path.setAttribute('d',paths[name]) }
   else button.replaceChildren(icon(name))
-  if(button.title!==label) button.title=label
+  // Controls with the shared tooltip (ui/tooltip.js) never get a native title too.
+  if(button.hasAttribute('data-tip')){ if(button.hasAttribute('title')) button.removeAttribute('title') }
+  else if(button.title!==label) button.title=label
   if(button.getAttribute('aria-label')!==label) button.setAttribute('aria-label',label)
 }

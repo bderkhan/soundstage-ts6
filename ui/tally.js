@@ -152,10 +152,10 @@ function followRecorder(button){
     if(!button.classList.contains('recording')) return set('rec',null)
     const time=clock()
     set('rec',{tone:'rec',icon:'disc-3',text:`Rec ${time}`.trim(),short:time||'Rec',
-      label:`Recording this call${time?', '+time:''}. Stop recording`,disabled:button.disabled,
+      label:`Recording this call${time?', '+time:''}. Stop recording`,disabled:button.disabled || button.getAttribute('aria-disabled')==='true',
       action:()=>button.click()})
   }
-  new MutationObserver(sync).observe(button,{attributes:true,attributeFilter:['class','disabled'],subtree:true,childList:true,characterData:true})
+  new MutationObserver(sync).observe(button,{attributes:true,attributeFilter:['class','disabled','aria-disabled'],subtree:true,childList:true,characterData:true})
   sync()
 }
 

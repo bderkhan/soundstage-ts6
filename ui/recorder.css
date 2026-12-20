@@ -1,28 +1,10 @@
-/* Local recording: a Record button in the call strip and the voice dock.
-   While recording it becomes the steady red Rec bug with the elapsed time
-   (.oa-bug.is-rec look, contract §6.1); clicking it stops. Tally lights are
-   steady: nothing pulses or animates (D9). */
-.recordButton .recIcon{fill:currentColor;stroke:none}
-.recordButton .recTime{display:none;font:700 var(--oa-t-12)/1 var(--oa-font);font-stretch:var(--oa-w-cnd);letter-spacing:.04em;text-transform:uppercase;font-variant-numeric:tabular-nums;white-space:nowrap}
-.recordButton .recWord{font-weight:700}
-.recordButton.recording .recTime{display:inline}
-/* Voice dock: a 32 px icon like its neighbours; the steady Rec bug while
-   recording. Your name has its own row above (ui/user-pop.css). */
-.controls #record{color:var(--oa-ink2)}
-.controls #record:hover{color:var(--oa-ink)}
-.controls #record .recIcon{width:14px;height:14px}
-.controls #record.recording{width:auto;min-width:0;height:var(--oa-bug-rack);align-self:center;padding:0 8px 0 6px;gap:5px;display:inline-flex;align-items:center;justify-content:center;border-radius:var(--oa-r-bug);background:var(--oa-rec);color:var(--oa-rec-ink)}
-.controls #record.recording:hover{background:var(--oa-rec);color:var(--oa-rec-ink)}
-.controls #record.recording .recIcon{width:10px;height:10px}
-.controls #record.recording .recTime{font-size:12.5px}
-/* The dock spells "Rec" only when no tally rack is on screen (contract §5). */
-.controls #record .recWord{display:none}
-main:not(.inCall) .controls #record.recording .recWord{display:inline}
-/* Also on a narrow list, whose 28 px dock buttons would squeeze the bug. */
-#sidebar .controls #record.recording{width:auto;height:var(--oa-bug-rack);padding:0 8px 0 6px}
-/* Call strip: a 40 px square like its neighbours; the Rec bug while recording. */
-#callBar #callRecord .recIcon{width:16px;height:16px;color:var(--oa-ink)}
-#callBar #callRecord.recording{width:auto;min-width:0;padding:0 14px 0 12px;gap:7px;background:var(--oa-rec);color:var(--oa-rec-ink)}
-#callBar #callRecord.recording:hover{background:var(--oa-rec)}
-#callBar #callRecord.recording .recIcon{width:12px;height:12px;color:var(--oa-rec-ink)}
-#callBar #callRecord.recording .recTime{font-size:14px}
+/* Local recording: the REC text key in the voice dock and the call strip
+   (.oa-key, wave030-expanded SPEC §1; sizes in voice-keys.css). Idle = the
+   outlined word; recording = red with the elapsed time (REC 03:12), clicking
+   it stops; browsing = unavailable (aria-disabled, still has its tooltip).
+   Steady: nothing pulses (D9). */
+.recordButton .recClock:empty{display:none}
+.recordButton.stopping{opacity:.7}
+/* One REC at a time: while the call strip is on screen the dock drops its
+   REC (the strip has one; the rack shows the Rec bug while recording). */
+main[data-sh=connected]:has(#callBar:not([hidden])) footer .controls #record{display:none}

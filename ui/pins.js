@@ -23,6 +23,7 @@
 // text, links are http(s) without credentials, images are checked PNGs.
 import {icon as svg} from './icons.js'
 import {emojiCatalog,findEmoji} from './emoji.js'
+import {tip} from './tooltip.js'
 
 const MAX=25, LABEL=40, TEXT=500, URL_MAX=2048, KEYS=5, KEY_W=32, ICON_PX=40, ICON_BYTES=8192, SOURCE_BYTES=4*1024*1024, SOURCE_PX=2048
 const STALE_MS=60000
@@ -254,23 +255,6 @@ export function createPins({api,$,warn,current,history,select,askLink}){
   handle.id='pinHandle'; handle.append(svg('pin'))
   handle.setAttribute('aria-haspopup','dialog'); handle.setAttribute('aria-expanded','false'); handle.setAttribute('aria-controls','pinDrawer')
   bar.append(strip,handle)
-  // Keyboard focus on a key: the same facts as its hover title, visible and
-  // read out (title alone shows on hover only).
-  const tip=el('div','pn-tip'); tip.id='pinTip'; tip.setAttribute('role','tooltip'); tip.hidden=true
-  document.body.append(tip)
-  strip.addEventListener('focusin',e=>{
-    const b=e.target.closest?.('.pn-key:not(.pn-more)')
-    if(!b?.matches(':focus-visible') || !b.title) return
-    tip.replaceChildren(...b.title.split('\n').map((t,i)=>el(i?'small':'b','',t)))
-    tip.hidden=false
-    b.setAttribute('aria-describedby','pinTip')
-    const r=b.getBoundingClientRect(), w=Math.min(304,innerWidth-16)
-    tip.style.setProperty('max-width',w+'px')
-    tip.style.setProperty('top',Math.round(r.bottom+6)+'px')
-    tip.style.setProperty('left',Math.round(Math.max(8,Math.min(r.left,innerWidth-8-tip.offsetWidth)))+'px')
-  })
-  strip.addEventListener('focusout',()=>{ tip.hidden=true })
-  strip.addEventListener('pointerdown',()=>{ tip.hidden=true })
   // Roving focus across keys and the pin: one Tab stop.
   bar.addEventListener('keydown',e=>{
     const items=[...bar.querySelectorAll('button')].filter(b=>!b.hidden && b.getClientRects().length), i=items.indexOf(document.activeElement)
@@ -287,7 +271,8 @@ export function createPins({api,$,warn,current,history,select,askLink}){
     b.append(iconNode(p.icon,p.scope))
     if(p.kind==='link') b.append(svg('arrow-up-right'))
     const scope=`${p.scope.title} · ${p.scope.place}`
-    b.title=p.kind==='link' ? `${nameOf(p)}\n${iso(hostOf(p.url))}\n${iso(p.url)}\n${scope} · Opens your browser after a check` : `${nameOf(p)}\n${p.msg.author ? p.msg.author+': ' : ''}${excerpt(p.msg.text,120)}\n${scope} · Show message`
+    // The shared tooltip (hover and keyboard focus): name, then host, full address and what a click does.
+    tip(b,{name:nameOf(p),what:p.kind==='link' ? `${iso(hostOf(p.url))}\n${iso(p.url)}\n${scope} · Opens your browser after a check` : `${p.msg.author ? p.msg.author+': ' : ''}${excerpt(p.msg.text,120)}\n${scope} · Show message`})
     b.setAttribute('aria-label',p.kind==='link' ? `${nameOf(p)}, link to ${hostOf(p.url)}, ${p.scope.title}` : `${nameOf(p)}, pinned message, ${p.scope.title}`)
     b.dataset.pin=p.id; b.dataset.scope=p.scope.kind
     b.onclick=()=>run(p)

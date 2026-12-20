@@ -17,6 +17,7 @@ import {ptt} from './diagnostics.js'
 // [lane-ai-v2] the cascading AI menu, its dialog, and the Pause/Play key.
 import {registerMenuSection,openPersonMenu,openSectionMenu,closeMenus,promptText} from './moderation.js'
 import {hotkeys} from './hotkeys.js'
+import {tip} from './tooltip.js'
 
 // Saved keys (credentials) by provider. OpenRouter Realtime, Azure OpenAI and
 // any other wss:// realtime address are 'compat' keys with a realtimeURL.
@@ -1542,7 +1543,9 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     viewTools.insertBefore(b,$('call'))
   }
   for(const b of [$('aiBtn'),$('callAiBtn')].filter(Boolean)){
-    glyph(b,'bot','AI agents: summon or dismiss')
+    // The call strip says AI in words (wave030-expanded SPEC §1); red while an agent hears the channel (aiKey()).
+    if(b.id==='callAiBtn'){ b.classList.add('oa-key'); b.replaceChildren(h('span',{},'AI')); b.setAttribute('aria-label','AI agents: summon or dismiss'); aiKey() }
+    else glyph(b,'bot','AI agents: summon or dismiss')
     b.setAttribute('aria-haspopup','dialog'); b.setAttribute('aria-controls','aiPop'); b.setAttribute('aria-expanded','false')
     b.addEventListener('click',()=>{ if(popover.node.matches(':popover-open')) popover.close(); else void popover.open(b) })
   }
@@ -2250,6 +2253,16 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     }
   }
 
+  // ---------- the AI key in the call strip (wave030-expanded SPEC §1) ----------
+  // Red while any agent (yours or someone else's) hears this channel.
+  function aiKey(){
+    const b=$('callAiBtn')
+    if(!b?.classList.contains('oa-key')) return
+    const s=state(), room=s?.channels?.find(c=>c.id===s.channel)?.name
+    const heard=!!s && (s.people.some(p=>p.ai && p.channel===s.channel && p.isRecording) || [...live.values()].some(hearing))
+    b.classList.toggle('is-rec',heard)
+    tip(b,{name:'AI agents',what:`Bring an agent into ${room || 'this channel'}, or ask one privately.`,tone:heard?'rec':''})
+  }
   // ---------- tally rack + Settings nav bug ----------
   function update(){
     const s=state()
@@ -2258,6 +2271,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     let hears=false
     for(const l of live.values()) if(hearing(l)) hears=true
     tally.navBug('settingsTabAgents',hears?'Hears':null)
+    aiKey()
     if(!s){ tally.set('ai',null); return }
     // Your voice agents keep their bug while paused (design §3): the same
     // slot reads "Nova hears", "Nova paused", "Nova switching"; click plays

@@ -33,6 +33,7 @@ import {chooseSource} from './share.js'
 import {registerDecorator} from './rich-message.js'
 import {startClipTest} from './clip-test.js'
 import {openServerTools} from './server-admin.js'
+import {tip} from './tooltip.js'
 
 const STORE = 'soundstage.replay.v1'
 // Contract §7.4: seven stops, up to 8:00.
@@ -727,7 +728,10 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
     $('callRecord').after(callBtn)
   }
   if (callBtn) {
-    callBtn.replaceChildren(icon('history'))
+    // The word CLIP (wave030-expanded SPEC §1), built once.
+    callBtn.classList.add('oa-key')
+    callBtn.replaceChildren(el('span', {text: 'CLIP'}))
+    callBtn.removeAttribute('title')
     callBtn.onclick = () => ring ? void save('callbar') : openSettings()
   }
   // Red (on air) while the server shows you recording or you asked it to
@@ -751,7 +755,14 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
       callBtn.hidden = !state()
       callBtn.setAttribute('aria-pressed', String(!!ring))
       const label = ring ? hfLabel(clock(prefs.seconds)) ?? 'Clip That: save the last minutes' : 'Clip That (off): open settings'
-      if (callBtn.title !== label) { callBtn.title = label; callBtn.setAttribute('aria-label', label) }
+      if (callBtn.getAttribute('aria-label') !== label) callBtn.setAttribute('aria-label', label)
+      // Outlined = off; plate = your game only (nobody told); red = party chat or a watched stream (others see you recording).
+      const party = !!ring && onAir(), len = clock(prefs.seconds), key = keyName('clip') || ''
+      callBtn.classList.toggle('is-rec', party)
+      callBtn.classList.toggle('is-plate', !!ring && !party)
+      tip(callBtn, !ring ? {name: 'Clip That is off', what: 'Turn it on to save the last minutes of your game whenever something good happens.'}
+        : party ? {name: 'Save a clip', key, tone: 'rec', what: `Saves the last ${len} of your game and this call to Videos. Kept in memory only until you save. Others see that you’re recording.`}
+        : {name: 'Save a clip', key, what: `Saves the last ${len} of your game to Videos. Nobody else is included or told.`})
     }
     momentsTally()
   }

@@ -130,8 +130,4 @@ p.pn-quote{padding:6px 8px;margin:4px 0 8px}
 /* Form footer: who can see it, one line, above Cancel / Pin to. */
 .pn-save:has(.pn-who){flex-wrap:wrap;row-gap:4px}
 .pn-save>.pn-who{flex:1 0 100%;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-/* Keyboard focus tip for keys. */
-.pn-tip{position:fixed;z-index:60;padding:6px 8px;border-radius:var(--oa-r-ctl);background:var(--oa-s0);color:var(--oa-ink);box-shadow:0 0 0 1px var(--oa-edge);font:400 12px/16px var(--oa-font);pointer-events:none;overflow-wrap:anywhere}
-.pn-tip[hidden]{display:none}
-.pn-tip>b{display:block;font-weight:650;font-size:13px}
-.pn-tip>small{display:block;color:var(--oa-ink2)}
+

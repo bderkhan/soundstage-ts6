@@ -4,6 +4,7 @@ import {chooseSource} from './share.js'
 import {createDetached} from './detached.js'
 import {createBrowserPopout} from './browser-popout.js'
 import {glyph} from './icons.js'
+import {tip} from './tooltip.js'
 import {output} from './output.js'
 
 const $=id=>document.getElementById(id)
@@ -116,6 +117,9 @@ export function createCall(warn,refreshRoster){
     $('stopShare').textContent=`Stop sharing · ${viewers.size} watching`
     share.disabled=!engine?.supported || picking
     share.classList.toggle('live',sharing)
+    tip(share,sharing ? {name:'Stop sharing',what:`${viewers.size} watching. Stops your stream for everyone.`}
+      : engine?.supported ? {name:'Share your screen',what:`Pick a screen, window or camera. ${document.getElementById('title')?.textContent?.trim() || 'Your channel'} can watch.`}
+      : {name:'Share your screen',what:'Streaming isn’t available here.'})
     glyph(share,'share',sharing?'Stop sharing':picking?'Choosing source…':engine?.supported?'Share screen, window or camera':'Streaming unavailable')
     const signature=JSON.stringify([...actions.values()].map(({entry,action})=>[entry.id,entry.clientId,action,entry.name]))
     if(engine && signature!==rosterSignature){rosterSignature=signature;refreshRoster()}

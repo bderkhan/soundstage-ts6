@@ -5,6 +5,7 @@
 // api.identity('info'), never key material); Identity & Security, keyboard
 // shortcuts and Voice settings. Escape or a click elsewhere closes it and
 // focus returns to #me.
+import {tip} from './tooltip.js'
 const el=(tag,text='',cls='')=>{const n=document.createElement(tag);n.textContent=text;if(cls)n.className=cls;return n}
 const NS='http://www.w3.org/2000/svg'
 const shapes={
@@ -282,7 +283,7 @@ export function createUserPop({api,state,avatar,server,closeOthers,openSettings,
       const small=me.querySelector('small')
       if(small && p.isAway) small.textContent='Away'+(p.awayMessage?` · ${p.awayMessage}`:'')
       const now=p.isAway?'Away'+(p.awayMessage?': '+p.awayMessage:''):'Online'
-      me.title=`${p.name} · ${p.isAway?'Away':'Online'} · Open your profile`
+      tip(me,{name:`${p.name} · ${p.isAway?'Away':'Online'}`,what:'Status, nickname and identity.'})
       me.setAttribute('aria-label',`${p.name}, ${now}. Open your profile`)
     },
     reset(){ hide(); pendingAway=pendingNick=false; uid=''; infoTurn++; say('') },

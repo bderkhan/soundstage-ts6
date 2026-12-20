@@ -1,6 +1,7 @@
 import {Voice,input} from './voice.js'
 import {output} from './output.js'
 import {icon,glyph} from './icons.js'
+import {installTooltips,tip} from './tooltip.js'
 import {createCall} from './call.js'
 import './speaker-cue.js'
 import {micCue} from './mic-cue.js'
@@ -206,6 +207,10 @@ const extras=createChatExtras({api,$,warn,current:()=>({state,room,viewing:$('co
 chimes.muted=()=>!voice || voice.deaf || !!safeMode?.mutesChimes()
 const singlePanel=matchMedia('(max-width: 1159px)')
 channelsOpen=!singlePanel.matches
+// One tooltip for the dock, voice strip, call strip, header rack and rail
+// (wave030-expanded SPEC §1.5): controls get data-tip, never a native title.
+installTooltips({adopt:[$('tally'),$('updateReady')]})
+tip($('prefs'),{name:'Voice settings',what:'Microphone, speakers and a private mic check.'})
 glyph($('prefs'),'settings','Voice settings')
 glyph($('send'),'send','Send message')
 glyph($('attach'),'plus','Channel files · upload or download')
@@ -757,7 +762,7 @@ mountHotkeys({api,voice:()=>voice,whisper})
 mountKeybinds({whisperKey:()=>whisper.key,desktop})
 const micTest=createMicTest({voice:()=>voice})
 // Local recording (call bar and voice dock): opt-in, announced to the server.
-const recorder=createRecorder({api,voice:()=>voice,warn,buttons:[$('record'),$('callRecord')]})
+const recorder=createRecorder({api,voice:()=>voice,warn,buttons:[$('record'),$('callRecord')],channel:()=>channelName(),tip})
 // Header tally rack (ui/tally.js): the Mic bug acts exactly like #mic; Rec
 // mirrors the recorder and stops it.
 tally.micActions({toggle:()=>$('mic').click(),undeafen:()=>$('ears').click()})
@@ -1383,9 +1388,10 @@ function voicePanel(ch=state?.channels.find(c=>c.id===state.channel)){
 // draw you in the channel with sound off.
 function connectionTitle(){
   if(!state) return
-  const ch=state.channels.find(c=>c.id===state.channel)?.name || 'your channel'
-  $('connection').title=!inVoice ? `Connected to ${servers.name(servers.current) || state.server} with voice off. Other TeamSpeak apps may still show you in ${ch} with sound off.`
-    : (state.ping!=null?Math.round(state.ping)+' ms · ':'')+'Show the call'
+  const ch=state.channels.find(c=>c.id===state.channel)?.name || 'your channel', ms=state.ping!=null?Math.round(state.ping)+' ms':''
+  tip($('connection'),!inVoice ? {name:`Not in voice · #${ch}`,what:`Connected to ${servers.name(servers.current) || state.server} with voice off. Other TeamSpeak apps may still show you in ${ch} with sound off.`}
+    : {name:`In voice · ${ch}`,what:'Click to show the call.'})
+  tip($('connectionInfo'),{name:ms?`Connection · ${ms}`:'Connection',what:'Click for connection details.'})
 }
 $('ping').setAttribute('aria-live','polite'); $('where').setAttribute('aria-live','polite')
 // Disconnect, right of your name (SPEC 1.5): asks first only when voice, a
@@ -1492,33 +1498,43 @@ function controls(){
   // voice, disabled and neutral (never amber: SPEC 1.5).
   const gate=!inVoice
   const label=gate?'Join voice to use your microphone':!voice.muted?'Mute':unmuting?'Cancel unmute':input.ready?'Unmute':'Microphone lost · choose one in Voice settings'
+  // Tooltips (wave030-expanded SPEC §1.6): the name says what a click does next.
+  const where=channelName(), serverName=state ? servers.name(servers.current) || state.server : ''
+  const micTip=gate ? {name:'Microphone',what:'Join voice to use your microphone.'}
+    : !voice.muted ? {name:'Mute',what:`${where} stops hearing you.`}
+    : unmuting ? {name:'Cancel unmute',what:`${where} won’t hear you.`}
+    : input.ready ? {name:'Unmute',what:`${where} hears you again.`}
+    : {name:'Microphone lost',what:`${input.chosen.label || 'Your microphone'} was unplugged. You’re muted. Click to choose a microphone.`}
   for(const id of ['mic','callMic']){
+    tip($(id),micTip)
     glyph($(id),voice.muted?'mute':'mic',label);$(id).disabled=gate || (busy && !unmuting) || voice.deaf
     $(id).classList.toggle('off',voice.muted && !gate)
   }
   for(const id of ['ears','callAudio']){
+    tip($(id),gate ? {name:'Sound',what:'Join voice to hear the channel.'} : voice.deaf ? {name:'Undeafen',what:'You hear everyone again, and they can hear you.'} : {name:'Deafen',what:'You stop hearing everyone, and they stop hearing you.'})
     glyph($(id),voice.deaf?'headphoneOff':'headphones',gate?'Join voice to use sound':voice.deaf?'Undeafen':'Deafen');$(id).disabled=gate || busy
     $(id).classList.toggle('off',voice.deaf && !gate)
   }
   // Disconnect beside your name, whenever connected.
   const out=$('meLeave')
-  if(out){ out.hidden=!state; if(state) glyph(out,'log-out',`Disconnect from ${servers.name(servers.current) || state.server}`) }
+  if(out){ out.hidden=!state; if(state){ tip(out,{name:'Disconnect',what:`Leave ${serverName} and go Home.`}); glyph(out,'log-out',`Disconnect from ${serverName}`) } }
   // One labelled voice button: Join voice while browsing, Leave voice while
-  // in it (it never disconnects; Disconnect is beside your name).
+  // in it (it never disconnects; Disconnect is beside your name). The call
+  // strip shortens it to Leave when narrow (voice-keys.css).
   const vlabel=gate?(voiceBusy?'Joining…':'Join voice'):'Leave voice'
   for(const id of ['leave','hangup']){
     const b=$(id)
-    if(b.dataset.label!==vlabel){ b.dataset.label=vlabel; b.replaceChildren(icon(gate?'speaker':'phone'),el('span',vlabel,'lbl')) }
-    b.title=gate?`Join voice in ${channelName()}`:'Leave voice. You stay on the server.'
-    b.setAttribute('aria-label',b.title)
+    if(b.dataset.label!==vlabel){ b.dataset.label=vlabel; b.replaceChildren(icon(gate?'speaker':'phone'),el('span',vlabel,'lbl'),el('span',gate?vlabel:'Leave','lblShort')) }
+    tip(b,gate ? {name:'Join voice',what:`Join voice in ${where}.`} : {name:'Leave voice',what:`You stay on ${serverName} and can keep chatting.`})
+    b.setAttribute('aria-label',gate?`Join voice in ${where}`:'Leave voice. You stay on the server.')
     b.disabled=voiceBusy
     b.classList.toggle('joinVoice',gate)
   }
   if(state) voicePanel()
   $('hangup').hidden=gate
   browseLine()
-  for(const id of ['record','callRecord']) if($(id) && gate && !recorder.active){ $(id).disabled=true; $(id).title='Join voice to record' }
-  else if($(id) && !gate && $(id).title==='Join voice to record'){ $(id).disabled=false; $(id).removeAttribute('title') }
+  // Browsing: REC is unavailable but still explains itself (aria-disabled).
+  recorder.gate(gate && !recorder.active); recorder.refresh()
   talk.update() // [lane-talk]
   micCue(!input.ready,input.chosen.label)
   tally.mic({muted:voice.muted,deaf:voice.deaf,unmuting,lost:!input.ready,disabled:$('mic').disabled,listen:talk.listening()})

@@ -6,6 +6,7 @@
 // received whispers goes through Voice.receive, so deafen and the chosen or
 // paused speakers apply exactly as for channel voice.
 import {chimes} from './chimes.js'
+import {tip} from './tooltip.js'
 const $=id=>document.getElementById(id)
 const STORE='soundstage.whisperKey.v1', DEFAULT_KEY='AltRight'
 const MAX_CLIENTS=32, MAX_CHANNELS=255
@@ -31,7 +32,8 @@ export function createWhisper({api,warn,activity,voice,state,pttCode=()=>'Contro
   // Push to talk saved on the default whisper key by an earlier version: use the other right-hand modifier.
   if(code===pttCode()) code=code==='AltRight'?'ControlRight':'AltRight'
   const button=$('whisper'), panel=$('whisperPanel'), banner=$('whisperBanner'), incoming=$('whisperIncoming')
-  button.replaceChildren(svg()); $('callWhisper')?.replaceChildren(svg())
+  // The word WHISPER (wave030-expanded SPEC §1), built once; the count and key are in its tooltip.
+  for(const b of [button,$('callWhisper')].filter(Boolean)){ b.classList.add('oa-key'); b.replaceChildren(Object.assign(document.createElement('span'),{textContent:'WHISPER'})); b.removeAttribute('title') }
   const names=()=>[...list.values()].map(t=>t.kind==='channel'?'#'+t.name:t.name)
   function summary(){
     const all=names()
@@ -43,8 +45,11 @@ export function createWhisper({api,warn,activity,voice,state,pttCode=()=>'Contro
       channels:[...list.values()].filter(t=>t.kind==='channel').map(t=>t.id)
     }
     const n=list.size, label=n?`Whisper list · ${n} ${n===1?'target':'targets'} · hold ${keyName(code)}`:`Whisper list · empty · hold ${keyName(code)} to whisper`
+    const people=[...list.values()].filter(t=>t.kind==='client').length, rooms=n-people
+    const who=[people && `${people} ${people===1?'person':'people'}`,rooms && `${rooms} ${rooms===1?'channel':'channels'}`].filter(Boolean).join(', ') || 'empty'
     for(const b of [button,$('callWhisper')].filter(Boolean)){
-      b.title=label; b.setAttribute('aria-label',label); b.dataset.count=n||''
+      b.setAttribute('aria-label',label); b.dataset.count=n||''
+      tip(b,{name:'Whisper',key:keyName(code),what:`Hold the key to talk only to your whisper list (${who}). Click to edit the list.`})
       b.classList.toggle('armed',n>0)
     }
     $('whisperKeyName').textContent=keyName(code)

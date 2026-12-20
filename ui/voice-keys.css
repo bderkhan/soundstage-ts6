@@ -1,0 +1,51 @@
+/* Text keys in the voice dock and the call strip (wave030-expanded SPEC §1).
+   WHISPER, REC, CLIP and AI are words (.oa-key in onair.css); mic, deafen,
+   share and settings keep their icons. The shipped dock and call-strip rules
+   (desktop.css, appearance.css) make every button a 32/40 px square, so the
+   keys are sized here, with enough weight to win. Tokens only. */
+
+/* ---- Voice dock (row 2 under your name; also on Home in voice). */
+:is(#sidebar,#homeSide) footer .controls{column-gap:4px}
+:is(#sidebar,#homeSide) footer .controls button.oa-key{flex:none;width:auto;min-width:var(--oa-ctl);height:var(--oa-ctl);padding:0 7px;gap:5px;
+  border-radius:var(--oa-r-ctl);background:none;box-shadow:inset 0 0 0 1.5px var(--oa-s4);color:var(--oa-ink2);
+  font:700 12px/1 var(--oa-font);font-stretch:var(--oa-w-cnd);letter-spacing:.05em;text-transform:uppercase;white-space:nowrap;font-variant-numeric:tabular-nums}
+:is(#sidebar,#homeSide) footer .controls button.oa-key:hover{background:var(--oa-s3);color:var(--oa-ink)}
+:is(#sidebar,#homeSide) footer .controls button.oa-key.is-rec{background:var(--oa-rec);color:var(--oa-rec-ink);box-shadow:none}
+:is(#sidebar,#homeSide) footer .controls button.oa-key.is-rec:hover{background:color-mix(in srgb,var(--oa-rec) 88%,var(--oa-ink))}
+:is(#sidebar,#homeSide) footer .controls button.oa-key.is-plate{background:var(--oa-plate);color:var(--oa-plate-ink);box-shadow:none}
+:is(#sidebar,#homeSide) footer .controls button.oa-key.is-whisper{box-shadow:none;outline:2px dashed var(--oa-live);outline-offset:-2px;color:var(--oa-live-text)}
+:is(#sidebar,#homeSide) footer .controls button.oa-key.is-attn{box-shadow:inset 0 0 0 1.5px var(--oa-attn);color:var(--oa-attn-text)}
+:is(#sidebar,#homeSide) footer .controls button.oa-key[aria-disabled=true]{background:none;box-shadow:inset 0 0 0 1.5px var(--oa-rule);color:var(--oa-ink3);cursor:default}
+#sidebar.apNarrow footer .controls{column-gap:4px}
+#sidebar.apNarrow footer .controls button.oa-key{width:auto;height:var(--oa-ctl);padding:0 6px}
+/* Narrow list (196-221 px): Voice settings moves up beside Disconnect so
+   Mic, Deafen, WHISPER and REC keep whole words on the bottom row. */
+#sidebar.apNarrow footer .controls button#me{order:-3;flex-basis:calc(100% - 72px);width:calc(100% - 72px)}
+#sidebar.apNarrow footer .controls:has(>#meLeave[hidden]) button#me{flex-basis:calc(100% - 36px);width:calc(100% - 36px)}
+#sidebar.apNarrow footer .controls button#meLeave{order:-2}
+#sidebar.apNarrow footer .controls button#prefs{order:-1;margin-block:4px}
+
+/* ---- Call strip: 40 px, filled like its icon buttons. */
+#callBar{container:callbar/inline-size}
+#callBar button.oa-key{width:auto;min-width:var(--oa-ctl-lg);height:var(--oa-ctl-lg);padding:0 12px;gap:6px;
+  background:var(--oa-s3);box-shadow:none;color:var(--oa-ink);
+  font:700 13.5px/1 var(--oa-font);font-stretch:var(--oa-w-cnd);letter-spacing:.06em;text-transform:uppercase;white-space:nowrap;font-variant-numeric:tabular-nums}
+#callBar button.oa-key:hover{background:var(--oa-s4);color:var(--oa-ink)}
+#callBar button.oa-key.is-rec,#callBar button.oa-key.is-rec:hover{background:var(--oa-rec);color:var(--oa-rec-ink)}
+#callBar button.oa-key.is-plate,#callBar button.oa-key.is-plate:hover{background:var(--oa-plate);color:var(--oa-plate-ink)}
+#callBar button.oa-key.is-whisper{background:var(--oa-s3);outline:2px dashed var(--oa-live);outline-offset:-2px;color:var(--oa-live-text)}
+#callBar button.oa-key.is-attn{box-shadow:inset 0 0 0 1.5px var(--oa-attn);color:var(--oa-attn-text)}
+#callBar button.oa-key[aria-disabled=true],#callBar button.oa-key[aria-disabled=true]:hover{background:none;box-shadow:inset 0 0 0 1.5px var(--oa-rule);color:var(--oa-ink3);cursor:default}
+/* WHISPER: the count lives in its tooltip (no corner badge on a word); a
+   dashed live-green outline while the whisper key is held. */
+:is(#whisper,#callWhisper).oa-key[data-count]::after{content:none}
+body.whispering :is(#sidebar,#homeSide) footer .controls button#whisper.oa-key,body.whispering #callBar button#callWhisper.oa-key{
+  background:none;box-shadow:none;outline:2px dashed var(--oa-live);outline-offset:-2px;color:var(--oa-live-text)}
+body.whispering #callBar button#callWhisper.oa-key{background:var(--oa-s3)}
+/* Leave voice reads Leave on a narrow call strip (same tooltip). */
+:is(#leave,#hangup) .lblShort{display:none}
+@container callbar (width < 600px){
+  #callBar #hangup .lbl{display:none}
+  #callBar #hangup .lblShort{display:inline}
+  #callBar button.oa-key{padding:0 10px}
+}

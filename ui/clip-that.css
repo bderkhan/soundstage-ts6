@@ -150,9 +150,9 @@
 .ct-toasts .oa-toast .oa-btn .ic.is-fill{fill:currentColor}
 .ct-toasts .oa-toast.is-attn .oa-toast__hd>.ic{color:var(--oa-attn-text)}
 
-/* ---------- Call strip: Clip button (red while Clip That is on) ---------- */
+/* ---------- Call strip: the CLIP key (.oa-key; states in voice-keys.css:
+   outlined = off, plate = your game only, red = others see you recording) ---------- */
 #callBar #callClip[hidden]{display:none}
-#callBar #callClip[aria-pressed=true],#callBar #callClip[aria-pressed=true]:hover{background:var(--oa-rec);color:var(--oa-rec-ink)}
 
 /* ---------- Received clip card (.oa-clip, contract §6.8) ---------- */
 .ct-card{text-align:start}
