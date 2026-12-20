@@ -2,6 +2,7 @@ import {output} from './output.js'
 import {Filter,constraints,sameProcessing,limit} from './noise-filter.js'
 import {prefs,audioPro} from './prefs.js'
 import {chimes} from './chimes.js'
+import {tally} from './tally.js'
 import {hideStreamSources} from './stream-audio.js'; hideStreamSources() // [lane-stream-audio] mic/speaker pickers never list the stream-audio virtual source/sink
 const $ = id => document.getElementById(id)
 // Voice settings microphone input gain as a linear factor (0..2).
@@ -74,6 +75,37 @@ async function unpin() {
     if (ctx.state!=='running') await Promise.race([new Promise(resolve=>{ ctx.onstatechange=()=>{ if(ctx.state==='running') resolve() } }),wait(1000)])
   } catch { /* no default device: nothing to move */ }
   finally { await ctx.close().catch(()=>{}) }
+}
+// Playback only. The server announces priority on people, not on packets.
+// Keep the setting independent of per-person levels and watched streams.
+const DUCK='soundstage.priority.v1', duck=$('priorityDuck'), db=$('priorityDb')
+const levels=new EventTarget()
+function priorityLevel(){ return duck?.ariaChecked==='true'?Number(db.value):0 }
+function showLevel(){
+  db.disabled=duck.ariaChecked!=='true'
+  db.setAttribute('aria-valuetext',`${db.value} dB`)
+  $('priorityDbValue').value=`${db.value} dB`
+}
+function saveLevel(){
+  showLevel()
+  try { localStorage.setItem(DUCK,JSON.stringify({on:!db.disabled,db:Number(db.value)})) } catch { /* this run only */ }
+  levels.dispatchEvent(new Event('change'))
+}
+if(duck && db){
+  try {
+    const saved=JSON.parse(localStorage.getItem(DUCK))
+    if(saved?.on===false) duck.ariaChecked='false'
+    if(Number.isInteger(saved?.db) && saved.db>=0 && saved.db<=24) db.value=saved.db
+  } catch { /* defaults */ }
+  showLevel()
+  duck.onclick=()=>{ duck.ariaChecked=String(duck.ariaChecked!=='true'); saveLevel() }
+  db.oninput=saveLevel
+}
+function showPriority(names,amount){
+  const name=names[0], text=`Priority · ${name}${names.length>1?` +${names.length-1}`:''}`
+  const what=`${names.join(', ')} ${names.length>1?'are':'is'} talking, so other voices are ${amount} dB quieter for you. Doesn’t change who may talk. Click to change this in Voice settings.`
+  tally.set('prio',amount?{tone:'off',icon:'audioLines',text,short:'Priority',title:'Priority speaker',label:what,data:{'data-tip-what':what},
+    action:()=>{ $('prefs').click(); duck.focus(); duck.scrollIntoView({block:'center'}) }}:null)
 }
 export class Voice {
   muted = true
@@ -153,6 +185,7 @@ export class Voice {
     this.dropped = dropped
     input.watchers++
     this.open()
+    levels.addEventListener('change',this.#priorityChanged)
     this.unroute=output.subscribe(id=>this.route(id))
   }
   // A new context on no device: nothing plays until the chosen speakers are
@@ -546,13 +579,94 @@ export class Voice {
     if (this.encoder?.state==='configured') this.encoder.close()
     this.encoder=null
   }
+  #priority=new Map()
+  #quietBy=0
+  #releaseTimer
+  // Observe the existing talking edge, not the microphone or encoder. This
+  // also respects listen-only rooms where our mic never lights the ring.
+  #selfUntil=0
+  #rosterObserver=new MutationObserver(records=>{
+    if(records.some(r=>r.type==='childList')) this.#paintPriority()
+    if(this.#priority.has(this.#self)) this.#selfTalking()
+  })
+  #selfTalking(){
+    const on=$('me').classList.contains('talking') && !this.deaf && !this.muted
+    if(on===(this.#selfUntil===Infinity)) return
+    // The ring already holds for 260 ms after the final frame (app.js).
+    this.#selfUntil=on?Infinity:performance.now()+140
+    this.#priorityChanged()
+  }
+  // Decorate the rebuilt rows too (switching chat can replace the whole stage).
+  #paintPriority(){
+    for(const id of this.#priority.keys()){
+      for(const row of [$('participant'+id),$('member'+id),$('tile'+id)]) row?.querySelector('.avatar')?.classList.add('is-prio')
+    }
+    for(const tile of $('stage').children){
+      const id=Number(tile.id.slice(4)), prio=this.#priority.has(id)
+      tile.classList.toggle('is-prio',prio)
+      const lower=this.#quietBy && id!==this.#self && !prio && this.volumes.get(id)!==0
+      const sub=prio?'Priority speaker · speaking':lower?`Speaking · ${this.#quietBy} dB quieter for you`:''
+      if(tile.dataset.prioritySub!==sub){
+        if(sub) tile.dataset.prioritySub=sub; else delete tile.dataset.prioritySub
+      }
+    }
+  }
+  #self
+  priorityRoster(s){
+    const next=new Map(s.people.filter(p=>p.isPrioritySpeaker).map(p=>[p.id,p.name]))
+    if(next.size===this.#priority.size && [...next].every(([id,name])=>this.#priority.get(id)===name)) return
+    for(const id of this.#priority.keys()) if(!next.has(id)){
+      for(const row of [$('participant'+id),$('member'+id),$('tile'+id)]) row?.querySelector('.avatar')?.classList.remove('is-prio')
+    }
+    this.#self=s.self
+    this.#priority=next
+    this.#rosterObserver.disconnect()
+    if(next.size){
+      this.#rosterObserver.observe($('stage'),{childList:true})
+      this.#rosterObserver.observe($('channels'),{childList:true})
+    }
+    if(next.has(s.self)){
+      this.#rosterObserver.observe($('me'),{attributes:true,attributeFilter:['class']})
+      this.#selfTalking()
+    }else this.#selfUntil=0
+    this.#priorityChanged()
+    this.#paintPriority()
+  }
+  // Use the timestamp of the last accepted packet. One timer for all talkers;
+  // no new audio node, no frame queue, no writes to the user's chosen gains.
+  #priorityChanged=()=>{
+    clearTimeout(this.#releaseTimer)
+    const now=performance.now(), names=[]
+    let wait=Infinity
+    if(!this.deaf && !this.closed && this.routed) for(const [id,name] of this.#priority){
+      const left=(id===this.#self?this.#selfUntil:this.peers.get(id)?.last+400)-now
+      if(left>0 && this.volumes.get(id)!==0){ names.push(name); wait=Math.min(wait,left) }
+    }
+    if(wait<Infinity) this.#releaseTimer=setTimeout(this.#priorityChanged,Math.ceil(wait))
+    const amount=names.length?priorityLevel():0
+    if(!amount && !this.#quietBy) return
+    this.#quietBy=amount
+    for(const [id,p] of this.peers) this.#ramp(id,p)
+    showPriority(names,amount)
+    this.#paintPriority()
+  }
+  #gain(id){
+    const base=this.volumes.get(id) ?? 1
+    return this.#quietBy && !this.#priority.has(id)?base * 10**(-this.#quietBy/20):base
+  }
+  #ramp(id,p){
+    // Three time constants ≈ 45 ms, as for a user volume change.
+    p.gain.gain.setTargetAtTime(this.#gain(id),p.gain.context.currentTime,0.015)
+  }
   // Member gain 0..2 (0 = muted locally). Ramped briefly so a slider drag or
   // a local mute never clicks.
   setGain(id,gain) {
     gain=clampGain(gain)
     this.volumes.set(id,gain)
     const p=this.peers.get(id)
-    if (p) p.gain.gain.setTargetAtTime(gain,p.gain.context.currentTime,0.015)
+    if (p) this.#ramp(id,p)
+    if(this.#priority.has(id)) this.#priorityChanged()
+    else if(this.#quietBy) this.#paintPriority()
   }
   setVolume(id,volume) { this.setGain(id,volume) }
   // Stop a member's playback but keep their gain (deafen, decoder error).
@@ -562,8 +676,13 @@ export class Voice {
     p.gain.disconnect()
     if (p.decoder.state!=='closed') p.decoder.close()
     this.peers.delete(id)
+    if(this.#priority.has(id)) this.#priorityChanged()
   }
-  releaseAll() { for (const id of [...this.peers.keys()]) this.release(id) }
+  releaseAll() {
+    this.#selfUntil=0
+    for (const id of [...this.peers.keys()]) this.release(id)
+    this.#priorityChanged()
+  }
   // The member left or was replaced: never carry their gain to a reused ID.
   forget(id) {
     this.release(id)
@@ -581,7 +700,7 @@ export class Voice {
     const ctx=this.ctx
     if (!this.peers.has(id)) {
       const gain=ctx.createGain()
-      gain.gain.value=this.volumes.get(id)??1
+      gain.gain.value=this.#gain(id)
       gain.connect(this.mix)
       const p={next:0,gain}
       p.decoder=new AudioDecoder({output:frame=>{
@@ -609,11 +728,15 @@ export class Voice {
     if (recent && ((seq-p.seq-1)&65535)>32767) return this.#count(id,'late')
     if (recent && p.open) { const gap=(seq-p.seq-1)&65535; if (gap) this.#count(id,'missing',gap) }
     else p.fresh=true
+    const previous=p.last
     p.open=true; p.seq=seq; p.last=performance.now()
     p.decoder.decode(new EncodedAudioChunk({type:'key',timestamp:Math.round(p.last*1000),data}))
+    if(this.#priority.has(id) && (!recent || p.last-previous>=400)) this.#priorityChanged()
   }
   close() {
     this.closed=true; this.routed=false; this.unroute(); this.stop(); input.watchers--
+    levels.removeEventListener('change',this.#priorityChanged)
+    this.#rosterObserver.disconnect()
     this.releaseAll(); this.volumes.clear()
     this.ctx.close()
   }

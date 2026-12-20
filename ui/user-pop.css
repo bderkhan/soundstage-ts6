@@ -33,6 +33,25 @@ footer .controls{flex-wrap:wrap;row-gap:4px;justify-content:space-between}
 .upFacts{display:grid;grid-template-columns:auto minmax(0,1fr);gap:3px 10px;margin:0;padding:8px 0;border-block:1px solid var(--oa-rule);font-size:12.5px}
 .upFacts dt{color:var(--oa-ink3);font-weight:600;font-size:12px;align-self:center}
 .upFacts dd{margin:0;color:var(--oa-ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
+.sw-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;align-items:center;padding:8px 10px;border-radius:var(--oa-r-ctl)}
+.sw-row b{font-size:13.5px;font-weight:600}
+.sw-row small{grid-column:1;font-size:12px;color:var(--oa-ink3);line-height:1.4;text-align:start;overflow-wrap:anywhere}
+.sw-row .oa-switch{grid-row:1/span 2;grid-column:2;padding:0;border:0}
+.sw-row.is-na b{color:var(--oa-ink2)}
+/* Same talking edge as the normal green ring. Keep the server tag separate
+   from what's actually being lowered in this listener's mix. */
+:root:root .talking .avatar.is-prio{box-shadow:0 0 0 6px var(--oa-s1),0 0 0 7.5px var(--oa-live)}
+:root:root[data-theme=ash] .talking .avatar.is-prio{box-shadow:inset 0 0 0 1px var(--oa-av-ring),0 0 0 6px var(--oa-s1),0 0 0 7.5px var(--oa-live)}
+.tile.talking.is-prio{box-shadow:inset 0 0 0 3px var(--oa-wall-live)}
+.tile.talking .avatar.is-prio{outline:2px solid var(--oa-wall-live);outline-offset:2px}
+.tile.talking[data-priority-sub] b{padding-inline-end:min(75%,196px)}
+.tile.talking[data-priority-sub]::after{content:attr(data-priority-sub);position:absolute;bottom:0;right:8px;max-width:calc(min(75%,196px) - 12px);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;line-height:24px;color:var(--oa-lt-ink);font-size:12px}
+#tally button.oa-bug.is-off[data-slot=prio]{display:inline-flex;max-width:168px}
+#tally [data-slot=prio] .lbl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#prioritySettings .sw-row{padding:0 0 12px}
+#prioritySettings .oa-switch[aria-checked=true]{background:var(--oa-live)}
+#prioritySettings .oa-switch[aria-checked=false]{background:var(--oa-s4)}
+.av-opt.umPriority small{text-align:start;overflow-wrap:anywhere}
 .upSection{padding-top:8px}
 .upSection+.upSection{margin-top:8px;border-top:1px solid var(--oa-rule)}
 .upSection h4{margin:0 0 6px;padding:0;font-size:12px;font-weight:600;color:var(--oa-ink3)}

@@ -10,6 +10,7 @@
 // Info card; everything sent to the server and Copy Nickname keep the real
 // server nickname.
 import {userAudio} from './user-audio.js'
+import {denialFrom} from './denial.js'
 import {userNotes} from './user-notes.js'
 // Wave 026: group badges / icon admin, profile depth and complaints.
 import {allBadges,openIconPicker,openGroupIcons} from './ts-icons.js'
@@ -402,6 +403,7 @@ export function createModeration({api,select,onPoke,user={}}){
         here && here.channel!==state?.channel && flyRow('Move to my channel',()=>void moveHere(p)),
         flyRow('Move to channel…',()=>move(p)),
         here?.isTalker ? flyRow('Revoke talk power',()=>void setTalker(p,false)) : needs && flyRow('Give talk power',()=>void setTalker(p,true)),null,
+        ...priorityRows(here),null,
         ...groupNodes(p,'server').map(node=>({node})),
         ...groupNodes(p,'channel').map(node=>({node})),
         flyRow('Manage Groups…',()=>manageGroups(p)),null,
@@ -545,6 +547,36 @@ export function createModeration({api,select,onPoke,user={}}){
     const r=await request({op:'moveHere',client:p.id,ref:p.ref})
     if(r.error) alertBox(`Could not move ${p.name}`,r.error)
     else say(`Moved ${r.value.name} to ${r.value.channel}.`)
+  }
+  // The roster shows effective priority, not its source. Only check grants
+  // we made this session. For an existing flag let the admin choose explicitly
+  // rather than guessing which permission to remove (it may be inherited).
+  const granted=new Set()
+  function priorityRows(p){
+    if(!p || !state.rights?.admin) return []
+    const room=state.channels.find(c=>c.id===p.channel)
+    const key=c=>`${p.uid || p.ref}:${c?.id ?? 'server'}`
+    const unknown=p.isPrioritySpeaker && !granted.has(key(room)) && !granted.has(key())
+    function row(c){
+      const scope=c?'channel':'server', where=c?`in ${c.name}`:'everywhere'
+      const label=`Priority speaker ${where}`, checked=granted.has(key(c))
+      const sub=`Others get quieter when ${p.name} talks. Doesn’t let anyone talk who couldn’t before.`
+      async function change(on){
+        if(!livePerson(p) || c && (!channelLive(c) || livePerson(p).channel!==c.id)) return alertBox('Priority not changed','The person or room changed. Open the menu again.')
+        const r=await request({op:'priority',client:p.id,ref:p.ref,on,scope,...(c?{channel:c.id}:{})})
+        if(!livePerson(p)) return
+        if(r.error) return notice('Priority not changed',[denialFrom(r,{server:state.server})])
+        if(on) granted.add(key(c)); else granted.delete(key(c))
+        say(`${r.value.name}: priority grant ${on?'set':'removed'} ${where}.`)
+      }
+      if(unknown) return {primary:true,label:label+'…',sub,title:label,run:()=>{
+        const choice=el('select',{},el('option',{value:'on',text:'Grant priority'}),el('option',{value:'off',text:'Remove the individual grant'}))
+        open({title:label,lead:`${p.name} has priority now. The server doesn’t say where it comes from. Group priority may still apply.`,
+          fields:[field('Individual grant',choice)],target:{person:p},submit:'Apply',run:()=>change(choice.value==='on')})
+      }}
+      return {kind:'opt',box:true,role:'menuitemcheckbox',className:'umPriority',label,title:label,checked,sub,run:()=>void change(!checked)}
+    }
+    return [room && row(room),row()]
   }
   async function setTalker(p,talker){
     const r=await request({op:'setTalker',client:p.id,ref:p.ref,talker})
@@ -1331,7 +1363,7 @@ export function createModeration({api,select,onPoke,user={}}){
       setTimeout(()=>{if(state?.channel===id && main.dataset.live) select(id)})
     }else if(expectJoin && Date.now()>expectJoin.until) expectJoin=null
   }
-  new MutationObserver(()=>{if(!main.dataset.live){closeMenu();state=null;expectJoin=null;clearPokes()}}).observe(main,{attributes:true,attributeFilter:['data-live']})
+  new MutationObserver(()=>{if(!main.dataset.live){closeMenu();state=null;expectJoin=null;granted.clear();clearPokes()}}).observe(main,{attributes:true,attributeFilter:['data-live']})
   document.body.append(dialog,infoDialog,userDialog,alert,status)
   api.listen((kind,value)=>{
     if(kind==='state'){
@@ -1346,7 +1378,7 @@ export function createModeration({api,select,onPoke,user={}}){
       return
     }
     if(kind==='ended'){
-      closeMenu();state=null
+      closeMenu();state=null;granted.clear()
       const text=removal;removal=null
       // The failure card (ui/servers.js) names the kick or ban.
       if(text) setTimeout(()=>document.dispatchEvent(new CustomEvent('soundstage:removed',{detail:text})))
