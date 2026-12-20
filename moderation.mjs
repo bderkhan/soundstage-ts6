@@ -543,6 +543,10 @@ const NEEDS={
   i_ft_needed_file_upload_power:'upload files here', i_ft_needed_file_delete_power:'delete files here',
   i_ft_needed_file_rename_power:'move or rename files here', i_ft_needed_directory_create_power:'create folders here',
   i_ft_needed_file_browse_power:'browse files here', i_client_needed_whisper_power:'whisper to them',
+  i_client_needed_permission_modify_power:'change their permissions', i_client_permission_modify_power:'change permissions',
+  b_channel_modify_codec_quality:'change the voice quality', b_channel_modify_maxfamilyclients:'change the room and subrooms limit',
+  b_channel_modify_name_phonetic:'change how the name is spoken', b_channel_modify_temp_delete_delay:'change the delete delay',
+  b_client_set_flag_talker:'let people talk', b_channel_join_permanent:'join this room',
 }
 export function explainDenied(session,err) {
   const name=permissionName(session,err?.failedPermissionID ?? err?.failedPermission) ?? (/failed on (\w+)/.exec(String(err?.serverMessage ?? err?.message ?? ''))?.[1])
@@ -661,9 +665,11 @@ function watchRights(session) {
   session.rights=()=>{
     if (!asked && session.live) { asked=true; void load() }
     if (!names || !values.size) return {known:false}
-    // Pushed UI rights the page offers controls for (Wave 031). Absent from
-    // the pushed set = unknown (undefined), never assumed.
-    const pushed=name=>{ for (const [id,value] of values) if (names.get(id)===name) return value>0; return undefined }
+    // Pushed UI rights the page offers controls for (Wave 031). The server
+    // pushes the permissions you hold (beta15: a guest's set has no
+    // b_client_use_channel_commander and clientupdate then answers 2568), so
+    // absent from a known set = not granted.
+    const pushed=name=>{ for (const [id,value] of values) if (names.get(id)===name) return value>0; return false }
     const extra={commander:pushed('b_client_use_channel_commander')}
     for (const [id,value] of values) if (value>0 && SERVER_RIGHT.test(names.get(id) ?? '')) return {known:true,admin:true,...extra}
     return {known:true,admin:false,...extra}
