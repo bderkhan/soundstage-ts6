@@ -413,8 +413,9 @@ export function installMediaLibrary({win,trusted,session,userData}) {
     try {
       if (op==='state') {
         const sc=scope && scope.session===session() && session()?.live ? scope : null
-        return {connected:!!session()?.live,scanning:!!sc?.scan,checkingDelete:sc?.removing?.progress,
-          previews:sc?.previews.size ?? 0,locked:sc ? [...sc.passwords.keys()] : [],deleteDenied:sc ? [...sc.denied] : []}
+        const state={connected:!!session()?.live,scanning:!!sc?.scan,previews:sc?.previews.size ?? 0,locked:sc ? [...sc.passwords.keys()] : [],deleteDenied:sc ? [...sc.denied] : []}
+        if (sc?.removing?.progress) state.checkingDelete=sc.removing.progress
+        return state
       }
       const sc=current()
       switch (op) {
