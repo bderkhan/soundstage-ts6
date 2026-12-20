@@ -43,7 +43,7 @@ Var slate
 ; shows its slate meanwhile: the picture Soundstage saved beside this file
 ; (slate.bmp, with /SLATE=x,y,width,height in physical pixels), taken away
 ; from disk once it shows, which tells Soundstage it can close. Versions up to
-; 0.1.2-alpha.7 save none: the same slate from here, in the size that fits the
+; 0.1.2-alpha.8 save none: the same slate from here, in the size that fits the
 ; main screen. A plain picture window: no input, no taskbar button, never the
 ; foreground. Anything that fails here only means no picture.
 Function ShowSlate
@@ -124,7 +124,7 @@ Function .onInit
   ${IfNot} ${Errors}
   ${AndIf} $1 == ""
     StrCpy $launch 1
-    ; Versions up to 0.1.2-alpha.7 pass /LAUNCH without /S and expected a
+    ; Versions up to 0.1.2-alpha.8 pass /LAUNCH without /S and expected a
     ; progress window: silent for them too.
     SetSilent silent
     Call ShowSlate

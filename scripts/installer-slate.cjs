@@ -1,6 +1,6 @@
 // Draws assets/slate-{100,125,150,200}.bmp: the slate's Install step (dark, no
 // version) that installer.nsi shows while it updates a Soundstage that saved
-// no picture of its own (0.1.2-alpha.7 and older). Run again after a change
+// no picture of its own (0.1.2-alpha.8 and older). Run again after a change
 // to ui/update-splash.*:  electron scripts/installer-slate.cjs
 'use strict'
 const {app, BrowserWindow} = require('electron')
