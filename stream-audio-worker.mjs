@@ -72,18 +72,18 @@ async function init(data) {
   }
 }
 
-const number = value => /^\d{1,9}$/.test(value ?? '') ? Number(value) : null
-// Application playback streams. PulseAudio-API clients (Chromium, Firefox,
-// Wine, most games) carry application.process.id; for native PipeWire
-// clients the server knows the process (pipewire.sec.pid). Only the fields
-// below are passed on, trimmed, and never logged.
+const processId = value => /^[1-9]\d{0,8}$/.test(value ?? '') ? Number(value) : null
+// Pulse streams belong to the app, not the pipewire-pulse proxy. For native
+// clients prefer the server's peer PID. Across PID namespaces it can be 0
+// (the whole process group to kill(0, 0)); try the client's own ID instead.
 async function nodes() {
   if (!pulse) return list()
   const [inputs, clients] = [await pulse.inputs(), await pulse.clients()]
   return inputs.filter(({props}) => props['media.role']?.toLowerCase() !== 'event').map(({index, client, props}) => {
     const owner = clients.get(client) ?? {}
-    const pid = props['application.process.id'] ?? (owner['client.api'] === 'pipewire-pulse' ? owner['application.process.id'] : owner['pipewire.sec.pid'])
-    return {input: index, pid: number(pid), name: text(props['application.name'] || owner['application.name']),
+    const peer = owner['client.api'] === 'pipewire-pulse' ? null : processId(owner['pipewire.sec.pid'])
+    const pid = processId(props['application.process.id']) ?? peer ?? processId(owner['application.process.id'])
+    return {input: index, pid, name: text(props['application.name'] || owner['application.name']),
       binary: text(props['application.process.binary'] || owner['application.process.binary']), node: text(props['node.name']),
       ...(owner['pipewire.access.portal.app_id'] && {sandboxed: true})}
   })
@@ -91,7 +91,7 @@ async function nodes() {
 function list() {
   return bay.list(['application.name', 'media.class'])
     .filter(node => node['media.class'] === 'Stream/Output/Audio')
-    .map(node => ({pid: number(node['application.process.id']),
+    .map(node => ({pid: processId(node['application.process.id']),
       name: text(node['application.name']), binary: text(node['application.process.binary']), node: text(node['node.name'])}))
 }
 

@@ -6,6 +6,7 @@
 // An app is heard only when it is ticked here. One that closes or fails
 // stays as a row that says so; nothing is ticked or shared in its place.
 import { icon } from './icons.js'
+import { toastStack } from './toast-stack.js'
 import * as streamAudio from './stream-audio.js'
 
 const link = document.createElement('link')
@@ -119,7 +120,7 @@ function mixer({ live = false, onTicks = () => {}, onVolume = () => {} } = {}) {
   function list() {
     const out = apps.map(app => {
       const inside = host(app), state = states.get(app.key)
-      return { id: app.key, key: app.key, name: app.name, quiet: !app.playing && !metered, ticked: choice.keys.has(app.key) || !!inside,
+      return { id: app.key, key: app.key, name: app.name, untracked: app.untracked, quiet: !app.playing && !metered, ticked: choice.keys.has(app.key) || !!inside,
         ...(inside && { inside: inside.name, off: true }), ...(state === 'failed' && { gone: 'Couldn’t capture · silent now' }) }
     })
     for (const key of choice.keys) if (!apps.some(app => app.key === key)) out.push({ id: key, key, name: names.get(key) ?? 'Unknown app', ticked: true, gone: states.get(key) === 'failed' ? 'Couldn’t capture · silent now' : 'Closed · silent now' })
@@ -165,9 +166,9 @@ function mixer({ live = false, onTicks = () => {}, onVolume = () => {} } = {}) {
       row.tick.disabled = !!item.off || !item.ticked && atMax
       row.check.classList.toggle('is-off', !item.ticked)
       if (item.ticked !== !!row.check.firstChild) row.check.replaceChildren(...item.ticked ? [icon('check')] : [])
-      row.note.textContent = item.gone ?? (item.waiting ? 'Not playing right now · added when it starts' : item.inside ? `Included with ${item.inside}` : item.quiet ? 'Not playing right now' : '')
+      row.note.textContent = item.gone ?? (item.waiting ? 'Not playing right now · added when it starts' : item.inside ? `Included with ${item.inside}` : item.untracked ? 'No alert on close' : item.quiet ? 'Not playing right now' : '')
       row.note.hidden = !row.note.textContent
-      row.meter.hidden = !metered || !row.note.hidden
+      row.meter.hidden = !metered || !!(item.gone || item.waiting || item.inside)
       row.node.className = `mx__r${item.ticked ? '' : ' is-off'}${item.gone ? ' is-gone' : ''}${item.waiting ? ' is-wait' : ''}`
       row.fader.input.hidden = row.fader.value.hidden = !perApp
       row.fader.input.disabled = !item.ticked || !!item.inside
@@ -246,6 +247,30 @@ function mixer({ live = false, onTicks = () => {}, onVolume = () => {} } = {}) {
       }
     },
   }
+}
+
+// A single short-lived warning is easy to miss while streaming, and a
+// second app closing would replace it. Give each its own dismissible toast.
+export function showSoundNote(message, media) {
+  const stack = toastStack(), dismiss = button('oa-icbtn x', icon('close'))
+  dismiss.setAttribute('aria-label', 'Dismiss')
+  const node = el('div', 'oa-toast mx-notice', el('div', 'oa-toast__hd', icon('audioLines'), 'Stream sound', dismiss), el('p', '', message))
+  node.setAttribute('role', 'alert')
+  let timer
+  const close = () => {
+    clearTimeout(timer)
+    media.removeEventListener('inactive', close)
+    stack.remove(node)
+  }
+  const arm = () => {
+    clearTimeout(timer)
+    if (!node.matches(':hover,:focus-within')) timer = setTimeout(close, 12000)
+  }
+  dismiss.onclick = close
+  node.onpointerenter = node.onpointerleave = node.onfocusin = node.onfocusout = arm
+  media.addEventListener('inactive', close)
+  stack.add(node)
+  arm()
 }
 
 // ---------- home 1: the share picker ----------
