@@ -33,7 +33,11 @@ function fail() {
 const CEILING = 0.7, RELEASE = 0.08
 function headroom(pcm) {
   let peak = CEILING
-  if (pcm) for (let i = 0; i < pcm.length; i++) peak = Math.max(peak, Math.abs(pcm[i]))
+  if (pcm) for (let i = 0; i < pcm.length; i++) {
+    // A single bad sample must not poison this track's gain for later frames.
+    if (!Number.isFinite(pcm[i])) pcm[i] = 0
+    peak = Math.max(peak, Math.abs(pcm[i]))
+  }
   return CEILING / peak
 }
 class Track {
