@@ -614,7 +614,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
   }
   // Only a main-owned ticket for this exact server leaf gives a total.
   function ownPartial(e){
-    if(e.incomplete) return [...stopped.values()].find(p=>!p.mismatch && !p.unverified && p.channel===e.channel && p.folder===e.folder && p.leaf===e.name)
+    if(e.incomplete) return [...stopped.values()].find(p=>!p.mismatch && !p.unverified && p.have===e.size && p.channel===e.channel && p.folder===e.folder && p.leaf===e.name)
   }
   function row(e){
     const on=selected.has(e.ref), [h,t]=cut(safe(e.incomplete || e.name)), fact=facts.get(e.ref)
@@ -1314,10 +1314,10 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
       if(r.error && (r.needsDownload || (!r.partial.denied && !r.partial.changed && !r.partial.mismatch && !r.partial.unreadable))) footMsg={errors:[r],text:'',relist:true}
       if(!shown) warn('Upload stopped. Open Files to finish it or remove the incomplete copy.')
       render()
-      // Queued TCP bytes can still land after Cancel. A newer listing or
-      // an open Delete confirmation owns its row refs; don’t retire them.
+      // Show the card now, but give queued writes time to drain before the
+      // first listing freezes the size. Don’t retire a newer scan’s refs.
       const listing=scanGen
-      await new Promise(resolve=>setTimeout(resolve,150))
+      await new Promise(resolve=>setTimeout(resolve,600))
       if(scope===id && mine===gen && listing===scanGen && !confirmDlg.open && !uploading) await scan()
     }else if(r.error){
       footMsg={errors:[r],text:r.sent?`Uploaded ${r.sent} before stopping.`:'',relist:true}
@@ -1327,9 +1327,13 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     else {
       const name=r.name, text=`Uploaded ${r.count?`${r.count} files`:safe(name)} to ${place}.`+
         (r.leftCount?` ${r.leftCount} left on this PC.`:'')+
-        (r.late?` Someone added ${safe(r.late)} while yours was uploading.`:'')
+        (r.earlier?' The earlier incomplete copy is still there; delete it when you’re sure it’s yours.':
+          r.late?` Someone added ${safe(r.late)} while yours was uploading.`:'')
       // Show it where it went (a drop on the chat may be another channel's).
       if(viewing!==to.channel && viewing!=='all'){ viewing=to.channel; at=null; list=null }
+      // Don’t leave the earlier, unverified row selected for deletion or
+      // let its selection controls hide the result.
+      if(r.earlier){ selected.clear(); anchor=null }
       lateUpload={name,...to}
       if(await scan()) notify(text)
       else notify(text+' List again to see it.',true)
