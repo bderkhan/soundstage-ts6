@@ -614,14 +614,14 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
   }
   // Only a main-owned ticket for this exact server leaf gives a total.
   function ownPartial(e){
-    if(e.incomplete) return [...stopped.values()].find(p=>!p.mismatch && p.channel===e.channel && p.folder===e.folder && p.leaf===e.name)
+    if(e.incomplete) return [...stopped.values()].find(p=>!p.mismatch && !p.unverified && p.channel===e.channel && p.folder===e.folder && p.leaf===e.name)
   }
   function row(e){
     const on=selected.has(e.ref), [h,t]=cut(safe(e.incomplete || e.name)), fact=facts.get(e.ref)
     const check=e.reserved ? el('span',{class:'ml-held','aria-hidden':'true'},ic('lock')) : el('span',{class:'oa-check'+(on?'':' is-off'),'aria-hidden':'true'},on?ic('check'):null)
     const incomplete=e.incomplete || fact?.stoppedAt>e.size
     const slate=incomplete ? el('span',{class:'ml-slate is-part'},icon('fileWarning')) : fact?.thumb ? el('span',{class:'ml-thumb'},el('img',{src:fact.thumb,alt:''})) : e.kind==='folder' ? el('span',{class:'ml-slate is-dir'},ic('folder')) : el('span',{class:'ml-slate',text:slateText(e.name)})
-    const own=incomplete && ownPartial(e), total=own?.size || fact?.stoppedAt
+    const own=incomplete && ownPartial(e), total=e.incomplete ? own?.size : fact?.stoppedAt
     const [mi,mt,isLocal]=incomplete ? [null,`Incomplete · ${bytes(own?.have ?? e.size)} ${total?`of ${bytes(total)}`:'so far'}`,false] : e.reserved ? [null,'Soundstage pins · change them in the pins menu',false] : metaFor(e)
     const meta=el('span',{class:'ml-meta'},mi?ic(mi):null,el('span',{class:isLocal?'ml-local':null,text:mt}))
     if(isLocal) meta.title='Remembered by this PC only. The server doesn’t record who uploaded a file, so other PCs won’t show this.'
@@ -783,7 +783,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
         p.reconnected?'Upload stopped before you reconnected.':'Upload stopped: the file transfer was interrupted.'
       const until=`Until then others see an incomplete ${name}.`
       const help=p.changed?'It can’t carry on from where it stopped. Choose it again to send it from the start; you’ll see any name clashes first. The incomplete copy stays on the server.':
-        p.mismatch?'Upload again to send yours as a separate copy. That file stays as it is.':
+        p.mismatch || p.unverified?'Upload again to send yours as a separate copy. That file stays as it is.':
         p.denied?`All of ${name} is on the server. Ask a server admin, then choose Finish upload. ${until}`:
         complete?`All of ${name} is on the server. Choose Finish upload; Soundstage checks the server copy first. ${until}`:
         p.pick?`To carry on, choose ${name} on this PC again. Soundstage checks it against the server copy first. ${until}`:
@@ -797,7 +797,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
           if(viewing!==p.channel && viewing!=='all'){ viewing=p.channel; at=null; list=null; selected.clear() }
           if(!await scan()) return
           const entry=entries().find(e=>e.incomplete && e.channel===p.channel && e.folder===p.folder && e.name===p.leaf)
-          if(entry) confirmDelete([entry],{unverified:true})
+          if(entry) confirmDelete([entry])
         })
         rows.push(card(p,'Upload not finished: Soundstage can’t read the server copy to check it.',
           `You need permission to download files in ${place}. Ask a server admin, then choose Finish upload. ${until}`,
@@ -811,7 +811,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     }
     if(!uploading && shown) for(const e of entries()){
       const total=facts.get(e.ref)?.stoppedAt
-      if(!(total>e.size) || e.reserved) continue
+      if(!(total>e.size) || e.reserved || e.incomplete) continue
       const to={channel:e.channel,folder:e.folder}
       rows.push(card({ref:e.ref,name:e.name,have:e.size,size:total},'Upload stopped before you reconnected.',
         `An incomplete ${safe(e.name)} in ${destText(to)} can only be sent again from the start. Choose the file again.`,
@@ -868,7 +868,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     if(!selected.size){ foot.hidden=true; return }
     const blocked=items.some(e=>e.incomplete)
     const move=el('button',{type:'button',class:'oa-btn oa-btn--sm',id:'mlMove',disabled:blocked,title:blocked?'Finish or delete the upload first.':null,onclick:()=>moveItems(items)},icon('folderOpen'),'Move…')
-    const del=el('button',{type:'button',class:'oa-btn oa-btn--sm',id:'mlDelete',onclick:()=>confirmDelete(items)},ic('trash'),`Delete ${items.length}…`)
+    const del=el('button',{type:'button',class:'oa-btn oa-btn--sm',id:'mlDelete',onclick:()=>confirmDelete(items)},ic('trash'),blocked && items.length===1?'Delete file…':`Delete ${items.length}…`)
     foot.replaceChildren(el('span',{class:'ml-foot__n',text:`${selected.size} selected`}),el('span',{class:'ml-foot__sz',text:bytes(sizeOf(items))}),
       el('div',{class:'ml-foot__acts'},el('button',{type:'button',class:'oa-btn oa-btn--quiet ml-clear',onclick:()=>clear()},'Clear'),move,del))
     foot.hidden=false
@@ -1145,7 +1145,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     if(!files) return `${folders} folder${folders===1?'':'s'}`
     return `${items.length} items`
   }
-  function confirmDelete(items,{onDone,unverified=false}={}){
+  function confirmDelete(items,{onDone}={}){
     if(!items.length || busy) return
     confirmFrom=document.activeElement
     const chans=[...new Set(items.map(e=>e.channelName))]
@@ -1173,7 +1173,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     confirmDlg.replaceChildren(...[
       el('h2',{id:'mlConfirmTitle',text:`Delete ${noun(items)} from ${place}?`}),
       el('p',{id:'mlConfirmBody'},'This frees up to ',el('b',{text:bytes(size)}),' on the server. TeamSpeak has no bin, so ',el('b',{text:'this can’t be undone'}),'.'),
-      unverified || items.some(e=>ownPartial(e)?.unreadable) ? el('p',{text:'Soundstage can’t check that this is still your upload. It deletes whatever file has this name now.'}):null,
+      items.some(e=>e.incomplete) ? el('p',{text:'Soundstage can’t check that this is still your upload. It deletes whatever file has this name now.'}):null,
       folders.length?el('p',{text:`A folder is deleted with everything in it (${childrenOf(folders[0]).length+folders.slice(1).reduce((n,f)=>n+childrenOf(f).length,0)} files listed below).`}):null,
       el('ul',{class:'ml-dlg__files'},lines),
       el('p',{class:'oa-hint',text:'The server checks your permission when you delete. Anything it refuses stays, and you’ll see why.'}),
