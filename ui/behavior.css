@@ -49,10 +49,6 @@
 .bh-row .bh-why .ic{width:14px;height:14px;color:var(--oa-ink3)}
 .bh-sub{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;font-size:12.5px;color:var(--oa-ink3)}
 .bh-sub .num{color:var(--oa-ink2);font-weight:600;font-variant-numeric:tabular-nums}
-/* Status: check icon beside the first line, the sentence wraps beside it. */
-#bhVersion{display:inline-flex;align-items:flex-start;gap:6px;min-width:0;max-width:100%}
-#bhVersion>.icon{flex:none;width:14px;height:14px;margin-top:2px}
-#bhVersion>.bhVt{min-width:0;line-height:1.45;text-wrap:pretty}
 
 /* Picker that looks like the app's inputs (a real <select> in the build). */
 .bh-select{width:232px;cursor:pointer}
@@ -122,3 +118,25 @@ p.bh-state{margin:8px 0 0;line-height:1.45}
 .bh-quit footer input.bh-cb{position:absolute;left:0;top:50%;width:18px;height:18px;min-height:0;margin:-9px 0 0;padding:0;opacity:0;cursor:pointer}
 .bh-quit footer input.bh-cb:focus-visible+.oa-check{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
 .bh-quit footer .oa-btn .icon{width:16px;height:16px}
+
+/* ---------- Updates (wave030-expanded 2.1) ---------- */
+.up-modes{grid-template-columns:repeat(3,minmax(0,1fr))}
+@media (max-width:1000px),(max-height:640px){.up-modes{grid-template-columns:minmax(0,1fr)}}
+.up-modes .bh-a.is-na b{color:var(--oa-ink2)}
+.up-status{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-top:12px;font-size:13px;color:var(--oa-ink2);min-width:0}
+.up-status>span{display:flex;gap:7px;align-items:center;min-width:0}
+.up-status>span .ic{width:15px;height:15px;flex:none;color:var(--oa-ink3)}
+.up-status .num{color:var(--oa-ink);font-weight:600;font-variant-numeric:tabular-nums}
+.up-status .btns{margin-left:auto;display:flex;gap:6px;flex:none}
+.up-status.is-ok>span .ic{color:var(--oa-live-text)}
+.up-status.is-ready>span{color:var(--oa-ink);font-weight:600}
+.up-status .oa-meter{width:120px;flex:none}
+.up-status .oa-meter>i{background:var(--oa-ink)}
+.up-modes .bh-a.is-na{opacity:.5;cursor:default;background:var(--oa-s2)}
+.up-status{min-height:28px;margin-bottom:6px}
+.up-status>span:first-child{flex:0 1 auto}
+.up-status>span .icon{align-self:flex-start;margin-top:2px}
+.up-status .oa-btn .icon{width:14px;height:14px;margin:0;align-self:center;color:inherit}
+#bhVersion>span{min-width:0;line-height:1.45;text-wrap:pretty}
+.up-status.is-attn>span,.up-status.is-attn>span .ic{color:var(--oa-attn-text)}
+.up-status.is-attn>span{font-weight:500}

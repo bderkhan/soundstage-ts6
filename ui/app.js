@@ -26,6 +26,7 @@ import {hotkeys} from './hotkeys.js'
 import {createMicTest} from './mic-test.js'
 import {createUpdater} from './updater.js'
 import {mountUpdateHome} from './update-home.js'
+import {mountWhatsNew} from './whats-new.js'
 import {createOverlay} from './overlay-control.js'
 import {createChatSearch} from './chat-search.js'
 import {createUnread} from './unread.js'
@@ -219,16 +220,22 @@ $('attach').onclick=()=>setPanel(shownPanel()==='files'?null:'files')
 // right-click.
 for (const [id,target] of Object.entries({callMic:'mic',callAudio:'ears',callWhisper:'whisper',hangup:'leave'})) $(id).onclick=()=>$(target).click()
 $('toggleChannels').prepend(icon('down'))
-// Updates: Settings › Behavior has the automatic switch, version and Check
-// now; a ready update shows on the rail (#updateReady) and as one toast
-// (ui/update-home.js); a newer release also dots the settings gear and the
+// Updates: Settings › Behavior has the mode, status and Check for
+// updates; one that waits for you shows on the rail (#updateReady) and as one
+// toast (ui/update-home.js); a newer release also dots the settings gear and the
 // Behavior tab. Never a dot on the Home brand (wave028 design M1).
 const updater=createUpdater({api,openers:[],indicators:[$('prefs'),$('settingsTabBehavior')],connected:()=>!!state,
-  openBehavior:()=>{ if(!$('settings').open) $('prefs').click(); settingsTab($('settingsTabBehavior')); $('updateAuto').focus() }})
+  openBehavior:()=>{ if(!$('settings').open) $('prefs').click(); settingsTab($('settingsTabBehavior')); $('updateAuto').querySelector('[aria-checked=true]')?.focus() }})
 // Settings › Behavior (ui/behavior.js) and, for the quit confirmation, what
 // is live right now: voice, your screen share, Clip That, a recording, an upload.
-behavior=mountBehavior({desktop,updater,live:()=>quitLive()})
-mountUpdateHome({api,updater,inVoice:()=>!!state && inVoice,say:text=>moderation.say(text),warn})
+behavior=mountBehavior({desktop,updater,live:()=>quitLive(),inVoice:()=>!!state && inVoice})
+// What's new buttons: a Settings tab by its id ('behavior'). Features add
+// their own target here; a target this build doesn't know shows no button.
+const whatsNew=mountWhatsNew({api,updater,inVoice:()=>!!state && inVoice,askLink:href=>extras.askLink(href),action:target=>{
+  const tab=document.getElementById('settingsTab'+target[0].toUpperCase()+target.slice(1))
+  return tab && (()=>{ if(!$('settings').open) $('prefs').click(); settingsTab(tab) })
+}})
+mountUpdateHome({updater,whatsNew,inVoice:()=>!!state && inVoice,warn})
 
 // ---- Right column heads: name, context, × (the bar is the only switcher)
 function colHead(node,title,close){

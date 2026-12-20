@@ -57,6 +57,8 @@ const WAVE027 = [
   ['clip that', 'p-clip'], ['hands free', 'clipVoice'], ['voice command', 'clipVoice'], ['whose voice', 'clipWhose'],
   ['test it', 'clipVoiceTest'], ['test clip that', 'clipVoiceTest'], ['mark moments', 'clipMoments'], ['mark big moments', 'clipMoments'],
   ['keep the last clip off chat', 'kb-keepoff'], ['undo clip', 'kb-keepoff'],
+  // wave030 updates: three modes and What's New
+  ['auto update', 'updateAuto'], ['turn off updates', 'updateAuto-manual'], ['download and ask', 'updateAuto-ask'], ['download, then ask', 'updateAuto-ask'], ['check for updates', 'bhCheckNow'], ['changelog', 'bhWhatsNew'], ["what's new", 'bhWhatsNew'],
   // behavior-tab-027 and the rest of Settings
   ['ask before quitting', 'bhAskQuit'], ['system tray', 'dkTray'], ['screen lock', 'awayOnLock'], ['check now', 'bhCheckNow'],
   ['global keys', 'hkGlobal'], ['toggle mute', 'kb-mute'], ['xwayland', 'kb-xwayland'], ['stop all sounds', 'kb-sbstop'],

@@ -1,33 +1,40 @@
-// Automatic updates on the Home shell (wave028-ux §3.11, U3): the rail's
-// update button once a verified update is ready, one "is ready" toast per
-// version and run, and an "Updated to v…" toast after an update installed.
-// The work itself is main's (updater.mjs); this file only shows
-// ui/updater.js's view.
+// Updates on the Home shell (wave030-expanded 2.1): the rail's update button
+// and a toast, only when a verified update waits for you, and an "Updated
+// to…" toast after an update installed (What's new, when this version has
+// notes, says it instead). The work itself is main's (updater.mjs); this file
+// only shows ui/updater.js's view.
 //
-// The ready toast (QA MEDIUM-2) shows only on plain Home: not on the
-// first-run form (it would cover Join), not in the connected shell (it would
-// cover the composer), never while in voice and never over a dialog. It has a
-// close button, hides by itself after 20 s (longer while you point at or
-// focus it) and goes as soon as you leave Home or join voice. The rail button
+// Who is asked (one toast per version and run):
+//   Automatic            nobody, and no rail button: it installs itself.
+//   Download, then ask   "Restart and update" or "Later". It stays until you
+//                        choose, and asks again the next time it opens.
+//   Manual               the rail button, once you downloaded it.
+//   Portable, Debian     the new file is in Downloads: Show in folder.
+// The toast shows on plain Home: not on the first-run form (it would cover
+// Join), never while in voice and never over a dialog (QA MEDIUM-2). Leaving
+// Home puts it away; it comes back until you have answered. The rail button
 // stays until the update is installed.
 import {icon} from './icons.js'
 const $=id=>document.getElementById(id)
 const ic=name=>{ const s=icon(name); s.classList.add('ic'); return s }
 const SHOW_MS=20000, AFTER_MS=6000
 
-// inVoice(): true while in a voice channel. notes(from): the Updates dialog.
-export function mountUpdateHome({api,updater,inVoice,say,warn}){
+// inVoice(): true while in a voice channel.
+export function mountUpdateHome({updater,whatsNew,inVoice,warn}){
   const button=$('updateReady'), toast=$('updateToast'), done=$('updatedToast')
   let toasted=null, updatedShown=false, doneTimer=0, hideTimer=0, held=false
-  button.append(ic('arrow-down-to-line'))
-  $('updateToastIcon').append(ic('arrow-down-to-line'))
+  const later=$('updateToastLater')
+  button.append(ic('download'))
+  $('updateToastIcon').append(ic('download'))
   $('updateToastClose').append(ic('close'))
   $('updatedToastIcon').append(ic('circle-check'))
-  // What this build can do with a ready update.
+  // What this build can do with a ready update, and whether it waits for you.
   const kind=v=>v?.ready?.kind==='deb'?'deb':v?.ready?.kind==='portable'?'portable':'self'
+  const waits=v=>kind(v)!=='self' || v.policy!=='auto' || !!v.release?.gaveUp || !!v.installFailed
+  const asks=v=>v.policy==='ask'
   function ready(v){ return (v?.status==='ready' || v?.status==='installing') && v.ready ? v.ready : null }
   // Plain Home, nothing in the way, not in voice.
-  const roomy=()=>document.querySelector('main')?.dataset.sh==='home' && $('homeFirst').hidden && !inVoice() && !document.querySelector('dialog[open]')
+  const roomy=()=>document.querySelector('main')?.dataset.sh==='home' && !$('homePane').hidden && $('homeFirst').hidden && !inVoice() && !document.querySelector('dialog[open]')
   function hide(){
     clearTimeout(hideTimer)
     if(toast.hidden) return
@@ -35,76 +42,60 @@ export function mountUpdateHome({api,updater,inVoice,say,warn}){
     toast.hidden=true
     if(had) button.focus()
   }
+  const saved=(k,r)=>k==='deb' ? `${r.version} .deb is saved to Downloads. Open it to install with your software installer.` : `${r.version} is saved to Downloads. Open it to switch to it.`
   function paint(v=updater.view){
     const r=ready(v)
-    button.hidden=!r
-    if(!r){ hide(); return }
-    const k=kind(v)
-    button.setAttribute('aria-label',k==='deb'?`v${r.version} is downloaded. Show how to install it`:k==='portable'?`Open v${r.version}`:`Restart to update to v${r.version}`)
-    button.dataset.tipName=`Update ready: v${r.version}`
-    button.dataset.tipLine=k==='deb'?'Downloaded and checked. Click for the install command.'
-      :k==='portable'?'This portable copy can’t replace itself. Click to open the new one, saved next to it.'
-      :r.applied?'Installed. Restart Soundstage to use the new version.'
-      :'Click to restart now. Otherwise it installs when you quit Soundstage.'
+    button.hidden=!r || !waits(v)
+    if(button.hidden){ hide(); return }
+    const k=kind(v), line=k!=='self'?saved(k,r):`${r.version} is downloaded. Click to restart and update.`
+    button.setAttribute('aria-label',`Update ready. ${line}`)
+    button.dataset.tipName='Update ready'
+    button.dataset.tipLine=line
+    if(!asks(v)){ hide(); return }
     // One toast per version and run, only where it covers nothing.
-    if(toasted!==r.version && roomy()) showToast(r,k)
-    else if(!toast.hidden && !roomy()) hide()
+    if(!toast.hidden && !roomy()){ hide(); if(k==='self') toasted=null }
+    else if(toasted!==r.version && roomy()) showToast(r,k)
   }
   function showToast(r,k){
     toasted=r.version
-    $('updateToastTitle').textContent=`Soundstage v${r.version} is ready`
-    $('updateToastText').textContent=k==='deb'?'Debian packages install with your package manager. The file is downloaded and checked.'
-      :k==='portable'?'This portable copy can’t replace itself. The new one is saved next to it, checked. Open it to switch.'
-      :r.applied?'Installed. Restart Soundstage to use the new version.'
-      :'Downloaded and checked. It installs when you quit Soundstage, or now if you restart.'
-    $('updateToastRestart').textContent=k==='deb'?'Copy install command':k==='portable'?'Open new version':'Restart now'
-    $('updateToastNotes').textContent=k==='self'?'What’s new':'Show in folder'
+    $('updateToastText').textContent=k!=='self'?`Soundstage ${saved(k,r)}`
+      :`Soundstage ${r.version} is downloaded. Restart to install it. Takes about 10 seconds.`
+    $('updateToastRestart').textContent=k!=='self'?'Show in folder':'Restart and update'
     toast.dataset.kind=k
     toast.hidden=false
     held=false
     clearTimeout(hideTimer)
-    hideTimer=setTimeout(hide,SHOW_MS)
+    if(k!=='self') hideTimer=setTimeout(hide,SHOW_MS)
   }
   // Pointing at or focusing the toast keeps it; leaving gives a few seconds.
   const hold=()=>{ held=true; clearTimeout(hideTimer) }
-  const release=()=>{ if(!held) return; held=false; clearTimeout(hideTimer); if(!toast.hidden) hideTimer=setTimeout(hide,AFTER_MS) }
+  const release=()=>{ if(!held || toast.dataset.kind==='self') return; held=false; clearTimeout(hideTimer); if(!toast.hidden) hideTimer=setTimeout(hide,AFTER_MS) }
   toast.addEventListener('pointerenter',hold)
   toast.addEventListener('pointerleave',()=>{ if(!toast.contains(document.activeElement)) release() })
   toast.addEventListener('focusin',hold)
   toast.addEventListener('focusout',e=>{ if(!toast.contains(e.relatedTarget) && !toast.matches(':hover')) release() })
-  async function copyCommand(){
-    const text=updater.view?.ready?.command ?? ''
-    try { await navigator.clipboard.writeText(text); say('Install command copied.') } catch { warn('Could not copy the install command. It is in Updates.') }
-  }
-  $('updateToastClose').onclick=()=>{ hide(); button.focus() }
-  $('updateToastRestart').onclick=()=>{
-    hide()
-    if(toast.dataset.kind==='deb') return void copyCommand()
-    updater.restartNow(button)
-  }
-  $('updateToastNotes').onclick=async()=>{
-    hide()
-    if(toast.dataset.kind==='self') return void updater.open(button)
-    const r=await api.updater('reveal').catch(()=>null)
+  async function act(){
+    if(kind(updater.view)==='self') return void updater.restartNow(button)
+    const r=await updater.reveal()
     if(r?.error) warn(r.error)
   }
+  later.onclick=$('updateToastClose').onclick=()=>{ hide(); button.focus() }
+  $('updateToastRestart').onclick=()=>{ hide(); void act() }
   toast.addEventListener('keydown',e=>{ if(e.key==='Escape'){ e.stopPropagation(); hide(); button.focus() } })
-  button.onclick=()=>{
-    const v=updater.view
-    if(kind(v)==='deb') return void updater.open(button)
-    updater.restartNow(button)
-  }
-  // "Updated to v…" after an update: 8 s, or gone on any interaction. Same
+  button.onclick=()=>void act()
+  // "Updated to…" after an update: 8 s, or gone on any interaction. Same
   // placement rule as the ready toast (design N1): only on plain Home, never
   // over the first-run form; held back until then.
   let updatedFor=null, hideDone=()=>{}
   function updated(v){
+    // What's New says it, with what changed.
+    if(v?.whatsNew) updatedShown=true
     if(updatedShown || !(v?.updatedFrom || updatedFor)) return
     if(v?.updatedFrom) updatedFor=v
     if(!roomy()) return
     v=updatedFor
     updatedShown=true
-    $('updatedToastTitle').textContent=`Updated to v${v.version}`
+    $('updatedToastTitle').textContent=`Updated to ${v.version}`
     done.hidden=false
     const gone=e=>{
       if(e && done.contains(e.target)) return
@@ -114,7 +105,7 @@ export function mountUpdateHome({api,updater,inVoice,say,warn}){
     hideDone=()=>gone()
     doneTimer=setTimeout(gone,8000)
     setTimeout(()=>{ addEventListener('pointerdown',gone,true); addEventListener('keydown',gone,true) },0)
-    $('updatedToastNotes').onclick=()=>{ gone(); void updater.open(button) }
+    $('updatedToastNotes').onclick=()=>{ gone(); void whatsNew.open() }
   }
   updater.onView(v=>{ paint(v); updated(v) })
   // Leaving Home, joining voice, or a dialog: the toast goes at once; a toast

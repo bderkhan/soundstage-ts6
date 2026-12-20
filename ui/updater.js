@@ -1,8 +1,9 @@
 // Updates dialog. Updates are automatic by default and run in the main
-// process (updater.mjs owns the switch, release addresses, file names and
-// paths); this page shows their state, offers Check / Download / Restart to
-// update, and names an action only. Release notes are shown as plain text
-// nodes, never markup. soundstage.updater.v1 now keeps only "skipped" (its
+// process (updater.mjs owns the mode, release addresses, file names and
+// paths); this page shows their state, offers Check / Download / Restart and
+// update, and names an action only. The mode (Automatic / Download, then ask /
+// Manual) is chosen in Settings › Behavior. Release notes are shown as plain
+// text nodes, never markup. soundstage.updater.v1 now keeps only "skipped" (its
 // old autoCheck field was the opt-in startup check and is ignored).
 import {icon} from './icons.js'
 const storageEntry='soundstage.updater.v1'
@@ -77,7 +78,7 @@ export function createUpdater({api,openers,indicators,connected,openBehavior=()=
       make('p',{id:'updateWhere',className:'upSub',hidden:true})),
     make('form',{id:'updateConfirm',className:'upConfirm',hidden:true,'aria-labelledby':'updateConfirmTitle','aria-describedby':'updateConfirmText'},
       make('h3',{id:'updateConfirmTitle'}),
-      make('p',{id:'updateConfirmText'},'Soundstage disconnects you cleanly from the server, voice and any streams, then closes to install the update and opens again when it is done.'),
+      make('p',{id:'updateConfirmText'},'Soundstage disconnects you cleanly from the server, voice and any streams, then closes to install the update and opens again by itself.'),
       make('div',{},make('button',{type:'button',id:'updateConfirmCancel'},'Stay connected'),make('button',{id:'updateConfirmGo',className:'upDanger'},'Disconnect and install'))),
     make('div',{id:'updateActions',className:'upActions'},
       make('button',{type:'button',id:'updateCheck'},'Check for updates'),
@@ -85,23 +86,22 @@ export function createUpdater({api,openers,indicators,connected,openBehavior=()=
       make('button',{type:'button',id:'updateLater',hidden:true},'Later'),
       make('button',{type:'button',id:'updateReveal',hidden:true},'Show in folder'),
       make('button',{type:'button',id:'updateDownload',className:'primary',hidden:true},'Download update'),
-      make('button',{type:'button',id:'updateInstall',className:'primary',hidden:true},'Install & Restart')),
-    // The startup check itself is a Settings › Behavior switch (#updateAuto).
+      make('button',{type:'button',id:'updateInstall',className:'primary',hidden:true},'Install and restart')),
+    // The mode itself is a Settings › Behavior choice (#updateAuto).
     make('p',{id:'updateAutoLine',className:'upSub upAutoLine'},make('span',{id:'updateAutoText'}),' ',
       make('button',{type:'button',id:'updateAutoGo',className:'oa-btn oa-btn--sm oa-btn--quiet'},'Change in Behavior')),
     make('p',{id:'updateSource',className:'upSub upSource'}))
   document.body.append(panel)
-  // When this run last finished a check (Behavior's version line).
-  let checkedAt=null
   const viewWatchers=new Set()
 
-  // The switch lives in main; on until the first view says otherwise.
-  const autoOn=()=>view ? view.auto!==false : true
+  // The mode lives in main; automatic until the first view says otherwise.
+  const policy=()=>view?.policy ?? 'auto'
+  // What the mode does in this build, in one or two sentences.
   function autoText(v){
-    if(v?.autoOffByEnv || !autoOn()) return 'Automatic updates are off. Soundstage checks only when you select Check for updates.'
-    return v?.selfUpdating===false ? 'Soundstage checks for updates when it starts and tells you when a new version is available.'
-      : v?.mode==='appimage' ? 'Soundstage updates itself: it downloads new versions in the background and installs them in place. The new version runs the next time Soundstage starts.'
-      : 'Soundstage updates itself: it downloads new versions in the background and installs them when you quit, or the next time it starts. Never during a call.'
+    if(v?.autoOffByEnv || policy()==='manual') return 'Updates are manual. Soundstage looks for a new version only when you select Check for updates.'
+    if(v?.selfUpdating===false) return 'Soundstage downloads and checks new versions in the background and tells you when one is ready. They are saved to Downloads.'
+    return policy()==='ask' ? 'Soundstage downloads and checks new versions in the background. You choose when to restart and install.'
+      : 'Soundstage downloads and checks new versions in the background and installs them when it starts, never during a call.'
   }
   function save(){
     try { localStorage.setItem(storageEntry,JSON.stringify({v:1,skipped:prefs.skipped})) } catch { /* memory only */ }
@@ -132,11 +132,11 @@ export function createUpdater({api,openers,indicators,connected,openBehavior=()=
     switch(v.status){
       case 'checking': return 'Checking GitHub Releases…'
       case 'current': return v.note ?? 'Soundstage is up to date.'
-      case 'available': return r?.installable ? `Soundstage v${r.version} is available.` : `Soundstage v${r?.version} is available. ${r?.reason ?? ''}`.trim()
+      case 'available': return r?.installable ? r.gaveUp ? `Soundstage v${r.version} didn’t install twice, so it won’t try again by itself today. You can still download and install it here.` : `Soundstage v${r.version} is available.` : `Soundstage v${r?.version} is available. ${r?.reason ?? ''}`.trim()
       case 'downloading': return `Downloading v${r?.version}…`
       case 'ready': return v.ready?.kind==='deb' ? `v${v.ready.version} is downloaded and verified. Install it with your package manager.`
         : v.ready?.applied ? `v${v.ready.version} is installed. Restart Soundstage to use the new version.`
-        : v.ready?.staged ? `v${v.ready.version} is downloaded and verified. It installs when you quit Soundstage, or restart now.`
+        : v.ready?.staged ? `v${v.ready.version} is downloaded and verified. ${policy()!=='auto' || v.release?.gaveUp ? 'Restart to install it.' : v.mode==='appimage' ? 'It installs the next time Soundstage starts, or restart now.' : 'It installs when you quit Soundstage or the next time it starts, or restart now.'}`
         : `v${v.ready?.version} is downloaded and verified. Ready to install.`
       case 'installing': return 'Starting the update…'
       case 'error': return 'The last check did not finish.'
@@ -200,10 +200,10 @@ export function createUpdater({api,openers,indicators,connected,openBehavior=()=
     $('updateCancel').disabled=cancelling
     $('updateCancel').textContent=cancelling ? 'Cancelling…' : 'Cancel'
     $('updateInstall').hidden=!ready || ready.kind==='deb'
-    $('updateInstall').textContent=ready?.kind==='portable' ? 'Launch new version' : ready?.staged || ready?.applied ? 'Restart to update' : 'Install & Restart'
+    $('updateInstall').textContent=ready?.kind==='portable' ? 'Launch new version' : ready?.staged || ready?.applied ? 'Restart and update' : 'Install and restart'
     $('updateInstall').disabled=working || confirming
     $('updateReveal').hidden=!ready || !ready.folder
-    $('updateAutoText').textContent=v?.autoOffByEnv ? 'Automatic updates are off for this run (SOUNDSTAGE_UPDATES=off).' : autoOn() ? 'Updates automatically.' : 'Automatic updates are off.'
+    $('updateAutoText').textContent=v?.autoOffByEnv ? 'Automatic updates are off for this run (SOUNDSTAGE_UPDATES=off).' : {auto:'Updates: Automatic.',ask:'Updates: Download, then ask.',manual:'Updates: Manual.'}[policy()]
     // The main-process test hook (SOUNDSTAGE_UPDATE_URL) is never silent.
     $('updateSource').textContent=v?.test ? 'Releases come from a local test server (SOUNDSTAGE_UPDATE_URL), not GitHub. Every download is still checked against its SHA-256 checksums.'
       : 'Releases come from github.com/bderkhan/soundstage-ts6. Every download is checked against the release’s SHA-256 checksums before it can be used.'
@@ -211,10 +211,7 @@ export function createUpdater({api,openers,indicators,connected,openBehavior=()=
     for(const fn of viewWatchers){ try { fn(view) } catch { /* watcher */ } }
   }
   function apply(next){
-    if(next && typeof next==='object' && next.version){
-      if(view?.status==='checking' && ['current','available','ready'].includes(next.status)) checkedAt=Date.now()
-      view=next
-    }
+    if(next && typeof next==='object' && next.version) view=next
     render()
     // An action that needed a fresh gesture explains itself in place.
     if(next?.error && !next.version){ $('updateError').hidden=false; $('updateError').textContent=next.error }
@@ -224,7 +221,6 @@ export function createUpdater({api,openers,indicators,connected,openBehavior=()=
     let r
     try { r=await api.updater(op,arg) } catch { r={error:'The update request failed.'} }
     busy=false
-    if(op==='check' && ['current','available','ready'].includes(r?.status)) checkedAt=Date.now()
     apply(r)
     return r
   }
@@ -316,29 +312,41 @@ export function createUpdater({api,openers,indicators,connected,openBehavior=()=
     node.onclick=()=>open(node)
   }
   void api.updater('state').then(apply)
-  // The automatic check itself runs in main a few seconds after this page
-  // loads; its results arrive through api.updates above.
+  // Automatic checks run in main; their results arrive through api.updates.
   return {open,close:()=>{ if(panel.open) panel.close() },
-    // Settings › Behavior: the startup switch, the version line, Check now.
+    // Settings › Behavior and the rail: the mode, the status line, its buttons.
     get view(){ return view },
-    get checkedAt(){ return checkedAt },
+    get checkedAt(){ return view?.checkedAt ?? null },
     onView(fn){ viewWatchers.add(fn); return ()=>viewWatchers.delete(fn) },
-    // Settings › Behavior › Update automatically (main keeps it; a click is
-    // the gesture main needs).
-    get autoCheck(){ return autoOn() },
-    async setAutoCheck(on){
-      if(view) view={...view,auto:on===true}
+    // auto | ask | manual (main keeps it; a click is the gesture main needs).
+    get policy(){ return policy() },
+    async setPolicy(mode){
+      if(view) view={...view,policy:mode}
       render()
       let r
-      try { r=await api.updater('set-auto',on===true) } catch { r=null }
+      try { r=await api.updater('set-mode',mode) } catch { r=null }
       apply(r?.version ? r : await api.updater('state').catch(()=>null))
     },
-    // Restart to update (staged/applied): the same path as the dialog's
-    // Install button, including the disconnect question while connected.
-    restartNow(from){ void open(from).then(()=>{ if(!$('updateInstall').hidden) $('updateInstall').click() }) },
-    // Opens the dialog and checks, in the same click (the check needs it).
-    // With automatic updates on, a newer release also downloads (as the
-    // automatic check does); off, it only checks.
-    checkNow(from){ const checking=run('check',autoOn()); void open(from); return checking },
+    // In Automatic and Download, then ask a newer release also downloads
+    // (main decides, as its own check does); in Manual it only checks.
+    check:()=>run('check'),
+    reveal:()=>run('reveal'),
+    // Download, and install with it when asked (main installs only while you
+    // are connected to nothing; else the dialog asks first).
+    async download(install,from){
+      const r=await run('download',install)
+      if(r?.confirm){ await open(from); confirm() }
+      return r
+    },
+    // Restart and update: at once, or after the dialog's own confirmation
+    // while you are connected; a refusal shows in the dialog.
+    async restartNow(from){
+      if(!connected()){
+        const r=await run('install',false)
+        if(!r?.error && !r?.confirm) return
+      }
+      await open(from)
+      if(connected() && view?.status==='ready') confirm()
+    },
   }
 }

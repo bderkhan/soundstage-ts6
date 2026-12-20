@@ -305,11 +305,21 @@ export function createChannelTree({choose,renderPeer,openChat,drop,join=null,bro
     shownPeople=next
     return [...next.values()].map(({p,gone})=>personOption(p,query,gone))
   }
+  // Ctrl+K also goes to What's new (ui/whats-new.js), after the channels.
+  function newsOptions(query){
+    if(query.length<3 || !'whats new'.startsWith(query.replace(/['’]/g,''))) return []
+    const option=el('div','channelResult'), label=el('span','channelName','What’s new')
+    option.id='placeOption-whats-new'; option.dataset.place='whats-new'; option.title='Open What’s new'
+    option.setAttribute('role','option'); option.setAttribute('aria-selected','false'); option.setAttribute('aria-label',option.title)
+    option.append(icon('list'),label,el('span','crVerb','Open'))
+    option.onclick=()=>pick(option)
+    return [option]
+  }
   function search(keep=false){
     const raw=filter.value.trim(), personal=raw.startsWith('@')
     const query=(personal?raw.slice(1).trim():raw).toLowerCase()
     if(!personal) shownPeople=new Map()
-    const list=personal?personOptions(query,keep):channelOptions(query)
+    const list=personal?personOptions(query,keep):[...channelOptions(query),...newsOptions(query)]
     results.setAttribute('aria-label',personal?'Message a person':'Switch channel')
     results.replaceChildren(...list)
     results.hidden=false;filter.setAttribute('aria-expanded','true')
@@ -338,6 +348,7 @@ export function createChannelTree({choose,renderPeer,openChat,drop,join=null,bro
   function pick(option){
     if(!option || option.getAttribute('aria-disabled')==='true') return
     if(option.dataset.channel) return accept(option.dataset.channel)
+    if(option.dataset.place){ filter.blur(); return document.dispatchEvent(new Event('soundstage:'+option.dataset.place)) }
     // Only the very person listed (same id and ref); if they left since,
     // the row turns unavailable instead.
     const id=Number(option.dataset.person), p=people.get(id)
