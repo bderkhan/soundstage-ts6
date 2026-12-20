@@ -65,6 +65,7 @@
       "native.mjs",
       "stream-audio.mjs",
       "stream-audio-worker.mjs",
+      "pulse-lite.mjs",
       "hotkeys.mjs",
       "input-hook-worker.mjs",
       "portal-shortcuts.mjs",
