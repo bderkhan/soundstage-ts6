@@ -5,6 +5,8 @@ import {createCall} from './call.js'
 import './speaker-cue.js'
 import {micCue} from './mic-cue.js'
 import {createServers,BUSY} from './servers.js'
+import {createRecover} from './recover.js' // [lane-join]
+import {pathText,resolveRoom,roomRef,roomStep} from './rooms.js' // [lane-join]
 import {createMediaLibrary} from './media-library.js'
 import {createClipAsk} from './clip-access.js'
 import {richMessage} from './rich-message.js'
@@ -146,7 +148,7 @@ $('becomeAdminConnect').onclick=()=>becomeAdmin.open($('becomeAdminConnect'))
 // (joinInvite below), the server's banner/host button/host message, the
 // Settings › Account rows for profile, banners and icons, and the link
 // handler row in Settings › Behavior.
-const invites=mountInvites({join:arg=>joinInvite(arg),warn,serverName:()=>servers.current?servers.name(servers.current):state?.server,stops:()=>servers.stops()})
+const invites=mountInvites({identities:()=>identity.info,refreshIdentities:()=>identity.refresh(),bookmark:address=>servers.saved(address),join:arg=>joinInvite(arg),warn,serverName:()=>servers.current?servers.name(servers.current):state?.server,stops:()=>servers.stops()})
 const branding=mountBranding({warn})
 mountProfile($('settingsSlotProfile'))
 mountProtocolSetting($('settingsSlotProtocol'))
@@ -170,9 +172,12 @@ const button=(label,fn,active=false)=>{
 }
 let state, voice, room, alertTimeout, lockedChannel, previous, busy=false, unmuting=false
 let pendingJoin=null, selection=0
-// The Voice of a connection that joins voice once its first roster is in
-// ("Join voice right away", see autoVoice).
-let joining=null
+// Where this connection goes once its first roster is in, and whether voice
+// follows ("Join voice right away"); see land().
+let landing=null
+// What a dropped session leaves (keepDrop): server, identity, room and the
+// unsent text, in memory only, until you are back or another one drops.
+let kept=null, lateDrafts=[], connectedAt=0, connectedAs=''
 // Browse (connected, sound off) vs in voice. Every connection starts in
 // Browse; joinVoice()/leaveVoice() switch, the server enforces it.
 let inVoice=false, voiceBusy=false
@@ -470,9 +475,11 @@ function speaking(id){
     overlay.talk(peer,false)
   },260))
 }
-function reset(){
+// keepForms: a try to get back that failed behind the recovery card leaves
+// open dialogs and half-filled forms alone.
+function reset({keepForms=false}={}){
   diag.reset()
-  userPop.reset(); search.reset(); autoJoin=null
+  userPop.reset(); search.reset()
   whisper.reset()
   idle.reset()
   extras.reset(); chimes.detach(); pro.reset(); pins?.reset()
@@ -486,7 +493,7 @@ function reset(){
   drafts.clear();reader.reset();channelsOpen=!singlePanel.matches
   state=previous=room=null
   pendingJoin=null; selection++
-  joining=null
+  landing=null; lateDrafts=[]
   inVoice=voiceBusy=false; lockedThen=null
   becomeAdmin.close()
   // Release a microphone test and a recording before their voice context goes.
@@ -508,9 +515,9 @@ function reset(){
   lockedChannel=null
   reader.check()
   $('notice').hidden=true
-  for (const id of ['filter','text','key','password','privilegeKey']) $(id).value=''
+  for (const id of ['filter','text','key',...(keepForms?[]:['password','privilegeKey'])]) $(id).value=''
   for (const id of ['messages','channels','people','stage','dms']) $(id).replaceChildren()
-  document.querySelectorAll('dialog[open]').forEach(d=>d.close('cancel'))
+  if(!keepForms) document.querySelectorAll('dialog[open]').forEach(d=>d.close('cancel'))
   $('browseLine').hidden=true
   main.classList.remove('inCall','snInVoice','snViewerOnly','snEditor','withChat','withMembers','withFiles','withSounds','wideCall','snSolo')
   showEditorAlone()
@@ -526,16 +533,19 @@ function reset(){
 // The rail, Home, Add/Edit/Forget, joining, password ask and failure cards
 // (ui/servers.js, wave028-ux A). It runs the connect through start() below.
 const servers=createServers({el,warn,say:text=>moderation.say(text),identities:identity,passwords:api.serverPasswords,
-  connect:(record,{password,remember,privilegeKey,save})=>start(record,save,()=>{
+  // An invite's or a recovered server keeps to Browse when its password had
+  // to be asked for or the join was tried again, and is not saved by that.
+  connect:(record,{password,remember,privilegeKey,save})=>start(record,save && !record.arrive,()=>{
     // Main uses the saved password for this address when none is typed, and
     // saves a typed one (encrypted) only after the server accepted it and only
     // with Save password ticked. The privilege key is used once at join.
-    const {address,nickname,identityId,defaultChannel}=record
+    const {address,nickname,identityId}=record
     return api.request('connect',{address,nickname,password:password ?? '',identityId:identityId||undefined,
-      remember:remember===true,useSaved:true,defaultChannel:defaultChannel||undefined,privilegeKey:privilegeKey||undefined})
-  }),
+      remember:remember===true,useSaved:record.arrive!=='invite',room:landsIn(record),privilegeKey:privilegeKey||undefined})
+  },{browse:!!record.arrive}),
   // Cancel a join in progress: main's leave() aborts the session it started.
-  cancel:()=>api.request('disconnect').catch(()=>null),
+  cancel:opts=>api.request('disconnect',opts).catch(()=>null),
+  rejoin:()=>recover.pick(false),
   disconnect:()=>disconnect(),
   askDisconnect:()=>askDisconnect(),
   live:()=>quitLive(),
@@ -544,6 +554,12 @@ const servers=createServers({el,warn,say:text=>moderation.say(text),identities:i
   where:()=>state?{channel:state.channels.find(c=>c.id===state.channel)?.name ?? '',voice:inVoice,muted:!!voice?.muted,deaf:!!voice?.deaf}:{},
   joinsVoice:()=>prefs.get('connectMode')==='voice',
   openIdentity:from=>identity.open(from)})
+identity.bookmarks={using:(id,isDefault)=>servers.using(id,isDefault),reassign:(keys,id)=>servers.reassign(keys,id)}
+// The card after a dropped session, its bounded tries and both ways back.
+const recover=createRecover({attempt:voice=>rejoin(voice),stop:()=>servers.stopTry(),
+  // Main forgets the dropped session's password (nothing is connected here).
+  forget:()=>void api.request('forgetDropped').catch(()=>null),
+  show:(record,at)=>servers.dropped(record,at),leave:()=>servers.dismiss(),ask:record=>servers.ask(record,false),say:text=>warn(text,true)})
 const tree=createChannelTree({choose,renderPeer,openChat:()=>openChannelChat(),drop:dropMember,
   // V1 Quiet browse: Join on a voice row's hover / focus (move there, then join).
   join:c=>{ if(view==='editor'){ leaveEditorTab(); layout() } void joinVoiceAt(c) },browsing:()=>!!state && !inVoice,
@@ -747,7 +763,7 @@ const search=createChatSearch({$,current:()=>({state,room}),visible:()=>main.dat
 const reader=createUnread({$,current:()=>({room}),searching:()=>search.busy,changed:()=>{ if(state) channels() }})
 const whisper=createWhisper({api,warn,activity:speaking,voice:()=>voice,state:()=>state,pttCode:()=>ptt.code})
 // [lane-talk] Moderated voice: Listen only + Request to speak (ui/talk-request.js).
-const talk=createTalkRequest({api,warn,state:()=>state,inVoice:()=>inVoice && !voiceBusy})
+const talk=createTalkRequest({api,warn,state:()=>state,inVoice:()=>inVoice && !voiceBusy,avatar:(name,p)=>avatar(name,p),grant:p=>moderation.grantTalk(p)})
 // [lane-pins] Pins for this conversation: My pins on this device, Shared
 // pins in the channel's Files. A link key asks first, like a chat link.
 pins=createPins({api,$,warn,current:()=>({state,room,endpoint:servers.current?.key ?? null}),history:id=>history.get(id),select:id=>select(id),askLink:href=>extras.askLink(href)})
@@ -818,7 +834,7 @@ async function reconnectAs(id,label){
   const next=servers.setIdentity(record,id)
   await disconnect()
   if(state || voice) return
-  await servers.attempt(next,()=>start(next,servers.isSaved(next),()=>api.request('connect',{address:next.address,nickname:next.nickname,password:'',identityId:id,useSaved:true,defaultChannel:next.defaultChannel||undefined})))
+  await servers.attempt(next,()=>start(next,servers.isSaved(next),()=>api.request('connect',{address:next.address,nickname:next.nickname,password:'',identityId:id,useSaved:next.arrive!=='invite',room:landsIn(next)}),{browse:!!next.arrive}))
 }
 // A ts3server:// invite (ui/invites.js). Join runs the same start-up as
 // Connect, through invite('join') so the link's passwords stay in main.
@@ -840,18 +856,25 @@ async function joinInvite(arg){
   // Through the same gate as every other join: the invite card was the
   // confirmation (it names the server you leave and what stops), so the
   // gate leaves the current server, then joins.
-  const record={address:arg.address,nickname:arg.nickname,key:endpoint(arg.address),label:'',defaultChannel:'',leaveChannel:'',identityId:''}
+  // arrive 'invite': always Browse, never this address's saved password, and
+  // the identity the card showed. A bookmark lends its own name and places
+  // only when you picked it on the card.
+  const own=arg.bookmark?servers.saved(arg.address):null
+  const record={label:'',leaveChannel:'',leaveRoom:null,...own,address:arg.address,nickname:arg.nickname,key:endpoint(arg.address),
+    defaultChannel:'',homeRoom:null,identityId:arg.identityId || '',arrive:'invite'}
   inviteMove=setTimeout(()=>{inviteMove=null},20000)
   let reply
-  const error=await servers.gate(record,{from:'invite',confirmed:true,run:()=>start(record,false,async()=>reply=await api.invite('join',{id:arg.id,nickname:arg.nickname,useSuggestedNickname:arg.useSuggestedNickname,redeemToken:arg.redeemToken,disconnect:true}))})
+  const error=await servers.gate(record,{from:'invite',confirmed:true,run:()=>start(record,false,async()=>reply=await api.invite('join',{id:arg.id,nickname:arg.nickname,identityId:record.identityId,redeemToken:arg.redeemToken,disconnect:true}),{browse:true})})
   if(error===BUSY) return {error:BUSY}
   return reply ?? {error:'Joining failed.'}
 }
 // Connect (or an invite's Join): voice first, then send(), then go live.
 // send() answers an error string or null (request('connect')), or
 // {error}|{value} (invite('join')). muted: stay muted whatever "Join servers
-// muted" says (Behavior's Connect to a server). Returns the error, if any.
-async function start(record,save,send,{muted=false}={}){
+// muted" says (Behavior's Connect to a server). browse: voice stays off
+// whatever "Join voice right away" says (invites, recovery); rejoin() true
+// then means back into voice, muted. Returns the error, if any.
+async function start(record,save,send,{muted=false,browse=false,rejoin=null}={}){
   // Never over a live session (wave028 F1): its voice, roster and shell
   // stay as they are; the caller (servers.gate) leaves first.
   if(state || connecting) return BUSY
@@ -865,37 +888,34 @@ async function start(record,save,send,{muted=false}={}){
     void output.check()
     // Collapsed channels saved for this server come back with its tree.
     void tree.server(record.address)
-    // The default channel goes with the connect request (you land there,
-    // voice off); the first roster only checks you did.
-    autoJoin=record.defaultChannel?{name:record.defaultChannel,voice}:null
+    // The saved room's id goes with the connect request (you land there,
+    // voice off); land() checks it is still that room, and that you did.
+    landing={voice,key:record.key,ready:false,browse,rejoin,muted,invite:record.arrive==='invite',
+      which:record.goTo?'':'home',room:record.goTo?{ref:record.goTo,text:''}:{ref:record.homeRoom,text:record.defaultChannel}}
     inVoice=false
+    // The identity this really is, also when the record only says "default".
+    connectedAs=record.identityId || identity.info?.defaultId || ''
     reply=await send()
     error=typeof reply==='string' ? reply : reply?.error ?? (reply?.confirm ? BUSY : null)
   } catch {error='Unable to initialize the desktop client.'}
   pending()
   if(error){
-    reset()
+    reset({keepForms:!!rejoin})
     // Host message mode 3: the server's message as a dialog, a short line on
     // the failure card (ui/servers.js decides: ask, form or failure card).
     if(branding.hostMessageQuit(error,record.label || record.address)) error='The server closed the connection and showed a message.'
     // A typed password that failed is not saved; the rail still says what is.
     void servers.refreshSaved()
   }else if(voice){
+    connectedAt=Date.now()
     servers.connected(record,save)
     // The first roster may have rendered before the shell knew the server.
     if(state) servers.where(state.channels.find(c=>c.id===state.channel)?.name ?? '',state.server)
-    main.focus()
-    defaultChannel()
-    // Browse by default: connected, listed, sound off. "Join voice right
-    // away" joins voice once the first roster is in (see autoVoice).
+    if(!document.querySelector('dialog[open]')) main.focus()
     const v=voice
     if(input.ready) await input.check()
     if(v!==voice) return error
-    joinMutedOnce=!!muted
-    if(prefs.get('connectMode')==='voice'){ joining=v; void autoVoice() }
-    // The browse line already says it on the channel page (VIS M5); only the
-    // Clip editor tab, which hides that page, needs the toast.
-    else if(view==='editor' && !editorHome) moderation.say('Connected with voice off. Pick a channel to join voice.')
+    if(landing?.voice===v){ landing.ready=true; void land() }
   }
   return error
 }
@@ -929,11 +949,105 @@ function quitLive(){
   }
   return items
 }
-async function autoVoice(){
-  const v=voice
-  if(!v || joining!==v || !state) return
-  joining=null
-  await joinVoice()
+// The room id sent with the connect request, when one is known for certain.
+const landsIn=record=>(record.goTo ?? record.homeRoom)?.id
+// The first roster is in and the connection is set up: go to the saved room
+// when it is still that room, then voice if "Join voice right away" (or
+// Rejoin muted) asked for it. Voice never starts anywhere else.
+async function land(){
+  const want=landing, v=voice
+  if(!want?.ready || want.voice!==v || !state) return
+  landing=null
+  const rejoining=want.rejoin?.()===true
+  const talk=want.browse ? rejoining : prefs.get('connectMode')==='voice'
+  const there=await toRoom(want.room,{which:want.which,voice:talk})
+  if(v!==voice || !state) return
+  if(talk){
+    if(!there) return
+    joinMutedOnce=rejoining || !!want.muted
+    await joinVoice()
+    if(rejoining && v===voice && inVoice) moderation.say(`Back in voice in ${there.name || channelName()}, muted.`)
+  }
+  else if(want.rejoin){ if(there) moderation.say('Reconnected with voice off.') }
+  else if(want.invite && prefs.get('connectMode')==='voice') moderation.say('An invite always starts with voice off. Select Join voice when you’re ready.')
+  // The browse line already says it on the channel page (VIS M5); only the
+  // Clip editor tab, which hides that page, needs the toast.
+  else if(view==='editor' && !editorHome) moderation.say('Connected with voice off. Pick a channel to join voice.')
+}
+// Go to a saved room {ref:{id,path}|null, text}. which 'home' | 'leave' keeps
+// the answer with the bookmark. Asks when the name or id no longer says which
+// room it is (ui/rooms.js). Resolves to the room you are in or were moved to
+// ({name, moved}), or null when you stay where you are (it says why).
+async function toRoom(saved,{which='',voice:talk=false}={}){
+  const v=voice, found=resolveRoom(state.channels,saved), step=roomStep(found,{voice:talk})
+  if(step==='none') return {name:'',moved:false}
+  const name=saved.text || saved.ref.path.at(-1), off=talk?' Voice stays off.':''
+  if(step==='missing'){ warn(`“${name}” isn’t on this server. You’re in ${channelName()}.${off}`); return null }
+  let id=found.room?.id
+  if(step==='ask'){
+    id=await servers.askRoom(found,{name,was:saved.ref?pathText(saved.ref.path):name,here:channelName(),voice:talk,count:r=>state.people.filter(p=>p.channel===r).length})
+    if(v!==voice || !state) return null
+  }
+  const ch=state.channels.find(c=>c.id===id)
+  if(!ch) return null
+  if(which) servers.keepRoom(which,roomRef(state.channels,ch.id),ch.name)
+  if(ch.id===state.channel) return {name:ch.name,moved:false}
+  if(!await join(ch.id,{saved:ch.locked,quiet:`“${ch.name}” needs a password. You’re in ${channelName()}; select it to enter the password.${off}`})) return null
+  return {name:ch.name,moved:true}
+}
+// The session ended by itself: what coming back needs, before reset().
+function keepDrop(cause){
+  const record=servers.current
+  if(!record || !state) return null
+  if(room && $('text').value.trim()) drafts.set(room,$('text').value)
+  // A private draft belongs to a person (UID); client ids are new next time.
+  const unsent=[...lateDrafts]
+  for(const [key,text] of drafts){
+    if(!text.trim()) continue
+    if(!key.startsWith('dm:')) unsent.push({room:key,text,name:key==='server'?'Server broadcast':`#${state.channels.find(c=>c.id===key)?.name ?? 'channel'}`})
+    else { const p=state.people.find(q=>'dm:'+q.id===key); unsent.push({uid:p?.uid ?? '',text,name:p?.name ?? threads.get(key) ?? 'a person'}) }
+  }
+  kept={key:record.key,record:{...record,identityId:connectedAs},room:roomRef(state.channels,state.channel),unsent}
+  return {record:kept.record,cause,name:servers.name(record),room:kept.room?pathText(kept.room.path):'',
+    unsent:unsent.map(d=>({text:d.text,name:d.name,dm:'uid' in d})),connectedAt}
+}
+// One try to get back, from the recovery card. A fresh connection: new
+// client ids and refs, nothing replayed, always Browse until land().
+async function rejoin(wantsVoice){
+  const k=kept
+  if(!k) return {error:'Connection failed.',cause:'unknown'}
+  const record={...k.record,goTo:k.room,arrive:k.record.arrive==='invite'?'invite':'recover'}
+  let reply=null
+  const {address,nickname,identityId}=record
+  const error=await servers.attempt(record,()=>start(record,false,async()=>reply=await api.request('connect',{address,nickname,password:'',
+    identityId:identityId||undefined,useSaved:record.arrive!=='invite',recover:true,room:landsIn(record)}),{browse:true,rejoin:wantsVoice}),{from:'recover'})
+  if(!error) return null
+  return {error,cause:reply?.cause ?? (error===BUSY?'busy':'unknown'),wait:reply?.wait ?? 0}
+}
+// Unsent text back where it was, on the first roster of that same server.
+// Private ones wait for exactly that person (UID); text for a room that is
+// gone is shown, never put in another room's box.
+function restoreUnsent(){
+  const k=kept
+  if(!k || landing?.key!==k.key) return
+  kept=null
+  const lost=[]
+  for(const d of k.unsent){
+    if(d.uid) lateDrafts.push(d)
+    else if(d.room==='server' || (d.room && state.channels.some(c=>c.id===d.room))) drafts.set(d.room,d.text)
+    else lost.push(d)
+  }
+  if(lost.length) recover.unsent(lost)
+}
+function claimDrafts(){
+  for(const d of [...lateDrafts]){
+    const same=state.people.filter(p=>p.uid===d.uid && p.id!==state.self)
+    if(same.length!==1) continue
+    const key='dm:'+same[0].id
+    if(drafts.has(key) || room===key) continue
+    drafts.set(key,d.text); threads.set(key,same[0].name)
+    lateDrafts=lateDrafts.filter(x=>x!==d)
+  }
 }
 // Join voice where you are: hardware on (the server starts sending voice),
 // then go live on voice activity unless "Join voice muted". A lost or
@@ -990,12 +1104,10 @@ async function leaveVoice(){
   // The page becomes the chat of the channel you are listed in (V1).
   if(view==='place' && room===state.channel && panel==='chat') panel=null
   controls(); render()
-  const to=servers.current?.leaveChannel, folded=to?.toLocaleLowerCase()
-  const ch=to && (state.channels.find(c=>c.name===to) ?? state.channels.find(c=>c.name.toLocaleLowerCase()===folded))
-  if(ch && ch.id!==state.channel) void join(ch.id,{saved:ch.locked})
   // No toast: the dock strip already says "Not in voice" (Wave 029 SPEC 1.7).
   // Only a move to the "When I leave voice, go to" channel is announced.
-  if(ch && ch.id!==state.channel) moderation.say(`Left voice. Moving you to ${ch.name}.`,6000)
+  const went=await toRoom({ref:servers.current?.leaveRoom ?? null,text:servers.current?.leaveChannel ?? ''},{which:'leave'})
+  if(went?.moved && v===voice) moderation.say(`Left voice. You’re in ${went.name} now.`,6000)
 }
 // Disconnect, asked first while it would cut something off (voice, a
 // recording, your screen share); otherwise at once. Never the default of
@@ -1137,7 +1249,7 @@ function pauseChat(reason){
 // password prompt; {saved:true} tries this server's saved channel password
 // first and opens the prompt when none is saved (or it was refused).
 // Resolves true once the server accepted the move.
-async function join(id,{password='',remember=false,saved=false,then=null}={}){
+async function join(id,{password='',remember=false,saved=false,then=null,quiet=''}={}){
   if(pendingJoin) return false
   const request=pendingJoin={id,selection}
   try {
@@ -1146,7 +1258,8 @@ async function join(id,{password='',remember=false,saved=false,then=null}={}){
     const reply=await api.request('join',{id,password,remember:!!password && remember,saved:!password && saved})
     if(reply?.needPassword){
       if(pendingJoin===request) pendingJoin=null
-      askChannelPassword(id,reply.refused,then)
+      // quiet: not your click, so the password is asked for in words only.
+      if(quiet) warn(quiet); else askChannelPassword(id,reply.refused,then)
       return false
     }
     if(reply){ warn(typeof reply==='string'?reply:'Could not join that channel.'); return false }
@@ -1160,22 +1273,6 @@ async function join(id,{password='',remember=false,saved=false,then=null}={}){
     }
     return true
   } finally { if(pendingJoin===request && !request.waiting) pendingJoin=null }
-}
-// The default channel was sent with the connect request (no visible move;
-// its saved password too). The first roster only says when you landed
-// somewhere else: it does not exist, or its password is needed.
-let autoJoin=null
-function defaultChannel(){
-  const want=autoJoin
-  if(!want || !state || want.voice!==voice) return
-  autoJoin=null
-  const name=want.name, folded=name.toLocaleLowerCase()
-  const exact=state.channels.find(c=>c.name===name), loose=state.channels.filter(c=>c.name.toLocaleLowerCase()===folded)
-  const ch=exact || (loose.length===1?loose[0]:null)
-  if(!ch) return warn(`Default channel “${name}” isn’t on this server. You’re in ${channelName()}.`,true)
-  if(ch.id===state.channel) return
-  if(ch.locked) return warn(`Default channel “${ch.name}” needs a password. You’re in ${channelName()}; select it to enter the password.`,true)
-  void join(ch.id)
 }
 // The channel password prompt, with an opt-in "Remember this channel's
 // password" (saved encrypted, only after the server accepted it). `then`
@@ -1363,6 +1460,7 @@ function render(){
   const head=(text,n)=>{ const h=el('h3',`${text} — ${n}`,'peopleGroup'); h.setAttribute('role','presentation'); return h }
   if(count.on) $('people').append(head('In voice',count.on),...groups.on)
   if(count.off) $('people').append(head('Not in voice',count.off),...groups.off)
+  talk.people() // [lane-talk] Everyone | Requests
   messageAvatars()
   channels(); controls(); layout()
 }
@@ -1861,11 +1959,12 @@ api.listen((kind,value)=>{
   if(!voice) return
   if(kind==='ended'){
     const sharing=!!document.querySelector('#share-picker')
-    // The server ended it (kicked, banned, restarted, timed out): a failure
-    // card names the server and offers Try again (ui/servers.js).
-    const was=servers.current
+    // It ended by itself (link lost, kicked, banned, server stopped): the
+    // recovery card (ui/recover.js). Without a cause it was you (an update
+    // installing): plain Home.
+    const drop=value?.cause && value.cause!=='left' ? keepDrop(value.cause) : null
     reset()
-    servers.ended(was,sharing?'The server ended the connection. Screen sharing was cancelled; nothing was shared.':'')
+    if(drop) recover.open({...drop,note:sharing?'Screen sharing was cancelled; nothing was shared.':''})
     return
   }
   // Joining steps (SDK trace milestones) and TeamSpeak's anti-flood wait.
@@ -1897,8 +1996,6 @@ api.listen((kind,value)=>{
     avatars.update(state)
     // Saved per-user volume for everyone new to this connection (by UID).
     pro.roster(state)
-    // "Join voice right away": join once the first roster is shown.
-    if(first && joining===voice) queueMicrotask(()=>void autoVoice())
     // Main's word on Browse vs voice wins (a failed switch, a reconnect).
     if(!voiceBusy && inVoice!==!value.browsing){ inVoice=!value.browsing; controls(); if(!first) layout() }
     userPop.update()
@@ -1921,7 +2018,9 @@ api.listen((kind,value)=>{
     const requested=changed && ((pendingJoin?.id===state.channel && pendingJoin.selection===selection) || !!inviteMove)
     if(changed && !first && inviteMove){ clearTimeout(inviteMove); inviteMove=null }
     if(changed) pendingJoin=null
-    if(first){ select(state.channel,{keepView:true}); clipAsk.connected(); return defaultChannel() }
+    if(first) restoreUnsent()
+    if(lateDrafts.length) claimDrafts()
+    if(first){ select(state.channel,{keepView:true}); clipAsk.connected(); return void land() }
     if(requested) return select(state.channel)
     // Moved by someone else while reading your channel's chat: the page
     // follows to the new channel's chat (Wave 029 SPEC 1.7), unless you were

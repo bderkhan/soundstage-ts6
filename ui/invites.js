@@ -34,7 +34,7 @@ const span=h=>HOURS.find(([v])=>v===h)?.[1] ?? `${h} hours`
 
 // join(arg): app.js start-up through invite('join'); leave(): app.js disconnect.
 // stops(): what leaving the current server would stop (servers.js), as text.
-export function mountInvites({join,leave,warn,serverName,stops=()=>[]}){
+export function mountInvites({identities,refreshIdentities,bookmark,join,leave,warn,serverName,stops=()=>[]}){
   const stopped=()=>{ try { return stops().map(s=>s.text) } catch { return [] } }
   const main=document.querySelector('main')
   let state=null, channel=null, hours=24, busy=false, confirming=false
@@ -180,6 +180,29 @@ export function mountInvites({join,leave,warn,serverName,stops=()=>[]}){
     const nick=el('input',{id:'inviteNick',maxLength:30,minLength:3,required:true,autocomplete:'off',spellcheck:false})
     nick.value=($('nick')?.value || '').trim()
     const suggested=p.suggestedNickname && el('input',{type:'checkbox',id:'inviteUseNick'})
+    // Who you join as: the real identity, shown and sent by id. A server you
+    // already saved at this address can lend its nickname and identity, only
+    // when you tick it; its saved password is never used for a link.
+    const ids=p.sameServer?null:identities?.() ?? null, list=ids && !ids.locked?ids.identities ?? [] : []
+    const standard=ids?.defaultId ?? list[0]?.id ?? '', host=p.address || `${p.host}:${p.port}`
+    const book=p.sameServer?null:bookmark?.(p.address) ?? null
+    const bookName=book && (book.label || book.name || p.address), bookId=book && (book.identityId || standard)
+    const bookWho=book && list.find(i=>i.id===bookId)
+    // What the card calls the server: your name for it, else its address.
+    const target=()=>el('bdi',book && bookName!==p.address?{text:bookName}:{'data-sensitive':'address',text:host})
+    const who=list.length>0 && el('div',{class:'ol',id:'inviteIdentity',role:'radiogroup','aria-label':'Join as'},...list.map(i=>{
+      const box=el('input',{type:'radio',name:'inviteIdentity',value:i.id}); box.onchange=()=>describe()
+      return el('label',{class:'ol__o',title:`TeamSpeak 6 ID ${i.uid.slice(0,8)}…`},box,el('b',{},el('bdi',{text:i.label})),el('span',{class:'r',text:i.isDefault?'Default identity':''}),el('small'))
+    }))
+    const boxes=who?[...who.querySelectorAll('input')]:[], chosen=()=>boxes.find(b=>b.checked)?.value ?? ''
+    function describe(){ for(const b of boxes) b.parentNode.lastChild.replaceChildren(...(b.checked?['How ',target(),' will know you.']:['A separate identity.'])) }
+    const choose=id=>{ for(const b of boxes) b.checked=b.value===id; describe() }
+    choose(standard)
+    const useBook=book && el('input',{type:'checkbox',id:'inviteUseBookmark'})
+    if(useBook) useBook.onchange=()=>{
+      if(useBook.checked){ nick.value=book.nickname; if(suggested){ suggested.checked=false; suggested.onchange() } if(bookWho) choose(bookId) }
+      else choose(standard)
+    }
     // Using the link's nickname: your own field may stay empty (a fresh
     // install has none yet), so it is no longer required.
     if(suggested) suggested.onchange=()=>{ nick.required=!suggested.checked; nick.minLength=suggested.checked?0:3 }
@@ -197,14 +220,14 @@ export function mountInvites({join,leave,warn,serverName,stops=()=>[]}){
     // or both. Without a channel, Go is only the key, so it waits for the tick.
     const label=p.connected && !p.sameServer?'Disconnect and join':!p.sameServer?'Join':channelText?'Move to channel':'Redeem key'
     const go=el('button',{type:'submit',class:'oa-btn oa-btn--primary',id:'inviteJoinGo',text:label})
-    const idle=()=>p.sameServer && !channelText && !redeem?.checked
+    const idle=()=>p.sameServer ? !channelText && !redeem?.checked : !who
     if(redeem) redeem.onchange=()=>{ if(!joining) go.disabled=idle() }
     go.disabled=idle()
     const where=el('dl',{class:'invFacts',id:'inviteJoinWhere'},
-      el('dt',{text:'Server'}),el('dd',{},el('bdi',{'data-sensitive':'address',text:p.address||`${p.host}:${p.port}`})),
+      el('dt',{text:'Server'}),el('dd',{},el('bdi',{'data-sensitive':'address',text:host})),
       channelText && el('dt',{text:'Channel'}),channelText && el('dd',{},el('bdi',{text:channelText})))
     const form=el('form',{method:'dialog',class:'invJoinForm'},
-      el('h2',{id:'inviteJoinTitle',text:p.sameServer?'Open this invite?':'Join this server?'}),
+      el('h2',{id:'inviteJoinTitle'},...(p.sameServer?['Open this invite?']:['Join ',target()])),
       p.replaced && el('p',{class:'oa-hint',text:'A newer link replaced the one you opened before.'}),
       where,
       flags.length>0 && el('ul',{class:'invFlags'},...flags.map(([i,t])=>el('li',{},uiIcon(i),el('span',{text:t})))),
@@ -213,11 +236,16 @@ export function mountInvites({join,leave,warn,serverName,stops=()=>[]}){
       p.connected && !p.sameServer && el('div',{class:'oa-note'},uiIcon('circle-alert'),el('span',{},'Joining disconnects you from ',el('bdi',{text:serverName()||'the server you’re on'}),
         ...(stopped().length?[' and stops: ',stopped().join(', ')]:[]),'.')),
       p.sameServer && el('p',{class:'oa-hint',text:channelText?'You’re already on this server. Move to channel moves you there without reconnecting.':'You’re already on this server.'}),
+      useBook && el('label',{class:'invCheck',for:'inviteUseBookmark'},useBook,el('span',{},'Join as you do on “',el('bdi',{text:bookName}),'”'),
+        el('small',{text:`You saved this address: ${book.nickname}, identity ${bookWho?.label ?? 'deleted'}. The password saved with it is not used.`})),
+      who,
+      !p.sameServer && !who && el('p',{class:'oa-hint',id:'inviteNoIdentity',text:ids?.locked?'Your saved identity is locked. Open Identities in Settings first.':'Your identity is still loading.'}),
       !p.sameServer && el('label',{class:'invField',for:'inviteNick'},el('span',{text:'Your nickname'}),nick),
       suggested && el('label',{class:'invCheck',for:'inviteUseNick'},suggested,el('span',{},'Use the link’s nickname “',el('bdi',{text:p.suggestedNickname}),'”')),
       redeem && el('label',{class:'invCheck',for:'inviteRedeem'},redeem,el('span',{text:p.sameServer?(channelText?'Also redeem the privilege key':'Redeem the privilege key'):'Redeem the privilege key after joining'}),
         el('small',{text:'It can give you extra permissions on this server. Only tick this if you trust who sent the link.'})),
       p.ignoredParams?.length>0 && el('p',{class:'oa-hint'},'Ignored in this link: ',el('bdi',{text:p.ignoredParams.slice(0,8).join(', ')})),
+      !p.sameServer && el('p',{class:'invLand',id:'inviteBrowse'},'You’ll land in ',channelText?el('b',{},el('bdi',{text:channelText})):'the server’s default channel',' with voice off. Join voice when you’re ready.'),
       error,el('div',{class:'invButtons'},cancel,go))
     cancel.onclick=()=>joinDialog.close('cancel')
     form.onsubmit=async e=>{
@@ -227,7 +255,7 @@ export function mountInvites({join,leave,warn,serverName,stops=()=>[]}){
       if(!p.sameServer && !(suggested?.checked) && (nickname.length<3 || nickname.length>30)){ error.hidden=false; error.replaceChildren(uiIcon('circle-alert'),'Use 3 to 30 characters for your nickname.'); nick.focus(); return }
       joining=true; go.disabled=cancel.disabled=true; go.textContent='Joining…'; error.hidden=true
       let r
-      try { r=await join({id:p.id,address:p.address,nickname,useSuggestedNickname:!!suggested?.checked,redeemToken:!!redeem?.checked,sameServer:!!p.sameServer,connected:!!p.connected}) }
+      try { r=await join({id:p.id,address:p.address,nickname:suggested?.checked?p.suggestedNickname:nickname,identityId:chosen(),bookmark:!!useBook?.checked,redeemToken:!!redeem?.checked,sameServer:!!p.sameServer,connected:!!p.connected}) }
       catch { r={error:'Joining failed.'} }
       joining=false
       if(r?.error){
@@ -251,8 +279,10 @@ export function mountInvites({join,leave,warn,serverName,stops=()=>[]}){
   function offered(p){
     if(joining) return
     if(!p){ pending=null; if(joinDialog.open) joinDialog.close('expired'); return }
-    // A modal on top of whatever is open; nothing else is closed.
-    showJoin(p)
+    // A modal on top of whatever is open; nothing else is closed. The card
+    // names the identity, so it waits for the list when it is not in yet.
+    if(p.sameServer || identities?.()) return showJoin(p)
+    void Promise.resolve(refreshIdentities?.()).catch(()=>null).then(()=>{ if(!joining && (!pending || pending.id!==p.id)) showJoin(p) })
   }
 
   // ---- Session feed
@@ -275,7 +305,7 @@ export function mountInvites({join,leave,warn,serverName,stops=()=>[]}){
 export function outcome(v,sameServer){
   if(!v) return ''
   const parts=[], ch=v.channel, name=ch?.name?`#${ch.name}`:'the invite’s channel'
-  if(ch?.joined===false) parts.push(sameServer?`Not moved to ${name}: ${ch.reason || 'it could not be joined.'}`:`Joined the server. ${ch.reason || 'The channel in this invite could not be joined.'}`)
+  if(ch?.joined===false) parts.push(sameServer?`Not moved to ${name}: ${ch.reason || 'it could not be joined.'}`:missed(ch,v.landed))
   else if(sameServer && ch?.already) parts.push(`You’re already in ${name}.`)
   // A plain move speaks for itself (the channel's chat opens); it is named
   // only beside a key outcome.
@@ -284,6 +314,11 @@ export function outcome(v,sameServer){
   else if(v.redeemed) parts.push(`Privilege key not redeemed: ${v.redeemed.reason || 'the server refused it.'}`)
   else if(v.keyUnused && sameServer) parts.push('The privilege key was not used.')
   return parts.map(s=>/[.!?]$/.test(s)?s:s+'.').join(' ')
+}
+// Which room you are really in after a link's room didn't open.
+function missed(ch,landed){
+  const locked=/password/i.test(ch.reason ?? '')
+  return `Couldn’t enter ${ch.name || 'the invite’s channel'}${locked?' (locked)':''}. You’re in ${landed || 'the server’s default channel'} with voice off.${locked || !ch.reason?'':` ${ch.reason}`}`
 }
 function closeGlyph(){
   const svg=uiIcon('dot')

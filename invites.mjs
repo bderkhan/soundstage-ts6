@@ -221,23 +221,28 @@ export function createInvites() {
       const out = {connected: true, moved: same, channel: null, redeemed: null}
       // Channel: id first, then the name path, in the local view only
       // (guests cannot search channels on the server).
+      // An id that now belongs to one room while another sits at the link's
+      // path could mean either: neither is joined (nor sent the password).
       const v = session.client.view
       let ch = p.cid ? channelFor(session, p.cid) : undefined
-      if (!ch && p.channelPath.length) {
-        let parent
-        for (const name of p.channelPath) {
-          ch = (parent === undefined ? v.children() : v.children(parent)).find(c => c.name === name)
-          if (!ch) break
-          parent = ch.id
-        }
+      let at, parent
+      for (const name of p.channelPath) {
+        at = (parent === undefined ? v.children() : v.children(parent)).find(c => c.name === name)
+        if (!at) break
+        parent = at.id
       }
+      const unsure = !!ch && !!at && ch.id !== at.id
+      ch ??= at
       const name = ch ? plain(ch.name, 64) : ''
-      if (ch && ch.id !== session.client.channelID) {
+      if (unsure) out.channel = {joined: false, name: plain(p.channelPath.at(-1), 64), reason: 'This link could mean two rooms here. Pick the right one in the channel list.'}
+      else if (ch && ch.id !== session.client.channelID) {
         try {
           await session.action('join', {id: String(ch.id), password: p.secrets.channelPassword || undefined})
           out.channel = {joined: true, name}
         } catch (err) { out.channel = {joined: false, name, reason: explain(err)} }
       } else out.channel = ch ? {joined: true, already: true, name} : (p.cid || p.channelPath.length ? {joined: false, reason: 'The channel in this invite was not found.'} : null)
+      // Not where the link points: name the room you are really in.
+      if (out.channel?.joined === false) out.landed = plain(v.channel(session.client.channelID)?.name, 64)
       // The privilege key only on the user's explicit choice, on either path,
       // and once: the secrets already left `pending`, so a refusal or a
       // failed move never leads to a second try. Only group names come back.

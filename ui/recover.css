@@ -1,0 +1,25 @@
+/* Recovery card after a dropped session (ui/recover.js; design wave030-expanded
+   §3 B.2, .rc). Sits in design's .sh-pane (ui/server-home.css); tokens only. */
+#recoverPane[hidden],#recoverPane [hidden]{display:none}
+.rc{color:var(--oa-ink);background:var(--oa-s1);border-radius:var(--oa-r-pop);box-shadow:inset 0 0 0 1px var(--oa-edge);padding:14px 16px;display:grid;gap:8px;width:100%;max-width:440px;min-width:0;margin-inline:auto}
+.rc__hd{display:flex;align-items:center;gap:8px;min-width:0}
+#recoverPane .rc__hd h2{margin:0;font-size:14.5px;font-weight:650;font-stretch:normal;line-height:1.3;letter-spacing:0;min-width:0;overflow-wrap:anywhere}
+.rc__ic{display:grid;flex:none}
+.rc__hd .ic{width:16px;height:16px;color:var(--oa-attn-text);flex:none}
+#recoverPane .rc p{font-size:13px;color:var(--oa-ink2);line-height:1.45;margin:0;overflow-wrap:anywhere}
+.rc p b{color:var(--oa-ink);font-weight:600}
+.rc__kept{display:flex;gap:8px;align-items:center;font-size:12.5px;color:var(--oa-ink2);background:var(--oa-s2);border-radius:var(--oa-r-bug);padding:7px 10px;min-width:0}
+.rc__kept span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.rc__kept .ic{width:14px;height:14px;flex:none;color:var(--oa-ink3)}
+:root[data-theme=onyx] .rc__kept{box-shadow:inset 0 0 0 1px var(--oa-rule)}
+.rc__act{display:flex;gap:8px;flex-wrap:wrap;margin-top:2px}
+.rc__act .ic{width:16px;height:16px;flex:none}
+.rc .oa-load{margin-top:2px}
+#recoverVoice[aria-pressed=true],#recoverVoice[aria-pressed=true]:hover{background:var(--oa-plate);color:var(--oa-plate-ink)}
+.rc .oa-btn:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+/* The dock line while it shows. */
+main[data-sh=dropped] #homeMe{color:var(--oa-attn-text)}
+/* Unsent text whose room is gone. */
+.rcUnsent{display:grid;gap:4px;font-size:13.5px;min-width:0}
+.rcUnsent textarea{width:100%;margin:0;padding:8px 10px;resize:vertical;border:0;border-radius:var(--oa-r-ctl);background:var(--oa-s2);box-shadow:inset 0 0 0 1px var(--oa-rule);color:var(--oa-ink);font:inherit}
+.rcUnsent textarea:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:-2px}

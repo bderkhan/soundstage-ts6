@@ -3,10 +3,11 @@
 // your order; one click joins with what is saved (address, nickname,
 // identity, landing channel and, in main, the encrypted password). Nothing
 // joins by itself. main[data-sh] says what the window shows:
-// home | connecting | ask | failed | connected.
+// home | connecting | ask | failed | dropped | connected.
 // Compare destinations, not server names (shared with main, which keys saved
 // passwords the same way and never takes a key from this page).
 import {endpoint} from './endpoint.js'
+import {cleanRoom,pathText,ROOM_TEXT_MAX} from './rooms.js'
 import {icon} from './icons.js'
 const $=id=>document.getElementById(id)
 const ic=name=>{ const svg=icon(name); svg.classList.add('ic'); return svg }
@@ -14,11 +15,12 @@ const storageKey='soundstage.servers.v1'
 // Optional per-server fields (never a password; that goes to main's
 // encrypted server-passwords.bin): label, the name on the rail;
 // defaultChannel, where you land (voice off); leaveChannel, where Leave voice
-// takes you; identityId, the saved identity this server joins with; lastAt
+// takes you, both as typed, with homeRoom / leaveRoom {id, path} once it is
+// known which room that is (ui/rooms.js); identityId, the saved identity this server joins with; lastAt
 // and lastChannel, for Home's "Last joined" row; needsPw, the server asked
 // for a password last time and none is saved (the tooltip says so); name, the
 // server's own name (virtualserver_name) from the last successful join.
-const LABEL_MAX=40, CHANNEL_MAX=40, NAME_MAX=80, IDENTITY=/^[0-9a-f]{16}$/
+const LABEL_MAX=40, CHANNEL_MAX=ROOM_TEXT_MAX, NAME_MAX=80, IDENTITY=/^[0-9a-f]{16}$/
 const STEPS=['find','reach','login','channels']
 // Main still has the last session (its connect() answers Busy): never shown
 // as a network error (wave028 F1). main.mjs sends the same words.
@@ -38,8 +40,9 @@ export const serverName=record=>record?.label || record?.name || record?.key || 
 const hostOf=key=>key.slice(0,key.lastIndexOf(':'))
 
 function store(list){
-  if(list.length) localStorage.setItem(storageKey,JSON.stringify(list.map(({address,nickname,label,name,defaultChannel,leaveChannel,identityId,lastAt,lastChannel,needsPw})=>({address,nickname,
-    ...(label?{label}:{}),...(name?{name}:{}),...(defaultChannel?{defaultChannel}:{}),...(leaveChannel?{leaveChannel}:{}),...(identityId?{identityId}:{}),
+  if(list.length) localStorage.setItem(storageKey,JSON.stringify(list.map(({address,nickname,label,name,defaultChannel,leaveChannel,homeRoom,leaveRoom,identityId,lastAt,lastChannel,needsPw})=>({address,nickname,
+    ...(label?{label}:{}),...(name?{name}:{}),...(defaultChannel?{defaultChannel}:{}),...(leaveChannel?{leaveChannel}:{}),
+    ...(defaultChannel && homeRoom?{homeRoom}:{}),...(leaveChannel && leaveRoom?{leaveRoom}:{}),...(identityId?{identityId}:{}),
     ...(lastAt?{lastAt}:{}),...(lastChannel?{lastChannel}:{}),...(needsPw?{needsPw:true}:{})}))))
   else localStorage.removeItem(storageKey)
   for(const key of ['address','nickname','remember']) localStorage.removeItem(key)
@@ -59,7 +62,8 @@ function load(){
     const identityId=typeof row.identityId==='string' && IDENTITY.test(row.identityId)?row.identityId:''
     const lastAt=Number.isSafeInteger(row.lastAt) && row.lastAt>0 && row.lastAt<Date.now()+864e5?row.lastAt:0
     const lastChannel=optional(row.lastChannel,CHANNEL_MAX)??'', name=optional(row.name,NAME_MAX)??''
-    if(key && nickname && nickname.length<=30 && !saved.has(key)) saved.set(key,{address,nickname,key,label,name,defaultChannel,leaveChannel,identityId,lastAt,lastChannel,needsPw:row.needsPw===true})
+    if(key && nickname && nickname.length<=30 && !saved.has(key)) saved.set(key,{address,nickname,key,label,name,defaultChannel,leaveChannel,
+      homeRoom:defaultChannel?cleanRoom(row.homeRoom):null,leaveRoom:leaveChannel?cleanRoom(row.leaveRoom):null,identityId,lastAt,lastChannel,needsPw:row.needsPw===true})
   }
   const list=[...saved.values()]
   if(data || ['address','nickname','remember'].some(k=>localStorage.getItem(k)!==null)) store(list)
@@ -108,7 +112,8 @@ function relative(at){
 //   place() shows the connected server; editor() opens the Clip editor
 //   where() {channel, voice} of the live session; joinsVoice() "Join voice right away"
 //   openIdentity(from), say(text), warn(text)
-export function createServers({el,warn,say,identities,passwords,connect,cancel,disconnect,askDisconnect,live,place,editor,where,joinsVoice,openIdentity}){
+//   rejoin() a click on the disc of the server the recovery card is about
+export function createServers({el,warn,say,identities,passwords,connect,cancel,disconnect,askDisconnect,live,place,editor,where,joinsVoice,openIdentity,rejoin}){
   const main=document.querySelector('main')
   const address=$('address'), nick=$('nick'), password=$('password'), savePw=$('savePassword')
   const alias=$('alias'), channel=$('defaultChannel'), leaveTo=$('leaveChannel'), more=$('moreOptions')
@@ -121,7 +126,7 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
   // asked about or failed; homeView = Home shown while connected.
   let phase='home', target=null, homeView=false, from='rail', broken=false
   let stage='find', waitEnd=0, waitTimer=0, startedAt=0, usedSaved=false, sentPassword=false
-  let running=null, cancelled=false, retryEnd=0, retryTimer=0, failAction='retry', removal=''
+  let droppedAt='', running=null, cancelled=false, retryEnd=0, retryTimer=0, failAction='retry'
   try {saved=load()} catch {unavailable=true}
   addBtn.append(ic('plus'))
   for(const n of document.querySelectorAll('.sh-save .oa-check')) n.replaceChildren(ic('check'))
@@ -202,12 +207,14 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
   }
   function showPicker(){
     const missing=options(picker,wanted), fallback=known()?.find(i=>i.isDefault)
-    pickerNote.textContent=missing?`The identity saved for this server was deleted. It will join with your default identity${fallback?` (${fallback.label})`:''}.`:''
+    pickerNote.textContent=missing?`The identity saved for this server was deleted. Now it uses your default${fallback?` (${fallback.label})`:''} once you save or join.`:''
     pickerNote.hidden=!missing
   }
   picker.onchange=()=>{ wanted=picker.value; pickerNote.hidden=true }
 
   function update(next){
+    // How one connection arrived (invite, recovery) is never part of a saved server.
+    next=next.map(({arrive,goTo,...record})=>record)
     try {store(next)} catch {
       warn('Could not update saved servers. Check local storage and try again.')
       return false
@@ -304,12 +311,12 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
     const problem=!key?[address,'Enter a host or IP with an optional port (1–65535).']
       :nickname.length<3 || nickname.length>30?[nick,'Use 3 to 30 characters for your nickname.']
       :label===undefined?[alias,'Use up to 40 plain characters for the name on the rail.']
-      :defaultChannel===undefined?[channel,'Use up to 40 plain characters for the channel name.']
-      :leaveChannel===undefined?[leaveTo,'Use up to 40 plain characters for the channel name.']:null
+      :defaultChannel===undefined?[channel,'Enter a channel name, or a path like Gaming / Raid.']
+      :leaveChannel===undefined?[leaveTo,'Enter a channel name, or a path like Gaming / Raid.']:null
     if(problem){ fieldError(problem[0],problem[1]); return }
     // '' = Default. A deleted identity already shows (and joins as) Default.
     const identityId=known()?picker.value:wanted
-    return {address:address.value.trim(),nickname,key,label,defaultChannel,leaveChannel,identityId,lastAt:0,lastChannel:'',needsPw:false}
+    return {address:address.value.trim(),nickname,key,label,defaultChannel,leaveChannel,homeRoom:null,leaveRoom:null,identityId,lastAt:0,lastChannel:'',needsPw:false}
   }
   // Same address already on the rail: say so, offer to join it instead.
   function duplicate(record){
@@ -420,6 +427,7 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
     $('editAlias').value=record.label; $('editNick').value=record.nickname; $('editAddress').value=record.address
     $('editChannel').value=record.defaultChannel; $('editLeave').value=record.leaveChannel ?? ''
     $('editMore').open=!!record.leaveChannel
+    roomNotes()
     options($('editIdentity'),record.identityId)
     $('editAddressNote').hidden=true
     clearErrors($('editForm')); $('editError').replaceChildren()
@@ -427,6 +435,18 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
     if(!editDialog.open) editDialog.showModal()
     $('editAlias').focus()
   }
+  // The exact room a saved name stands for, under its field, while the name
+  // is as saved; a new name is looked up at the next join.
+  const roomNote=(input,id)=>{ const n=el('small','','oa-hint'); n.id=id; n.hidden=true; input.closest('.oa-input').after(n); input.setAttribute('aria-describedby',id); return n }
+  const homeNote=roomNote($('editChannel'),'editChannelNote'), leaveNote=roomNote($('editLeave'),'editLeaveNote')
+  function roomNotes(){
+    for(const [note,input,text,ref] of [[homeNote,$('editChannel'),editing?.defaultChannel,editing?.homeRoom],[leaveNote,$('editLeave'),editing?.leaveChannel,editing?.leaveRoom]]){
+      const on=!!ref && ref.path.length>1 && input.value.trim()===text
+      note.hidden=!on; note.textContent=on?pathText(ref.path):''
+    }
+  }
+  $('editChannel').oninput=$('editLeave').oninput=roomNotes
+  for(const input of [channel,leaveTo,$('editChannel'),$('editLeave')]) input.maxLength=ROOM_TEXT_MAX
   identities?.onchange(()=>{ showPicker(); if(editDialog.open && editing) options($('editIdentity'),$('editIdentity').value || editing.identityId) })
   $('editAddress').oninput=()=>{ $('editAddressNote').hidden=!(hasPassword(editing) && endpoint($('editAddress').value.trim())!==editing?.key) }
   $('editClose').onclick=$('editCancel').onclick=()=>editDialog.close()
@@ -450,14 +470,16 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
     const problem=!key?[$('editAddress'),'Enter a host or IP with an optional port (1–65535).']
       :nickname.length<3 || nickname.length>30?[$('editNick'),'Use 3 to 30 characters for your nickname.']
       :label===undefined?[$('editAlias'),'Use up to 40 plain characters for the name on the rail.']
-      :defaultChannel===undefined?[$('editChannel'),'Use up to 40 plain characters for the channel name.']
-      :leaveChannel===undefined?[$('editLeave'),'Use up to 40 plain characters for the channel name.']
+      :defaultChannel===undefined?[$('editChannel'),'Enter a channel name, or a path like Gaming / Raid.']
+      :leaveChannel===undefined?[$('editLeave'),'Enter a channel name, or a path like Gaming / Raid.']
       :saved.some(s=>s!==record && s.key===key)?[$('editAddress'),'Another saved server already uses this address.']:null
     if(problem) return editErr(problem[0],problem[1])
     // Identities not loaded yet: keep the saved choice as it was.
     const identityId=known()?$('editIdentity').value:record.identityId
     // A new address is another server: its own name comes with its next join.
-    const next={...record,address:nextAddress,nickname,key,label,defaultChannel,leaveChannel,identityId,...(key!==record.key?{name:'',needsPw:false}:{})}
+    // A known room stays with its name; a new name or server is looked up again.
+    const next={...record,address:nextAddress,nickname,key,label,defaultChannel,leaveChannel,identityId,
+      homeRoom:key===record.key && defaultChannel===record.defaultChannel?record.homeRoom:null,leaveRoom:key===record.key && leaveChannel===record.leaveChannel?record.leaveRoom:null,...(key!==record.key?{name:'',needsPw:false}:{})}
     const typed=$('editPwInput')?.value ?? ''
     // A different address is a different destination: its password is never
     // sent there, so the old one is removed (this Save is the gesture).
@@ -580,8 +602,10 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
   async function gate(record,{from:origin='rail',confirmed=false,anchor=null,run=null,...opts}={}){
     if(broken) return
     leftFrom=null
-    if(phase==='connecting' && running){
-      if(target?.key===record.key) return
+    // The recovery card's own server: its disc means Browse there.
+    if(phase==='dropped' && target?.key===record.key && origin==='rail') return rejoin?.()
+    if((phase==='connecting' || phase==='dropped') && running){
+      if(target?.key===record.key && origin!=='invite') return
       cancelled=true
       await cancel()
       await running
@@ -647,7 +671,7 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
   }
   // Join: the saved password unless one is typed (main never hands it here).
   function join(record,{password:typed='',remember=true,privilegeKey='',from:origin='rail'}={}){
-    usedSaved=!typed && hasPassword(record)
+    usedSaved=!typed && record.arrive!=='invite' && hasPassword(record)
     // This join sends a password: the server wants one (the tooltip keeps
     // saying the next click asks when none ends up saved; QA LOW-2).
     sentPassword=!!typed || usedSaved
@@ -657,11 +681,13 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
   async function attempt(record,run,{from:origin='rail'}={}){
     if(running || broken) return BUSY
     closeMenus(); tipHide()
-    cancelled=false; from=origin; phase='connecting'; target=record; homeView=false
+    // A try to get back (ui/recover.js) runs behind its own card: no pane
+    // change, no focus taken, and its failures are the card's to word.
+    const quiet=origin==='recover'
+    cancelled=false; from=origin; phase=quiet?'dropped':'connecting'; target=record; homeView=false
     stage='find'; waitEnd=0; clearInterval(waitTimer); clearInterval(retryTimer); startedAt=Date.now()
     if(origin==='invite') usedSaved=sentPassword=false
-    paint()
-    $('joinCancel').focus({preventScroll:true})
+    if(!quiet){ paint(); $('joinCancel').focus({preventScroll:true}) }
     const job=(async()=>{ try { return await run() } catch { return 'Connection failed. Check server, password and nickname.' } })()
     running=job
     const error=await job
@@ -669,10 +695,12 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
     clearInterval(waitTimer); waitEnd=0
     if(cancelled){
       cancelled=false
-      if(!current){ phase='home'; target=null; paint() }
-      return error
+      // Cancelled just as it got in: main already left, so this page does too.
+      if(current) await disconnect()
+      else if(!quiet){ phase='home'; target=null; paint() }
+      return error ?? 'Cancelled.'
     }
-    if(error) fail(record,error,origin)
+    if(error && !quiet) fail(record,error,origin)
     return error
   }
   function stageAt(name){
@@ -738,6 +766,8 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
     $('askSave').checked=true
     $('askError').textContent=''
     $('askEdit').hidden=!isSaved(record)
+    // Only a server on the left keeps a password.
+    $('askSaveRow').hidden=!!record.arrive && !isSaved(record)
     paint()
     $('askPassword').focus()
   }
@@ -748,7 +778,7 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
     const typed=$('askPassword').value
     if(!typed){ $('askError').textContent='Enter the server password.'; $('askPassword').focus(); return }
     $('askPassword').value=''
-    void gate(target,{password:typed,remember:$('askSave').checked,from:'ask'})
+    void gate(target,{password:typed,remember:!$('askSaveRow').hidden && $('askSave').checked,from:'ask'})
   }
   // Cancel keeps the old saved password (never deleted silently).
   $('askCancel').onclick=()=>{ const was=target; phase='home'; target=null; paint(); (railButton(was) ?? $('home')).focus() }
@@ -768,6 +798,7 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
     if(/banned you/.test(error)) return {title:`You’re banned from ${name}`,text:error,retry:false,line:error}
     if(error==='Nickname is taken.') return {title:`Your nickname is taken on ${name}`,text:'Someone there is using it. Change your nickname for this server, or try again later.',line:'That nickname is taken on this server. Pick another.'}
     if(error==='Identity not accepted.') return {title:`${name} didn’t accept your identity`,text:'The server may want a higher identity security level. Open Identity to raise it, then try again.',identity:true,line:error}
+    if(/^The identity saved for this server was deleted/.test(error)) return {title:`Choose an identity for ${name}`,text:'The one you saved for this server was deleted. Soundstage never joins as someone else instead.',edit:isSaved(record),retry:isSaved(record),line:error}
     if(/identity is locked/i.test(error)) return {title:'Your identity is locked',text:error,identity:true,line:error}
     if(/closed the connection/.test(error)) return {title:`${name} closed the connection`,text:error,line:error}
     if(error.startsWith('Enter a host')) return {title:'That address doesn’t work',text:error,line:error}
@@ -777,15 +808,15 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
     }
     return {title:`Couldn’t join ${name}`,text:error,line:error}
   }
-  function showFailure(record,error,{title}={}){
+  function showFailure(record,error){
     const f=failure(record,error)
     phase='failed'; target=record
-    $('failTitle').textContent=title ?? f.title
+    $('failTitle').textContent=f.title
     $('failText').replaceChildren(...(f.host?['No answer from ',el('b',f.host),' '+f.text]:[f.text]))
     $('failStatus').replaceChildren(ic(f.host?'wifi-off':'circle-alert'),$('failText'))
-    $('failEdit').hidden=!isSaved(record)
+    $('failEdit').hidden=!isSaved(record) || !!f.edit
     $('failRetry').hidden=f.retry===false
-    failAction=f.identity?'identity':'retry'
+    failAction=f.identity?'identity':f.edit?'edit':'retry'
     retryEnd=f.wait?Date.now()+f.wait*1000:0
     clearInterval(retryTimer)
     if(retryEnd) retryTimer=setInterval(paintRetry,500)
@@ -797,19 +828,15 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
     const left=retryEnd?Math.ceil((retryEnd-Date.now())/1000):0
     if(retryEnd && left<=0){ retryEnd=0; clearInterval(retryTimer) }
     $('failRetry').disabled=left>0
-    $('failRetry').textContent=failAction==='identity'?'Open Identity':left>0?`Try again in ${left} s`:'Try again'
+    $('failRetry').textContent=failAction==='identity'?'Open Identity':failAction==='edit'?'Edit server…':left>0?`Try again in ${left} s`:'Try again'
   }
   $('failRetry').onclick=()=>{
     if(failAction==='identity'){ openIdentity?.($('failRetry')); return }
+    if(failAction==='edit') return edit(target)
     if(target && !broken) void gate(target,{from:'retry'})
   }
   $('failClose').onclick=()=>{ const was=target; phase='home'; target=null; clearInterval(retryTimer); paint(); (railButton(was) ?? $('home')).focus() }
   $('failEdit').onclick=()=>edit(target)
-  // A kick or ban arrives just before the session ends (moderation.js).
-  document.addEventListener('soundstage:removed',e=>{
-    removal=String(e.detail ?? '')
-    if(phase==='failed' && removal) $('failText').textContent=removal
-  })
 
   // ---- Rail (§3.3)
   const railButtons=()=>[...rail.querySelectorAll('.sh-srv')]
@@ -829,7 +856,7 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
     if(current && !isSaved(current)) list.push(current)
     // A new server being joined (or asking for its password) shows at the end
     // until it is saved, so the rail always says what is happening.
-    if(target && (phase==='connecting' || phase==='ask') && !isSaved(target) && target.key!==current?.key) list.push(target)
+    if(target && ['connecting','ask','dropped'].includes(phase) && !isSaved(target) && target.key!==current?.key) list.push(target)
     const had=rail.contains(document.activeElement) ? document.activeElement.dataset.key : undefined
     assignTints(list)
     const buttons=list.map(record=>{
@@ -979,7 +1006,7 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
     closeMenus()
     if(current){ document.dispatchEvent(new CustomEvent('soundstage:home')); homeView=true; paint(); $('homeBack').focus(); return }
     if(phase==='connecting') return
-    if(phase==='ask' || phase==='failed'){ phase='home'; target=null; clearInterval(retryTimer) }
+    if(phase==='ask' || phase==='failed' || phase==='dropped'){ phase='home'; target=null; clearInterval(retryTimer) }
     document.dispatchEvent(new CustomEvent('soundstage:home'))
     paint()
   }
@@ -1042,19 +1069,21 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
     $('joinPane').hidden=sh!=='connecting'
     $('askPane').hidden=sh!=='ask'
     $('failPane').hidden=sh!=='failed'
+    const back=$('recoverPane'); if(back) back.hidden=sh!=='dropped'
     // Top bar and Home sidebar.
-    const named=(sh==='connecting' || sh==='ask') && target
+    const gone=sh==='dropped' && !!target, named=(sh==='connecting' || sh==='ask' || gone) && target
     $('homeKind').replaceChildren(ic(named?'server':'house'))
     $('homeTitle').textContent=named?serverName(target):'Home'
     // The address beside the name only when they differ (design M3).
-    $('homeTopic').textContent=named?(serverName(target)===target.key?'':target.key):current?`Connected to ${serverName(current)}`:'Not connected'
+    $('homeTopic').textContent=gone?'Disconnected':named?(serverName(target)===target.key?'':target.key):current?`Connected to ${serverName(current)}`:'Not connected'
     $('homeSideHead').textContent=named?serverName(target):'Soundstage'
-    $('homeSideNote').hidden=!named
-    for(const id of ['homePlace','editorPlace']) $(id).hidden=!!named
+    $('homeSideNote').hidden=!named || gone
+    for(const id of ['homePlace','editorPlace']) $(id).hidden=!!named && !gone
+    if(gone) $('homePlace').removeAttribute('aria-current'); else if(!$('editorPlace').hasAttribute('aria-current')) $('homePlace').setAttribute('aria-current','page')
     const me=named?target.nickname:lastNick()
-    $('homeMe').textContent=me || 'You'
+    $('homeMe').textContent=gone?'Disconnected':me || 'You'
     $('homeAv').textContent=me?Array.from(me)[0].toUpperCase():'?'
-    $('homeMeState').textContent=sh==='connecting'?'Connecting…':current?`Connected to ${serverName(current)}`:'Not connected'
+    $('homeMeState').textContent=gone?`${serverName(target)} · ${droppedAt}`:sh==='connecting'?'Connecting…':current?`Connected to ${serverName(current)}`:'Not connected'
     if(sh==='connecting') paintJoin()
     // Home pane: first run, not connected, or connected (Home view).
     const first=!saved.length && !current, last=!current && !first ? lastUsed() : null
@@ -1103,8 +1132,9 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
   // ---- From app.js
   function connected(record,save){
     const patch={lastAt:Date.now(),needsPw:sentPassword}
-    current={...record,...patch}
-    phase='home'; target=null; homeView=false; removal=''
+    const {goTo,...kept}=record
+    current={...kept,...patch}
+    phase='home'; target=null; homeView=false
     clearInterval(retryTimer)
     if(save){
       const known=savedFor(record)
@@ -1130,14 +1160,71 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
     if(shell()==='home') paint()
   }
   function left(){
+    const had=!!current
     current=null; homeView=false
-    paint()
+    // A failed try behind the recovery card changes nothing on screen.
+    if(had || phase!=='dropped') paint()
   }
-  // The session ended without you leaving: say so, offer Try again.
-  function ended(record,text){
-    if(!record) return paint()
-    showFailure(record,text || removal || 'The server ended the connection.',{title:`Disconnected from ${serverName(record)}`})
-    removal=''
+  // The session ended without you leaving: the recovery card (ui/recover.js).
+  function dropped(record,at){ phase='dropped'; target=record; droppedAt=at; homeView=false; paint() }
+  function dismiss(){ const was=target; phase='home'; target=null; paint(); (railButton(was) ?? $('home')).focus() }
+  // Ends the try in flight without losing what the card needs for the next.
+  async function stopTry(){ if(running && !cancelled){ cancelled=true; await cancel({keep:true}) } }
+
+  // ---- Saved rooms (ui/rooms.js): which room a name stood for, kept with
+  // the bookmark once it is certain. A renamed room brings its new name.
+  function keepRoom(which,ref,name){
+    const text=which==='home'?'defaultChannel':'leaveChannel', key=which==='home'?'homeRoom':'leaveRoom'
+    const known=current && savedFor(current)
+    if(!ref || !known?.[text]) return
+    const old=known[key], path=old?.path.at(-1), changes={[key]:ref,...(old && known[text]===path && path!==name?{[text]:name}:{})}
+    if(JSON.stringify(old)===JSON.stringify(ref)) return
+    current={...current,...changes}
+    update(saved.map(s=>s===known?{...s,...changes}:s))
+  }
+  // Which room? Asked when a saved name or id no longer says it for certain.
+  // Resolves to a room id, or null to stay where you are.
+  const roomDialog=document.createElement('dialog')
+  roomDialog.id='roomAsk'; roomDialog.className='oa sh-dlg'
+  roomDialog.setAttribute('aria-labelledby','roomAskTitle'); roomDialog.setAttribute('aria-describedby','roomAskLead')
+  document.body.append(roomDialog)
+  // here: the room you are in; count(id): people in a room now.
+  async function askRoom(found,{name,was,here,voice,count}){
+    const rooms=found.rooms ?? [found.room], many=rooms.length>1
+    // Which of them have a saved password (booleans from main).
+    const kept=current && passwords && rooms.some(r=>r.locked)
+      ?(await Promise.resolve(passwords('state',{address:current.address,rooms:rooms.map(r=>r.id)})).catch(()=>null))?.value?.rooms ?? [] : []
+    const title=el('h2',many?`Which “${name}”?`:`“${name}” changed`), lead=el('p','','sh-cardlead')
+    title.id='roomAskTitle'; lead.id='roomAskLead'
+    lead.textContent=(many?'':found.status==='replaced'?'The room you saved is gone. Another one now has its name and place. '
+      :`You saved it as ${was}. It is the same room, ${found.how} since then. `)+`You’re in ${here} until you choose${voice?', with voice off':''}.`
+    const list=el('div','','ol')
+    if(many){ list.setAttribute('role','radiogroup'); list.setAttribute('aria-labelledby',title.id) }
+    for(const [n,r] of rooms.entries()){
+      const row=el(many?'label':'div','','ol__o'+(many?'':' nr')), side=el('span','','r'), now=count?.(r.id) ?? 0
+      if(many){ const box=document.createElement('input'); box.type='radio'; box.name='roomAsk'; box.value=r.id; box.checked=n===0; box.onchange=()=>named(); row.append(box) }
+      const path=el('span','','path')
+      r.path.forEach((p,i)=>{ if(i) path.append(el('i','›')); path.append(el('bdi',p)) })
+      if(now) side.append(`${now} here`)
+      if(r.locked) side.append(ic('lock'))
+      row.append(path,side,el('small',!r.locked?'Joining uses no saved password.':kept[n]?'You saved a password for this one.':'Needs a password. None is saved.'))
+      list.append(row)
+    }
+    const stay=el('button','Cancel','oa-btn'), go=el('button','','oa-btn oa-btn--primary'), acts=el('div','','sh-actions')
+    const pick=()=>many?rooms.find(r=>r.id===roomDialog.querySelector('input:checked')?.value):rooms[0]
+    const named=()=>{ go.textContent=`Join ${pathText((pick() ?? rooms[0]).path)}` }
+    stay.type=go.type='button'; stay.id='roomAskStay'; go.id='roomAskGo'
+    acts.append(stay,go)
+    roomDialog.replaceChildren(title,lead,list,acts)
+    named()
+    return new Promise(done=>{
+      let picked=null
+      stay.onclick=()=>roomDialog.close()
+      go.onclick=()=>{ picked=pick()?.id ?? null; roomDialog.close() }
+      roomDialog.onclose=()=>{ roomDialog.replaceChildren(); done(picked) }
+      tipHide()
+      roomDialog.showModal(); stay.focus()
+    })
   }
   function fatal(text){
     broken=true
@@ -1160,7 +1247,7 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
     if(current) name=serverName(current)
     confirm(`Disconnect from ${name}?`,'','Voice, chat and any recording stop.'+(hasPassword(current)?' Your password is saved, so joining again takes one click.':''),'Disconnect',accept)
   }
-  return {connected,left,ended,fatal,confirmDisconnect,refreshSaved,attempt,join,click,gate,stops,name:serverName,paint,openAdd,
+  return {connected,left,dropped,dismiss,stopTry,ask,askRoom,keepRoom,fatal,confirmDisconnect,refreshSaved,attempt,join,click,gate,stops,name:serverName,paint,openAdd,
     stage:stageAt,wait:waitFor,where:at,
     get current(){return current},
     get busy(){return !!running || broken},
@@ -1169,6 +1256,16 @@ export function createServers({el,warn,say,identities,passwords,connect,cancel,d
     // Booleans only: whether this record has a saved password.
     hasPassword:record=>hasPassword(record),
     isSaved,
+    // A saved server at this address (invites offer it; nothing is taken over).
+    saved:address=>{ const record=saved.find(s=>s.key===endpoint(address)); return record?{...record}:null },
+    // Saved servers that join as this identity; '' follows the default one.
+    using:(identityId,isDefault)=>saved.filter(s=>s.identityId===identityId || (isDefault && !s.identityId)).map(s=>({key:s.key,name:serverName(s)})),
+    reassign(keys,identityId){
+      const set=new Set(keys)
+      if(!update(saved.map(s=>set.has(s.key)?{...s,identityId}:s))) return false
+      if(target && set.has(target.key)) target={...target,identityId}
+      paint(); return true
+    },
     forgetPassword:record=>removePassword(record,{asked:true}).then(ok=>{ if(ok) void refreshSaved(); return ok }),
     // Use another identity for this server (Become admin, Reconnect as …):
     // a saved server keeps the choice; the Add form shows it either way.

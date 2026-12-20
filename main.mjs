@@ -2,7 +2,7 @@ import {app, BrowserWindow, clipboard, dialog, ipcMain, Menu, protocol, session,
 import {ErrorCode, floodWaitMs} from '@honeybbq/teamspeak'
 import {join} from 'node:path'
 import {pathToFileURL} from 'node:url'
-import {Session, HostMessageQuit} from './session.mjs'
+import {Session, HostMessageQuit, connectCause} from './session.mjs'
 import {StreamRefusedError} from './streams.mjs'
 import {installCapturePolicy} from './capture-policy.mjs'
 import {installDetached} from './detached.mjs'
@@ -55,6 +55,16 @@ import {createServerPasswords} from './server-passwords.mjs'
 import {endpoint} from './ui/endpoint.js'
 const passwords=createServerPasswords()
 let activeAddress=null
+// [lane-join] A dropped session's accepted server password, so Browse /
+// Rejoin muted works when it was typed or came with an invite. RAM only, for
+// that same address, 15 minutes at most; gone on a connect, a close of the
+// recovery card, or any other server. Never a privilege key or a room password.
+let dropped=null, droppedTimer
+function holdDropped(next=null) {
+  clearTimeout(droppedTimer)
+  dropped=next
+  if (next) { droppedTimer=setTimeout(()=>{ dropped=null },15*60000); droppedTimer.unref?.() }
+}
 import {installEditorWindow} from './editor-window.mjs' // [lane-editor-window]
 let editorWindow // [lane-editor-window]
 
@@ -163,26 +173,32 @@ async function connect(options) {
   if (connecting || active) throw Error('Busy')
   connecting=true
   try {
-    // The saved server's identity when it still exists, otherwise the default.
+    // The named identity (refused when it was deleted), or the default.
     const attempt=generation, id=await identity.get(options?.identityId)
     if (generation!==attempt || win.isDestroyed()) throw Error('Cancelled')
     // [lane-admin-auth] The page sends {address, nickname, password,
-    // identityId, remember, useSaved, defaultChannel, privilegeKey}. An empty
+    // identityId, remember, useSaved, room, recover, privilegeKey}. An empty
     // password with useSaved uses the one saved for this endpoint; a typed
     // one is saved only after the server accepted it and only with remember.
     // Invites never set useSaved. The privilege key is used once, RAM only.
     const address=typeof options?.address==='string' ? options.address : ''
     const typed=typeof options?.password==='string' ? options.password : ''
     const saved=options?.useSaved===true && !typed && endpoint(address) ? await passwords.lookup(address).catch(()=>null) : null
-    const defaultChannel=typeof options?.defaultChannel==='string' ? options.defaultChannel.trim().slice(0,40) : ''
-    const defaultChannelPassword=defaultChannel && options?.useSaved===true ? await passwords.defaultChannelPassword(address,defaultChannel).catch(()=>'') : ''
-    const settings={address,nickname:options?.nickname,password:typed || saved?.password || '',
-      defaultChannel:defaultChannel || undefined,defaultChannelPassword:defaultChannelPassword || undefined,
-      privilegeKey:typeof options?.privilegeKey==='string' ? options.privilegeKey : undefined}
+    // [lane-join] The room to land in, by channel id only (a name may belong
+    // to two rooms). No room password goes with it: a protected room lands you
+    // in the server's default one (beta15), and the page moves you once it
+    // has checked the room is still the one you saved.
+    const room=typeof options?.room==='string' && /^[1-9]\d{0,19}$/.test(options.room) ? `/${options.room}` : undefined
+    const held=options?.recover===true && dropped && dropped.key===endpoint(address) ? dropped.password : ''
+    if (options?.recover!==true) holdDropped()
+    const settings={address,nickname:options?.nickname,password:typed || held || saved?.password || '',defaultChannel:room,
+      privilegeKey:typeof options?.privilegeKey==='string' && options?.recover!==true ? options.privilegeKey : undefined}
     if (generation!==attempt || win.isDestroyed()) throw Error('Cancelled')
     let channel
     const s=new Session(id,settings,(kind,value)=>{
       if (s!==active || win.isDestroyed() || win.webContents.getURL()!==page) return
+      // [lane-join] Not after a ban: nothing rejoins then.
+      if (kind==='ended' && value?.cause!=='ban') holdDropped({key:endpoint(address),password:s.secrets().serverPassword})
       if (kind==='state') {
         if (channel && channel!==value.channel) resetMedia('channel')
         channel=value.channel
@@ -219,10 +235,11 @@ async function connect(options) {
       if (active===s) await leave()
       // Which password the server refused: the saved one is kept (the next
       // success with a typed one replaces it), never deleted by itself.
-      if (e && typeof e==='object') { e.savedPassword=!typed && !!saved?.password; e.defaultChannelPassword=!!defaultChannelPassword }
+      if (e && typeof e==='object') { e.savedPassword=!typed && !held && !!saved?.password }
       throw e
     }
     if (active===s) {
+      holdDropped()
       overlay.sync(); desktop.sync()
       if (options?.remember===true && typed) await passwords.remember(address,typed).catch(()=>{})
     }
@@ -254,6 +271,7 @@ async function joinChannel(arg) {
   }
   return null
 }
+const IDENTITY_GONE='The identity saved for this server was deleted. Choose another one for it, then join.'
 const BUSY='Still closing the last connection. Try again in a moment.'
 // 521 "too many clones": this identity is still on the server, almost always
 // your own last session after a crash, kill or sleep; beta15 drops it ~20 s
@@ -279,7 +297,10 @@ ipcMain.handle('action',async(e,kind,arg)=>{
   if (!trusted(e)) return 'Unavailable'
   try {
     if (kind==='connect') await connect(arg)
-    else if (kind==='disconnect') await leave()
+    // keep: only an automatic reconnect's attempt is stopped, not the recovery.
+    else if (kind==='disconnect') { if (arg?.keep!==true) holdDropped(); await leave() }
+    // The recovery card closed: nothing of that session is kept.
+    else if (kind==='forgetDropped') holdDropped()
     // [lane-admin-auth] Join a channel (saved channel password on request),
     // or join/leave voice while staying connected. Leaving voice ends local
     // recording, shares and pop-outs at once, as a channel change does.
@@ -295,6 +316,13 @@ ipcMain.handle('action',async(e,kind,arg)=>{
     else return 'Not connected.'
     return null
   } catch (err) {
+    // [lane-join] A rejoin after a drop also gets the cause as one word and
+    // any named wait: its retry table must not read sentences.
+    if (kind==='connect' && arg?.recover===true) return {error:requestError(err,kind),...connectCause(err)}
+    return requestError(err,kind)
+  }
+})
+function requestError(err,kind) {
     if (err.name==='InvalidAddressError') return 'Enter a hostname or IP with an optional port (1–65535).'
     // Host message mode 3: the server's own message, then it closed the connection.
     if (err instanceof HostMessageQuit) return `The server closed the connection with this message: ${plain(err.text,300) || '(no text)'}`
@@ -303,16 +331,14 @@ ipcMain.handle('action',async(e,kind,arg)=>{
     // [lane-admin-auth] A saved password the server refused stays saved
     // until a typed one succeeds (or you remove it).
     if (kind==='connect' && err?.code===1028 && err.savedPassword) return 'The saved password was refused. Enter the new one.'
-    if (kind==='connect' && err?.code===781 && err.defaultChannelPassword) return 'The saved password for your default channel was refused. Remove the saved password for this server, then connect again.'
     if (err?.message==='Not in voice') return 'Join voice to use this.'
     // Request to speak (session.mjs talkRequest): its own plain refusals.
     if (kind==='talkRequest' && typeof err?.talk==='string') return err.talk
     // A connect while the last session is still closing (wave028 F1): never
     // reported as a network error. ui/servers.js BUSY has the same words.
     if (kind==='connect' && err?.message==='Busy') return BUSY
-    return errors[err.code] || (kind==='connect' && refusal(err)) || (err.message==='Identity locked' ? 'Your saved identity is locked. Open Identity to recover it.' : kind==='connect' ? 'Connection failed. Check server, password and nickname.' : 'Request failed. Check permissions and connection.')
-  }
-})
+    return errors[err.code] || (kind==='connect' && refusal(err)) || (err.message==='Identity locked' ? 'Your saved identity is locked. Open Identity to recover it.' : err.message==='Identity missing' ? IDENTITY_GONE : kind==='connect' ? 'Connection failed. Check server, password and nickname.' : 'Request failed. Check permissions and connection.')
+}
 ipcMain.on('opus',(e,bytes)=>{ if (trusted(e)) { try {active?.send(bytes)} catch { /* dropped while disconnecting */ } } })
 // Push-to-whisper: frames carry their targets and are revalidated against the
 // live roster each time; start/stop bracket the hold.
@@ -489,7 +515,7 @@ async function openWindow() {
     describe:err=>err?.name==='InvalidAddressError' ? 'Enter a hostname or IP with an optional port (1–65535).'
       : err instanceof HostMessageQuit ? `The server closed the connection with this message: ${plain(err.text,300) || '(no text)'}`
       : err?.message==='Busy' ? BUSY
-      : errors[err?.code] || refusal(err) || (err?.message==='Identity locked' ? 'Your saved identity is locked. Open Identity to recover it.' : 'Connection failed. Check server, password and nickname.')})
+      : errors[err?.code] || refusal(err) || (err?.message==='Identity locked' ? 'Your saved identity is locked. Open Identity to recover it.' : err?.message==='Identity missing' ? IDENTITY_GONE : 'Connection failed. Check server, password and nickname.')})
   provide('invite',invites.handle)
   provide('protocol',installProtocolHandler({app,userData}).handle)
   // A link the app was started with, once the page can show it.
