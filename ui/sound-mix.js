@@ -181,7 +181,7 @@ function mixer({ live = false, onTicks = () => {}, onVolume = () => {} } = {}) {
     empty.hidden = !!items.length
     all.hidden = perApp || !items.length
     allFader.set(choice.all)
-    full.textContent = atMax ? `${max} apps is the most one stream can share.` : ''
+    full.textContent = atMax ? `One stream can share up to ${max} apps.` : ''
     full.hidden = !atMax
   }
   return {
