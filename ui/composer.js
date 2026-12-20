@@ -5,13 +5,16 @@ import {displayName} from './user-notes.js'
 // @ name completion, and a pasted picture on its way to the channel's Files.
 // Everything here lives in memory and is gone on disconnect.
 
-// Longest message in UTF-8 bytes, the same for a channel, a private message
-// and a server broadcast. Measured on beta15: 8192 is accepted, 8193 is 1541.
-// session.mjs CHAT_BYTES has the same number and checks it again.
-export const CHAT_BYTES=8192
 const NEAR=800, MAX_KEPT=50, ROWS=50
 const encoder=new TextEncoder()
-export const byteLength=text=>encoder.encode(text).length
+// How many bytes over the limit a message is (0 or less: it fits), the same
+// for a channel, a private message and a server broadcast. 8192 UTF-8 bytes,
+// and 9100 as sent, where these characters take two: beta15 never answers a
+// longer line. session.mjs chatOver has the same numbers and checks again.
+export function overBy(text){
+  const bytes=encoder.encode(text).length, twice=text.match(/[\\/ |\x07\b\f\n\r\t\v]/g)?.length ?? 0
+  return Math.max(bytes-8192,bytes+twice-9100)
+}
 const count=n=>n.toLocaleString('en-US')
 const plural=(n,one)=>`${count(n)} ${one}${n===1?'':'s'}`
 function el(tag,cls='',text=''){ const n=document.createElement(tag); if(cls) n.className=cls; if(text) n.textContent=text; return n }
@@ -64,13 +67,13 @@ export function createComposer({api,$,warn,current,pause,denied,sent,open,media}
   $('typing').after(meter)
   let over=false
   function update(){
-    const used=byteLength(box.value), left=CHAT_BYTES-used, was=over
+    const left=0-overBy(box.value), was=over
     over=left<0
     meter.hidden=left>NEAR
     meter.classList.toggle('over',over)
     if(!meter.hidden){
-      meterText.textContent=over?`${plural(-left,'byte')} too long. Shorten it to send.`:`${count(used)} of ${count(CHAT_BYTES)} bytes`
-      meter.title='TeamSpeak counts bytes: emoji, accents and non-Latin letters take 2 to 4 each.'
+      meterText.textContent=over?`${plural(-left,'byte')} too long. Shorten it to send.`:`${plural(left,'byte')} left`
+      meter.title='TeamSpeak counts bytes: emoji, accents and non-Latin letters take 2 to 4 each. In a long message, spaces, slashes and line breaks take 2.'
     }
     if(over) $('send').setAttribute('aria-disabled','true'); else $('send').removeAttribute('aria-disabled')
     if(over) box.setAttribute('aria-invalid','true'); else box.removeAttribute('aria-invalid')
@@ -102,7 +105,7 @@ export function createComposer({api,$,warn,current,pause,denied,sent,open,media}
   async function send(){
     const {state,room}=current(), text=box.value
     if(!text.trim() || !room || !state || box.disabled) return
-    if(byteLength(text)>CHAT_BYTES){ update(); warn(`This message is ${plural(byteLength(text)-CHAT_BYTES,'byte')} too long. Shorten it to send.`); return }
+    if(overBy(text)>0){ update(); warn(`This message is ${plural(overBy(text),'byte')} too long. Shorten it to send.`); return }
     const to=destination()
     if(!to) return pause('Recipient unavailable.')
     box.value=''; at.close(); update()

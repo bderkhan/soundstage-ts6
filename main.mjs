@@ -1,4 +1,4 @@
-import {app, BrowserWindow, clipboard, dialog, ipcMain, Menu, protocol, session, shell} from 'electron'
+import {app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, protocol, session, shell} from 'electron'
 import {ErrorCode, floodWaitMs} from '@honeybbq/teamspeak'
 import {join} from 'node:path'
 import {pathToFileURL} from 'node:url'
@@ -450,7 +450,7 @@ async function openWindow() {
   pins=installPins({win,session:()=>active,clipboard})
   provide('pins',pins.handle)
   // [lane-chat] A picture pasted into the composer: read here on that paste only.
-  paste=installPaste({session:()=>active,clipboard})
+  paste=installPaste({session:()=>active,clipboard,nativeImage})
   provide('paste',paste.handle)
   identity.install({win,trusted,busy:()=>connecting || !!active})
   // [lane-admin-auth] The page asks booleans only ({saved:true} per address)

@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto'
 import {ErrorCode, floodWaitMs} from '@honeybbq/teamspeak'
-import {CHAT_BYTES} from './session.mjs'
+import {chatOver} from './session.mjs'
 import {FileNotice, uploadInternal} from './channel-files.mjs'
 
 // Composer, main side (Wave 030): what became of a message, and a pasted
@@ -17,7 +17,8 @@ export async function sendChat(session, arg) {
   if (!session?.live) return {error: 'Not connected.', delivery: 'unsent', code: 'offline'}
   const {text, room, ref} = arg ?? {}
   if (typeof text !== 'string' || !text.trim() || typeof room !== 'string') return {error: 'Nothing to send.', delivery: 'refused', code: 'empty'}
-  if (Buffer.byteLength(text) > CHAT_BYTES) return {error: LONG, delivery: 'refused', code: ErrorCode.ParameterInvalidSize}
+  const over = chatOver(text)
+  if (over > 0) return {error: `This message is ${over.toLocaleString('en-US')} byte${over === 1 ? '' : 's'} too long. Shorten it to send.`, delivery: 'refused', code: ErrorCode.ParameterInvalidSize}
   if (room.startsWith('dm:') ? session.bound({room, ref}) === undefined : room !== 'server' && room !== String(session.client.channelID))
     return room.startsWith('dm:') ? {error: GONE, delivery: 'refused', code: 'gone'} : {error: MOVED, delivery: 'refused', code: 'moved'}
   let written = false
@@ -33,7 +34,6 @@ export async function sendChat(session, arg) {
     return {error: 'The server didn’t answer.', delivery: 'unknown', code: 'timeout'}
   }
 }
-const LONG = `Messages can be up to ${CHAT_BYTES.toLocaleString('en-US')} bytes.`
 const GONE = 'They left the server or changed identity.'
 const MOVED = 'You’re in another channel now.'
 function refusal(err, room) {
@@ -56,7 +56,7 @@ function refusal(err, room) {
 // the channel's Files (never replacing a file), then writes a separate line
 // in the same channel. Nothing is tried before the user presses Upload, so a
 // missing upload right is the server's own refusal at that moment.
-const SIDE_MAX = 16384, PIXELS_MAX = 40e6, BYTES_MAX = 20e6, PREVIEW = {width: 640, height: 400}
+const SIDE_MAX = 16384, PIXELS_MAX = 40e6, BYTES_MAX = 20e6, RAW_MAX = 200e6, PREVIEW = {width: 640, height: 400}
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
 // What the bytes say they are: the PNG signature, then IHDR's size.
 export function pngSize(b) {
@@ -71,29 +71,49 @@ export const sizeText = n => n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.m
 // The line other clients show as plain text; ui/composer.js adds Show in Files.
 export const pictureLine = p => `[Soundstage Picture] ${p.name} · ${p.width}×${p.height} · ${sizeText(p.bytes)} · in this channel’s Files`
 
-export function installPaste({session, clipboard}) {
+// clipboard and nativeImage: Electron's (main.mjs passes them). Electron 45's
+// clipboard is asynchronous and has no readImage.
+export function installPaste({session, clipboard, nativeImage}) {
   let staged = null   // the one picture being previewed
+  let turn = 0        // a later paste, discard or disconnect beats a slow read
   function drop(ref) {
+    if (ref === undefined) turn++
     if (!staged || (ref !== undefined && staged.ref !== ref)) return
     staged.controller?.abort()
     staged = null
   }
-  function read() {
+  // The clipboard's PNG bytes (Chromium offers any copied bitmap as PNG), or
+  // null. No other type is ever asked for.
+  async function clipboardPng() {
+    for (const item of await clipboard.read()) {
+      if (!item.types.includes('image/png')) continue
+      const blob = await item.getType('image/png')
+      return blob.size > RAW_MAX ? {large: true} : Buffer.from(await blob.arrayBuffer())
+    }
+    return null
+  }
+  async function read() {
     const s = session()
     if (!s?.live) return {error: 'Not connected.'}
     if (staged?.controller) return {error: 'Finish the upload in progress first.'}
     drop()
-    const image = clipboard.readImage()
-    if (image.isEmpty()) return {error: 'No picture on the clipboard. To share a file, drop it on the chat.'}
-    const {width, height} = image.getSize()
-    if (width > SIDE_MAX || height > SIDE_MAX || width * height > PIXELS_MAX) return {error: 'This picture is too large to paste. Save it and upload the file instead.'}
+    const mine = turn, cid = s.client.channelID
+    let raw
+    try { raw = await clipboardPng() } catch { return {error: 'The clipboard can’t be read. Copy the picture again.'} }
+    if (mine !== turn || session() !== s || !s.live || s.client.channelID !== cid) return {error: 'Paste the picture again.', gone: true}
+    if (!raw) return {error: 'No picture on the clipboard. To share a file, drop it on the chat.'}
+    // The header says how big it decodes: checked before anything is decoded.
+    const claim = raw.large ? null : pngSize(raw)
+    if (raw.large || (claim && (claim.width > SIDE_MAX || claim.height > SIDE_MAX || claim.width * claim.height > PIXELS_MAX))) return {error: 'This picture is too large to paste. Save it and upload the file instead.'}
+    const image = claim && nativeImage.createFromBuffer(raw)
+    if (!image || image.isEmpty()) return {error: 'This picture can’t be read.'}
     // Always a fresh PNG: nothing else the clipboard held (metadata) is kept.
     const png = image.toPNG(), seen = pngSize(png)
     if (!seen) return {error: 'This picture can’t be read.'}
     if (png.length > BYTES_MAX) return {error: `This picture is ${sizeText(png.length)}. Pasted pictures can be up to ${sizeText(BYTES_MAX)}.`}
     const scale = Math.min(1, PREVIEW.width / seen.width, PREVIEW.height / seen.height)
     const small = scale < 1 ? image.resize({width: Math.max(1, Math.round(seen.width * scale)), height: Math.max(1, Math.round(seen.height * scale)), quality: 'good'}) : image
-    const cid = s.client.channelID, ch = s.client.view.channel(cid)
+    const ch = s.client.view.channel(cid)
     staged = {ref: randomUUID(), session: s, cid, png, ...seen, bytes: png.length, base: pictureName(new Date()), preview: small.toDataURL()}
     return {ref: staged.ref, channel: String(cid), channelName: String(ch?.name ?? 'channel').slice(0, 64), locked: !!ch?.hasPassword,
       name: staged.base + '.png', width: seen.width, height: seen.height, bytes: png.length, preview: staged.preview}

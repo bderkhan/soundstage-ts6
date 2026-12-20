@@ -4,7 +4,7 @@
 // from Unicode emoji-test.txt 15.1: fully-qualified emoji up to E15.0 in CLDR
 // order, without skin-tone variants. Sequences the local font draws as several
 // glyphs (for example country flags with Segoe UI Emoji) are left out.
-import {CHAT_BYTES,byteLength} from './composer.js'
+import {overBy} from './composer.js'
 const RECENT_STORE='soundstage.recentEmoji.v1', RECENT_MAX=24, RESULTS_MAX=200
 const SECTIONS=[
   ['recent','Recently used','\u{1F552}'],['people','Smileys & People','\u{1F600}'],['nature','Animals & Nature','\u{1F43B}'],
@@ -2189,8 +2189,8 @@ export function mountEmoji(composer,text,messages){
     const value=text.value
     const {start,end}=saved && saved.value===value ? saved : {start:text.selectionStart,end:text.selectionEnd}
     const next=value.slice(0,start)+entry.glyph+value.slice(end)
-    if(byteLength(next)>CHAT_BYTES)
-      return say(`No room: messages can be up to ${CHAT_BYTES.toLocaleString('en-US')} bytes.`)
+    if(overBy(next)>0)
+      return say('No room: the message would be too long.')
     remember(entry.glyph)
     if(keepOpen){
       text.setRangeText(entry.glyph,start,end,'end')

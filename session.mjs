@@ -4,9 +4,16 @@ import { createHash, randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createStreamAdapter } from './streams.mjs'
 import { watchModeration } from './moderation.mjs'
-// Longest text message in UTF-8 bytes, channel, private and broadcast alike:
-// beta15 takes 8192 and answers 8193 with 1541 (ui/composer.js has the same).
-export const CHAT_BYTES = 8192
+// How many bytes a text message is over the limit (0 or less: it fits),
+// channel, private and broadcast alike. Two limits, measured on beta15: 8192
+// UTF-8 bytes (8193 answers 1541), and a command line of about 9200 bytes as
+// sent, where space / \ | and line breaks take two. A longer line gets no
+// answer at all. 9100 leaves room for the rest of the line. The page counts
+// the same way (ui/composer.js overBy).
+export function chatOver(text) {
+  const bytes = Buffer.byteLength(text), twice = text.match(/[\\/ |\x07\b\f\n\r\t\v]/g)?.length ?? 0
+  return Math.max(bytes - 8192, bytes + twice - 9100)
+}
 
 const CONNECT_BUDGET = 18000
 const FLOOD_MARGIN = 250
@@ -285,7 +292,7 @@ export class Session {
       }
       return
     }
-    if (kind === 'chat' && typeof arg.text === 'string' && arg.text.trim() && Buffer.byteLength(arg.text)<=CHAT_BYTES) {
+    if (kind === 'chat' && typeof arg.text === 'string' && arg.text.trim() && chatOver(arg.text)<=0) {
       const {onSent} = arg // chat.mjs: told when the line was written
       if (arg.room === String(c.channelID)) return sendChannelMessage(c,arg.text,{onSent})
       if (arg.room === 'server') return sendServerMessage(c,arg.text,{onSent})
