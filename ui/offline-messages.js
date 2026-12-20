@@ -236,7 +236,7 @@ export function createOfflineMessages({api}){
   }
 
   // ---- Compose
-  let choice=null, timer, turn=0, draftId=0, active=-1, rows=[], roster='', records=[], loadingTo=false
+  let choice=null, chosen=null, timer, turn=0, draftId=0, active=-1, rows=[], roster='', records=[], loadingTo=false
   const canSearch=()=>state?.rights?.admin===true
   const stamp=()=>JSON.stringify([canSearch(),state.people.map(p=>[p.id,p.ref,p.channel]),state.channels.map(c=>[c.id,c.name,c.roster])])
   function collapse(){
@@ -244,7 +244,7 @@ export function createOfflineMessages({api}){
     active=-1
   }
   function resetTo(){
-    clearTimeout(timer); turn++; choice=null; records=[]; rows=[]; loadingTo=false
+    clearTimeout(timer); turn++; choice=null; chosen=null; records=[]; rows=[]; loadingTo=false
     collapse(); options.replaceChildren(); verified.replaceChildren(); chip.replaceChildren(); chip.hidden=true
     to.hidden=false; to.value=''; formError.replaceChildren()
   }
@@ -253,6 +253,8 @@ export function createOfflineMessages({api}){
     // Only a row from the live roster carries a ref. Never retarget by name
     // or by a reused client ID. Records and verified pastes bind to the UID.
     choice=p.ref?{client:p.id,ref:p.ref}:p.uid
+    // What the confirmation names: the chip's name and tail, never a full ID.
+    chosen={name:String(p.name ?? '').trim(),tail:String(p.uid ?? '').slice(-4)}
     const clear=el('button',{type:'button',class:'to__clear','aria-label':'Change recipient'},icon('close'))
     clear.onclick=()=>{ resetTo(); to.focus() }
     chip.append(personAvatar(p),el('bdi',{text:p.name}),el('small',{'data-sensitive':'uid',text:`…${p.uid.slice(-4)}`}),icon('check'),clear)
@@ -366,14 +368,18 @@ export function createOfflineMessages({api}){
     e.preventDefault()
     if(send.disabled) return
     if(!choice){ to.focus(); return }
-    const mine=draftId
+    const mine=draftId, who=chosen
     formError.replaceChildren(); send.disabled=cancel.disabled=subject.disabled=body.disabled=chip.inert=true; send.textContent='Sending…'
     const r=await request({op:'send',to:choice,subject:subject.value,body:body.value})
     if(mine!==draftId || !dialog.open) return
     send.disabled=cancel.disabled=subject.disabled=body.disabled=chip.inert=false; send.textContent='Send'
     if(r.error){ refuse(formError,r); formError.scrollIntoView({block:'nearest'}); return }
     toggleForm(false)
-    status.textContent=`Sent to ${r.value.to}.`
+    // "Sent to Sam (…ZwM=)." from the picked chip; the tail hides in
+    // Streamer Mode like the chip's. Never the full unique ID.
+    const tail=el('span',{'data-sensitive':'uid',text:`…${who?.tail ?? ''}`})
+    if(who?.name) status.replaceChildren('Sent to ',el('bdi',{text:who.name}),' (',tail,').')
+    else status.replaceChildren('Sent to unique ID ',tail,'.')
   }
 
   // ---- Connection life: shown while connected, one inbox check after joining.
