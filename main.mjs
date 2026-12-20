@@ -348,6 +348,9 @@ function requestError(err,kind) {
     if (err?.message==='Mic check') return 'End the private mic check first, then unmute.'
     // Request to speak (session.mjs talkRequest): its own plain refusals.
     if (kind==='talkRequest' && typeof err?.talk==='string') return err.talk
+    // [w031] Plain words for show/hide room people and Channel Commander.
+    if (kind==='roster' && typeof err?.roster==='string') return err.roster
+    if (kind==='commander' && typeof err?.commander==='string') return err.commander
     // A connect while the last session is still closing (wave028 F1): never
     // reported as a network error. ui/servers.js BUSY has the same words.
     if (kind==='connect' && err?.message==='Busy') return BUSY

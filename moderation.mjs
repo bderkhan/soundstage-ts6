@@ -1,6 +1,7 @@
 // Channel management and member moderation for one live Session. The server
 // decides every permission: requests go out as typed and refusals come back
 // in plain words. Nothing here grants, assumes or caches admin rights.
+import {addChannelClientPermission, addClientPermission, deleteChannelClientPermission, deleteClientPermission, listChannelClientPermissions, listClientPermissions, permissionByName} from '@honeybbq/teamspeak'
 import {addClientToServerGroup, addComplaint, banClient, CommandTimeoutError, createChannel, deleteAllComplaints, deleteChannel, deleteComplaint, editChannel, editClient, ErrorCode, floodWaitMs, getClientProperties, getServerGroupsByClient, GroupType, kickClient, listChannelGroups, listComplaints, listPermissions, listServerGroups, moveChannel, moveClient, NotConnectedError, pokeClient, Reason, removeClientFromServerGroup, setClientChannelGroup, updateClient} from '@honeybbq/teamspeak'
 import {getChannelDescription, muteClients, subscribeChannel, unmuteClients} from '@honeybbq/teamspeak/client'
 import {randomUUID} from 'node:crypto'
@@ -405,6 +406,91 @@ const operations={
     for (const [k,r] of session.complaintsSeen) if (all===true ? r.target===row.target : k===key) session.complaintsSeen.delete(k)
     return {name:row.name,all:all===true}
   },
+  // ---- Wave 031 (beta15 facts: work/builder/wave031/BETA15-FACTS.md)
+  // Priority speaker: b_client_is_priority_speaker by database ID, server-wide
+  // (client permission) or only while they are in one room (channel-client
+  // permission). The server shows the flag to everyone and attenuates nobody.
+  // Taking it away puts back exactly what was there before we set it.
+  async priority(session,arg) {
+    const c=session.client, p=memberOf(session,arg,SELF)
+    if (typeof arg.on!=='boolean' || (arg.scope!=='server' && arg.scope!=='channel')) throw new Refused('Invalid request.')
+    const perm=permissionByName('b_client_is_priority_speaker'), dbid=p.databaseID
+    const room=arg.scope==='channel' ? (arg.channel===undefined ? p.channelID : channelOf(session,arg.channel).id) : undefined
+    const key=`${arg.scope}:${dbid}:${room ?? ''}`
+    const prior=session.priorityPrior ??= new Map()
+    const read=async()=>{
+      const rows=room===undefined ? await listClientPermissions(c,dbid,COMMAND) : await listChannelClientPermissions(c,room,dbid,COMMAND)
+      const own=rows.find(r=>permissionName(session,r.permission)==='b_client_is_priority_speaker')
+      return own ? Number(own.value) : null
+    }
+    if (arg.on) {
+      // What was set by hand before (none = null); a list we may not read
+      // stays unknown and the later removal simply deletes ours.
+      if (!prior.has(key)) { try { prior.set(key,await read()) } catch (err) { if (floodWaitMs(err)!==undefined) throw err; prior.set(key,undefined) } }
+      if (room===undefined) await addClientPermission(c,dbid,perm,1,COMMAND)
+      else await addChannelClientPermission(c,room,dbid,perm,1,COMMAND)
+    } else {
+      const before=prior.get(key)
+      if (typeof before==='number') {
+        if (room===undefined) await addClientPermission(c,dbid,perm,before,COMMAND)
+        else await addChannelClientPermission(c,room,dbid,perm,before,COMMAND)
+      } else {
+        try {
+          if (room===undefined) await deleteClientPermission(c,dbid,perm,COMMAND)
+          else await deleteChannelClientPermission(c,room,dbid,perm,COMMAND)
+        } catch (err) { if (err?.code!==ErrorCode.DatabaseEmptyResult) throw err }
+      }
+      prior.delete(key)
+    }
+    return {name:short(p.nickname,60),on:arg.on,scope:arg.scope,channel:room===undefined ? null : short(c.view.channel(room)?.name ?? '',60)}
+  },
+  // Sibling order: after = '0' (first) or the id of a sibling it goes after.
+  // beta15: channeledit channel_order (channelmove to the same parent is 770).
+  async reorder(session,{channel:id,name,after}) {
+    const v=session.client.view, ch=channelOf(session,id,name)
+    let order=0n
+    if (after!=='0' && after!=='' && after!==undefined) {
+      const sib=channelOf(session,after)
+      if (sib.id===ch.id || sib.parentID!==ch.parentID) throw new Refused('Choose a channel next to it.')
+      order=sib.id
+    }
+    const siblings=v.children(ch.parentID), before=siblings[siblings.findIndex(s=>s.id===ch.id)-1]
+    if ((before?.id ?? 0n)===order) throw new Refused('Nothing changed.')
+    await editChannel(session.client,ch.id,{order},COMMAND)
+    return {name:short(ch.name,60)}
+  },
+  // Room facts an admin may change in one channeledit: voice quality (0-10),
+  // room + subrooms limit (-1 = no limit), delete delay of a temporary room
+  // (seconds) and the phonetic name. Only changed values are sent.
+  async roomSettings(session,arg) {
+    const ch=channelOf(session,arg.channel,arg.name), changes=arg.changes ?? {}, settings={}
+    if (changes.quality!==undefined) {
+      if (!Number.isInteger(changes.quality) || changes.quality<0 || changes.quality>10) throw new Refused('Choose a voice quality from 0 to 10.')
+      if (changes.quality!==ch.codecQuality) settings.codecQuality=changes.quality
+    }
+    if (changes.familyMax!==undefined) {
+      const n=changes.familyMax
+      if (!Number.isInteger(n) || n<-1 || n>10000) throw new Refused('Enter a limit from 0 to 10,000, or choose No limit.')
+      Object.assign(settings,n===-1 ? {isMaxFamilyClientsUnlimited:true,isMaxFamilyClientsInherited:false} : {maxFamilyClients:n,isMaxFamilyClientsUnlimited:false,isMaxFamilyClientsInherited:false})
+    }
+    if (changes.deleteDelay!==undefined) {
+      const s=changes.deleteDelay
+      if (!Number.isInteger(s) || s<0 || s>86400) throw new Refused('Enter a delay from 0 to 86,400 seconds.')
+      settings.deleteDelayMs=s*1000
+    }
+    if (changes.phonetic!==undefined) {
+      const ph=text(changes.phonetic,'phonetic name',30)
+      if (ph!==(ch.namePhonetic ?? '')) settings.namePhonetic=ph
+    }
+    if (!Object.keys(settings).length) throw new Refused('Nothing changed.')
+    try { await editChannel(session.client,ch.id,settings,COMMAND) }
+    catch (err) {
+      const denied=err?.code===ErrorCode.PermissionsClientInsufficient && permissionName(session,err.failedPermissionID ?? err.failedPermission)
+      if (denied==='i_channel_create_modify_with_temp_delete_delay') throw new Refused('This server doesn’t let you set a delete delay. Nothing was changed.')
+      throw err
+    }
+    return {name:short(ch.name,60)}
+  },
   // Group names and icons are not announced when they change: ask again
   // (guests may list groups), so the badge table follows.
   async refreshGroups(session) {
@@ -431,12 +517,45 @@ const plain={
   [ErrorCode.PermissionInvalidGroupID]:'That group no longer exists.',
   [ErrorCode.PermissionDefaultGroupForbidden]:'The server default group cannot be added or removed by hand.',
 }
-export function explain(err) {
+// A permission as a listing row ({permission:{id|name}}), an id or a name -> its name.
+export function permissionName(session,value) {
+  const p=value?.permission ?? value
+  if (typeof p==='string' && !/^\d+$/.test(p)) return p
+  const id=typeof p==='object' && p!==null ? (p.name ?? p.id) : p
+  if (typeof id==='string' && !/^\d+$/.test(id)) return id
+  return id===undefined || id===null ? undefined : session?.permissionName?.(String(id))
+}
+// What a refusal means, in plain words, by the permission the server named
+// (2568 carries failedPermissionID; guests may read permissionlist on beta15,
+// so the name is known). Unknown names keep the generic sentence; the raw id
+// and name travel separately as details (moderate().detail).
+const NEEDS={
+  b_client_ban_list:'see the ban list', b_client_ban_create:'ban people', b_client_kick_from_server:'kick people from the server',
+  b_client_kick_from_channel:'kick people from a channel', b_client_move:'move people', b_client_poke:'poke people',
+  b_client_use_channel_commander:'be Channel Commander', b_client_delete_dbproperties:'delete saved users',
+  b_virtualserver_client_dblist:'list everyone who has ever connected', b_virtualserver_client_dbsearch:'search everyone who has ever connected',
+  b_virtualserver_client_dbinfo:'see saved details about a user', b_virtualserver_servergroup_create:'create or copy server groups',
+  b_virtualserver_servergroup_client_list:'see who is in a server group', b_virtualserver_permission_find:'look up permissions',
+  b_client_permissionoverview_view:'see someone’s permissions', b_client_permissionoverview_own:'see your own permissions',
+  b_channel_create_child:'create or reorder channels inside another one', b_channel_modify_sortorder:'reorder channels',
+  i_channel_needed_subscribe_power:'see who is in that room', i_channel_create_modify_with_temp_delete_delay:'set a delete delay',
+  b_client_offline_textmessage_send:'send offline messages', b_virtualserver_modify_name:'rename the server',
+  i_ft_needed_file_upload_power:'upload files here', i_ft_needed_file_delete_power:'delete files here',
+  i_ft_needed_file_rename_power:'move or rename files here', i_ft_needed_directory_create_power:'create folders here',
+  i_ft_needed_file_browse_power:'browse files here', i_client_needed_whisper_power:'whisper to them',
+}
+export function explainDenied(session,err) {
+  const name=permissionName(session,err?.failedPermissionID ?? err?.failedPermission) ?? (/failed on (\w+)/.exec(String(err?.serverMessage ?? err?.message ?? ''))?.[1])
+  const id=err?.failedPermissionID ?? null
+  return {text:NEEDS[name] ? `This server doesn’t let you ${NEEDS[name]}.` : 'Permission denied by the server.', detail:{code:err?.code ?? null, permission:name ?? null, id:id===null ? null : Number(id)}}
+}
+export function explain(err,session) {
   if (err instanceof Refused) return err.message
   const wait=floodWaitMs(err)
   if (wait!==undefined) return `TeamSpeak is limiting requests. Try again in ${Math.max(1,Math.ceil(wait/1000))} s.`
-  // The voice protocol reports only a numeric permission ID; WebQuery names it.
-  if (err?.code===ErrorCode.PermissionsClientInsufficient) return `Permission denied by the server${typeof err.failedPermission==='string'?` (${err.failedPermission.slice(0,60)})`:''}.`
+  // The voice protocol reports only a numeric permission ID; the per-connection
+  // permissionlist (watchRights) names it.
+  if (err?.code===ErrorCode.PermissionsClientInsufficient) return explainDenied(session,err).text
   if (err?.code===ErrorCode.PermissionsInsufficientGroupPower || err?.code===ErrorCode.PermissionsInsufficientPermissionPower) return 'Permission denied by the server: your permission power is too low for this person or setting.'
   if (plain[err?.code]) return plain[err.code]
   if (err instanceof CommandTimeoutError) return 'The server did not answer in time. The action may still have taken effect.'
@@ -457,7 +576,10 @@ export async function moderate(session,arg) {
   catch (err) {
     const named=floodWaitMs(err)
     if (named!==undefined) session.floodUntil=Math.max(session.floodUntil ?? 0,Date.now()+named+250)
-    return {error:explain(err)}
+    // detail: the raw refusal (code + permission name/id) for an expandable
+    // "Details" line; the sentence above stays plain words.
+    const detail=typeof err?.code==='number' ? (err.code===ErrorCode.PermissionsClientInsufficient ? explainDenied(session,err).detail : {code:err.code,permission:null,id:null}) : undefined
+    return {error:explain(err,session),...(detail && {detail})}
   }
 }
 
@@ -531,7 +653,11 @@ function watchRights(session) {
   session.rights=()=>{
     if (!asked && session.live) { asked=true; void load() }
     if (!names || !values.size) return {known:false}
-    for (const [id,value] of values) if (value>0 && SERVER_RIGHT.test(names.get(id) ?? '')) return {known:true,admin:true}
-    return {known:true,admin:false}
+    // Pushed UI rights the page offers controls for (Wave 031). Absent from
+    // the pushed set = unknown (undefined), never assumed.
+    const pushed=name=>{ for (const [id,value] of values) if (names.get(id)===name) return value>0; return undefined }
+    const extra={commander:pushed('b_client_use_channel_commander')}
+    for (const [id,value] of values) if (value>0 && SERVER_RIGHT.test(names.get(id) ?? '')) return {known:true,admin:true,...extra}
+    return {known:true,admin:false,...extra}
   }
 }

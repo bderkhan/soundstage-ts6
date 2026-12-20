@@ -8,7 +8,9 @@
 import {addBan, addPrivilegeKey, addTempPassword, deleteBan, deletePrivilegeKey, deleteTempPassword, editServer, ErrorCode, floodWaitMs, getServerGroupsByClient, getServerInfo, GroupType, listBans, listChannelGroups, listPrivilegeKeys, listServerGroups, listTempPasswords, PrivilegeKeyType, usePrivilegeKey} from '@honeybbq/teamspeak'
 import {getServerVariables} from '@honeybbq/teamspeak/client'
 import {randomBytes} from 'node:crypto'
+import {addClientToServerGroup, copyServerGroup, deleteServerGroup, listServerGroupClients, removeClientFromServerGroup, renameServerGroup} from '@honeybbq/teamspeak'
 import {explain} from './moderation.mjs'
+import {directorySeen} from './offline-messages.mjs'
 
 class Refused extends Error {}
 const MEMBERS=32
@@ -241,6 +243,60 @@ const operations={
     return {}
   },
 
+  // ---- Wave 031: server group lifecycle (admin). Copy a group with its
+  // permissions (beta15: copying Guest keeps guest rights for members, an
+  // empty new group would strip them), rename, delete (a group with members
+  // needs force: 2567 otherwise), list members, add or remove someone by the
+  // database ID of a directory row (offline people too).
+  async groupMembers(session,{group}) {
+    const g=regularServerGroup(session,group)
+    let list
+    try { list=await listServerGroupClients(session.client,g.id,{...options(session),names:true}) }
+    catch (err) { if (err?.code===ErrorCode.DatabaseEmptyResult) list=[]; else throw new Refused(denied(err,'Listing group members','b_virtualserver_servergroup_client_list')) }
+    const members=list.slice(0,500).map(m=>({dbid:String(m.databaseID),name:text(m.nickname ?? '',64),uid:text(m.uid ?? '',64)}))
+    const known=directorySeen.get(session) ?? new Map()
+    for (const m of members) if (m.uid) known.set(m.dbid,m.uid)
+    directorySeen.set(session,known)
+    return {group:String(g.id),name:text(g.name,64),members,total:list.length}
+  },
+  async copyGroup(session,{from,name}) {
+    const source=regularServerGroup(session,from)
+    if (typeof name!=='string' || !name.trim() || [...name.trim()].length>30) throw new Refused('Enter a group name (up to 30 characters).')
+    if ([...session.client.view.serverGroups.values()].some(g=>g.type===GroupType.Regular && g.name===name.trim())) throw new Refused('A group with this name already exists.')
+    try { await copyServerGroup(session.client,source.id,0n,name.trim(),GroupType.Regular,options(session)) }
+    catch (err) { throw new Refused(denied(err,'Creating a group','b_virtualserver_servergroup_create')) }
+    return {name:name.trim(),from:text(source.name,64)}
+  },
+  async renameGroup(session,{group,name}) {
+    const g=regularServerGroup(session,group)
+    if (typeof name!=='string' || !name.trim() || [...name.trim()].length>30) throw new Refused('Enter a group name (up to 30 characters).')
+    if (name.trim()===g.name) throw new Refused('Nothing changed.')
+    try { await renameServerGroup(session.client,g.id,name.trim(),options(session)) }
+    catch (err) { throw new Refused(denied(err,'Renaming a group','b_virtualserver_servergroup_rename')) }
+    return {name:name.trim()}
+  },
+  async deleteGroup(session,{group,name,force}) {
+    const g=regularServerGroup(session,group)
+    if (name!==g.name) throw new Refused('This group changed since you opened it. Review it and try again.')
+    try { await deleteServerGroup(session.client,g.id,{...options(session),force:force===true}) }
+    catch (err) {
+      if (err?.code===2567) throw new Refused(`${text(g.name,64)} still has members. Delete it anyway to remove them from it.`)
+      throw new Refused(denied(err,'Deleting a group','b_virtualserver_servergroup_delete'))
+    }
+    return {name:text(g.name,64)}
+  },
+  async groupMember(session,{group,dbid,uid,member}) {
+    const g=regularServerGroup(session,group)
+    if (typeof member!=='boolean' || !idText(dbid) || directorySeen.get(session)?.get(dbid)!==uid) throw new Refused('Choose someone from the list again.')
+    try { await (member ? addClientToServerGroup : removeClientFromServerGroup)(session.client,g.id,BigInt(dbid),options(session)) }
+    catch (err) {
+      if (member && err?.code===ErrorCode.PermissionDuplicateEntry) throw new Refused('They are already in this group.')
+      if (!member && err?.code===ErrorCode.DatabaseEmptyResult) throw new Refused('They are not in this group.')
+      throw new Refused(denied(err,'Changing group members',member ? 'i_group_member_add_power' : 'i_group_member_remove_power'))
+    }
+    return {member}
+  },
+
   // ---- Server information, and the name and welcome message.
   async serverInfo(session) {
     const c=session.client, out={source:null, notes:[]}
@@ -291,6 +347,14 @@ const operations={
   },
 }
 
+// A regular server group the page named by id (from the view's group list).
+function regularServerGroup(session,id) {
+  if (!idText(id)) throw new Refused('Invalid group.')
+  const g=session.client.view.serverGroups.get(BigInt(id))
+  if (!g) throw new Refused('This group no longer exists.')
+  if (g.type!==GroupType.Regular) throw new Refused('Only regular groups can be changed here.')
+  return g
+}
 // Channels as the page may name them for keys and invites.
 function channelList(session) {
   const v=session.client.view, out=[]
@@ -298,7 +362,7 @@ function channelList(session) {
   visit(v.children(),0)
   return out
 }
-const CHANGES={unban:'change',banUID:'change',addPrivilegeKey:'keyChange',deletePrivilegeKey:'keyChange',addTempPassword:'tempChange',deleteTempPassword:'tempChange'}
+const CHANGES={copyGroup:'groupChange',renameGroup:'groupChange',deleteGroup:'groupChange',groupMember:'groupChange',unban:'change',banUID:'change',addPrivilegeKey:'keyChange',deletePrivilegeKey:'keyChange',addTempPassword:'tempChange',deleteTempPassword:'tempChange'}
 
 export async function administer(session,arg) {
   if (!session?.live) return {error:'Not connected.'}
