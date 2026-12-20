@@ -1,6 +1,7 @@
 // The top bar's ⋯ menu and fit ladder (shell-nav-ux-027 Option A).
-// - One bar, the same slots in every view; ⋯ always holds the same four
-//   items: Channel info, AI agents, Search this conversation, Invite. Each
+// - One bar, the same slots in every view; ⋯ always holds the same five
+//   items: Channel info, AI agents, Search this conversation, Notifications,
+//   Invite. Each
 //   item presses the feature's own (visually hidden) button, so every
 //   feature keeps its own opener logic. An item that can't be used here is
 //   disabled with the reason, never left out.
@@ -18,7 +19,7 @@ const LEVELS=['fit1','fit2','fit3','fit4','fit5','fit6','fit7','fit8','fit9']
 export function mountCallHeader({$,main,connected=()=>true}){
   const header=/** @type {HTMLElement} */(document.querySelector('article > header'))
   const more=/** @type {HTMLButtonElement} */($('viewMore'))
-  glyph(more,'more','More: channel info, AI agents, search, invite')
+  glyph(more,'more','More: channel info, AI agents, search, notifications, invite')
   const menu=document.createElement('div')
   menu.id='viewMoreMenu'; menu.className='viewMenu'; menu.popover='auto'
   menu.setAttribute('role','menu'); menu.setAttribute('aria-label','More')
@@ -30,6 +31,8 @@ export function mountCallHeader({$,main,connected=()=>true}){
   const ITEMS=[['channelInfo',null,'Channel info','info','Connect to a server to see channel info'],
     ['aiBtn','callAiBtn','AI agents','bot','Connect to a server to summon an agent'],
     ['chatSearchOpen',null,'Search this conversation','search','Open a conversation to search it'],
+    // All messages, Mentions only, Nothing and Snooze for it (ui/notify.js).
+    ['notifyOpen',null,'Notifications','bell','Open a conversation to set its notifications'],
     // Invite has no button of its own any more (it moved into the server
     // menu, Wave 029): this row opens the same Invite people dialog.
     ['invite',null,'Invite people','user-plus','Connect to a server to invite people']]

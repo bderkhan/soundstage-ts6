@@ -2,7 +2,8 @@ import {overlayPrefs,overlayHotkey} from './prefs.js'
 // Overlay section of Voice settings, and the overlay's feed. The main
 // process opens the overlay window only while it is enabled and you are
 // connected; this page sends it the voice roster (on speaking edges and
-// roster changes only) and chat toasts, and nothing while it is closed.
+// roster changes only) and the toasts ui/notify.js decided on, and nothing
+// while it is closed.
 const keyLabel=accelerator=>accelerator.replace('CommandOrControl','Ctrl').replace('Control','Ctrl')
 export function createOverlay({api,$,warn}){
   let status={open:false,editing:false,hotkey:'',hotkeyError:''}, displays=[], rebinding=false
@@ -135,13 +136,13 @@ export function createOverlay({api,$,warn}){
       for(const id of liveIds) live.add(id)
       feed()
     },
-    // A new chat message; nothing when you are already reading that conversation.
-    chat(m,reading){
-      const p=overlayPrefs.get()
-      if(!status.open || !state || !p.toasts || m.own || reading) return
-      const dm=m.room.startsWith('dm:')
-      if(!dm && m.room!==state.channel) return
-      api.overlayFeed('toast',{kind:dm?'dm':'channel',author:m.author,text:p.hideText?'':m.text})
+    // Chat toasts can show now, and whether they may carry the message text.
+    get toasts(){ return status.open && !!state && overlayPrefs.get().toasts },
+    get text(){ return !overlayPrefs.get().hideText },
+    // One alert, already decided (ui/notify.js): {kind, author, text}. What
+    // Streamer Mode hides is not in it: kind 'private' has neither.
+    toast({kind,author='',text=''}){
+      if(status.open && state) api.overlayFeed('toast',{kind,author,text})
     },
     reset(){
       state=null; sent=''

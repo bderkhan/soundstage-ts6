@@ -1,0 +1,47 @@
+/* Message alerts and per-conversation notifications (Wave 030,
+   ui/notify.js). On Air tokens only. */
+
+/* The alert in this window: under the top bar, clear of the composer and
+   Clip That's corner. One button (who, where, words) and Dismiss. */
+#notifyToast{position:fixed;z-index:45;inset-inline-end:16px;top:60px;width:min(320px,calc(100vw - 32px));grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:4px;padding:4px}
+#notifyToast[hidden]{display:none}
+#notifyToast .nt-open{display:grid;grid-template-columns:minmax(0,auto) minmax(0,1fr);gap:2px 8px;align-items:baseline;width:100%;padding:8px;border-radius:var(--oa-r-ctl);background:none;color:var(--oa-ink);text-align:start;font-weight:400}
+#notifyToast .nt-open:hover{background:var(--oa-s3)}
+#notifyToast b{font-size:13.5px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#notifyToast small{font-size:12px;color:var(--oa-ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#notifyToast .nt-open>span{grid-column:1/-1;font-size:13px;line-height:1.4;color:var(--oa-ink2);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
+#notifyToast .nt-open>span[hidden]{display:none}
+#notifyToast .nt-shut{width:32px;height:32px;padding:8px}
+#notifyToast :focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:-2px}
+
+/* Conversation menu: 248 px like a person's; the plain rows have no icon. */
+.nt-head{display:grid;gap:2px;padding:6px 9px 4px;min-width:0}
+.nt-head b{font-size:14px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nt-head small{font-size:12px;line-height:1.35;color:var(--oa-ink2)}
+.nt-head small[hidden]{display:none}
+.nt-h{padding:4px 9px 2px;font-size:12px;font-weight:600;color:var(--oa-ink3)}
+#modMenu.nt-menu .av-item.nt-row{grid-template-columns:minmax(0,1fr) auto;column-gap:8px;min-height:30px}
+#modMenu.nt-menu .av-item.nt-row>span[aria-hidden=true]:first-child{display:none}
+
+/* Sidebar: off or snoozed, and its count stops asking for you. */
+.nt-mark{display:grid;place-items:center;flex:none;width:16px;height:16px;margin-inline-start:auto;color:var(--oa-ink3)}
+.nt-mark .icon{width:14px;height:14px}
+#sidebar .nt-mark~.count{margin-inline-start:0}
+#sidebar .nt-quiet .count:not(.mention){background:var(--oa-s4);color:var(--oa-ink)}
+.dmRow:is(:hover,:focus-within) .nt-mark{visibility:hidden}
+
+/* Option rows without a sub-line keep their label beside the check. */
+#modMenu.nt-menu .av-opt{display:grid;justify-content:stretch;gap:0 10px;padding:6px 9px}
+
+/* Settings › Notifications and chat › Message alerts (as #notifyPrefs). */
+#settings #notifyAlerts.settingsGroup{margin-top:22px}
+#notifyAlerts label{display:grid;grid-template-columns:auto 1fr;gap:2px 9px;align-items:center;margin:10px 0 0;font-weight:500;cursor:pointer}
+#notifyAlerts input{inline-size:17px;block-size:17px;margin:0;padding:0;accent-color:var(--oa-plate);cursor:pointer}
+#notifyAlerts small{grid-column:2;text-align:start;color:var(--oa-ink2);font-weight:400}
+#notifyAlerts p{margin:10px 0 0;font-size:var(--oa-t-13);line-height:1.4;color:var(--oa-ink2)}
+#notifyAlerts label:has(:disabled){cursor:default}
+#notifyAlerts label:has(:disabled) input{cursor:default;opacity:.5}
+#ntState:empty{display:none}
+
+/* Settings › Streamer Mode: what is hidden without a switch. */
+.smAlways .smWords{display:block;margin-top:2px;font-size:var(--oa-t-12);line-height:1.4;color:var(--oa-ink2)}

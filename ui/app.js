@@ -29,6 +29,7 @@ import {mountUpdateHome} from './update-home.js'
 import {createOverlay} from './overlay-control.js'
 import {createChatSearch} from './chat-search.js'
 import {createUnread} from './unread.js'
+import {createNotify} from './notify.js' // [lane-notify] one alert decision, per-conversation modes
 import {createUserPop} from './user-pop.js'
 import {createAvatars} from './avatars.js'
 import {createOfflineMessages} from './offline-messages.js'
@@ -86,7 +87,7 @@ const desktop=createDesktop({api,$,onQuitAsk:ask=>behavior ? behavior.quitAsk(as
 const identity=createIdentity({api,openers:[$('identitySettings')]})
 // The user menu (right-click / Shift+F10 on anyone) reaches back into the
 // app for direct messages, Watch, avatars and the whisper list.
-const moderation=createModeration({api,select:id=>select(id),onPoke:()=>chimes.play('poke'),user:{
+const moderation=createModeration({api,select:id=>select(id),onPoke:v=>notify.poke(v),user:{
   openDM:p=>{
     if(!state?.people.some(q=>q.id===p.id && q.ref===p.ref)) return warn(`${p.name} is no longer connected.`)
     const key='dm:'+p.id;threads.set(key,p.name);select(key)
@@ -443,7 +444,10 @@ const unreadCount=id=>reader.count(id)
 // copies keep the real server nickname.
 const shown=p=>p.id===state?.self?p.name:userNotes.displayName(p)
 const dmPerson=id=>state?.people.find(p=>'dm:'+p.id===id && p.name===threads.get(id))
-const roomLabel=id=>id==='server'?'Server broadcast':dmPerson(id)?shown(dmPerson(id)):threads.get(id)
+// [lane-notify] A channel you were in earlier: what you received there can be
+// read again without going back; writing needs the channel itself.
+const pastChannel=id=>!!state && /^\d+$/.test(id ?? '') && id!==state.channel
+const roomLabel=id=>id==='server'?'Server broadcast':dmPerson(id)?shown(dmPerson(id)):threads.get(id) ?? (pastChannel(id)?state.channels.find(c=>c.id===id)?.name:undefined)
 const channelName=()=>state?.channels.find(c=>c.id===state.channel)?.name || 'channel'
 function warn(text,informational=false){
   // A background progress update must not replace an actionable error.
@@ -475,7 +479,7 @@ function reset(){
   userPop.reset(); search.reset(); autoJoin=null
   whisper.reset()
   idle.reset()
-  extras.reset(); chimes.detach(); pro.reset(); pins?.reset()
+  extras.reset(); chimes.detach(); pro.reset(); pins?.reset(); notify.reset()
   media.reset(); clipAsk.reset()
   tree.reset()
   call?.destroy();call=null
@@ -743,8 +747,17 @@ const userPop=createUserPop({api,state:()=>state,avatar,server:()=>servers.curre
   role:p=>roleOf(state,p),becomeAdmin:from=>becomeAdmin.open(from)})
 // Ctrl+F in the visible conversation.
 const search=createChatSearch({$,current:()=>({state,room}),visible:()=>main.dataset.sh==='connected' && !$('conversation').hidden,changed:()=>reader.check()})
-// First unread / Latest and the New messages line (Wave 029).
-const reader=createUnread({$,current:()=>({room}),searching:()=>search.busy,changed:()=>{ if(state) channels() }})
+// The strip above the composer and the New messages line (Wave 029, 030).
+const reader=createUnread({$,current:()=>({room}),searching:()=>search.busy,changed:()=>{ if(state) channels() },
+  // [lane-notify] Catch-up: showing a conversation never joins or moves you.
+  order:()=>!state?[]:[state.channel,...[...history.keys()].filter(id=>pastChannel(id) && state.channels.some(c=>c.id===id)),...[...threads.keys()].filter(id=>id.startsWith('dm:')),'server'],
+  go:(id,chat)=>{ if(chat && id===state.channel) openChannelChat(); else select(id) },
+  label:id=>/^\d+$/.test(id)?'#'+(state?.channels.find(c=>c.id===id)?.name || 'channel'):roomLabel(id) || 'this conversation',
+  quiet:id=>notify.quiet(id),say:text=>moderation.say(text)})
+// [lane-notify] Sounds, alerts here, overlay toasts and desktop notifications.
+const notify=createNotify({$,api,reader,overlay,current:()=>({state,room,visible:$('conversation').checkVisibility()}),
+  label:id=>/^\d+$/.test(id)?'#'+(state?.channels.find(c=>c.id===id)?.name || 'channel'):roomLabel(id) || 'Direct message',
+  say:text=>moderation.say(text),sharing:()=>!$('stopShare').hidden})
 const whisper=createWhisper({api,warn,activity:speaking,voice:()=>voice,state:()=>state,pttCode:()=>ptt.code})
 // [lane-talk] Moderated voice: Listen only + Request to speak (ui/talk-request.js).
 const talk=createTalkRequest({api,warn,state:()=>state,inVoice:()=>inVoice && !voiceBusy})
@@ -865,6 +878,7 @@ async function start(record,save,send,{muted=false}={}){
     void output.check()
     // Collapsed channels saved for this server come back with its tree.
     void tree.server(record.address)
+    notify.connect(record.address)
     // The default channel goes with the connect request (you land there,
     // voice off); the first roster only checks you did.
     autoJoin=record.defaultChannel?{name:record.defaultChannel,voice}:null
@@ -1127,6 +1141,7 @@ function syncNav(){
     if($(id).textContent!==label) $(id).textContent=label
   }
   $('deniedSwitch').title=`Move your message to #${name} and send it there`
+  notify.paint()
 }
 function pauseChat(reason){
   select(null,{keepView:true})
@@ -1264,7 +1279,7 @@ function channels(){
     const n=unreadCount(id), row=el('div','','dmRow'), name=roomLabel(id)
     const thread=button(name,()=>select(id),room===id)
     if(name!==real) thread.firstChild.title=userNotes.title(dmPerson(id))
-    thread.classList.add('dm'); thread.prepend(avatar(real,state.people.find(p=>'dm:'+p.id===id)))
+    thread.classList.add('dm'); thread.dataset.room=id; thread.prepend(avatar(real,state.people.find(p=>'dm:'+p.id===id)))
     thread.classList.toggle('unread',!!n)
     if(room===id) thread.setAttribute('aria-current','page')
     if(n) thread.append(el('span',n>99?'99+':String(n),'count'))
@@ -1311,8 +1326,9 @@ function render(){
   $('title').textContent=!room?'No conversation selected':roomLabel(room) || ch?.name || 'Channel'
   $('title').title=dmPerson(room)?userNotes.title(dmPerson(room)):$('title').textContent
   $('topic').classList.toggle('private',!!room?.startsWith('dm:'))
-  $('topic').textContent=!room?'':room===state.channel?(ch?.topic==='Default Channel has no topic'?'':ch?.topic || ''):room==='server'?'Everyone on this server · usually admins only':'Private message'
-  $('text').placeholder=room?'Message '+(room===state.channel?'#':'')+$('title').textContent:'Select a conversation to send'
+  $('topic').textContent=!room?'':room===state.channel?(ch?.topic==='Default Channel has no topic'?'':ch?.topic || ''):room==='server'?'Everyone on this server · usually admins only':pastChannel(room)?'You’re not in this channel now':'Private message'
+  $('text').placeholder=pastChannel(room)?`Join #${$('title').textContent} to write here`:room?'Message '+(room===state.channel?'#':'')+$('title').textContent:'Select a conversation to send'
+  $('text').disabled=$('send').disabled=!room || pastChannel(room)
   extras.scope()
   fitPlaceholder()
   $('people').replaceChildren(); $('stage').replaceChildren()
@@ -1935,8 +1951,8 @@ api.listen((kind,value)=>{
     // Who wrote it (UID), for their local nickname; own messages keep yours.
     if(!value.own) value.uid=state?.people.find(p=>p.id===value.from && p.name===value.author)?.uid ?? ''
     extras.received(value)
-    // Quiet mode holds back overlay chat toasts (chimes check it themselves).
-    if(!chimes.quiet) overlay.chat(value,room===id && $('conversation').checkVisibility() && document.hasFocus())
+    // [lane-notify] One decision: sound, alert, overlay toast, desktop notification.
+    notify.message(value)
     const list=history.get(id)||[]
     value.at=Date.now()
     value.time=appearance.time(value.at)
