@@ -64,7 +64,7 @@ export const prefs={
 //   pttReleaseMs  push to talk keeps sending this long after release (0-1000)
 //   ducking       stream audio is lowered by this % while others talk (0-80, 0 = off)
 //   notifyVolume  notification and feedback tone volume, % (0-100)
-//   quietMode     do not disturb: no chimes and no overlay chat toasts
+//   quietMode     do not disturb: no chimes, message alerts, overlay toasts or desktop notifications
 //   muteSounds    short tones when you mute, unmute, deafen or undeafen
 const audioProEntry='soundstage.audioPro.v1'
 export const audioProDefaults=Object.freeze({inputGain:100,pttReleaseMs:200,ducking:0,notifyVolume:70,quietMode:false,muteSounds:true})

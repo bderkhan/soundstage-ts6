@@ -86,6 +86,7 @@
       "editor-preload.cjs",
       "server-clips-admin.mjs",
       "pins.mjs",
+      "notifications.mjs",
       "ai-providers/**/*",
       "ui/**/*",
       "!**/*.md",

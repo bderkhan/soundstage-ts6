@@ -39,6 +39,12 @@ const ROWS=[
   {cats:['ai-key','banner'],label:'AI agent keys and server banners'},
   {chimes:true,label:'Notification sounds'},
 ]
+// Not a choice: overlay toasts (overlay.mjs cleanToast) and desktop
+// notifications (notifications.mjs) while Streamer Mode is on.
+const ALWAYS=[
+  [{id:'smOverlay'},'Game overlay','Names and message text are hidden in overlay toasts while Streamer Mode is on.'],
+  [{id:'smDesktop'},'Desktop notifications','They say only “New message” while Streamer Mode is on.'],
+]
 const NOTE={
   win:'Hidden windows also turn black in your own recordings and remote-desktop apps. The browser pop-out viewer can’t be hidden. Shares started in OBS or Discord aren’t detected, so turn this on yourself.',
   linuxLead:'Linux can’t hide windows from screen capture.',
@@ -53,6 +59,7 @@ const TAGS=[
   ['.adminBans .adminValue','uid ip'],
   ['.adminSecretValue, .adminMasked','invite password'],
   ['.inboxText, #inboxBody, .inboxSubject, .inboxReadSubject','dm'],
+  ['#modAlert :is(.modPoke, .modOlder)>bdi','dm'],  // poke text
 ]
 const REVEAL_MS=10000
 
@@ -113,7 +120,8 @@ export function mountStreamer({context,warn}){
   slot.replaceChildren(el('div',{class:'oa smPage'},status,pair,
     el('div',{class:'smCols'},
       el('section',{'aria-labelledby':'smTurnOn'},el('h4',{class:'smSect',id:'smTurnOn',text:'Turn on'}),auto.row,hideWin.row,note),
-      el('section',{'aria-labelledby':'smHideHead'},el('h4',{class:'smSect',id:'smHideHead',text:'Hide'}),...checks.map(c=>c.row)))))
+      el('section',{'aria-labelledby':'smHideHead'},el('h4',{class:'smSect',id:'smHideHead',text:'Hide'}),...checks.map(c=>c.row),
+        ...ALWAYS.map(([at,label,words])=>el('div',{class:'smRow smAlways',...at},el('span',{class:'smLabel'},label,el('span',{class:'smWords',text:words})),el('small',{text:'Always'})))))))
 
   // ---- Paint from the engine's state
   function paint(){
@@ -200,7 +208,7 @@ export function mountStreamer({context,warn}){
   // ---- Direct messages: select a hidden message to read it for 10 s.
   document.addEventListener('click',e=>{
     if(!streamer.hidden('dm')) return
-    const node=e.target.closest?.('#messages [data-sensitive~="dm"], .inboxText[data-sensitive~="dm"]')
+    const node=e.target.closest?.('#messages [data-sensitive~="dm"], .inboxText[data-sensitive~="dm"], #modAlert [data-sensitive~="dm"]')
     if(!node) return
     const cats=node.getAttribute('data-sensitive')
     node.removeAttribute('data-sensitive'); node.setAttribute('data-sensitive-shown',cats)

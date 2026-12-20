@@ -82,13 +82,22 @@ function report(){
   shown=now
   api.content(now)
 }
+const KINDS={dm:'Direct message',channel:'Channel',server:'Server broadcast',poke:'Poke'}
+const HIDDEN='Hidden while Streamer Mode is on. Open Soundstage to read it.'
+const EMPTY={dm:'Sent you a message',poke:'Poked you',private:HIDDEN,privatePoke:HIDDEN,clip:'Clip saved'}
+function clear(){
+  for(const node of [...$('toasts').children]) if(node.kind!=='clip') node.remove()
+  report()
+}
 function toast({kind,author,text}){
   if(!view.toasts) return
-  const node=el('div','toast'), who=el('b','',author)
-  // A Clip That line is signed "Clip That" already; chat lines name their kind.
-  if(kind!=='clip') who.append(el('small','',kind==='dm'?'Direct message':'Channel'))
+  const node=el('div','toast'), who=el('b','',kind==='private'?'New direct message':kind==='privatePoke'?'New poke':author || 'New message')
+  node.kind=kind
+  // A Clip That line is signed "Clip That" already; chat lines name their
+  // kind. A private one (Streamer Mode) says only that something arrived.
+  if(KINDS[kind]) who.append(el('small','',KINDS[kind]))
   node.append(who)
-  node.append(el('span','',text || (kind==='dm'?'Sent you a message':kind==='clip'?'Clip saved':'New message')))
+  node.append(el('span','',text || EMPTY[kind] || (author ? 'New message' : HIDDEN)))
   const box=$('toasts')
   box.append(node)
   while(box.childElementCount>TOASTS) box.firstElementChild.remove()
@@ -116,6 +125,7 @@ api.listen((kind,value)=>{
   if(kind==='view') view={...view,...value}
   else if(kind==='roster') roster=value
   else if(kind==='toast') return toast(value)
+  else if(kind==='clear') return clear()
   render()
 })
 render()

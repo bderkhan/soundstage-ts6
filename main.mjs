@@ -49,6 +49,8 @@ import {installClips} from './clips.mjs' // [lane-clips]
 import {installPins} from './pins.mjs' // [lane-pins] shared channel pins (Wave 030)
 let pins // [lane-pins]
 let clips // [lane-clips]
+import {installNotifications} from './notifications.mjs' // [lane-notify] optional desktop notifications
+let notifications // [lane-notify]
 // [lane-admin-auth] Saved server (and opt-in channel) passwords, encrypted,
 // main process only; endpoints computed here, never taken from the page.
 import {createServerPasswords} from './server-passwords.mjs'
@@ -99,6 +101,7 @@ const SEAMS={
   'server-clips':{},
   editor:{state:{open:false}},
   pins:{},
+  notify:{state:{supported:false}},
 }
 const provided=new Map()
 function provide(channel,handler) {
@@ -152,6 +155,8 @@ async function leave() {
   // [lane-B] [lane-C] icon transfers and banner fetches stop; images forgotten.
   icons?.reset()
   branding?.reset()
+  // [lane-notify] Message notifications of this connection close with it.
+  notifications?.clear()
   // [lane-ai] Companions leave first (bounded 2.5 s), provider sockets close.
   await aiRuntime?.dismissAll('left')
   resetMedia()
@@ -449,7 +454,7 @@ async function openWindow() {
   // [lane-admin-auth] The page asks booleans only ({saved:true} per address)
   // and removes entries on a gesture; nothing is read before it asks.
   passwords.install({trusted})
-  overlay=installOverlay({win,trusted,isLive:()=>!!active?.live,hotkeyChanged:()=>desktop?.sync()})
+  overlay=installOverlay({win,trusted,isLive:()=>!!active?.live,hotkeyChanged:()=>desktop?.sync(),streaming:()=>!!streamer?.armed})
   // Tray, close to tray, global hotkeys, startup entry, quit confirmation:
   // all off by default (Settings › Behavior). Quit from the tray disconnects
   // first, then quits. launch: what this process was started with, for the
@@ -485,6 +490,12 @@ async function openWindow() {
   streamer=installStreamer({win,userData})
   windowHooks.add(window=>streamer.protect(window))
   provide('streamer',streamer.handle)
+  // [lane-notify] Desktop notifications (off until Settings turns them on).
+  // Streamer Mode turning on, or hiding more, clears every message preview
+  // already on screen: the overlay's and these (the page clears its own).
+  notifications=installNotifications({win,isLive:()=>!!active?.live,streamer:()=>streamer})
+  provide('notify',notifications.handle)
+  streamer.onchange(v=>{ if(v.armed){ overlay.clearToasts(); notifications.clear() } })
   // [lane-A] Invites (copies run here, secrets never reach the page), the
   // pending invite from a link, and opt-in ts3server:// registration.
   invites.install({win,page,session:()=>active,streamer,leave,connect:options=>connect(options),

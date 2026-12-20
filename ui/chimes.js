@@ -227,9 +227,11 @@ export const chimes={
     else custom.delete(kind)
   },
   hasCustom:kind=>custom.has(kind),
-  // Quiet mode / do not disturb: notification chimes (and overlay chat
-  // toasts, see app.js) are held back while it is on.
+  // Quiet mode / do not disturb: notification chimes and every message alert
+  // (ui/notify.js) are held back while it is on.
   get quiet(){return audioPro.get('quietMode')},
+  // A notification sound could play now (ui/notify.js decides which).
+  get audible(){return enabled && !chimes.muted() && !audioPro.get('quietMode') && !!level('dm') && output.ready && sink!==null},
   level,
   stop,
   // Returns true when a tone was scheduled.

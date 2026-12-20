@@ -140,21 +140,18 @@ export function createChatExtras({api,$,warn,current,rerender}){
   // Stamps the message once, at arrival (Wave 029): m.links (parsed http(s)
   // addresses), m.mention + m.nick (your server nickname right now, outside
   // code, markup and addresses; never your own messages or a verified AI
-  // notice). The highlight, the Mentions me filter and the mention sound all
+  // notice). The highlight, the Mentions me filter and the mention alert all
   // read these, so they agree, and a later rename changes none of them.
   function received(m){
-    const {state,room,viewing}=current()
+    const {state}=current()
     if(m.own){ composed.delete(m.room); m.links=analyze(m.text).links; m.mention=false; return }
     if(m.room.startsWith('dm:')) clearTyping(m.room)
-    const watching=viewing && room===m.room && document.hasFocus()
     // A verified AI join/leave notice names its owner but needs nobody: no
     // mention chime (showcase-026 D5; the chyron has no mention marks either).
     const aiNotice=!!state?.people.some(p=>p.id===m.from && p.ai) && /^.{1,40}? (?:joined (?:for |\(owner: )|left\. It no longer hears )/u.test(m.text)
     const nick=aiNotice?undefined:self(state)?.name, seen=analyze(m.text,nick)
     m.links=seen.links; m.mention=seen.mention; m.nick=seen.mention?nick:undefined
-    if(m.room.startsWith('dm:')){ if(!watching) chimes.play('dm') }
-    else if(m.mention) chimes.play('mention')
-    else if(m.room==='server' && !watching) chimes.play('server')
+    // Sound and alerts for it are one decision (ui/notify.js).
   }
 
   // Options for richMessage: highlight your name where it was found at arrival.

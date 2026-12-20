@@ -1290,7 +1290,7 @@ export function createModeration({api,select,onPoke,user={}}){
   function poked(v){
     pokes.unshift({...v,time:new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})})
     pokes=pokes.slice(0,5)
-    onPoke?.()
+    onPoke?.(v)
     notice(`${pokes[0].from} poked you`,pokes.map((p,i)=>el('p',{class:i?'modOlder':'modPoke'},el('b',{text:i?p.from+': ':''}),el('bdi',{text:p.text||'(no message)'}),el('time',{text:' · '+p.time}))))
   }
   const because=reason=>reason?` Reason: ${reason}`:''
