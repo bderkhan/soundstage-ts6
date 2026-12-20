@@ -1,0 +1,11 @@
+# Files that decide whether a change passes. With branch protection set to
+# require code owner reviews, a change to any of them needs the owner's review.
+/.github/                   @bderkhan
+/.githooks/                 @bderkhan
+/REVIEW.md                  @bderkhan
+/scripts/check.sh           @bderkhan
+/scripts/privacy-guard.cjs  @bderkhan
+/scripts/test-*.cjs         @bderkhan
+/scripts/no-left-bars.sh    @bderkhan
+/scripts/smoke.cjs          @bderkhan
+/scripts/vendor-*.mjs       @bderkhan
