@@ -454,10 +454,12 @@ export async function chooseSource(signal, warn = () => {}, { only } = {}) {
     if (!active() || preview !== own) return
     const valid = await capture('finish', { id }).catch(() => null)
     if (!active()) return
-    if (valid !== true || track.readyState !== 'live') {
-      if (track.readyState !== 'live') warn('Your selection stopped before sharing started. Nothing was shared.')
+    if (track.readyState !== 'live') {
+      warn('Your selection stopped before sharing started. Nothing was shared.')
       return abort()
     }
+    // Main refused to finish: leave the sentence in the picker, not a silent close.
+    if (valid !== true) { endPreview(); return failed() }
     endPreview()
     track.addEventListener('ended', () => {
       if (!signal?.aborted) warn('Sharing stopped: the shared window closed or your system ended the capture.')
@@ -588,7 +590,8 @@ export async function chooseSource(signal, warn = () => {}, { only } = {}) {
       const granted = await capture('grant', { id, source, key, ...chosen })
       if (!active()) return abort()
       if (['changed', 'gone', 'audio', 'audio-gone'].includes(granted)) return retry(granted)
-      if (granted !== true) return abort()
+      // Main refused the grant: say so in the picker, never close silently.
+      if (granted !== true) return failed()
       // Main started the sound source; Chromium captures it only for
       // Windows system audio (restrictOwnAudio loopback).
       const plan = chosen.audio === 'none' ? null : await streamAudio.state({ id }).catch(() => null)
@@ -611,9 +614,13 @@ export async function chooseSource(signal, warn = () => {}, { only } = {}) {
       if (!active()) return stop()
       const valid = await capture('finish', { id })
       if (valid === 'changed' && active()) { stop(); return retry('changed') }
-      if (valid !== true || !active() || tracks.some(track => track.readyState !== 'live')) {
+      if (!active()) return stop()
+      // Main did not see this capture through its own grant (state not
+      // 'used'), or the source ended before Share finished: nothing goes
+      // out, and the picker says so instead of closing silently.
+      if (valid !== true || tracks.some(track => track.readyState !== 'live')) {
         if (valid === true && source === 'screen') void capture('release', { id }).catch(() => {})
-        return abort()
+        return failed()
       }
       signal?.addEventListener('abort', stop, { once: true })
       media.addEventListener('inactive', () => {
@@ -629,16 +636,22 @@ export async function chooseSource(signal, warn = () => {}, { only } = {}) {
       }
       finish({ media, source, name: names[source], encoding: encoding(preset) })
     } catch {
-      stop()
-      if (!active()) return
-      const state = await capture('failed', { id }).catch(() => null)
-      if (!active()) return
-      if (state === 'changed') return retry('changed')
-      status.textContent = 'Could not start sharing. Check the source and system permissions, then try again.'
-      share.hidden = true
-      cancel.textContent = 'Close'
-      cancel.focus()
+      return failed()
     }
+  }
+  // Any refused or failed start: stop what was captured, revoke main's grant
+  // and leave a sentence with only Close. Nothing was published.
+  async function failed() {
+    stop()
+    tracks = []
+    if (!active()) return
+    const state = await capture('failed', { id }).catch(() => null)
+    if (!active()) return
+    if (state === 'changed') return retry('changed')
+    status.textContent = 'Could not start sharing. Check the source and system permissions, then try again.'
+    share.hidden = true
+    cancel.textContent = 'Close'
+    cancel.focus()
   }
   return promise
 }
