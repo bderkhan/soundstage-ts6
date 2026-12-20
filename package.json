@@ -75,6 +75,7 @@
       "streamer.mjs",
       "ai-agents-store.mjs",
       "ai-runtime.mjs",
+      "ai-turns.mjs",
       "ai-companion.mjs",
       "ai-audio-bridge.mjs",
       "clips.mjs",
