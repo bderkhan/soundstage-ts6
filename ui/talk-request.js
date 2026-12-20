@@ -27,7 +27,7 @@ export function speakState(me,ch){
   if(!Number.isFinite(me.talkPower)) return 'unknown'
   return me.talkPower>=needed ? 'enough' : 'listen'
 }
-export function createTalkRequest({api,warn,state,inVoice}){
+export function createTalkRequest({api,warn,state,inVoice,avatar,grant}){
   const line=el('section','tq'); line.id='talkLine'; line.hidden=true
   line.setAttribute('role','group'); line.setAttribute('aria-live','polite')
   const head=el('div','tqHead'), mark=el('span','tqMark'), title=el('b','tqTitle')
@@ -151,7 +151,60 @@ export function createTalkRequest({api,warn,state,inVoice}){
     const label=node.getAttribute('aria-label')
     if(label) node.setAttribute('aria-label',label+', '+words)
   }
+  // ---- People: Everyone | Requests (design wave030-expanded §3 B.13). The
+  // server keeps no order of requests, so they are sorted by name and the list
+  // says so. Offered while the room you are in needs talk power or someone is
+  // asking. Grant is the member menu's Give talk power; the server decides.
+  let only=false, painted=''
+  const bar=el('div','tqFilter'), seg=el('div','oa-seg'), asks=el('div','tqList'), hint=el('p','oa-hint tqHint')
+  bar.id='talkFilter'; bar.hidden=true; seg.setAttribute('role','radiogroup'); seg.setAttribute('aria-label','Show')
+  asks.id='talkRequests'; asks.hidden=hint.hidden=true
+  const tabs=[['talkEveryone',false],['talkOnly',true]].map(([id,on])=>{
+    const b=el('button'); b.type='button'; b.id=id; b.setAttribute('role','radio')
+    b.onclick=()=>{ only=on; people() }
+    b.onkeydown=e=>{ if(!/^Arrow/.test(e.key)) return; e.preventDefault(); only=!only; people(); tabs[+only].focus() }
+    return b
+  })
+  seg.append(...tabs); bar.append(seg); $('people')?.before(bar,asks,hint)
+  // After #people was rebuilt (ui/app.js render()).
+  function people(){
+    const s=state(), list=$('people')
+    const asking=s?s.people.filter(p=>p.talkRequest && !p.isTalker).sort((a,b)=>a.name.localeCompare(b.name) || a.id-b.id):[]
+    if(!s || (!asking.length && !(Number(room(s)?.neededTalkPower)>0))) only=false
+    bar.hidden=!s || (!asking.length && !(Number(room(s)?.neededTalkPower)>0))
+    const words=[`Everyone ${s?.people.length ?? 0}`,`Requests ${asking.length}`]
+    for(const [n,b] of tabs.entries()){
+      if(b.textContent!==words[n]) b.textContent=words[n]
+      b.setAttribute('aria-checked',String(only===!!n)); b.tabIndex=only===!!n?0:-1
+    }
+    list?.classList.toggle('tqOnly',only)
+    asks.hidden=hint.hidden=!only
+    if(!only){ asks.replaceChildren(); painted=''; return }
+    const line=asking.length?'Sorted by name. TeamSpeak doesn’t say who asked first, so Soundstage doesn’t pretend to.':'No one is asking to speak.'
+    if(hint.textContent!==line) hint.textContent=line
+    const where=p=>p.channel===s.channel?'':s.channels.find(c=>c.id===p.channel)?.name ?? ''
+    // Rebuilt only when it changed, so a Grant under the pointer stays put.
+    const key=JSON.stringify(asking.map(p=>[p.id,p.ref,p.name,p.talkRequestMsg,where(p)]))
+    if(key===painted) return
+    painted=key
+    asks.replaceChildren(...asking.map(p=>{
+      const row=el('div','oa-peer tqRow'), lbl=el('span','lbl'), name=document.createElement('bdi'), tail=el('span','tail')
+      name.textContent=p.name; lbl.append(name)
+      if(p.talkRequestMsg) lbl.append(` · “${p.talkRequestMsg}”`)
+      if(where(p)) lbl.append(el('small','',`#${where(p)}`))
+      lbl.title=lbl.textContent
+      if(avatar) row.append(avatar(p.name,p))
+      row.append(lbl)
+      if(p.id!==s.self && grant){
+        const b=el('button','oa-btn oa-btn--sm','Grant'); b.type='button'; b.setAttribute('aria-label',`Grant: let ${p.name} speak`)
+        b.onclick=async()=>{ b.disabled=true; try { await grant(p) } finally { b.disabled=false } }
+        tail.append(b); row.append(tail)
+      }
+      return row
+    }))
+  }
+  new MutationObserver(()=>{ if(!document.querySelector('main').dataset.live) people() }).observe(document.querySelector('main'),{attributes:true,attributeFilter:['data-live']})
   // listening(): the room can't hear you right now (server truth), so your
   // own speaking ring stays off; the MIC tally still shows real input.
-  return {update,mark:markPerson,listening:()=>listenNow}
+  return {update,mark:markPerson,people,listening:()=>listenNow}
 }
