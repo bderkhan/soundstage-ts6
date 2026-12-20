@@ -2,6 +2,35 @@
   "v": 1,
   "releases": [
     {
+      "version": "0.1.2-alpha.10",
+      "date": "2026-12-20",
+      "title": "AI voices that sound clear and stay steady",
+      "highlights": [
+        {
+          "title": "Smooth AI voices",
+          "body": "AI agents in your channel now speak on a steady beat with a short head start, so their voice keeps flowing on busy PCs, on Wi-Fi and on Windows."
+        },
+        {
+          "title": "Clearer sound",
+          "body": "Agent voices go out in full-band quality at a higher bitrate and never clip. The Local Assistant plays the provider's audio as it is, with nothing lost on the way.",
+          "action": {
+            "label": "AI agents",
+            "target": "agents"
+          }
+        },
+        {
+          "title": "Interruptions that make sense",
+          "body": "An agent keeps talking when someone’s speakers echo it back. It still stops for a real interruption, or when you say its name and “stop”."
+        }
+      ],
+      "fixes": [
+        "Pipeline agents speak a reply of several sentences without pauses between them.",
+        "Voices that change sample rate mid-reply keep the right pitch.",
+        "Someone on a shaky connection gets a slightly longer cushion and breaks up less.",
+        "spicy-live-1 answers what you just asked, not the question before."
+      ]
+    },
+    {
       "version": "0.1.2-alpha.9",
       "date": "2026-12-19",
       "title": "Updates that install themselves, and buttons that say what they do",

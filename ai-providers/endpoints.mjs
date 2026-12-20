@@ -53,6 +53,8 @@ export class ProviderError extends Error {
       bad: `${name} sent an answer Soundstage could not use.`,
       request: `${name} refused the request. Check the model name and settings.`,
       notFound: `${name} does not offer that model or endpoint.`,
+      declined: `${name} declined to say part of that reply, so it was skipped.`,
+      silent: `${name} heard a question but didn't answer. If that keeps happening, try another voice model.`,
     }[kind] ?? `${name} is unavailable.`
     super(text)
     this.name = 'ProviderError'
