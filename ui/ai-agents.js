@@ -59,8 +59,8 @@ const KEY_LINE={openai:'OpenAI · Realtime and GPT-Live',google:'Google Gemini L
 // Azure's <resource> must be replaced by the user (the engine refuses it as is).
 const COMPAT_PRESET={openrouter:{label:'OpenRouter',baseURL:'https://openrouter.ai/api/v1',realtimeURL:'wss://openrouter.ai/api/alpha/realtime',protocol:'openai-realtime',authStyle:'bearer',sampleRate:24000},
   azure:{label:'Azure OpenAI',baseURL:'https://<resource>.openai.azure.com/openai/v1',realtimeURL:'wss://<resource>.openai.azure.com/openai/v1/realtime',protocol:'openai-realtime',authStyle:'header',authName:'api-key',sampleRate:24000}}
-// Playback jitter cushion (s) for AI voices in the channel (people start at 60 ms).
-const AI_CUSHION=0.12
+// Playback jitter cushion (s) for AI voices in the channel (people start at 60 ms); a reply is never in a hurry.
+const AI_CUSHION=0.16
 const OPENAI_VOICES=['marin','cedar','alloy','ash','ballad','coral','echo','sage','shimmer','verse']
 // Voice IDs, or preset names with single inner spaces (SpicyAPI "Bella Bright").
 const MODEL_ID=/^[\w.:/@+-]{1,128}$/, VOICE_ID=/^(?=.{1,64}$)[\w.-]+(?: [\w.-]+)*$/
