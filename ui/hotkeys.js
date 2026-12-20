@@ -158,6 +158,25 @@ function pause(){
 // Mounted once by app.js after the voice and whisper controls exist.
 export function mountHotkeys({api:stage,voice,whisper}){
   api=stage
+  // With Global keys on the hook owns the press (including Test). Otherwise
+  // use the same saved recording keys here, with the page's real gesture.
+  function recordingKey(e){
+    if(saved.global || !e.isTrusted || e.defaultPrevented || e.repeat || e.isComposing || !voice() || !document.hasFocus()) return
+    for(const action of ['recToggle','recPause']){
+      const b=saved.binds[action].global
+      if(!b) continue
+      if(b.type==='mouse' ? e.type!=='mousedown' || bindFromEvent(e)?.button!==b.button : e.code!==b.code) continue
+      // A modifier bound by itself carries its own flag on keydown.
+      const own=e.code?.replace(/(Left|Right)$/,'').replace('Control','Ctrl').toLowerCase()
+      if(MODS.some(m=>m!==own && e[m+'Key']!==(b.mods?.includes(m) ?? false))) continue
+      if(recorderOpen()) return
+      e.preventDefault()
+      hotkeys.trigger(action)
+      return
+    }
+  }
+  addEventListener('keydown',recordingKey)
+  addEventListener('mousedown',recordingKey)
   api.hotkeyEvents(value=>{
     if(!value || typeof value!=='object') return
     if(value.status) return receiveStatus(value.status)

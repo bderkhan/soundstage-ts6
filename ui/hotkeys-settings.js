@@ -243,6 +243,7 @@ export function mountKeybinds({whisperKey=()=>null,desktop=null}={}){
     if(recording || r.testing || r.note) return
     if(r.kind==='set') return line(r.msg,...setState(r,bind,view,on))
     if(!bind) return line(r.msg,'','')
+    if(!live && (r.action==='recToggle' || r.action==='recPause')) return line(r.msg,'hint','Works while Soundstage has focus. Turn on Global keys to use it in games.')
     if(!on) return line(r.msg,'hint',STATE_TEXT.off)
     if(!live) return line(r.msg,'hint',STORE_OFF)
     if(!view) return line(r.msg,'hint','')

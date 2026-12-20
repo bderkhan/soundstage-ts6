@@ -40,7 +40,7 @@ const bare=text=>String(text).replace(/\.$/,'')
 // channel. me(): {uid, name}. avatar(name, uid): a small avatar node.
 export function createRecorder({api,voice,warn,buttons,channel=()=>'this channel',server=()=>'the server',person=()=>null,present=()=>[],me=()=>({name:'You'}),avatar,tip=()=>{}}){
   let rec=null, busy=false, gated=false, lost=null
-  const key=action=>{ const p=hotkeys.prefs, b=p.global && p.binds[action]?.global; return b ? hotkeys.label(b) : '' }
+  const key=action=>{ const b=hotkeys.prefs.binds[action]?.global; return b ? hotkeys.label(b) : '' }
   const live=document.createElement('div')
   live.className='srOnly'; live.setAttribute('role','status')
   document.body.append(live)
