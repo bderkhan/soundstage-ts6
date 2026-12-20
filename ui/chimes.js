@@ -28,7 +28,10 @@ const soundstageTones={
   undeafen:[[329.63,0,.06],[493.88,.06,.06],[659.25,.12,.12]],
   // Local recording started / stopped (played on this device only, never recorded).
   recordStart:[[698.46,0,.06],[1046.5,.06,.12]],
-  recordStop:[[1046.5,0,.06],[698.46,.06,.12]]
+  recordStop:[[1046.5,0,.06],[698.46,.06,.12]],
+  // Paused: one note twice, low; resumed: the same two, high.
+  recordPause:[[698.46,0,.05],[698.46,.09,.08]],
+  recordResume:[[1046.5,0,.05],[1046.5,.09,.08]]
 }
 // Mic clicks: push-to-talk and push-to-whisper key edges. Each cue is over
 // in under 60 ms (short enough for echo cancellation on speakers), they are
@@ -60,7 +63,9 @@ const THEMES={
       deafen:[[880,0,.035],[659.25,.04,.035],[440,.08,.06]],
       undeafen:[[440,0,.035],[659.25,.04,.035],[880,.08,.06]],
       recordStart:[[1396.91,0,.035],[2093,.04,.06]],
-      recordStop:[[2093,0,.035],[1396.91,.04,.06]]
+      recordStop:[[2093,0,.035],[1396.91,.04,.06]],
+      recordPause:[[1396.91,0,.03],[1396.91,.05,.04]],
+      recordResume:[[2093,0,.03],[2093,.05,.04]]
     },
     cues:{
       pttOn:[[2637.02,0,.012],[3135.96,.014,.016]],
@@ -73,14 +78,14 @@ const THEMES={
       dm:[[1174.66,0,.05]], mention:[[1318.51,0,.06]], server:[[987.77,0,.05]], poke:[[1567.98,0,.05]],
       join:[[880,0,.045]], leave:[[659.25,0,.045]],
       mute:[[523.25,0,.04]], unmute:[[783.99,0,.04]], deafen:[[392,0,.05]], undeafen:[[587.33,0,.05]],
-      recordStart:[[1046.5,0,.04]], recordStop:[[698.46,0,.04]]
+      recordStart:[[1046.5,0,.04]], recordStop:[[698.46,0,.04]], recordPause:[[698.46,0,.03],[698.46,.06,.03]], recordResume:[[1046.5,0,.03],[1046.5,.06,.03]]
     },
     cues:{pttOn:[[1760,0,.016]], pttOff:[[1318.51,0,.016]], whisperOn:[[2093,0,.014]], whisperOff:[[1567.98,0,.014]]}}
 }
 export const themeNames=soundThemes
 const theme=()=>THEMES[qolPrefs.get().soundTheme] ?? THEMES.soundstage
 // Events a custom file can replace (the same list main accepts, sounds.mjs).
-export const customEvents=Object.freeze(['dm','mention','server','poke','join','leave','mute','unmute','deafen','undeafen','pttOn','pttOff','recordStart','recordStop','announce'])
+export const customEvents=Object.freeze(['dm','mention','server','poke','join','leave','mute','unmute','deafen','undeafen','pttOn','pttOff','recordStart','recordStop','recordPause','recordResume','announce'])
 // A custom sound plays at most 5 s; push-to-talk clicks only their first 0.5 s.
 export const MAX_SECONDS=5, CLICK_SECONDS=.5
 // The join announcement may speak for up to 10 s.
