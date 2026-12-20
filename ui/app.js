@@ -130,15 +130,8 @@ const admin=createServerAdmin({api})
 const clipAsk=createClipAsk({api,warn,openTools:()=>admin.openTab('clips'),server:()=>servers.current?.address || state?.server || '',serverName:()=>state?.server || ''})
 const avatars=createAvatars({api})
 const offline=createOfflineMessages({api})
-// "Send offline message…" from the user menu: the inbox's own form, with
-// this person chosen (their real server nickname, as the form lists them).
-function offlineTo(p){
-  offline.open()
-  const form=document.getElementById('inboxForm')
-  if(form?.hidden) document.getElementById('inboxCompose')?.click()
-  const to=document.getElementById('inboxTo'), option=to && [...to.options].find(o=>o.text===p.name)
-  if(option){ to.value=option.value; to.dispatchEvent(new Event('change')); document.getElementById('inboxSubject')?.focus() }
-}
+// Bind the menu choice by roster ref, never by nickname.
+function offlineTo(p){ offline.compose(p) }
 // Your role (\"You: Guest\") and the one place to become admin: privilege
 // key, your identity from the official TeamSpeak client, or ask an admin.
 const becomeAdmin=createBecomeAdmin({api,hooks:{
