@@ -1314,9 +1314,11 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
       if(r.error && (r.needsDownload || (!r.partial.denied && !r.partial.changed && !r.partial.mismatch && !r.partial.unreadable))) footMsg={errors:[r],text:'',relist:true}
       if(!shown) warn('Upload stopped. Open Files to finish it or remove the incomplete copy.')
       render()
-      // Queued TCP bytes can still land after Cancel. Only sample metadata.
+      // Queued TCP bytes can still land after Cancel. A newer listing or
+      // an open Delete confirmation owns its row refs; don’t retire them.
+      const listing=scanGen
       await new Promise(resolve=>setTimeout(resolve,150))
-      if(scope===id && mine===gen && !uploading) await scan()
+      if(scope===id && mine===gen && listing===scanGen && !confirmDlg.open && !uploading) await scan()
     }else if(r.error){
       footMsg={errors:[r],text:r.sent?`Uploaded ${r.sent} before stopping.`:'',relist:true}
       if(!shown) warn(r.error)
