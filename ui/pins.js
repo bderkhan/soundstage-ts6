@@ -254,6 +254,23 @@ export function createPins({api,$,warn,current,history,select,askLink}){
   handle.id='pinHandle'; handle.append(svg('pin'))
   handle.setAttribute('aria-haspopup','dialog'); handle.setAttribute('aria-expanded','false'); handle.setAttribute('aria-controls','pinDrawer')
   bar.append(strip,handle)
+  // Keyboard focus on a key: the same facts as its hover title, visible and
+  // read out (title alone shows on hover only).
+  const tip=el('div','pn-tip'); tip.id='pinTip'; tip.setAttribute('role','tooltip'); tip.hidden=true
+  document.body.append(tip)
+  strip.addEventListener('focusin',e=>{
+    const b=e.target.closest?.('.pn-key:not(.pn-more)')
+    if(!b?.matches(':focus-visible') || !b.title) return
+    tip.replaceChildren(...b.title.split('\n').map((t,i)=>el(i?'small':'b','',t)))
+    tip.hidden=false
+    b.setAttribute('aria-describedby','pinTip')
+    const r=b.getBoundingClientRect(), w=Math.min(304,innerWidth-16)
+    tip.style.setProperty('max-width',w+'px')
+    tip.style.setProperty('top',Math.round(r.bottom+6)+'px')
+    tip.style.setProperty('left',Math.round(Math.max(8,Math.min(r.left,innerWidth-8-tip.offsetWidth)))+'px')
+  })
+  strip.addEventListener('focusout',()=>{ tip.hidden=true })
+  strip.addEventListener('pointerdown',()=>{ tip.hidden=true })
   // Roving focus across keys and the pin: one Tab stop.
   bar.addEventListener('keydown',e=>{
     const items=[...bar.querySelectorAll('button')].filter(b=>!b.hidden && b.getClientRects().length), i=items.indexOf(document.activeElement)
@@ -678,10 +695,11 @@ export function createPins({api,$,warn,current,history,select,askLink}){
       }
       aud.append(seg)
     }
-    aud.append(note(s.kind==='server'
-      ? `Shown across ${s.place}’s channels to people with access to the shared file. Anyone with file access can see this ${isLink ? 'link' : 'copy'}.`
-      : `Anyone with file access can see this ${isLink ? 'link' : 'copy'}, including people outside ${s.place}.`))
-    form.append(aud)
+    if(aud.childElementCount) form.append(aud)
+    // Who can see it: always in the pinned footer, one line (full text on hover).
+    const what=isLink ? 'link' : 'copy'
+    const disclose=note(s.kind==='server' ? `Anyone with file access on the server can see this ${what}.` : `Anyone with file access can see this ${what}.`,'pn-who')
+    disclose.title=s.kind==='server' ? `Shown across ${s.place}’s channels. Anyone who can read the default channel’s files can see this ${what}.` : `Anyone who can read ${s.place}’s files can see this ${what}, including people outside the channel.`
     const err=note(v.error ?? '','warn'); err.hidden=!v.error; err.setAttribute('role','alert')
     form.append(err)
     box.append(form)
@@ -691,7 +709,7 @@ export function createPins({api,$,warn,current,history,select,askLink}){
     const target=s.kind==='server' ? 'Pin to server' : chars(s.place)>18 ? 'Pin to channel' : `Pin to ${s.place}`
     function sync(){
       save.textContent=v.busy ? 'Saving…' : edit ? 'Save changes' : target
-      save.disabled=!!v.busy || (isLink && !url) || chars(oneLine(label.value))>LABEL
+      save.disabled=!!v.busy || !!listOf(s)?.refused || (isLink && !url) || chars(oneLine(label.value))>LABEL
     }
     form.onsubmit=async e=>{
       e.preventDefault()
@@ -705,14 +723,19 @@ export function createPins({api,$,warn,current,history,select,askLink}){
       v.busy=true; sync(); err.hidden=true
       const r=await commit(s,change,f.image?.bytes)
       v.busy=false
-      if(r?.error){ v.error=r.error; err.textContent=r.error; err.hidden=false; sync(); err.scrollIntoView({block:'nearest'}); return }
+      if(r?.error){
+        // Refused by the server: Back shows the list (View only), never the add steps again.
+        if(listOf(s)?.refused) stack=[]
+        v.error=r.error; err.textContent=r.error; err.hidden=false; sync(); err.scrollIntoView({block:'nearest'}); return
+      }
       if(!isLink && !edit && r.id && v.msg?.seq!==undefined) localRefs.set(r.id,{conn,room:w.room,seq:v.msg.seq})
       v.error=''; stack=[]; view={name:'list'}; render()
       const id=r.id ?? edit?.id
       requestAnimationFrame(()=>{ const n=id && dropdown.querySelector(`[data-row="${CSS.escape(id)}"]`); n?.scrollIntoView({block:'nearest'}); (n ?? dropdown.querySelector('.pn-body button'))?.focus() })
     }
     sync()
-    dropdown.replaceChildren(head(edit ? (isLink ? 'Edit link' : 'Edit pin') : isLink ? 'Pin a link' : 'Pin message'),box,foot(cancel,save))
+    const footer=foot(cancel,save); footer.prepend(disclose)
+    dropdown.replaceChildren(head(edit ? (isLink ? 'Edit link' : 'Edit pin') : isLink ? 'Pin a link' : 'Pin message'),box,footer)
   }
 
   // ---- Button icon: Emoji / Symbol / Image in the same dropdown.

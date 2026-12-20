@@ -22,8 +22,12 @@ main .pn-keys>button:focus-visible,.pn-bar>.pn-handle:focus-visible{outline:var(
 .pn-ic.pn-sym{font:600 17px/22px var(--oa-font),'Segoe UI Symbol','Noto Sans Symbols 2','DejaVu Sans',sans-serif;color:var(--oa-ink)}
 .pn-ic img{display:block;width:18px;height:18px;border-radius:2px;object-fit:contain}
 .pn-ic.pn-app .icon{width:16px;height:16px;transform:rotate(35deg);color:var(--oa-ink2)}
-.pn-go>.pn-ic{transform:translate(-2px,1px)}
-.pn-keys>.pn-go>.icon,.pn-demo>.icon{position:absolute;inset-inline-end:1px;top:1px;width:12px;height:12px;stroke-width:3;color:var(--oa-ink)}
+/* Link keys: icon 20 px moved to the lower left, arrow in the top-right corner:
+   at least 2 px clear, never over an emoji, symbol or image. */
+.pn-go>.pn-ic{width:20px;height:20px;transform:translate(-6px,3px)}
+.pn-go>.pn-ic.pn-emo,.pn-go>.pn-ic.pn-sym{font-size:16px;line-height:20px}
+.pn-go>.pn-ic img{width:16px;height:16px}
+.pn-keys>.pn-go>.icon,.pn-demo>.icon{position:absolute;inset-inline-end:0;top:0;width:12px;height:12px;stroke-width:3;color:var(--oa-ink)}
 main .pn-bar>.pn-handle{flex:none;width:32px;height:32px;padding:6px;color:var(--oa-ink)}
 .pn-handle .icon,.msgAction.pin .icon{transform:rotate(35deg)}
 main .pn-bar>.pn-handle.pn-on{background:var(--oa-plate);color:var(--oa-plate-ink)}
@@ -123,3 +127,11 @@ p.pn-quote{padding:6px 8px;margin:4px 0 8px}
 .pn-return[hidden]{display:none}
 .pn-body::-webkit-scrollbar,.pn-grid::-webkit-scrollbar,.pn-edit::-webkit-scrollbar{width:5px}
 .pn-body::-webkit-scrollbar-thumb,.pn-grid::-webkit-scrollbar-thumb,.pn-edit::-webkit-scrollbar-thumb{background:var(--oa-edge);border-radius:3px}
+/* Form footer: who can see it, one line, above Cancel / Pin to. */
+.pn-save:has(.pn-who){flex-wrap:wrap;row-gap:4px}
+.pn-save>.pn-who{flex:1 0 100%;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Keyboard focus tip for keys. */
+.pn-tip{position:fixed;z-index:60;padding:6px 8px;border-radius:var(--oa-r-ctl);background:var(--oa-s0);color:var(--oa-ink);box-shadow:0 0 0 1px var(--oa-edge);font:400 12px/16px var(--oa-font);pointer-events:none;overflow-wrap:anywhere}
+.pn-tip[hidden]{display:none}
+.pn-tip>b{display:block;font-weight:650;font-size:13px}
+.pn-tip>small{display:block;color:var(--oa-ink2)}
