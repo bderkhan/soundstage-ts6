@@ -537,24 +537,24 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     // the first key that can talk (Gemini Live, Grok Voice, a wss:// address).
     const voiceCred=snap.credentials.find(c=>c.provider==='openai') ?? snap.credentials.find(voiceCapable)
     const voiceKey=voiceCred?.id ?? null, voiceProv=voiceCred?keyKind(voiceCred):'openai'
-    // A new voice agent answers its name out of the box: Wake word is on and
-    // follows the name until the wake word field is edited (wakeAuto). The
-    // speech recognition key a Realtime wake word needs defaults to the
-    // OpenAI voice key (same provider); without a usable one the untouched
-    // default stays off instead of blocking Save (wakeDefault).
+    // Owner direction (2026-12-19): a new agent hears everyone in the channel
+    // and talks back like ChatGPT Voice (Who it listens to: Everyone here;
+    // Listens to: Everything). Its name / Push-to-Ask stay one click away;
+    // saved agents keep what they had (fromAgent). Choosing "Its name" later
+    // turns the wake word on and it follows the name (wakeAuto).
     return {id:undefined,name:'',nickFormat:'suffix',mode:voiceKey?'voice':'text',
       text:{credentialId:firstOf(TEXT_KINDS),model:'',api:'responses'},
       voice:{provider:voiceProv,credentialId:voiceKey,model:'',voice:'',stt:{credentialId:voiceCred?.provider==='openai'?voiceKey:firstOf(STT_KINDS),model:''},tts:{credentialId:null,voice:'',model:''}},
-      instructions:'',verbosity:'short',triggers:{mention:true,wakeWord:'',pushToAsk:true,open:false},audience:'owner',allowUIDs:[],
+      instructions:'',verbosity:'short',triggers:{mention:true,wakeWord:'',pushToAsk:true,open:true},audience:'everyone',allowUIDs:[],
       aiToAi:{enabled:false,turnCap:4},channelSwitch:'follow',allowLinks:false,limits:{sessionUSD:1,dailyUSD:2,sessionMinutes:15,repliesPerMin:6,idleMinutes:10},
       group:groupOf(null),onEmpty:'leave',
-      wakeOn:true,wakeAuto:true,wakeDefault:true,dirty:false}
+      wakeOn:false,wakeAuto:false,wakeDefault:false,dirty:false}
   }
   // A saved agent loads exactly as stored: an empty wake word stays off.
   function fromAgent(a){
     const d=structuredClone(a)
     return {...fresh(),...d,nickFormat:a.companion?.nickFormat||'suffix',text:{...fresh().text,...d.text},voice:{...fresh().voice,...d.voice,stt:{...fresh().voice.stt,...d.voice?.stt},tts:{...fresh().voice.tts,...d.voice?.tts}},
-      triggers:{...fresh().triggers,...d.triggers},aiToAi:{...fresh().aiToAi,...d.aiToAi},limits:{...fresh().limits,...d.limits},
+      triggers:{...fresh().triggers,open:false,...d.triggers},audience:d.audience??'owner',aiToAi:{...fresh().aiToAi,...d.aiToAi},limits:{...fresh().limits,...d.limits},
       group:groupOf(a),onEmpty:onEmptyOf(a),
       wakeOn:!!a.triggers?.wakeWord,wakeAuto:false,wakeDefault:false,dirty:false}
   }
@@ -1233,6 +1233,19 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
         else if(!spicy && list.dataset.seed){ list.replaceChildren(); delete list.dataset.seed }
       }
       seedVoices(vvoiceList,d.voice.credentialId); seedVoices(ttsVoiceList,d.voice.tts.credentialId)
+      // The chosen keys' live lists, fetched as soon as a key is chosen.
+      const fill=(list,cid,voices)=>{
+        const c=catalogs.get(cid), all=voices?c?.voices:c?.models
+        const items=voices?all:all?.some(m=>m.kind==='text')?all.filter(m=>m.kind==='text'):all
+        const tag=`${cid}:${c?.at||0}:${items?.length||0}`
+        if(!items?.length || list.dataset.from===tag) return
+        list.replaceChildren(...items.map(x=>voices?h('option',{value:x.id,text:x.name&&x.name!==x.id?x.name:undefined}):h('option',{value:x.id})))
+        list.dataset.from=tag; delete list.dataset.seed
+      }
+      const voiceOnNow=d.mode!=='text', vpNow=d.voice.provider
+      if(voiceOnNow && vpNow!=='pipeline'){ prefetch(d.voice.credentialId); fill(vvoiceList,d.voice.credentialId,true) }
+      if(voiceOnNow && vpNow==='pipeline'){ prefetch(d.voice.tts.credentialId); fill(ttsVoiceList,d.voice.tts.credentialId,true) }
+      if(d.mode!=='voice' || vpNow==='pipeline'){ prefetch(d.text.credentialId); fill(tmodelList,d.text.credentialId,false) }
       const vp=d.voice.provider
       setText(vkeyField.label,vp==='custom-realtime'?'Realtime address key':`${PROVIDER_NAME[vp]||'Voice'} API key`)
       for(const r of provRows) r.paint()
@@ -1358,6 +1371,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       label.value=''
       result(note,'ok',`Saved, ends in ${r.hint}.`)
       await refresh()
+      prefetch(r.id)
       // Back to the agent that asked for a key, with it chosen.
       const d=studio.selected && studio.drafts.get(studio.selected)
       if(studio.keyFor && d){
@@ -1965,6 +1979,23 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     })().then(v=>{ catalogs.set(cid,{...catalogs.get(cid),...v,loading:null}); return v },()=>{ catalogs.set(cid,{...catalogs.get(cid),loading:null}); return {error:'The list could not be loaded.'} })
     catalogs.set(cid,{...have,loading:job})
     return job
+  }
+  // Owner direction (2026-12-19): a key that is saved, or chosen in the
+  // editor, brings its live models AND voices at once (no Fetch / Load
+  // voices click). Once per key per session; Refresh asks again.
+  const prefetched=new Set()
+  function prefetch(cid){
+    if(!cid || prefetched.has(cid) || !credById(cid)) return
+    prefetched.add(cid)
+    void (async()=>{
+      const cat=await loadCatalog(cid)
+      if(!cat?.error && !catalogs.get(cid)?.voices){
+        const r=await call('voices',{credentialId:cid})
+        // A key without voices (text-only engines) just has none.
+        catalogs.set(cid,{...catalogs.get(cid),voices:r?.error?[]:(r?.voices||[]).filter(x=>x && VOICE_ID.test(x.id||'')).slice(0,300)})
+      }
+      studio.sync?.()
+    })()
   }
   const ago=t=>{ const s=Math.max(0,Math.round((Date.now()-t)/1000)); return s<60?'just now':s<3600?`${Math.round(s/60)} min ago`:`${Math.round(s/3600)} h ago` }
   const stamp=m=>{ const t=typeof m.created==='number'?(m.created<1e12?m.created*1000:m.created):Date.parse(m.created||''); return Number.isFinite(t)?t:0 }
