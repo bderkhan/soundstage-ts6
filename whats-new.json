@@ -4,7 +4,7 @@
     {
       "version": "0.1.2-alpha.10",
       "date": "2026-12-20",
-      "title": "AI voices that sound clear and never break up",
+      "title": "AI voices that sound clear and stay steady",
       "highlights": [
         {
           "title": "Smooth AI voices",
@@ -20,13 +20,14 @@
         },
         {
           "title": "Interruptions that make sense",
-          "body": "An agent keeps talking when someone's speakers echo it back, and still stops when you talk over it or say its name and stop."
+          "body": "An agent keeps talking when someone’s speakers echo it back. It still stops for a real interruption, or when you say its name and “stop”."
         }
       ],
       "fixes": [
-        "Replies built from separate sentences play one after another without pauses.",
+        "Pipeline agents speak a reply of several sentences without pauses between them.",
         "Voices that change sample rate mid-reply keep the right pitch.",
-        "Someone on a shaky connection gets a slightly longer cushion instead of breaking up."
+        "Someone on a shaky connection gets a slightly longer cushion and breaks up less.",
+        "spicy-live-1 answers what you just asked, not the question before."
       ]
     },
     {
