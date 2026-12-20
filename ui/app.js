@@ -1319,7 +1319,7 @@ async function join(id,{password='',remember=false,saved=false,then=null,quiet='
       if(quiet) warn(quiet); else askChannelPassword(id,reply.refused,then)
       return false
     }
-    if(reply){ warn(typeof reply==='string'?reply:'Could not join that channel.'); return false }
+    if(reply){ warn(typeof reply==='string'?reply:typeof reply.error==='string'?reply.error:'Could not join that channel.'); return false }
     if(pendingJoin===request && selection===request.selection){
       // The move acknowledgement can arrive before the roster notification.
       if(state?.channel===id) select(id)
@@ -1946,6 +1946,13 @@ let micNote
 function showMicNote(kind,name){
   micNote?.stop()
   const where=$('title')?.textContent?.trim() || 'your channel'
+  // Settings closed (headset choice, tray): the same sentence as a notice;
+  // #notice sits under the Settings backdrop, so with Settings open it goes
+  // inline under Microphone (design verdict SPEC §6.1).
+  if(!$('settings').open){
+    if(kind==='held') warn(`Switched to ${name}. You’re muted for now, so nothing from it reaches ${where} before you’ve checked it.`)
+    return
+  }
   const note=document.createElement('div'), text=document.createElement('span'), b=document.createElement('b')
   note.className=`ms is-${kind}`; note.setAttribute('role','status')
   if(kind==='live'){

@@ -1,5 +1,5 @@
 import { Client, subscribeAllChannels, subscribeChannel, unsubscribeChannel, GroupWhisperType, GroupWhisperScope, MAX_VOICE_FRAME_SIZE } from '@honeybbq/teamspeak/client'
-import { ErrorCode, Reason, floodWaitMs, getClientConnectionInfo, getClientProperties, moveClient, sendChannelMessage, sendChatComposing, sendPrivateMessage, sendServerMessage, updateClient } from '@honeybbq/teamspeak'
+import { ErrorCode, Reason, floodWaitMs, getClientConnectionInfo, getClientProperties, getClientUIDByID, moveClient, sendChannelMessage, sendChatComposing, sendPrivateMessage, sendServerMessage, updateClient } from '@honeybbq/teamspeak'
 import { createHash, randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createStreamAdapter } from './streams.mjs'
@@ -79,6 +79,8 @@ export function connectCause(err) {
 // Group radio (sendGroupWhisper): who and where, as the page names them.
 // Measured on beta15 (work/builder/wave031/BETA15-FACTS.md §1): every
 // type and scope here routes exactly as named and bystanders hear nothing.
+// Hidden DM peers kept at most (oldest out first).
+const HIDDEN_PEERS = 64
 const GROUP_TYPES = {server:GroupWhisperType.ServerGroup, channel:GroupWhisperType.ChannelGroup, commander:GroupWhisperType.ChannelCommander, everyone:GroupWhisperType.AllClients}
 const GROUP_SCOPES = {all:GroupWhisperScope.AllChannels, current:GroupWhisperScope.CurrentChannel, parent:GroupWhisperScope.ParentChannel,
   parents:GroupWhisperScope.AllParentChannels, family:GroupWhisperScope.ChannelFamily, complete:GroupWhisperScope.CompleteChannelFamily, sub:GroupWhisperScope.Subchannels}
@@ -284,13 +286,25 @@ export class Session {
     // or whisper targets. Our own entry always stays.
     const voice = p => p.type === 0 || p.id === c.clientID
     // Numeric client IDs can be reused. Bind each DM to this particular roster entry.
-    for (const id of this.recipients.keys()) { const p = v.client(id); if (!p || !voice(p)) this.recipients.delete(id) }
+    // Someone who drops out of view WITHOUT a clientLeave went out of view with
+    // a room you (or the server) don't show (beta15: unsubscribing sends no
+    // leave). They stay a DM peer with the same ref, marked hidden, until a
+    // leave, a mismatch on reappearing, or a send that finds them gone (send
+    // checks their UID with the server first: a client id can be reused).
+    for (const [id, r] of this.recipients) {
+      const p = v.client(id)
+      if (p && !voice(p)) this.recipients.delete(id)
+      else if (!p && !r.hidden) r.hidden = Date.now()
+    }
+    const hidden = [...this.recipients].filter(([, r]) => r.hidden).sort((a, b) => a[1].hidden - b[1].hidden)
+    for (const [id] of hidden.slice(0, Math.max(0, hidden.length - HIDDEN_PEERS))) this.recipients.delete(id)
     const people = Array.from(v.clients.values()).filter(voice).map(p => {
       let recipient=this.recipients.get(p.id)
       if (!recipient || recipient.uid!==p.uid || recipient.name!==p.nickname) {
         recipient={uid:p.uid, name:p.nickname, ref:randomUUID()}
         this.recipients.set(p.id,recipient)
       }
+      recipient.hidden = 0
       // uid: the member's public TeamSpeak identity (never a key); the
       // renderer keys per-user volume to it, not to the reusable numeric id.
       return {id:p.id, ref:recipient.ref, uid:typeof p.uid==='string' ? p.uid.slice(0,64) : '', name:p.nickname, channel:String(p.channelID), muted:p.isInputMuted, deaf:p.isOutputMuted,
@@ -314,7 +328,10 @@ export class Session {
         // AI participants: announced by meta data; ownAi only from main's hook.
         ai:typeof p.metaData === 'string' && p.metaData.includes(AI_MARKER), ownAi:this.ownCompanion(p.id)}
     })
-    const state = {server:v.server.name, version:c.serverCapabilities.version, self:c.clientID, channel:String(c.channelID), channels, people, ping:c.roundTrip?.meanMs,
+    // DM peers out of your view (see above): a DM with them stays open and
+    // can still be written; the page says "Not in your view".
+    const dmPeers = [...this.recipients].filter(([, r]) => r.hidden).map(([id, r]) => ({id, ref:r.ref, uid:typeof r.uid==='string' ? r.uid.slice(0,64) : '', name:r.name, hidden:true}))
+    const state = {server:v.server.name, version:c.serverCapabilities.version, self:c.clientID, channel:String(c.channelID), channels, people, dmPeers, ping:c.roundTrip?.meanMs,
       // This connection: Browse (sound off) or in voice.
       browsing:this.browsing,
       // {known, admin}: your server-level rights as the server pushes them (moderation.mjs watchRights).
@@ -370,12 +387,17 @@ export class Session {
       if (arg.room === String(c.channelID)) return sendChannelMessage(c,arg.text,{onSent})
       if (arg.room === 'server') return sendServerMessage(c,arg.text,{onSent})
       const id = this.bound(arg)
-      if (id !== undefined) { this.composed?.delete(id); return sendPrivateMessage(c,id,arg.text,{onSent}) }
+      if (id !== undefined) {
+        if (!c.view.client(id)) await this.confirmHidden(id)
+        this.composed?.delete(id); return sendPrivateMessage(c,id,arg.text,{onSent})
+      }
     }
     // Typing notice to a live DM recipient; at most one per 3 s each.
     if (kind === 'composing') {
       const id = this.bound(arg), now = Date.now()
       if (id === undefined) throw Error('Invalid request')
+      // No typing notices to a peer out of view (each would cost a UID check).
+      if (!c.view.client(id)) return
       if (now - (this.composed?.get(id) ?? -Infinity) < 3000) return
       ;(this.composed ??= new Map()).set(id, now)
       return sendChatComposing(c,id)
@@ -638,6 +660,23 @@ export class Session {
     if (typeof room !== 'string' || !/^dm:\d+$/.test(room)) return
     const id = Number(room.slice(3)), current=this.client.view.client(id), recipient=this.recipients.get(id)
     if (current && recipient && recipient.ref===ref && recipient.uid===current.uid && recipient.name===current.nickname) return id
+    // Out of view: the same roster entry, still to be confirmed (confirmHidden).
+    if (!current && recipient?.hidden && recipient.ref===ref) return id
+  }
+  // A hidden DM peer is still the same person: the server's UID for that
+  // client id must equal the one bound to the thread. Otherwise the peer is
+  // dropped and the send refused as "left the server" (code 512).
+  async confirmHidden(id) {
+    const recipient=this.recipients.get(id)
+    if (this.client.view.client(id)) return
+    let uid
+    try { uid=await getClientUIDByID(this.client,id,{signal:this.abort.signal,timeoutMs:6000}) }
+    catch (error) { if (floodWaitMs(error)!==undefined) throw error; uid=undefined }
+    if (!recipient || !uid || String(uid)!==recipient.uid) {
+      this.recipients.delete(id)
+      if (this.live) this.snapshot()
+      throw Object.assign(Error('Gone'),{code:ErrorCode.ClientInvalidID})
+    }
   }
   send(bytes) {
     if (bytes instanceof Uint8Array && bytes.length > MAX_VOICE_FRAME_SIZE) { this.droppedVoiceFrames++; return }

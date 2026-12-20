@@ -273,6 +273,9 @@ async function joinChannel(arg) {
   try { await s.action('join',{id,password}) }
   catch (err) {
     if (err?.code===781 && usedSaved) return {needPassword:true,refused:true}
+    // [w031] Full room (777) / full room + subrooms (778): said with the
+    // counts the server sent; {code} lets the page keep its own wording.
+    if (err?.code===777 || err?.code===778) return {error:fullRoom(s,id,err.code),code:err.code}
     throw err
   }
   if (typed && arg.remember===true && active===s) {
@@ -280,6 +283,17 @@ async function joinChannel(arg) {
     await passwords.rememberChannel(activeAddress,id,name,typed).catch(()=>{})
   }
   return null
+}
+// "Ranked is full (5 of 5)." / "The Ranked family is full (10 of 10)." (SPEC
+// w031 §4.1). Counts only when the server sent them; never guessed.
+function fullRoom(s,id,code) {
+  const ch=s.client.view.channel(BigInt(id)), name=String(ch?.name ?? 'That room').slice(0,64)
+  if (code===777) {
+    const n=[...s.client.view.clients.values()].filter(p=>p.channelID===ch?.id).length, max=ch?.maxClients
+    return Number.isInteger(max) && max>=0 ? `${name} is full (${n} of ${max}).` : `${name} is full.`
+  }
+  const max=ch?.maxFamilyClients, n=ch?.totalFamilyClients
+  return Number.isInteger(max) && max>=0 && Number.isInteger(n) ? `The ${name} family is full (${n} of ${max}).` : `${name} and its subrooms are full.`
 }
 const IDENTITY_GONE='The identity saved for this server was deleted. Choose another one for it, then join.'
 const BUSY='Still closing the last connection. Try again in a moment.'
