@@ -134,8 +134,7 @@ input.umSlider{--fill:50%;-webkit-appearance:none;appearance:none;display:block;
 #channelInfo .icon{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
 /* Pokes (design wave030-expanded B.12): .oa-toast under the top bar, above any
    dialog, until you answer or dismiss. */
-.modPokes{position:fixed;inset:64px 16px auto auto;margin:0;padding:0;border:0;background:transparent;width:min(380px,calc(100vw - 32px));max-height:calc(100vh - 140px);overflow:auto;gap:8px}
-.modPokes:popover-open{display:grid}
+/* Pokes sit in the shared toast stack (ui/toast-stack.js, onair.css .oa-toasts). */
 .modPokes .oa-toast__hd>span{min-width:0;overflow-wrap:anywhere}
 .modPokes .oa-toast__hd time{flex:none;font-size:12px;font-weight:400;color:var(--oa-ink3);font-variant-numeric:tabular-nums}
 .modPokes .icon{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}

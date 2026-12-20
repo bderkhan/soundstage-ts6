@@ -363,10 +363,11 @@ export function createUnread({$,current,searching,changed,order=()=>[],go=()=>{}
       nextBtn.hidden=!more && (!n || inView(place(id)))
       mentionBtn.hidden=!waiting().some(w=>rec(w).mentions.length)
       bar.classList.toggle('many',bar.querySelectorAll('button:not([hidden])').length>2)
-      backBtn.hidden=!origin
+      // Only after a jump from another conversation (design §3 B.6); within one, Back to live covers it.
+      backBtn.hidden=!origin || origin.room===id
       if(origin){
         const same=origin.room===id, name=label(origin.room)
-        backBtn.say(same?'Back':`Back to ${name}`,'Back',same?'Back to where you were (Alt+Shift+Up)':`Back to ${name}, where you were (Alt+Shift+Up)`)
+        if(!same) backBtn.say(`Back to ${name}`,'Back',`Back to ${name}, where you were (Alt+Shift+Up)`)
       }
       // At the newest message already (caught up): nothing to jump to.
       latest.hidden=!n && !away

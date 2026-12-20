@@ -1,7 +1,7 @@
 // After a live session drops: one card (design wave030-expanded §3 B.2) with
 // the reason, the room and your unsent text, and two ways back: Rejoin muted
-// or Browse only. A link that went quiet is retried by itself, a few times,
-// always into Browse unless you pick Rejoin muted; everything else waits for
+// (the default) or Browse only. A link that went quiet is retried by itself, a few times,
+// back in voice, muted, unless you pick Browse only; everything else waits for
 // you. Nothing is replayed: no key, no send, no mic, share, recording or AI.
 //
 // The tables are pure (the lane's logic check runs them in node). Causes come
@@ -78,9 +78,9 @@ export function createRecover({attempt,stop,forget,show,leave,ask,say}){
   const fill=el('i'), bar=el('span',{class:'oa-load',id:'recoverBar','aria-hidden':'true'},fill)
   const muted=button('recoverMuted','Rejoin muted','oa-btn--primary','mute'), browse=button('recoverBrowse','Browse only')
   const close=button('recoverClose','Go Home','oa-btn--quiet'), halt=button('recoverStop','Stop trying','oa-btn--sm')
-  // While tries run: whether they end in voice (muted) or in Browse.
-  const also=button('recoverVoice','Rejoin muted','oa-btn--sm','mute')
-  also.title='Also go back into voice, with your microphone muted'
+  // While tries run: they end in voice, muted (the default), or in Browse.
+  // One button switches between the two and names the other choice.
+  const also=button('recoverVoice','Browse only','oa-btn--sm')
   const idleActs=el('div',{class:'rc__act'},muted,browse,close), goingActs=el('div',{class:'rc__act'},halt,also)
   const card=el('div',{class:'rc',role:'group','aria-labelledby':'recoverTitle'},
     el('div',{class:'rc__hd'},mark,title),why,next,keptText,bar,idleActs,goingActs)
@@ -115,7 +115,9 @@ export function createRecover({attempt,stop,forget,show,leave,ask,say}){
     bar.hidden=goingActs.hidden=!going
     idleActs.hidden=going
     muted.hidden=browse.hidden=!plan.rejoin
-    also.setAttribute('aria-pressed',String(wantVoice))
+    const other=wantVoice?'Browse only':'Rejoin muted'
+    if(also.dataset.label!==other){ also.dataset.label=other; also.replaceChildren(...(wantVoice?[]:[ic('mute')]),other)
+      also.title=wantVoice?'Come back with voice off instead':'Come back in voice, with your microphone muted' }
     progress()
   }
   // The wait before the next try; full while it runs.
@@ -201,6 +203,10 @@ export function createRecover({attempt,stop,forget,show,leave,ask,say}){
       removed=said
       const at=new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})
       drop={...info,at}; plan=first; tries=0; lastTry=info.connectedAt || 0
+      // Back in voice, muted, by default (design §3 B.2): muted sends nothing,
+      // and Browse would cut off what the squad says. land() falls back to
+      // Browse, and says why, when the room can't be entered again.
+      wantVoice=!!first.rejoin
       dueAt=Math.max(Date.now()+first.wait*1000,lastTry+PACE*1000)
       delete next.dataset.key
       if(info.unsent.length) keptText.replaceChildren(ic('message-square'),keptLine(info.unsent))

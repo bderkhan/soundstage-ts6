@@ -294,3 +294,15 @@ footer .controls .oa-key,.dk .oa-key{padding:0 7px;font-size:12px;letter-spacing
 .oa-tip .oa-kbd+.oa-kbd{margin-left:-8px}
 .oa-tip.is-rec .oa-tip__name::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--oa-rec);flex:none;margin-right:-6px}
 .oa-tip__what{white-space:pre-line;overflow-wrap:anywhere}
+/* One toast stack (ui/toast-stack.js; design wave030-expanded §3 B.6/B.12):
+   top right under the 52 px header, newest on top, 3 shown (2 under 700 px
+   tall), then "+N more". Pokes and message alerts both live here. */
+.oa-toasts{position:fixed;inset:60px 16px auto auto;margin:0;padding:0;border:0;background:transparent;overflow:visible;
+  width:min(380px,calc(100vw - 32px));max-height:calc(100vh - 76px)}
+.oa-toasts:popover-open{display:grid;gap:8px;justify-items:end}
+.oa-toasts.is-open{overflow:auto}
+.oa-toasts__list{display:grid;gap:8px;width:100%}
+.oa-toasts__list>.oa-toast{width:100%}
+.oa-toasts__list>.oa-toasts__off{display:none}
+.oa-toasts__more[hidden]{display:none}
+.oa-toasts__more{background:var(--oa-s1);box-shadow:inset 0 0 0 1px var(--oa-edge)}

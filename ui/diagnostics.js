@@ -146,9 +146,13 @@ export function createDiagnostics({request,state,whisperKey,closeOthers,playback
   }
   const part=(title,dl)=>{ const d=el('div'); d.append(el('h4',title),dl); return d }
   // Two sources side by side: what this computer played, and the server's word.
-  const two=el('div','','ssTwo'), mine=part('Measured on this PC',rows(here,'play-','',[['last','Last voice heard'],['late','Late packets dropped'],['restarts','Playback restarts'],['speakers','Speaker changes']]))
-  two.append(mine,part('Reported by the server',rows(fields,'conn-','',[['rtt','Round trip'],['loss','Your upload lost'],['connected','Connected']])))
-  const note=el('p','Late packets are a delay on your network or PC, not lost upload. Round trip is timed from here. Updates every 2 s while open.','ssNote')
+  // Round trip is timed here, so it lives in this PC's column (design §3 B.4).
+  const heard=rows(here,'play-','',[['last','Last voice heard'],['late','Late packets dropped'],['restarts','Playback restarts'],['speakers','Speaker changes']])
+  const mineDl=rows(fields,'conn-','',[['rtt','Round trip to server']])
+  const heardRows=[...heard.childNodes]; mineDl.append(...heardRows)
+  const two=el('div','','ssTwo'), mine=part('Measured on this PC',mineDl)
+  two.append(mine,part('Reported by the server',rows(fields,'conn-','',[['loss','Your upload lost'],['connected','Connected']])))
+  const note=el('p','Late packets are a delay on your network or PC, not lost upload. Updates every 2 s while open.','ssNote')
   const status=el('p','','ssStatus'); status.setAttribute('role','status')
   const more=el('details','','ssMore'), speakers=el('ul','','ssHeard')
   speakers.id='playSpeakers'; speakers.setAttribute('aria-label','Last voice heard by person')
@@ -158,7 +162,7 @@ export function createDiagnostics({request,state,whisperKey,closeOthers,playback
     el('p','Playback is counted here since you connected. A gap can start at the speaker, on the way or on this PC.','ssNote'))
   function paintHere(){
     const p=playback()
-    mine.hidden=played.hidden=!p
+    played.hidden=!p; for(const n of heardRows) n.hidden=!p
     if(!p){ speakers.hidden=true; return }
     const off=p.deaf?'Deafened':p.paused?'Speakers paused':''
     here.last.textContent=off || (p.ago===null?'Nothing yet':since(p.ago))

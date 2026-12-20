@@ -1,6 +1,7 @@
 import {icon} from './icons.js'
 import {registerDecorator} from './rich-message.js'
 import {displayName} from './user-notes.js'
+import {tip} from './tooltip.js'
 // The message box (Wave 030): what a message may weigh, what became of it,
 // @ name completion, and a pasted picture on its way to the channel's Files.
 // Everything here lives in memory and is gone on disconnect.
@@ -63,9 +64,13 @@ export function createComposer({api,$,warn,avatar,voiceOn,current,pause,denied,s
   const person=room=>room?.startsWith('dm:') ? current().state?.people.find(p=>'dm:'+p.id===room) : undefined
   const channelName=id=>current().state?.channels.find(c=>c.id===id)?.name || 'channel'
 
-  // ---- byte budget: shown from 80 % of the limit, "used / limit". The limit
-  // is what this very text can reach: 8,192, less for one full of spaces.
-  const meter=el('div','cmpMeter'); meter.id='composeMeter'; meter.hidden=true
+  // ---- byte budget (design SPEC §3 B.7): what's left under the tighter of
+  // the two limits (8,192 bytes, or the encoded line for text full of
+  // spaces), from 80 %: "N left"; amber at the limit; over it "N over" and
+  // Send off. The visible counter stays short; its tooltip and accessible
+  // text say bytes.
+  const meter=el('div','cmpMeter'), shown=el('span'), spoken=el('span','srOnly')
+  meter.id='composeMeter'; meter.hidden=true; meter.append(shown,spoken)
   box.after(meter)
   let over=false
   function update(){
@@ -74,12 +79,15 @@ export function createComposer({api,$,warn,avatar,voiceOn,current,pause,denied,s
     meter.hidden=used<limit*.8
     meter.classList.toggle('over',extra>=0)
     if(!meter.hidden){
-      meter.textContent=`${count(used)} / ${count(limit)} bytes`
-      meter.title=(over?`${plural(extra,'byte')} too long. Shorten it to send. `:'')+'TeamSpeak counts bytes: emoji, accents and non-Latin letters take 2 to 4 each. In a long message, spaces, slashes and line breaks take 2.'
+      const room=Math.max(0,-extra)
+      shown.textContent=over ? `${count(extra)} over` : `${count(room)} left`
+      spoken.textContent=' bytes'
+      tip(meter,over ? {name:`Too long by ${plural(extra,'byte')}`,what:'Split it into two messages.'}
+        : {name:`${plural(room,'byte')} left`,what:'TeamSpeak counts bytes: emoji, accents and non-Latin letters take 2 to 4 each. In a long message, spaces, slashes and line breaks take 2.'})
     }
     if(over) $('send').setAttribute('aria-disabled','true'); else $('send').removeAttribute('aria-disabled')
     if(over) box.setAttribute('aria-invalid','true'); else box.removeAttribute('aria-invalid')
-    if(over && !was) say.textContent=`${plural(extra,'byte')} too long. Shorten it to send.`
+    if(over && !was) say.textContent=`Too long by ${plural(extra,'byte')}. Split it into two messages.`
   }
   box.addEventListener('input',()=>{ update(); at.look() })
 
@@ -107,7 +115,7 @@ export function createComposer({api,$,warn,avatar,voiceOn,current,pause,denied,s
   async function send(){
     const {state,room}=current(), text=box.value
     if(!text.trim() || !room || !state || box.disabled) return
-    if(overBy(text)>0){ update(); warn(`This message is ${plural(overBy(text),'byte')} too long. Shorten it to send.`); return }
+    if(overBy(text)>0){ update(); warn(`Too long by ${plural(overBy(text),'byte')}. Split it into two messages.`); return }
     const to=destination()
     if(!to) return pause('Recipient unavailable.')
     box.value=''; at.close(); update()

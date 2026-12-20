@@ -20,6 +20,7 @@ import {userNotes} from './user-notes.js'
 import {endpoint} from './endpoint.js'
 import {icon,glyph} from './icons.js'
 import {openSectionMenu} from './moderation.js'
+import {toastStack} from './toast-stack.js'
 
 // ---- Stores. Alert settings, and conversations per server: the server and
 // the person of a direct message are salted SHA-256 hashes (as the channel
@@ -183,12 +184,15 @@ export function createNotify({$,api,current,reader,overlay,label,say,sharing}){
   open.append(who,where,text); box.append(open,shut)
   // Who wrote, never what (as ui/unread.js announces counts only).
   live.className='srOnly'; live.setAttribute('role','status')
-  document.body.append(box,live)
+  // The alert lives in the shared stack with pokes (ui/toast-stack.js).
+  const stack=toastStack()
+  stack.park(box)
+  document.body.append(live)
   let showing=null, hideTimer=0
   function dismiss(){
     clearTimeout(hideTimer); showing=null
     const had=box.contains(document.activeElement)
-    box.hidden=true
+    stack.park(box)
     who.textContent=where.textContent=text.textContent=''
     if(had && !$('text').disabled) $('text').focus({preventScroll:true})
   }
@@ -200,6 +204,7 @@ export function createNotify({$,api,current,reader,overlay,label,say,sharing}){
     text.textContent=show==='full'?e.text.replace(/\s+/g,' ').trim().slice(0,280):show==='none'?'Hidden while Streamer Mode is on.':''
     text.hidden=!text.textContent
     box.hidden=false
+    stack.add(box)
     live.textContent=show==='none'?'New direct message':`New message from ${e.who}, ${place(e)}`
     linger()
   }

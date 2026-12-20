@@ -15,6 +15,7 @@ import {userNotes} from './user-notes.js'
 import {allBadges,openIconPicker,openGroupIcons} from './ts-icons.js'
 import {aboutRows,userInfoActions,openReport,openComplaints} from './profile-depth.js'
 import {icon} from './icons.js'
+import {toastStack} from './toast-stack.js'
 import {infoRows,topicOf} from './channel-facts.js'
 const $=id=>document.getElementById(id)
 function el(tag,props={},...kids){
@@ -1289,28 +1290,22 @@ export function createModeration({api,select,onPoke,user={}}){
   // Pokes: a toast each (design wave030-expanded §3 B.12), until you answer,
   // dismiss or disconnect. Reply goes to exactly who poked: the same client
   // id and UID, still here (a ref decides when the server gave no UID).
-  const pokes=el('div',{class:'modPokes',popover:'manual','aria-label':'Pokes',role:'region'})
+  // They share one stack with message alerts (ui/toast-stack.js).
+  const stack=toastStack(), pokes=new Set()
   const poker=p=>p.id ? state?.people.find(q=>q.id===p.id && q.id!==state.self && (p.uid?q.uid===p.uid:!!p.ref && q.ref===p.ref)) : undefined
-  function placePokes(){
-    if(!pokes.childElementCount){ if(pokes.matches(':popover-open')) pokes.hidePopover(); return }
-    // Above a dialog that opened after it; otherwise it stays as it is, so
-    // focus on one of its buttons is kept.
-    if(pokes.matches(':popover-open')){ if(!document.querySelector('dialog[open]')) return; pokes.hidePopover() }
-    pokes.showPopover()
-  }
   function paintPokes(){
-    for(const n of pokes.children) n.paint()
+    for(const n of pokes) n.paint()
   }
-  function clearPokes(){ if(pokes.childElementCount){ pokes.replaceChildren(); placePokes() } }
+  function clearPokes(){ for(const n of pokes) stack.remove(n); pokes.clear() }
   function poked(p){
     // One alert decision (ui/notify.js): sound, overlay or desktop notification; this toast is the in-app alert.
     onPoke?.(p)
     const reply=el('button',{type:'button',class:'oa-btn oa-btn--sm oa-btn--primary modReply'},icon('reply'),'Reply')
     const gone=el('p',{class:'modGone',text:`${p.from} left the server. Your reply can’t be delivered.`,hidden:true})
-    const away=()=>{ node.remove(); placePokes() }
+    const away=()=>{ pokes.delete(node); stack.remove(node) }
     const shut=(cls,...kids)=>{ const b=el('button',{type:'button',class:cls},...kids); b.onclick=away; return b }
     const x=shut('oa-icbtn x',icon('close')); x.title='Dismiss'; x.setAttribute('aria-label','Dismiss')
-    const node=el('div',{class:'oa-toast modPoke',role:'alert'},
+    const node=el('div',{class:'oa-toast modPoke modPokes',role:'alert'},
       el('div',{class:'oa-toast__hd'},icon('hand'),el('span',{},el('bdi',{text:p.from}),' poked you'),el('time',{text:new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}),x),
       p.text?el('p',{class:'quote','data-sensitive':'dm'},el('bdi',{text:p.text})):null,gone,
       el('div',{class:'act'},reply,shut('oa-btn oa-btn--sm oa-btn--quiet','Dismiss')))
@@ -1318,9 +1313,10 @@ export function createModeration({api,select,onPoke,user={}}){
     node.paint=()=>{ const live=known && !!poker(p); reply.hidden=!live; gone.hidden=live || !known }
     reply.onclick=()=>{ const live=poker(p); if(!live) return node.paint(); away(); user.openDM(live) }
     node.paint()
-    pokes.prepend(node)
-    while(pokes.childElementCount>5) pokes.lastChild.remove()
-    placePokes()
+    pokes.add(node)
+    // Older pokes beyond 20 go (the stack shows 2-3 and "+N more").
+    for(const old of pokes){ if(pokes.size<=20) break; pokes.delete(old); stack.remove(old) }
+    stack.add(node)
   }
   const because=reason=>reason?` Reason: ${reason}${/[.!?]$/.test(reason)?'':'.'}`:''
 
@@ -1336,7 +1332,7 @@ export function createModeration({api,select,onPoke,user={}}){
     }else if(expectJoin && Date.now()>expectJoin.until) expectJoin=null
   }
   new MutationObserver(()=>{if(!main.dataset.live){closeMenu();state=null;expectJoin=null;clearPokes()}}).observe(main,{attributes:true,attributeFilter:['data-live']})
-  document.body.append(dialog,infoDialog,userDialog,alert,status,pokes)
+  document.body.append(dialog,infoDialog,userDialog,alert,status)
   api.listen((kind,value)=>{
     if(kind==='state'){
       state=value

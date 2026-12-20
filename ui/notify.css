@@ -3,7 +3,7 @@
 
 /* The alert in this window: under the top bar, clear of the composer and
    Clip That's corner. One button (who, where, words) and Dismiss. */
-#notifyToast{position:fixed;z-index:45;inset-inline-end:16px;top:60px;width:min(320px,calc(100vw - 32px));grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:4px;padding:4px}
+#notifyToast{grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:4px;padding:4px}
 #notifyToast[hidden]{display:none}
 #notifyToast .nt-open{display:grid;grid-template-columns:minmax(0,auto) minmax(0,1fr);gap:2px 8px;align-items:baseline;width:100%;padding:8px;border-radius:var(--oa-r-ctl);background:none;color:var(--oa-ink);text-align:start;font-weight:400}
 #notifyToast .nt-open:hover{background:var(--oa-s3)}
