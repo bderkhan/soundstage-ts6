@@ -109,10 +109,19 @@ export function createListReader({onApps, onLevels, onOwner}) {
 }
 
 const running = pid => { try { process.kill(pid, 0); return true } catch (error) { return error.code === 'EPERM' } }
-// Linux: start time of a process (field 22 of /proc/<pid>/stat), so a reused
-// process ID is a different app.
-function startedAt(pid) {
-  try { return readFileSync(`/proc/${pid}/stat`, 'latin1').replace(/^.*\) /s, '').split(' ')[19] } catch { return '' }
+// Linux: kill(pid, 0) succeeds even for zombies and recycled PIDs. Compare
+// state and start time (fields 3 and 22, after the parenthesised name).
+function processInfo(pid) {
+  try {
+    const fields = readFileSync(`/proc/${pid}/stat`, 'latin1').replace(/^.*\) /s, '').split(' ')
+    return {started: fields[19], exited: /^[ZXx]$/.test(fields[0])}
+  } catch { return null }
+}
+function closed(entry) {
+  if (windows) return !running(entry.pid)
+  if (!entry.started) return false // no local process to compare
+  const now = processInfo(entry.pid)
+  return now ? now.exited || now.started !== entry.started : !running(entry.pid)
 }
 
 export function installStreamAudio({win, isLive, picker, resourcesPath = process.resourcesPath}) {
@@ -151,8 +160,8 @@ export function installStreamAudio({win, isLive, picker, resourcesPath = process
 
   // ---------- the app list ----------
   const picked = key => [...sessions.values()].some(session => session.picks?.has(key))
-  const listed = () => [...directory.values()].map(({key, name, binary, playing, under, window}) =>
-    ({key, name, binary, playing, ...(window && {window}), ...(under && {under: byPid(under)?.key})}))
+  const listed = () => [...directory.values()].map(({key, name, binary, playing, under, window, started}) =>
+    ({key, name, binary, playing, ...(linux && !started && {untracked: true}), ...(window && {window}), ...(under && {under: byPid(under)?.key})}))
   const byPid = pid => [...directory.values()].find(entry => entry.pid === pid)
   function remember(entry) {
     let known = [...directory.values()].find(other => other.identity === entry.identity)
@@ -172,7 +181,7 @@ export function installStreamAudio({win, isLive, picker, resourcesPath = process
       if (here.has(entry.key)) continue
       entry.playing = false
       entry.inputs = []
-      const gone = entry.pid !== null && !entry.sandboxed && !running(entry.pid)
+      const gone = closed(entry)
       if (!gone && (entry.window || picked(entry.key))) continue
       directory.delete(entry.key)
       if (!gone) continue
@@ -304,7 +313,7 @@ export function installStreamAudio({win, isLive, picker, resourcesPath = process
       if (node.pid === null && (!node.name || ownNames.has(node.name))) continue
       // One entry per process; pid-less clients group by name. A process ID
       // from inside a sandbox (Flatpak) is not unique, so its name counts too.
-      const started = node.pid === null || node.sandboxed ? '' : startedAt(node.pid)
+      const started = node.pid === null || node.sandboxed ? '' : processInfo(node.pid)?.started ?? ''
       const identity = node.pid === null ? `name:${node.name}` : `pid:${node.pid}:${started}${node.sandboxed ? `:${node.name}` : ''}`
       const entry = entries.get(identity)
       if (entry) { if (node.input !== undefined) entry.inputs.push(node.input); continue }
@@ -402,7 +411,8 @@ export function installStreamAudio({win, isLive, picker, resourcesPath = process
       })
       child.stdout.on('data', data => { if (!helper.stopped && onData(data) === false) { helper.last = 'ERR_PROTOCOL'; stopHelper(helper); onEnd('ERR_PROTOCOL') } })
       child.once('error', () => settle({error: 'unavailable', code: 'ERR_SPAWN'}))
-      child.once('exit', () => {
+      // 'exit' can precede the final ERR_TARGET_GONE on stderr.
+      child.once('close', () => {
         const ready = helper.code === 'READY' && !helper.stopped
         helper.stopped = true
         settle({error: 'unavailable', code: helper.code ?? 'ERR_EXIT'})

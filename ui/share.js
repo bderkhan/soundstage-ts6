@@ -151,7 +151,7 @@ function showChoices(list, source, items) {
 
 // only: the source kinds offered ('window' | 'screen' | 'camera'); a second
 // publication next to a live one offers the other kind (ui/call.js, Wave 031).
-export async function chooseSource(signal, warn = () => {}, { only } = {}) {
+export async function chooseSource(signal, warn = () => {}, { only, onSoundNote = message => warn(message) } = {}) {
   if (signal?.aborted || document.querySelector('#share-picker')) return null
   const dialog = document.createElement('dialog')
   dialog.id = 'share-picker'
@@ -208,7 +208,7 @@ export async function chooseSource(signal, warn = () => {}, { only } = {}) {
   async function attachSound(media) {
     const plan = await streamAudio.state({ id }).catch(() => null)
     if (!active() || (plan?.via !== 'device' && plan?.via !== 'pcm')) return
-    const track = await streamAudio.attach(media, { id, via: plan.via, volume: sound.volume, onEnded: message => warn(message), onNote: message => warn(message) })
+    const track = await streamAudio.attach(media, { id, via: plan.via, volume: sound.volume, onEnded: message => warn(message), onNote: message => onSoundNote(message, media) })
     if (track) tracks = media.getTracks()
     else if (active()) warn('Stream sound could not start, so this stream has no sound. Nothing else was shared instead.')
   }

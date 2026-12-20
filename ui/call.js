@@ -2,7 +2,7 @@ import {createStreamEngine} from './streams.js'
 import {createTheater} from './theater.js'
 import {chooseSource} from './share.js'
 import {openYourStreams,closeYourStreams,addable,CAP} from './your-streams.js'
-import {openStreamSound} from './sound-mix.js'
+import {openStreamSound,showSoundNote} from './sound-mix.js'
 import {tally} from './tally.js'
 import {createDetached} from './detached.js'
 import {createBrowserPopout} from './browser-popout.js'
@@ -286,7 +286,7 @@ export function createCall(warn,refreshRoster){
     picking=true;render()
     let selection
     try {
-      selection=await chooseSource(signal,warn,{only})
+      selection=await chooseSource(signal,warn,{only,onSoundNote:showSoundNote})
       if(!selection) return
       if(signal.aborted){selection.media.getTracks().forEach(t=>t.stop());return}
       // encoding: the chosen quality preset's sender hints (ui/stream-presets.js).
