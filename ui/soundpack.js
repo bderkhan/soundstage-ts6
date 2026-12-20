@@ -175,20 +175,30 @@ function row(event,name){
   rows.set(event,{node,source,play,choose:choose_,reset:reset_})
   return node
 }
+// While joins are announced the Channel join sound doesn't play: say so on
+// its row, so a custom join sound doesn't look broken.
+function joinNote(){
+  const r=rows.get('join')
+  if(!r) return
+  r.off??=el('p',{class:'spRowNote',id:'spJoinNote',text:'Not played while joins are announced.'})
+  if(!r.off.isConnected) r.node.append(r.off)
+  r.off.hidden=!chimes.announce
+}
 // Join announcement (owner direction 2026-12-19, off by default): a spoken
 // clip instead of the join chime when someone joins your channel.
 function announceGroup(){
   const box=el('input',{type:'checkbox',id:'joinAnnounce',checked:chimes.announce})
   box.addEventListener('change',async()=>{
     chimes.announce=box.checked
+    joinNote()
     if(!box.checked) return say('Joins play the join chime again.')
     const ready=chimes.hasCustom('announce') || await loadVoice()
     say(ready ? `Someone joining your channel is announced${chimes.hasCustom('announce')?` with ${stored.get('announce')?.label ?? 'your clip'}`:''}.` : 'The built-in voice could not be loaded; joins play the chime.',!ready)
   })
   return el('div',{class:'spGroup spAnnounce'},
     el('h4',{class:'spGroupTitle',text:'Join announcement'}),
-    el('label',{class:'spToggle'},box,'Announce people joining your channel',
-      el('small',{text:`Says “Someone has joined the voice channel” instead of the join chime, or plays your own clip (${ANNOUNCE_TYPES}, up to 1 MB and 10 s).`})),
+    el('label',{class:'qolCheck spToggle'},box,'Announce people joining your channel',
+      el('small',{text:`Plays “Someone has joined the voice channel” instead of the join chime. To use your own clip, choose one below: ${ANNOUNCE_TYPES}, up to 1 MB and 10 s.`})),
     el('ul',{class:'spList','aria-label':'Join announcement clip'},row('announce','Announcement')))
 }
 function mount(){
@@ -207,6 +217,7 @@ function mount(){
   const after=document.getElementById('notifyLevel')
   if(after) after.after(card); else pane.append(card)
   renderAll()
+  joinNote()
 }
 mount()
 void restore()

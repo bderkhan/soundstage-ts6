@@ -34,6 +34,8 @@
 #settings #soundPackState.spBad:not(:empty)::before{content:'';display:inline-block;flex:none;width:14px;height:14px;margin-inline-end:6px;vertical-align:-2px;background:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M12 8L12 12M12 16L12.01 16'/%3E%3C/svg%3E") center/contain no-repeat}
 #settings #soundPackResetAll{flex:none}
 #settings #soundPackResetAll[hidden]{display:none}
-/* Join announcement: the same checkbox row as Notification sounds (qol.css label.qolCheck); its clip is an .spRow below. */
-#settings label.spToggle{display:grid;grid-template-columns:auto 1fr;gap:2px 9px;align-items:center;margin:6px 0 8px;font-weight:500;cursor:pointer}
-#settings label.spToggle small{grid-column:2}
+/* Join announcement: the checkbox row is qol.css .qolCheck (as Notification sounds); only its margin differs. Its clip is an .spRow below. */
+#settings label.qolCheck.spToggle{margin:6px 0 8px}
+/* Under Channel join while joins are announced (its sound does not play then). */
+.spRowNote{grid-column:1/-1;margin:0 0 2px;font-size:12.5px;line-height:1.35;color:var(--oa-ink3)}
+.spRowNote[hidden]{display:none}
