@@ -385,7 +385,8 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
   const resultEl=el('div',{class:'ml-result',id:'mlResult',hidden:true})
   const stopped=new Map(), cards=el('div',{class:'fx-transfers',hidden:true,'aria-label':'Transfers'})
   let saving=null, interrupted=null
-  column.replaceChildren(head,dropCard,askCard,upRow,space,note,filter,listEl,stateEl,foot,resultEl,cards,say)
+  const tools=el('div',{class:'ml-browse-tools'},dropCard,askCard,upRow,space,note,filter)
+  column.replaceChildren(head,tools,listEl,stateEl,foot,resultEl,cards,say)
 
 
   // ---- menus (popover, positioned under their button)
@@ -621,7 +622,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     const incomplete=e.incomplete || fact?.stoppedAt>e.size
     const slate=incomplete ? el('span',{class:'ml-slate is-part'},icon('fileWarning')) : fact?.thumb ? el('span',{class:'ml-thumb'},el('img',{src:fact.thumb,alt:''})) : e.kind==='folder' ? el('span',{class:'ml-slate is-dir'},ic('folder')) : el('span',{class:'ml-slate',text:slateText(e.name)})
     const own=incomplete && ownPartial(e), total=own?.size || fact?.stoppedAt
-    const [mi,mt,isLocal]=incomplete ? [null,`Incomplete upload · ${bytes(own?.have ?? e.size)} ${total?`of ${bytes(total)}`:'so far'}`,false] : e.reserved ? [null,'Soundstage pins · change them in the pins menu',false] : metaFor(e)
+    const [mi,mt,isLocal]=incomplete ? [null,`Incomplete · ${bytes(own?.have ?? e.size)} ${total?`of ${bytes(total)}`:'so far'}`,false] : e.reserved ? [null,'Soundstage pins · change them in the pins menu',false] : metaFor(e)
     const meta=el('span',{class:'ml-meta'},mi?ic(mi):null,el('span',{class:isLocal?'ml-local':null,text:mt}))
     if(isLocal) meta.title='Remembered by this PC only. The server doesn’t record who uploaded a file, so other PCs won’t show this.'
     const n=el('div',{class:'ml-row',role:'option',id:'mlRow-'+e.ref,'data-ref':e.ref,'aria-selected':String(on),tabIndex:-1,
@@ -719,7 +720,8 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
       fill.style.width=`${percent}%`
       return el('div',{class:'xfer is-stop','data-ticket':p.ref},icon('alertCircle'),el('b',{text:safe(p.name),title:p.label || safe(p.name)}),
         el('em',{text:p.have==null?`Total ${bytes(p.size)}`:`${percent} % · ${bytes(p.have)} of ${bytes(p.size)}`}),el('div',{class:'bar'},fill),
-        cause && el('p',{class:'is-attn',text:cause}),el('p',{text:help}),el('div',{class:'act'},actions))
+        el('div',{class:'xfer-detail'},cause && el('p',{class:'is-attn',text:cause}),el('p',{text:help})),
+        el('div',{class:'act'},actions))
     }
     const rows=[]
     if(saving) rows.push(el('div',{class:'xfer'},ic('download'),el('b',{text:`Saving ${safe(saving.name)}`}),button('Cancel',()=>ask('cancel',{download:true}))))

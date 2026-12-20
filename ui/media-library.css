@@ -185,8 +185,9 @@ main.withFiles{--side:var(--ml-w)}
 .ml-result__acts{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap}
 .ml-result .oa-err{margin:0}
 .ml-result .oa-err .ic{margin-top:1px}
-#sideFiles>.oa-note{margin:8px 14px 0;flex:none}
-#sideFiles>.oa-note>div{display:grid;gap:2px}
+.ml-browse-tools{display:contents}
+.ml-browse-tools>.oa-note{margin:8px 14px 0;flex:none}
+.ml-browse-tools>.oa-note>div{display:grid;gap:2px}
 
 /* Drop card and upload password: above the list, unchanged behaviour. */
 .ml-drop{flex:none;display:grid;gap:8px;margin:10px 14px 0;padding:12px;border-radius:var(--oa-r-bug);background:var(--oa-s2);box-shadow:inset 0 0 0 1px var(--oa-edge)}
@@ -360,13 +361,21 @@ span.ml-crumb{padding:0 4px;color:var(--oa-ink);font-weight:700}
 .xfer>em{font-style:normal;font-size:12px;color:var(--oa-ink3);font-variant-numeric:tabular-nums;white-space:nowrap}
 .xfer>.bar{grid-column:2/-1;height:4px;border-radius:2px;background:var(--oa-s4);position:relative}
 .xfer>.bar i{position:absolute;left:0;top:0;bottom:0;border-radius:2px;background:var(--oa-ink2)}
-.xfer>p{grid-column:2/-1;font-size:12.5px;color:var(--oa-ink2);margin:0;line-height:1.4}
-.xfer>p.is-attn{color:var(--oa-attn-text);font-weight:500}
+/* Only the explanation scrolls. Each file keeps its name and actions in view. */
+.xfer.is-stop{grid-template-rows:auto auto minmax(0,1fr) auto;min-height:0}
+.xfer-detail{grid-column:2/-1;align-self:stretch;overflow:auto;font-size:12.5px;color:var(--oa-ink2);line-height:1.4}
+.xfer-detail .is-attn{color:var(--oa-attn-text);font-weight:500;margin-bottom:3px}
 .xfer>.act{grid-column:2/-1;display:flex;gap:6px;flex-wrap:wrap;margin-top:2px}
 .xfer.is-stop>.icon{color:var(--oa-attn-text)}
 .xfer.is-stop>.bar i{background:var(--oa-attn)}
-#sideFiles:has(.xfer){overflow-y:auto}
-#sideFiles .fx-transfers{flex:0 1 auto;min-height:76px;max-height:45%;overflow:auto;padding:8px 10px;display:grid;gap:6px;border-top:1px solid var(--oa-rule)}
+/* Reserve a file row and the recovery actions before allocating overflow
+   to the browser tools. Two stopped transfers share the available height. */
+#sideFiles:has(.xfer) .ml-browse-tools{display:block;overflow:auto}
+#sideFiles:has(.xfer) .ml-list:not([hidden]){min-height:53px}
+#sideFiles .fx-transfers{flex:0 1 auto;max-height:45%;overflow:auto;padding:8px 10px;display:grid;gap:6px;border-top:1px solid var(--oa-rule)}
+#sideFiles .fx-transfers:has(.is-stop){min-height:152px}
+#sideFiles .fx-transfers:has(.xfer + .xfer){flex:none;max-height:54%;grid-auto-rows:max-content}
+#sideFiles .fx-transfers:has(.xfer:nth-child(2):last-child){grid-auto-rows:minmax(0,1fr)}
 #sideFiles .fx-transfers[hidden]{display:none}
 #sideFiles .xfer .oa-btn--primary:hover{color:var(--oa-plate-ink)}
 #sideFiles:has(.xfer) .ml-asof{display:none}
@@ -374,9 +383,12 @@ span.ml-crumb{padding:0 4px;color:var(--oa-ink);font-weight:700}
   #sideFiles:has(.xfer) :is(.ml-legend,.ml-meter){display:none}
   #sideFiles:has(.xfer) .ml-space{padding-block:2px}
   #sideFiles:has(.xfer) .ml-filter{gap:3px;padding-block:3px}
-  #sideFiles:has(.xfer) .ml-list:not([hidden]){min-height:52px}
-  #sideFiles .xfer{padding:7px 9px;column-gap:6px}
-  #sideFiles .xfer :is(p,.act){grid-column:1/-1}
+  #sideFiles:has(.xfer) .ml-foot:has(.ml-foot__n){display:grid;grid-template-columns:1fr auto;gap:2px;padding-block:5px}
+  #sideFiles:has(.xfer) .ml-foot__n ~ .ml-foot__acts{grid-column:2;grid-row:1/3}
+  #sideFiles:has(.xfer) .ml-updest{padding-top:4px}
+  #sideFiles .fx-transfers{padding-block:4px}
+  #sideFiles .xfer{padding:5px 9px;column-gap:6px}
+  #sideFiles .xfer :is(.xfer-detail,.act){grid-column:1/-1}
   #sideFiles .xfer .oa-btn--sm{padding:0 6px}
   #sideFiles .fx-actions .oa-btn--sm{padding:0 6px}
   #sideFiles #mlNew .icon{display:none}
