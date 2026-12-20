@@ -123,7 +123,7 @@ function clipEars(op,arg) {
 // Media Studio. Server media (Space Manager): listing never downloads;
 // opening a preview, saving, deleting, scanning and a channel password
 // need a gesture. Refs are opaque; the page never names a server path.
-const mediaLibrary = gated('media-library', ['state','channels','scan','cancel','info','preview','read','close','password','forget','remove','save'], ['scan','preview','password','remove','save'])
+const mediaLibrary = gated('media-library', ['state','channels','scan','cancel','info','preview','read','close','password','forget','remove','save','mkdir','move'], ['scan','preview','password','remove','save','mkdir','move'])
 // Local media for the editor: opaque handles, ≤ 4 MB reads and export
 // writes, the clips folder listing (library.*). Opening files, choosing
 // where to export, deleting a project and showing a file in the OS file
@@ -190,7 +190,7 @@ if (main) contextBridge.exposeInMainWorld('stage', {
       const {path,error}=droppedPath()
       return error ? Promise.resolve({error}) : ipcRenderer.invoke('channel-files','drop',scope,path,undefined,to)
     }
-    if ((op==='upload' || op==='download') && !navigator.userActivation.isActive) return Promise.resolve({error:'Select a file action to continue.'})
+    if ((op==='upload' || op==='download' || op==='resume' || op==='restart') && !navigator.userActivation.isActive) return Promise.resolve({error:'Select a file action to continue.'})
     return ipcRenderer.invoke('channel-files',op,scope,ref,password,to)
   },
   // Metadata only. File dialogs and every identity change need a live user gesture.

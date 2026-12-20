@@ -5,7 +5,7 @@ import {link, lstat, open, unlink} from 'node:fs/promises'
 import pathApi, {basename, dirname, join, win32} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 import {ErrorCode, floodWaitMs} from '@honeybbq/teamspeak'
-import {listFiles, listFilesRecursive, uploadFile, initFileDownload, downloadFileData, deleteFile, createDirectory} from '@honeybbq/teamspeak/file/classic'
+import {listFiles, uploadFile, initFileDownload, downloadFileData, deleteFile, createDirectory, renameFile, initFileUpload, uploadFileData, stopFileTransfer} from '@honeybbq/teamspeak/file/classic'
 
 // A server entry is one portable leaf, never a path. Reject device names,
 // alternate streams, invisible direction changes and ambiguous suffixes.
@@ -59,20 +59,75 @@ export async function regular(path) {
   } catch (err) { await file.close(); throw err }
 }
 const same=(a,b)=>a.dev===b.dev && a.ino===b.ino && a.size===b.size && a.mtimeNs===b.mtimeNs
+// Wave 031: uploads of yours that stopped part way (cancel, error, lost
+// link) on this connection. beta15 keeps the bytes it got as a file of that
+// size and resumes from there (BETA15-FACTS §6), but it never checks that the
+// partial matches your file. So a partial is resumed (or explicitly replaced)
+// only when: it is one of yours from this connection, your local file is
+// unchanged (device, inode, size, mtime), the server copy is shorter, and its
+// last bytes equal yours at the same place. Otherwise nothing is touched.
+const partials=new WeakMap() // session -> Map(ref -> {key, path, stat, channel, remote, name, size})
+const TAIL=64*1024
+function partialsOf(session) { let m=partials.get(session); if (!m) partials.set(session,m=new Map()); return m }
+// The server copy still looks like our partial: its size and its tail.
+async function partialMatches(job,file,remote,size,password) {
+  const rows=await listFiles(job.client,job.channel,remote.slice(0,remote.lastIndexOf('/')) || '/',{password,signal:job.signal,timeoutMs:15000})
+  const row=rows.find(r=>r.name===remote.slice(remote.lastIndexOf('/')+1) && !r.isDirectory)
+  const have=row ? Number(row.size) : -1
+  if (!(have>0 && have<size)) return {have,ok:false}
+  const n=Math.min(TAIL,have), info=await initFileDownload(job.client,job.channel,remote,{password,signal:job.signal,timeoutMs:15000,seekPosition:BigInt(have-n)})
+  if (info.size!==BigInt(have)) return {have,ok:false}
+  const parts=[]
+  await downloadFileData(job.client.remoteHost,info,new WritableStream({write:chunk=>{ parts.push(chunk) }}),{signal:job.signal,timeoutMs:15000,idleTimeoutMs:15000})
+  const theirs=Buffer.concat(parts.map(p=>Buffer.from(p.buffer,p.byteOffset,p.byteLength))), mine=Buffer.alloc(n)
+  await file.read(mine,0,n,have-n)
+  return {have,ok:theirs.length===n && theirs.equals(mine)}
+}
 // folder: '/' or a checked folder of job.channel ('/clips').
-async function upload(job, path, password, expected, folder='/') {
+// mode: undefined (new upload, never replaces), 'resume' or 'restart' (a
+// recorded partial of yours, see `partials`).
+async function upload(job, path, password, expected, folder='/', mode, record) {
   const {file,stat,size}=await regular(path)
+  const name=basename(path), remote=(folder==='/'?'':folder)+'/'+name
+  const mine=partialsOf(job.session)
   try {
     // A dropped file was confirmed by name and size: send exactly that file.
-    if (expected && !same(stat,expected)) throw new FileNotice('The dropped file changed. Drop it again.')
+    if (expected && !same(stat,expected)) throw new FileNotice(mode ? 'Your file changed since the upload stopped. Upload it again under a new name.' : 'The dropped file changed. Drop it again.')
     job.check()
-    const name=basename(path)
+    let from=0, info
+    if (mode) {
+      const check=await partialMatches(job,file,remote,size,password)
+      job.check()
+      if (!check.ok) { mine.delete(record.ref); throw new FileNotice(check.have<0 ? `${name} is no longer on the server. Upload it again.` : check.have>=size ? `${name} on the server is complete or larger now. Nothing was replaced.` : `A different ${name} is on the server now. Nothing was replaced.`) }
+      if (mode==='resume') {
+        info=await initFileUpload(job.client,job.channel,remote,BigInt(size),{password,signal:job.signal,timeoutMs:15000,overwrite:false,resume:true})
+        // Exactly the partial we checked, or nothing.
+        if (info.seekPosition!==BigInt(check.have)) { await stopFileTransfer(job.client,info.serverFileTransferID).catch(()=>{}); throw new FileNotice(`${name} changed on the server. Nothing was replaced.`) }
+        from=check.have
+      }
+    }
     const options=job.options(name,size)
-    const source=file.createReadStream({autoClose:false,end:size-1})
+    const source=file.createReadStream({autoClose:false,start:from,end:size-1})
     try {
-      await uploadFile(job.client,job.channel,(folder==='/'?'':folder)+'/'+name,source,{...options,password,size,overwrite:false,resume:false})
+      if (info) await uploadFileData(job.client.remoteHost,info,source,options)
+      else await uploadFile(job.client,job.channel,remote,source,{...options,password,size,overwrite:mode==='restart',resume:false})
+    } catch (err) {
+      // Stopped part way: remember it (bounded), so the page can offer Resume.
+      if (err?.code!==ErrorCode.FileAlreadyExists && !(err instanceof FileNotice)) {
+        const ref=record?.ref ?? randomUUID()
+        mine.set(ref,{ref,key:`${job.channel}|${remote}`,path,stat,channel:job.channel,folder,remote,name,size})
+        while (mine.size>16) mine.delete(mine.keys().next().value)
+        err.partial={ref,name}
+      } else if (err?.code===ErrorCode.FileAlreadyExists && !mode) {
+        // The name is taken by the partial of this very file you sent earlier.
+        const rec=[...mine.values()].find(p=>p.key===`${job.channel}|${remote}` && same(p.stat,stat))
+        if (rec) err.partial={ref:rec.ref,name}
+      }
+      throw err
     } finally { source.destroy() }
-    return {name}
+    if (record) mine.delete(record.ref)
+    for (const [ref,p] of mine) if (p.key===`${job.channel}|${remote}`) mine.delete(ref)
+    return {name,...(from ? {resumedFrom:from} : {})}
   } finally { await file.close() }
 }
 async function download(job, entry, path, password) {
@@ -155,16 +210,27 @@ export async function listTree(session,cid,password,{maxDepth=4,max=5000,signal}
   if (!Number.isInteger(maxDepth) || maxDepth<1 || maxDepth>16) throw new FileNotice('Invalid folder depth.')
   const sig=stopped(session,signal)
   counters.lists++
-  const rows=await paced(()=>listFilesRecursive(session.client,cid,'/',{password,maxDepth,signal:sig,timeoutMs:COMMAND_MS}),sig)
-  const entries=[]
-  let skipped=0, truncated=false
-  for (const row of rows) {
-    const size=Number(row.size)
-    let path
-    try { path=serverPath(row.path) } catch { skipped++; continue }
-    if (!Number.isSafeInteger(size) || size<0) { skipped++; continue }
-    if (entries.length>=max) { truncated=true; break }
-    entries.push({path,name:row.name,size:row.isDirectory?0:size,modified:row.modifiedAt?.getTime() ?? null,isDirectory:!!row.isDirectory,depth:path.split('/').length-1})
+  // Breadth first, one ftgetfilelist per folder (beta15: no recursive
+  // listing command). The budget is checked while walking: a server with a
+  // huge tree costs at most `max` entries of work, not all of it.
+  const entries=[], queue=[['/',0]]
+  let skipped=0, truncated=false, folders=0
+  while (queue.length && !truncated) {
+    sig.throwIfAborted()
+    const [dir,depth]=queue.shift()
+    if (++folders>Math.max(64,max)) { truncated=true; break }
+    let rows
+    try { rows=await paced(()=>listFiles(session.client,cid,dir,{password,signal:sig,timeoutMs:COMMAND_MS}),sig) }
+    catch (err) { if (dir==='/' || !missing(err)) throw err; continue }
+    for (const row of rows) {
+      const size=Number(row.size)
+      let path
+      try { path=serverPath((dir==='/'?'':dir)+'/'+row.name) } catch { skipped++; continue }
+      if (!Number.isSafeInteger(size) || size<0) { skipped++; continue }
+      if (entries.length>=max) { truncated=true; break }
+      entries.push({path,name:row.name,size:row.isDirectory?0:size,modified:row.modifiedAt?.getTime() ?? null,isDirectory:!!row.isDirectory,depth:depth+1})
+      if (row.isDirectory && depth+1<maxDepth) queue.push([path,depth+1])
+    }
   }
   return {entries,skipped,truncated}
 }
@@ -275,6 +341,62 @@ export async function saveFile(session,cid,path,destination,{password,signal,siz
   } finally { await unlink(temp).catch(()=>{}) }
 }
 
+// ---- Wave 031 folder operations (beta15: work/builder/wave031/BETA15-FACTS.md §6).
+// ftcreatedir needs its parent to exist (2052 otherwise): create one level
+// at a time. A folder already there is reported, never an error for parents.
+export async function createFolder(session,cid,path,{password,signal}={}) {
+  live(session)
+  const p=serverPath(path), sig=stopped(session,signal), c=session.client
+  if (reserved(p)) throw new FileNotice('Soundstage keeps its shared lists in this folder. Choose another name.')
+  const parts=p.split('/').slice(1)
+  let created=false
+  for (let k=1;k<=parts.length;k++) {
+    const dir='/'+parts.slice(0,k).join('/')
+    counters.mkdirs++
+    try { await paced(()=>createDirectory(c,cid,dir,{password,signal:sig,timeoutMs:COMMAND_MS}),sig); created=k===parts.length || created }
+    catch (err) {
+      if (err.code!==ErrorCode.FileAlreadyExists) throw err
+      if (k===parts.length) throw new FileNotice('A file or folder with this name is already there.')
+    }
+  }
+  return {path:p,created}
+}
+// Exists? One listing of the parent folder (getFileInfo answers the same,
+// but a listing also tells a folder from a file).
+async function present(c,cid,path,password,sig) {
+  const parent=path.slice(0,path.lastIndexOf('/')) || '/', name=path.slice(path.lastIndexOf('/')+1)
+  try { return (await paced(()=>listFiles(c,cid,parent,{password,signal:sig,timeoutMs:COMMAND_MS}),sig)).find(e=>e.name===name) ?? null }
+  catch (err) { if (missing(err)) return null; throw err }
+}
+// Move files or folders into a folder, in this channel or another one
+// (ftrenamefile tcid). beta15 replaces an existing file at the destination
+// without a word, so every target is checked first and a name in use is
+// refused (nothing is ever replaced). Per item: moved / skipped (+ reason).
+export async function movePaths(session,cid,paths,to,{password,targetPassword,signal}={}) {
+  live(session)
+  if (!Array.isArray(paths) || !paths.length || paths.length>200) throw new FileNotice('Choose what to move.')
+  const sig=stopped(session,signal), c=session.client
+  const folder=to.folder==='/' ? '/' : serverPath(to.folder), tcid=to.channel ?? cid
+  if (reserved(folder)) throw new FileNotice('Soundstage keeps its shared lists in this folder. Choose another one.')
+  const out={moved:[],skipped:[]}
+  for (const raw of paths) {
+    const from=serverPath(raw), name=from.slice(from.lastIndexOf('/')+1), dest=(folder==='/'?'':folder)+'/'+name
+    if (reserved(from)) { out.skipped.push({path:from,reason:'Soundstage pins stay where they are.'}); continue }
+    if (tcid===cid && (dest===from)) { out.skipped.push({path:from,reason:'Already in that folder.'}); continue }
+    if (tcid===cid && (folder===from || folder.startsWith(from+'/'))) { out.skipped.push({path:from,reason:'A folder can’t go inside itself.'}); continue }
+    try {
+      if (await present(c,tcid,dest,tcid===cid?password:targetPassword,sig)) { out.skipped.push({path:from,reason:`${name} is already in that folder. Nothing was replaced.`}); continue }
+      await paced(()=>renameFile(c,cid,from,dest,{password,signal:sig,timeoutMs:COMMAND_MS,...(tcid!==cid && {targetChannelID:tcid,targetChannelPassword:targetPassword})}),sig)
+      out.moved.push({path:from,to:dest})
+    } catch (err) {
+      if (sig.aborted) throw err
+      out.skipped.push({path:from,reason:missing(err) ? 'It is no longer there, or the folder is gone.' : err.code===ErrorCode.ChannelInvalidPassword ? 'Enter the channel password.' : message(err),code:typeof err.code==='number'?err.code:null})
+      if (err.code===ErrorCode.PermissionsClientInsufficient || floodWaitMs(err)!==undefined) { for (const rest of paths.slice(paths.indexOf(raw)+1)) out.skipped.push({path:rest,reason:'Not tried.'}); break }
+    }
+  }
+  return out
+}
+
 // Uploads the app makes by itself (Clip That sharing): at least 300 ms
 // apart per connection (F8: 524 after ~39 unpaced ftinitupload), never
 // replacing a file. `mkdir` creates missing parent folders first.
@@ -354,7 +476,7 @@ export function installChannelFiles({win,trusted}) {
           if (result.canceled || result.filePaths.length!==1) return {cancelled:true,picker:true}
           path=result.filePaths[0]
         }
-        const uploaded=await upload(job,path,password,entry?.stat,to.folder)
+        const uploaded=await upload(job,path,password,entry?.stat,to.folder,entry?.mode,entry?.mode ? entry : undefined)
         job.check()
         job.committing=true
         // The scope's own list is the top of the channel you are in.
@@ -370,7 +492,10 @@ export function installChannelFiles({win,trusted}) {
       // A confirmed drop stays staged only while its channel password is asked.
       if (err.code===ErrorCode.ChannelInvalidPassword) {job.keep=true;return {needsPassword:true}}
       if (op==='upload' && missing(err)) return {error:`${to.label} no longer exists. List the files again.`}
-      return job.signal.aborted ? {cancelled:true} : {error:message(err)}
+      // [w031] An upload that stopped part way can be resumed: its handle
+      // (never a path) goes to the page with the outcome.
+      const partial=err?.partial ? {partial:{ref:err.partial.ref,name:err.partial.name,label:to?.label}} : {}
+      return job.signal.aborted ? {cancelled:true,...partial} : {error:message(err),...partial}
     } finally {
       running=undefined
       if (entry && current.drop===entry && !job.keep) current.drop=undefined
@@ -406,15 +531,26 @@ export function installChannelFiles({win,trusted}) {
     }
     if (running) return {error:'Finish the current file request first.'}
     if (op==='drop') return password===undefined ? stage(current,ref,dest) : {error:'Drop the file again.'}
+    // [w031] Resume (or explicitly replace) a stopped upload of yours by its
+    // handle: it goes back to the same channel and folder it was sent to.
+    if (op==='resume' || op==='restart') {
+      const rec=typeof ref==='string' && partialsOf(current.session).get(ref)
+      if (!rec) return {error:'That upload can’t be continued any more. Upload the file again.'}
+      const ch=current.session.client.view.channel(rec.channel)
+      if (!ch) return {error:'That channel no longer exists.'}
+      ref={...rec,mode:op}
+      dest={channel:String(rec.channel),folder:rec.folder}
+      op='upload'
+    }
     // Uploads take no path: the native picker, or this scope's staged drop.
-    const entry=op!=='upload' ? current.entries.get(ref) : ref===undefined ? undefined : current.drop?.ref===ref ? current.drop : null
+    const entry=op!=='upload' ? current.entries.get(ref) : ref===undefined ? undefined : ref?.mode ? ref : current.drop?.ref===ref ? current.drop : null
     if (entry===null) return {error:'Drop the file again.'}
     if (op!=='list' && op!=='upload' && !(op==='download' && entry)) return {error:'Refresh the list and select a file.'}
     // A dropped file goes where its card said, whatever is browsed by now.
     let to
     if (op==='upload') try { to=entry?.to ?? destination(current,dest) } catch (err) { return {error:message(err)} }
     const controller=new AbortController(), {signal}=controller
-    const job=running={client:current.session.client,channel:to?.channel ?? current.channel,signal,controller,
+    const job=running={session:current.session,client:current.session.client,channel:to?.channel ?? current.channel,signal,controller,
       check(){
         signal.throwIfAborted()
         if (scope!==current || !current.session.live || this.client.channelID!==current.channel) throw new FileNotice('Channel changed.')

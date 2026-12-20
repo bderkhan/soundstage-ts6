@@ -21,7 +21,7 @@ import {mkdir, open, rm} from 'node:fs/promises'
 import {extname, join} from 'node:path'
 import {ErrorCode} from '@honeybbq/teamspeak'
 import {getServerVariables} from '@honeybbq/teamspeak/client'
-import {listTree, deletePaths, openDownloadStream, saveFile, message, FileNotice, reserved} from './channel-files.mjs'
+import {listTree, deletePaths, openDownloadStream, saveFile, message, FileNotice, reserved, createFolder, movePaths, serverPath, validName} from './channel-files.mjs'
 
 export const MEDIA_SCHEME='ssmedia'
 // Passed to protocol.registerSchemesAsPrivileged before app ready (main.mjs).
@@ -405,6 +405,23 @@ export function installMediaLibrary({win,trusted,session,userData}) {
         case 'forget': sc.passwords.clear(); return {}
         case 'remove': return await remove(sc,arg)
         case 'save': return await save(sc,arg)
+        // [w031] New folder (parents made one level at a time) and Move to
+        // a folder of this or another channel; nothing is ever replaced.
+        case 'mkdir': {
+          const ch=channel(sc,arg?.channel), parent=arg?.folder==='/' || arg?.folder===undefined ? '' : serverPath(arg.folder)
+          if (typeof arg?.name!=='string' || !validName(arg.name.trim())) throw new FileNotice('Enter a folder name without / \\ : * ? " < > |.')
+          return await createFolder(sc.session,ch.id,`${parent}/${arg.name.trim()}`,{password:sc.passwords.get(String(ch.id))})
+        }
+        case 'move': {
+          if (!Array.isArray(arg?.refs) || !arg.refs.length || arg.refs.length>200) throw new FileNotice('Choose what to move.')
+          const items=arg.refs.map(ref=>entryOf(sc,ref)), cid=items[0].cid
+          if (items.some(i=>i.cid!==cid)) throw new FileNotice('Move files from one channel at a time.')
+          const target=channel(sc,arg.to?.channel ?? String(cid))
+          const result=await movePaths(sc.session,cid,items.map(i=>i.path),{channel:target.id,folder:arg.to?.folder ?? '/'},{password:sc.passwords.get(String(cid)),targetPassword:sc.passwords.get(String(target.id))})
+          const byPath=new Map(arg.refs.map((ref,k)=>[items[k].path,ref]))
+          for (const m of result.moved) { const ref=byPath.get(m.path); const p=sc.previews.get(ref); if (p) closePreview(sc,p); sc.refs.delete(ref) }
+          return {moved:result.moved.length,skipped:result.skipped.map(s=>({ref:byPath.get(s.path) ?? null,name:s.path.slice(s.path.lastIndexOf('/')+1),reason:s.reason}))}
+        }
         default: return {error:'Unavailable'}
       }
     } catch (err) { return {error:err instanceof FileNotice ? err.message : message(err)} }
