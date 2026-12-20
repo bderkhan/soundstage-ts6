@@ -210,7 +210,7 @@ export function createPins({api,$,warn,current,history,select,askLink}){
     const r=await api.pins('read',{scope:wire(s)}).catch(()=>({error:`${s.title} unavailable. Check your connection and try again.`}))
     if(lists.get(s.key)!==entry) return
     // A failed read never empties what was shown; it says why.
-    lists.set(s.key,r?.error ? {...entry,loading:false,loaded:Date.now(),error:r.error} : {...entry,pins:(r.pins ?? []).map(cleanPin).filter(Boolean),at:r.at,loading:false,loaded:Date.now(),error:''})
+    lists.set(s.key,r?.error ? {...entry,loading:false,loaded:Date.now(),error:r.error,blind:r.refused==='read'} : {...entry,pins:(r.pins ?? []).map(cleanPin).filter(Boolean),at:r.at,loading:false,loaded:Date.now(),error:'',blind:false})
     paint()
   }
   api.pinsEvents?.(value=>{
@@ -521,6 +521,14 @@ export function createPins({api,$,warn,current,history,select,askLink}){
       const pins=l?.pins ?? []
       if(!w.server && s.kind==='server' && !pins.length && !l?.error) continue
       if(both || (s.kind==='server' && !w.server)){ const g=el('div','pn-group'); g.append(el('span','',s.kind==='server' ? 'Server pins' : 'Channel pins'),el('small','',s.kind==='server' ? s.place : '')); body.append(g) }
+      // Not allowed to see them: no Retry (it re-reads by itself when your
+      // groups change and on reopening; retrying can't help).
+      if(l?.blind && !pins.length){
+        const box=el('div','pn-state')
+        box.append(el('strong','',s.kind==='server' ? 'Can’t see server pins' : 'Can’t see channel pins'),note(l.error))
+        body.append(box)
+        continue
+      }
       if(l?.error && !pins.length){
         const box=el('div','pn-state')
         const rest=l.error.startsWith(`${s.title} unavailable. `) ? l.error.slice(`${s.title} unavailable. `.length) : l.error
@@ -540,7 +548,8 @@ export function createPins({api,$,warn,current,history,select,askLink}){
       } else body.append(wrap('pn-state',note('No pins yet. People with file upload permission can add pins.')))
     }
     // Nothing could be read: no Add (Retry is the action).
-    const down=groups.every(g=>g.l?.error && !g.l.pins?.length)
+    // Not allowed to see any shown list: no "View only" either (nothing is viewable).
+    const down=groups.every(g=>g.l?.error && !g.l.pins?.length) || (!total && groups.some(g=>g.l?.blind))
     const parts=[head(title,{root:true,after:down ? null : addButton(w)}),body]
     const scope=w.server ? 'server pins' : 'pins'
     if(total>=MAX && w.scopes.some(editor)) parts.push(el('div','pn-grip',`${total} ${scope} · Unpin one to add another.`))

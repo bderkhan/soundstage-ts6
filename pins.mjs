@@ -449,7 +449,14 @@ export function installPins({win, session, clipboard, nativeImage}) {
       if (err?.message === 'offline') return {error: 'Not connected.'}
       if (err?.message === 'no-channel') return {error: 'That channel is gone.'}
       const where = ctx?.where ?? err?.where ?? {server: arg?.scope?.kind === 'server', room: 'this channel', title: arg?.scope?.kind === 'server' ? 'Server pins' : 'Channel pins'}
-      return {error: words(err, where), code: typeof err?.code === 'number' ? err.code : err?.message ?? null}
+      const code = typeof err?.code === 'number' ? err.code : err?.message ?? null
+      // Not allowed to READ: the person can't see the pins at all, so the
+      // write sentence ("…to change channel pins") points at the wrong thing.
+      if (op === 'read' && (err?.code === ErrorCode.PermissionsClientInsufficient || err?.code === ErrorCode.FileInvalidPermissions))
+        return {error: where.server
+          ? `Only people allowed to see the files in ${where.room}, the default channel, can see server pins. Ask an admin.`
+          : `Only people allowed to see ${where.room}’s files can see its pins. Ask an admin.`, code, refused: 'read'}
+      return {error: words(err, where), code}
     }
   }
   return {handle, bindSession}
