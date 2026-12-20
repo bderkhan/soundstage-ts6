@@ -164,7 +164,9 @@ function showChoices(list, source, items) {
   }
 }
 
-export async function chooseSource(signal, warn = () => {}) {
+// only: the source kinds offered ('window' | 'screen' | 'camera'); a second
+// publication next to a live one offers the other kind (ui/call.js, Wave 031).
+export async function chooseSource(signal, warn = () => {}, { only } = {}) {
   if (signal?.aborted || document.querySelector('#share-picker')) return null
   const dialog = document.createElement('dialog')
   dialog.id = 'share-picker'
@@ -600,6 +602,8 @@ export async function chooseSource(signal, warn = () => {}) {
       portalMode = true
       void soundRow('portal')
     }
+    // A second publication: only the kinds that may go next to the live one.
+    if (only) for (const button of [...kinds.children]) if (!only.includes(button.value === 'portal' ? 'screen' : button.value)) button.remove()
     kinds.hidden = quality.hidden = false
     capture('watch', { id }).then(completed => {
       if (completed === 'expired') finish(null, 'expired')

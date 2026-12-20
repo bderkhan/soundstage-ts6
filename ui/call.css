@@ -107,10 +107,10 @@ input.ss-size:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outl
 #catalog button.pending strong{color:var(--oa-attn-text)}
 #catalog button:hover{background:var(--oa-s3)}
 /* Red only because you are broadcasting (D2). */
-#liveCount,#stopShare,#callBar #share.live{background:var(--oa-rec);color:var(--oa-rec-ink)}
+#liveCount,#stopShare,.stopShareMore,#callBar #share.live{background:var(--oa-rec);color:var(--oa-rec-ink)}
 #liveCount{padding:0 6px;height:var(--oa-bug-rack);font-size:12.5px;font-stretch:var(--oa-w-cnd);font-weight:700;letter-spacing:.04em;text-transform:uppercase;border-radius:var(--oa-r-bug)}
-#stopShare{width:calc(100% - 16px);margin:8px 8px 0;font-size:13px}
-#liveCount:hover,#stopShare:hover,#callBar #share.live:hover{background:var(--oa-rec);color:var(--oa-rec-ink)}
+#stopShare,.stopShareMore{width:calc(100% - 16px);margin:8px 8px 0;font-size:13px}
+#liveCount:hover,#stopShare:hover,.stopShareMore:hover,#callBar #share.live:hover{background:var(--oa-rec);color:var(--oa-rec-ink)}
 .viewerRequest bdi,.viewerRequest code{display:block;overflow-wrap:anywhere}
 .viewerRequest bdi{margin:14px 0 5px;font-size:var(--oa-t-17);font-stretch:var(--oa-w-cnd);font-weight:700}
 .viewerRequest code{font:12px var(--oa-mono);color:var(--oa-ink2);margin-bottom:16px}
