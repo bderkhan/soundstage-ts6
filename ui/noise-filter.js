@@ -104,7 +104,7 @@ export function limit(x){
   return Math.sign(x)*(LIMIT_KNEE+room*Math.tanh((a-LIMIT_KNEE)/room))
 }
 let curve
-function limiterCurve(){
+export function limiterCurve(){
   if(!curve){
     // Odd length, so 0 maps exactly to 0. Linear interpolation between points
     // keeps the identity part exact.

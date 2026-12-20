@@ -1,5 +1,5 @@
 import {output} from './output.js'
-import {Filter,constraints,sameProcessing,limit} from './noise-filter.js'
+import {Filter,constraints,sameProcessing,limit,limiterCurve,LIMIT_RANGE} from './noise-filter.js'
 import {prefs,audioPro} from './prefs.js'
 import {chimes} from './chimes.js'
 import {tally} from './tally.js'
@@ -204,9 +204,14 @@ export class Voice {
   open() {
     const ctx=this.ctx=new AudioContext({sampleRate:48000,latencyHint:'interactive',sinkId:{type:'none'}})
     this.sink=null
-    // Every member's gain feeds one unity mix bus, which plays as before; a
-    // recording only listens to this bus.
-    this.mix=ctx.createGain()
+    // Every member's gain feeds one unity sum, then the same soft limiter as
+    // the microphone (identity up to -1.4 dBFS, never full scale): a decoder
+    // overshoot after a gap or a restart, or two loud people at once, never
+    // clips (QA alpha.10 L1b). `mix` is the limited bus: it plays, and a
+    // recording or clip only listens to it.
+    this.sum=ctx.createGain()
+    this.mix=new WaveShaperNode(ctx,{curve:limiterCurve(),oversample:'none'})
+    this.sum.connect(new GainNode(ctx,{gain:1/LIMIT_RANGE})).connect(this.mix)
     this.mix.connect(ctx.destination)
     ctx.resume().catch(()=>{ if(ctx===this.ctx) this.warn('Could not open audio device.') })
     ctx.onerror=()=>{ if(!this.closed && this.routed && ctx===this.ctx) output.fail() }
@@ -776,7 +781,7 @@ export class Voice {
     {
       const gain=ctx.createGain()
       gain.gain.value=this.#gain(id)
-      gain.connect(this.mix)
+      gain.connect(this.sum)
       // queued/played: decodes asked/returned; holes: played index -> lost frames before it.
       const p={next:0,gain,hold:new Map(),holdTimer:0,holes:new Map(),queued:0,played:0,ts:0}
       p.decoder=new AudioDecoder({output:frame=>{
@@ -803,7 +808,8 @@ export class Voice {
           const src=ctx.createBufferSource()
           src.buffer=buf; src.connect(gain)
           if (p.next<now+0.003) {
-            if (!p.fresh) { this.#count(id,'dry'); c.target=Math.min(CUSHION_MAX,c.target+0.03); c.dryAt=now }
+            // Ran dry mid-speech: the decoder resumes after a gap too, so ease in like after a loss.
+            if (!p.fresh) { this.#count(id,'dry'); c.target=Math.min(CUSHION_MAX,c.target+0.03); c.dryAt=now; p.settle=SETTLE; for (let i=0;i<buf.numberOfChannels;i++) { const d=buf.getChannelData(i); for (let k=0;k<d.length;k++) d[k]*=0.7+0.3*k/SETTLE } p.settle=Math.max(0,SETTLE-buf.length) }
             else if (c.target>(c.floor??CUSHION) && now-c.dryAt>60) c.target=Math.max(c.floor??CUSHION,c.target-0.02)
             p.next=now+c.target
             // Fade in over 4 ms: a stream restarting mid-word never clicks.
