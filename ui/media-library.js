@@ -713,6 +713,50 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     renderTransfers()
   }
   window.addEventListener('focus',()=>{ if(shown) void refreshPartials() })
+  function checkDelete(p,name,place){
+    const s=sheet(`Delete incomplete ${name}?`), id=scope
+    const meter=el('i'), bar=el('div',{class:'oa-load'},meter), count=el('span',{class:'fx-check-size'})
+    const label=el('span',{},'Checking that this is still your upload… ',count)
+    const paint=(done,total)=>{
+      count.textContent=`${bytes(done)} of ${bytes(total)}`
+      meter.style.width=`${total?Math.floor(100*done/total):0}%`
+    }
+    s.body.append(`This removes the incomplete copy from ${place} for everyone. This can’t be undone.`)
+    let checking=false
+    const cancel=()=>{
+      if(checking) void ask('cancel',{partial:p.ref})
+      else s.dlg.close()
+    }
+    s.cancel.onclick=cancel
+    s.dlg.oncancel=e=>{ e.preventDefault(); cancel() }
+    s.dlg.onclose=()=>{ if(checking) cancel() }
+    s.go.textContent='Delete'
+    s.go.onclick=async()=>{
+      checking=s.go.disabled=true; s.go.textContent='Checking…'
+      s.err.replaceChildren(); paint(0,p.have ?? p.size); s.body.append(label,bar)
+      const timer=setInterval(async()=>{
+        const {checkingDelete:d}=await ask('state')
+        if(checking && d?.ref===p.ref) paint(d.bytes,d.total)
+      },100)
+      const r=await ask('remove',{partial:p.ref,channel:p.to.channel})
+      checking=false; clearInterval(timer)
+      if(!s.dlg.open) return
+      if(id!==scope){ s.dlg.close(); return }
+      if(r.cancelled){
+        s.dlg.close(); result=null; footMsg={text:'Nothing was deleted.',cancelled:true}; renderFoot(); return
+      }
+      if(r.error){
+        label.remove(); bar.remove(); s.go.textContent='Delete'
+        await refreshPartials(); render()
+        const current=stopped.get(p.ref)
+        if(current?.unreadable){ s.dlg.close(); return }
+        s.err.replaceChildren(failure(r)); s.go.disabled=!current?.canResume
+        return
+      }
+      s.dlg.close(); stopped.delete(p.ref); renderFoot(); await scan()
+    }
+    s.dlg.showModal()
+  }
   function renderTransfers(){
     const button=(text,onclick,primary=false,disabled=false)=>el('button',{type:'button',class:'oa-btn oa-btn--sm'+(primary?' oa-btn--primary':''),disabled,onclick},text)
     const card=(p,cause,help,...actions)=>{
@@ -734,39 +778,36 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     }
     if(!uploading) for(const p of [...stopped.values()].reverse()){
       const name=safe(p.name), place=destText(p.to), complete=p.have===p.size && p.canResume
-      const cause=p.changed?'The file on this PC changed.':p.mismatch?'The copies don’t match.':
-        p.denied?'You need permission to rename files here.':complete?'The file hasn’t been published yet.':
+      const cause=p.changed?`${name} changed on this PC.`:p.mismatch?'Another file now has this upload’s name.':
+        p.denied?'Upload not finished: you need permission to rename files here.':complete?'Upload not finished.':
         p.reconnected?'Upload stopped before you reconnected.':'Upload stopped: the file transfer was interrupted.'
-      const help=p.changed?'Choose the file again to review any name clashes. The incomplete copy stays on the server.':
-        p.mismatch?'Upload again to send a separate copy. The other file will stay in place.':
-        (p.denied?'Ask a server admin, then choose Publish. ':'')+(p.pick?'Choose the original file again. ':'')+
-        `Soundstage checks the server copy first. Until then others see an incomplete ${safe(p.leaf.slice(0,-5))}.`
+      const until=`Until then others see an incomplete ${name}.`
+      const help=p.changed?'It can’t carry on from where it stopped. Choose it again to send it from the start; you’ll see any name clashes first. The incomplete copy stays on the server.':
+        p.mismatch?'Upload again to send yours as a separate copy. That file stays as it is.':
+        p.denied?`All of ${name} is on the server. Ask a server admin, then choose Finish upload. ${until}`:
+        complete?`All of ${name} is on the server. Choose Finish upload; Soundstage checks the server copy first. ${until}`:
+        p.pick?`To carry on, choose ${name} on this PC again. Soundstage checks it against the server copy first. ${until}`:
+        `Soundstage checks the server copy first. ${until}`
       const here=dest()?.channel===p.to.channel && dest()?.folder===p.to.folder
+      const dismiss=button('Dismiss',async()=>{
+        await api.files('discard',scope,p.ref); stopped.delete(p.ref); render()
+      })
+      if(p.unreadable && p.canResume){
+        const remove=button('Delete file…',async()=>{
+          if(viewing!==p.channel && viewing!=='all'){ viewing=p.channel; at=null; list=null; selected.clear() }
+          if(!await scan()) return
+          const entry=entries().find(e=>e.incomplete && e.channel===p.channel && e.folder===p.folder && e.name===p.leaf)
+          if(entry) confirmDelete([entry],{unverified:true})
+        })
+        rows.push(card(p,'Upload not finished: Soundstage can’t read the server copy to check it.',
+          `You need permission to download files in ${place}. Ask a server admin, then choose Finish upload. ${until}`,
+          button('Finish upload',()=>upload(p.ref,undefined,p.to,'resume'),true),p.canDelete?remove:dismiss))
+        continue
+      }
       rows.push(card(p,cause,here?help:`${place} · ${help}`,
-        ...(p.canResume?[button(complete?'Publish':'Resume upload',()=>upload(p.ref,undefined,p.to,'resume'),true)]:[]),
+        ...(p.canResume?[button(complete?'Finish upload':'Resume upload',()=>upload(p.ref,undefined,p.to,'resume'),true)]:[]),
         ...(!complete?[button('Upload again',()=>p.changed?upload(undefined,undefined,p.to):upload(p.ref,undefined,p.to,'restart'),!p.canResume)]:[]),
-        !p.canResume ? button('Dismiss',async()=>{
-          await api.files('discard',scope,p.ref); stopped.delete(p.ref); render()
-        }) : button('Delete incomplete file',()=>{
-          const s=sheet(`Delete incomplete ${name}?`)
-          s.body.append(`This removes the incomplete copy from ${place} for everyone. This can’t be undone.`)
-          s.go.textContent='Delete'
-          s.go.onclick=async()=>{
-            s.go.disabled=s.cancel.disabled=true; s.go.textContent='Checking…'
-            s.dlg.oncancel=e=>{ if(s.cancel.disabled) e.preventDefault() }
-            const r=await ask('remove',{partial:p.ref,channel:p.to.channel})
-            if(!s.dlg.open) return
-            if(r.cancelled){ s.dlg.close(); return }
-            if(r.error){
-              s.err.replaceChildren(failure(r)); s.go.textContent='Delete'; s.cancel.disabled=false
-              await refreshPartials(); render()
-              s.go.disabled=!stopped.get(p.ref)?.canResume
-              return
-            }
-            s.dlg.close(); stopped.delete(p.ref);renderFoot();await scan()
-          }
-          s.dlg.showModal()
-        })))
+        !p.canResume ? dismiss : button('Delete incomplete file',()=>checkDelete(p,name,place))))
     }
     if(!uploading && shown) for(const e of entries()){
       const total=facts.get(e.ref)?.stoppedAt
@@ -795,10 +836,10 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
   const cancelUpload=el('button',{type:'button',class:'oa-btn oa-btn--sm ml-upload-cancel',onclick:()=>{ cancelUpload.disabled=true; void api.files('cancel',scope) }},'Cancel')
   function paintProgress(){
     const t=transfer
-    progressLabel.textContent=`${t.checking?'Checking':t.finishing?'Finishing':'Uploading'} ${safe(t.name)}`
+    progressLabel.textContent=t.checking?`Checking ${safe(t.name)} on the server`:`${t.finishing?'Finishing':'Uploading'} ${safe(t.name)}`
     progressBar.firstChild.style.width=t.total?`${Math.floor(t.bytes/t.total*100)}%`:'0%'
-    progressBytes.textContent=bytes(t.bytes)
-    cancelUpload.disabled=t.finishing
+    progressBytes.textContent=t.checking?`${bytes(t.bytes)} of ${bytes(t.total)}`:bytes(t.bytes)
+    cancelUpload.disabled=!!t.finishing
   }
   function renderFoot(){
     renderTransfers()
@@ -816,7 +857,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
       foot.replaceChildren(el('span',{class:'ml-foot__msg',text:`Deleting ${deleting.size} ${deleting.size===1?'item':'items'}`}),el('div',{class:'oa-load is-busy'},el('i')))
       foot.hidden=false; return
     }
-    if(footMsg && busy!=='move' && selected.size && !footMsg.relist && !footMsg.errors?.length) footMsg=null
+    if(footMsg && busy!=='move' && selected.size && !footMsg.relist && !footMsg.errors?.length && !footMsg.cancelled) footMsg=null
     if(footMsg){
       foot.replaceChildren(...(footMsg.errors ?? []).map(r=>failure(r)),el('span',{class:'ml-foot__msg',text:footMsg.text,title:footMsg.text}),el('div',{class:'ml-foot__acts'},
         footMsg.relist && el('button',{type:'button',class:'oa-btn oa-btn--sm',onclick:()=>{ footMsg=null; void scan() }},ic('refresh'),'List again'),
@@ -1000,6 +1041,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
       option('leave',uploading?'Leave it on this PC':'Leave it where it is',uploading?'Skip this file.':null)
       host.replaceChildren()
       if(!uploading) host.append(denial({title,text:'Moving it there would replace that copy on the server for everyone.'}))
+      else if(c.folder) host.append(denial({title:'That’s a folder, so it can’t be replaced.'}))
       host.append(box)
       if(rest.length) host.append(el('label',{class:'fx-all'},all,`Do this for the other ${rest.length} ${rest.length===1?'clash':'clashes'}`))
       all.onchange=update; update()
@@ -1103,7 +1145,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     if(!files) return `${folders} folder${folders===1?'':'s'}`
     return `${items.length} items`
   }
-  function confirmDelete(items,{onDone}={}){
+  function confirmDelete(items,{onDone,unverified=false}={}){
     if(!items.length || busy) return
     confirmFrom=document.activeElement
     const chans=[...new Set(items.map(e=>e.channelName))]
@@ -1131,6 +1173,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     confirmDlg.replaceChildren(...[
       el('h2',{id:'mlConfirmTitle',text:`Delete ${noun(items)} from ${place}?`}),
       el('p',{id:'mlConfirmBody'},'This frees up to ',el('b',{text:bytes(size)}),' on the server. TeamSpeak has no bin, so ',el('b',{text:'this can’t be undone'}),'.'),
+      unverified || items.some(e=>ownPartial(e)?.unreadable) ? el('p',{text:'Soundstage can’t check that this is still your upload. It deletes whatever file has this name now.'}):null,
       folders.length?el('p',{text:`A folder is deleted with everything in it (${childrenOf(folders[0]).length+folders.slice(1).reduce((n,f)=>n+childrenOf(f).length,0)} files listed below).`}):null,
       el('ul',{class:'ml-dlg__files'},lines),
       el('p',{class:'oa-hint',text:'The server checks your permission when you delete. Anything it refuses stays, and you’ll see why.'}),
@@ -1253,6 +1296,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     try { r=await answer } catch { r={error:'File request failed. Try again.'} }
     if(scope!==id || mine!==gen) return
     uploading=false; transfer=null
+    if(r.needsRename || r.needsDownload) r.error=`You can’t upload to ${place}. ${r.error}`
     if(r.needsPassword){ render(); return promptPassword(ref,password!==undefined && (r.detail || true),to,op) }
     if(r.clashes){
       const s=sheet('Upload files')
@@ -1267,12 +1311,14 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     }
     if(r.partial){
       stopped.set(r.partial.ref,{...r.partial,to:{channel:to.channel,folder:to.folder}})
-      if(r.error) footMsg={errors:[r],text:'',relist:true}
+      if(r.error && (r.needsDownload || (!r.partial.denied && !r.partial.changed && !r.partial.mismatch && !r.partial.unreadable))) footMsg={errors:[r],text:'',relist:true}
       if(!shown) warn('Upload stopped. Open Files to finish it or remove the incomplete copy.')
       render()
-      // Queued TCP bytes can still land after Cancel. Only sample metadata.
+      // Queued TCP bytes can still land after Cancel. A newer listing or
+      // an open Delete confirmation owns its row refs; don’t retire them.
+      const listing=scanGen
       await new Promise(resolve=>setTimeout(resolve,150))
-      if(scope===id && mine===gen && !uploading) await scan()
+      if(scope===id && mine===gen && listing===scanGen && !confirmDlg.open && !uploading) await scan()
     }else if(r.error){
       footMsg={errors:[r],text:r.sent?`Uploaded ${r.sent} before stopping.`:'',relist:true}
       if(!shown) warn(r.error)
@@ -1855,12 +1901,12 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     if(shown && !moved) renderSpace()
     else if(shown) render()
   }
-  function progress({id,name,bytes:b,total:t,checking}){
+  function progress({id,name,bytes:b,total:t,checking,finishing}){
     if(id!==scope || !uploading) return
     // Don't unmount a pressed button (including a neighbouring download
     // card) between pointerdown and click, or steal keyboard focus.
     const first=!transfer
-    transfer={name,bytes:b,total:t,checking,finishing:!checking && !!t && b===t}
+    transfer={name,bytes:b,total:t,checking,finishing}
     if(first) renderFoot()
     else paintProgress()
   }

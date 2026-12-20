@@ -317,7 +317,8 @@ span.ml-crumb{padding:0 4px;color:var(--oa-ink);font-weight:700}
 #sideFiles .ml-foot__msg{white-space:normal;overflow-wrap:anywhere}
 /* Keep Cancel at the same coordinates as the number of digits changes. */
 #sideFiles .ml-foot:has(.ml-upload-cancel){display:grid;grid-template-columns:minmax(0,1fr) auto auto}
-#sideFiles .ml-foot:has(.ml-upload-cancel) .ml-foot__msg{grid-column:1/3;white-space:nowrap}
+#sideFiles .ml-foot:has(.ml-upload-cancel) .ml-foot__msg{grid-column:1/3}
+#sideFiles .ml-foot:has(.ml-upload-cancel) .ml-foot__sz{font-size:14px}
 #sideFiles .ml-upload-cancel{grid-column:3;grid-row:1/3}
 #sideFiles .ml-slate.is-part .icon{color:var(--oa-attn-text);height:18px;width:18px}
 #sideFiles .ml-slate.is-part + .ml-name{grid-column:3/-1}
@@ -328,6 +329,7 @@ span.ml-crumb{padding:0 4px;color:var(--oa-ink);font-weight:700}
 #sideFiles .fx-actions #mlUpload{flex:0 1 auto}
 .fx-sheet{width:min(380px,calc(100vw - 32px));padding:16px 18px;gap:10px;overflow-wrap:anywhere;grid-template-columns:minmax(0,1fr)}
 .fx-sheet.fx-wide{width:min(460px,calc(100vw - 32px))}
+.fx-check-size{white-space:nowrap;font-variant-numeric:tabular-nums}
 .fx-body,.fx-review,.fx-error{display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
 .fx-body form{margin:0}
 .fx-body .oa-input input{all:unset;min-width:0;flex:1;color:var(--oa-ink);font:inherit}
