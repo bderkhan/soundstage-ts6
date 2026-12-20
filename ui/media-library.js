@@ -738,10 +738,10 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     if(!uploading) for(const p of [...stopped.values()].reverse()){
       const name=safe(p.name), place=destText(p.to), local=p.canResume
       const cause=local?'Upload stopped: the file transfer was interrupted.':`Upload stopped. ${name} changed on this PC since.`
-      const help=local?`Your file hasn’t changed, so it can carry on from ${bytes(p.have)} while you stay connected. Until then others see an incomplete ${name}.`:'Starting again replaces the incomplete copy and starts from 0.'
+      const help=local?`Your file hasn’t changed, so it can carry on from ${bytes(p.have)} while you stay connected. Until then others see an incomplete ${name}.`:'Uploading again replaces the incomplete copy and starts from 0.'
       const here=dest()?.channel===p.to.channel && dest()?.folder===p.to.folder
       rows.push(card(p,cause,here?help:`${place} · ${help}`,
-        button(local?'Continue upload':'Start again',()=>upload(p.ref,undefined,p.to,local?'resume':'restart'),true),
+        button(local?'Resume upload':'Upload again',()=>upload(p.ref,undefined,p.to,local?'resume':'restart'),true),
         button('Delete incomplete file',()=>{
           const s=sheet(`Delete incomplete ${name}?`)
           s.body.append(`This removes the incomplete copy from ${place} for everyone. This can’t be undone.`)
@@ -762,7 +762,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
       const to={channel:e.channel,folder:e.folder}
       rows.push(card({name:e.name,have:e.size,size:total},'Upload stopped before you reconnected.',
         `An incomplete ${safe(e.name)} in ${destText(to)} can only be sent again from the start. Choose the file again.`,
-        button('Start again',()=>upload(undefined,undefined,to),true),button('Delete incomplete file',()=>confirmDelete([e])),
+        button('Upload again',()=>upload(undefined,undefined,to),true),button('Delete incomplete file',()=>confirmDelete([e])),
         button('Dismiss',()=>{ const key=keys.get(e.ref); remember(key,{stoppedAt:null}); facts.set(e.ref,local.items[key]); renderTransfers() })))
       if(rows.length>=16) break
     }
