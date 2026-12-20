@@ -439,7 +439,7 @@ export function installMediaLibrary({win,trusted,session,userData}) {
           return {}
         }
         case 'forget': sc.passwords.clear(); return {}
-        case 'remove': return arg?.partial ? await removePartial(sc.session,arg.partial,sc.passwords) : await remove(sc,arg)
+        case 'remove': return arg?.partial ? await removePartial(sc.session,arg.partial,sc.passwords,win) : await remove(sc,arg)
         case 'save': return await save(sc,arg)
         // [w031] New folder (parents made one level at a time) and Move to
         // a folder of this or another channel. Only a reviewed clash can
