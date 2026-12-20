@@ -23,19 +23,19 @@ Connect directly to any TeamSpeak 6 server you choose. No account, no hosted gat
 
 ## Download
 
-**[Get the latest release (`v0.1.2-alpha.7`)](https://github.com/bderkhan/soundstage-ts6/releases/latest)**
+**[Get the latest release (`v0.1.2-alpha.8`)](https://github.com/bderkhan/soundstage-ts6/releases/latest)**
 
 | Platform | File | What it is |
 | --- | --- | --- |
-| Windows x64 | `Soundstage-0.1.2-alpha.7-Setup-x64.exe` | Per-user installer with safe atomic upgrades, Start menu & desktop shortcuts, and 1-click in-app updates |
-| Windows x64 | `Soundstage-0.1.2-alpha.7-Portable-x64.exe` | Standalone executable; no installer required |
-| Debian / Ubuntu x64 | `soundstage-ts6_0.1.2~alpha.7_amd64.deb` | System package with the root-owned setuid Chromium sandbox helper and desktop entry |
-| Linux x64 | `Soundstage-0.1.2-alpha.7.AppImage` | Single-file package with atomic self-replacing in-app updates (needs FUSE 2 & sandbox) |
+| Windows x64 | `Soundstage-0.1.2-alpha.8-Setup-x64.exe` | Per-user installer with safe atomic upgrades, Start menu & desktop shortcuts, and 1-click in-app updates |
+| Windows x64 | `Soundstage-0.1.2-alpha.8-Portable-x64.exe` | Standalone executable; no installer required |
+| Debian / Ubuntu x64 | `soundstage-ts6_0.1.2~alpha.8_amd64.deb` | System package with the root-owned setuid Chromium sandbox helper and desktop entry |
+| Linux x64 | `Soundstage-0.1.2-alpha.8.AppImage` | Single-file package with atomic self-replacing in-app updates (needs FUSE 2 & sandbox) |
 | All | `SHA256SUMS.txt` | SHA-256 checksums verified both manually and automatically by the in-app updater |
 
 Verify your download before running it:
 - **Linux:** `sha256sum -c SHA256SUMS.txt --ignore-missing`
-- **Windows (PowerShell):** `Get-FileHash .\Soundstage-0.1.2-alpha.7-Setup-x64.exe -Algorithm SHA256`
+- **Windows (PowerShell):** `Get-FileHash .\Soundstage-0.1.2-alpha.8-Setup-x64.exe -Algorithm SHA256`
 
 ### Upgrading & In-App Updates
 
@@ -71,7 +71,7 @@ Verify your download before running it:
     </td>
     <td width="50%" valign="top">
       <img src="docs/screenshots/ai-agents-v2.png" alt="AI Agents v2 cascading right-click menu showing live status, Pause ($0), and the Model submenu with Newest 2026 voice models, retiring notices, Refresh list, and Custom model ID">
-      <p><b>BYOK 2026+ AI voice agents with 1-click Pause &amp; live model switching.</b> Click your own AI anywhere to pause ($0, closes provider socket and turns TS6 audio off) or play; right-click for live filtered models across OpenAI Realtime, Google Gemini Live, xAI Grok Voice, ElevenLabs Realtime, OpenRouter, or custom <code>wss://</code> endpoints.</p>
+      <p><b>BYOK 2026+ AI voice agents with 1-click Pause &amp; live model switching.</b> Click your own AI anywhere to pause ($0, closes provider socket and turns TS6 audio off) or play; right-click for live filtered models across OpenAI Realtime, Google Gemini Live, xAI Grok Voice, ElevenLabs Realtime, SpicyAPI Live, OpenRouter, or custom <code>wss://</code> endpoints.</p>
     </td>
   </tr>
   <tr>
@@ -135,7 +135,7 @@ All screenshots come from the real packaged app on Linux connected to a disposab
 - **Clean audio & honest gating:** Automatic `-16 LUFS` (BS.1770-4) loudness levelling, mixed *after* AI noise suppression so sound clips are never distorted by voice denoisers, separate Channel & Just me faders, and automatic local-only preview while muted or lacking channel talk power.
 
 ### Bring-Your-Own-Key (BYOK) AI Agents
-- **2026+ voice models & protocol families:** Configure voice or text AI companions with your own API keys for **OpenAI Realtime** (`gpt-realtime-2.1-mini` / `gpt-realtime-2.1`), **Google Gemini Live** (`gemini-4-live`), **xAI Grok Voice** (`grok-voice-latest` with native 30-min resume), **ElevenLabs Realtime** (`eleven_realtime_v1_mini`, `scribe_v3_live`, `eleven_v4_turbo`), **Cartesia** (`sonic-3.6`), **Anthropic**, **OpenRouter Realtime**, **Azure OpenAI**, or any **custom `wss://` Realtime / OpenAI-compatible server** (like Ollama). Live per-key model discovery + `"Custom model ID…"` works with newly released models on day one.
+- **2026+ voice models & protocol families:** Configure voice or text AI companions with your own API keys for **OpenAI Realtime** (`gpt-realtime-2.1-mini` / `gpt-realtime-2.1`), **Google Gemini Live** (`gemini-4-live`), **xAI Grok Voice** (`grok-voice-latest` with native 30-min resume), **ElevenLabs Realtime** (`eleven_realtime_v1_mini`, `scribe_v3_live`, `eleven_v4_turbo`), **Cartesia** (`sonic-3.6`), **SpicyAPI** (`spicy-live-2` live calls, `spicy-voice-3-flash` streaming speech with inline tags like `[whispers]`, `spicy-transcribe-1`, `spicy-companion-1` chat; one key for the whole agent), **Anthropic**, **OpenRouter Realtime**, **Azure OpenAI**, or any **custom `wss://` Realtime / OpenAI-compatible server** (like Ollama). Live per-key model discovery + `"Custom model ID…"` works with newly released models on day one.
 - **1-click `$0` Pause/Play & instant empty-channel leave:** Click your own AI anywhere (tree, People, stage tile, persistent `Nova paused` rack bug, or drawer) to pause — closing the provider socket immediately (`$0` billing) and setting TeamSpeak hardware off + Away `"Paused"`. When nobody active (non-Away, non-Deafened, non-Browse human) remains in the channel, the AI stops billing and leaves immediately.
 - **Group-chat floor lock & cascading right-click menu:** Holds the floor while speaking in group calls so laughs and cross-talk never cut it off, cancels cleanly on `"<Name>, stop"` / click / global `aiToggle` hotkey, includes a tunable follow-up window (0–8 s, default 4 s), and offers a full cascading right-click menu (**Pause/Play**, **Model ›**, **API key ›**, **Voice ›**, **Group chat ›**, **Listens to ›**, **Who can ask ›**, **Mode ›**, **Reset**, **Dismiss**) plus `"Treat as bot"` for other bots.
 - **Private Local Assistant:** Prefer not to summon a bot into the room? Use **Just me** for a private drawer with typed or Push-to-Ask answers played only to you, with an optional **Post to #channel** button per reply.

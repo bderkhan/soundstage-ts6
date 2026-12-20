@@ -66,6 +66,8 @@ const WAVE027 = [
   ['custom sounds', 'customSounds'], ['notification volume', 'notifyVolume'], ['compact', 'ovCompact'], ['description', 'profileDesc'],
   ['icon cache', 'iconCache'], ['server banners', 'banners'], ['friend volume', 'x-uservol'], ['bans', 'x-server'],
   ['keyboard shortcuts', 'p-keybinds'], ['record a call', 'x-record'], ['utostart', 'bhStartup'],
+  // spicy-alpha8: SpicyAPI provider
+  ['spicyapi', 'p-agents'], ['spicyapi key', 'aiKeys'], ['spicy live', 'ag-preset'], ['bella bright', 'ag-voice'],
 ]
 
 const ID_RE = /^[A-Za-z][\w-]*$/

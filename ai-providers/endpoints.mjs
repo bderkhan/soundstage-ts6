@@ -7,9 +7,11 @@
 // npm dependency, no system proxy, no Origin header.
 import {isIP} from 'node:net'
 
-export const NAMES = Object.freeze({openai: 'OpenAI', xai: 'xAI', elevenlabs: 'ElevenLabs', anthropic: 'Anthropic', google: 'Google', cartesia: 'Cartesia', compat: 'The custom endpoint'})
+export const NAMES = Object.freeze({openai: 'OpenAI', xai: 'xAI', elevenlabs: 'ElevenLabs', anthropic: 'Anthropic', google: 'Google', cartesia: 'Cartesia', spicyapi: 'SpicyAPI', compat: 'The custom endpoint'})
 const HOSTS = Object.freeze({
   openai: ['api.openai.com'],
+  // SpicyAPI (api.spicyapi.com): REST + the live-call socket (ticket only).
+  spicyapi: ['api.spicyapi.com'],
   xai: ['api.x.ai'],
   anthropic: ['api.anthropic.com'],
   // Google AI Studio keys (Gemini Live BidiGenerateContent, models, voices).
@@ -62,7 +64,7 @@ export class ProviderError extends Error {
 export const fail = (provider, kind, status) => { throw new ProviderError(provider, kind, status) }
 
 // API keys and bearer tokens never reach a log, an event or a chat message.
-const KEYLIKE = [/\bsk-ant-[A-Za-z0-9_-]{8,}/g, /\bsk-[A-Za-z0-9_-]{16,}/g, /\bsk_car_[A-Za-z0-9_-]{8,}/g, /\bxai-[A-Za-z0-9_-]{16,}/g, /\bAIza[0-9A-Za-z_-]{20,}/g, /\bBearer\s+\S+/gi, /\b[0-9a-f]{32}\b/gi, /\bxi-api-key\S*/gi, /\b(?:x-goog-api-key|api-key)[:=]\s*\S+/gi]
+const KEYLIKE = [/\bsk-spicy-[A-Za-z0-9_-]{4,}/g, /\brts_[A-Za-z0-9_.~-]{4,}/g, /\bsession=[A-Za-z0-9_.~%-]{4,}/g, /\bsk-ant-[A-Za-z0-9_-]{8,}/g, /\bsk-[A-Za-z0-9_-]{16,}/g, /\bsk_car_[A-Za-z0-9_-]{8,}/g, /\bxai-[A-Za-z0-9_-]{16,}/g, /\bAIza[0-9A-Za-z_-]{20,}/g, /\bBearer\s+\S+/gi, /\b[0-9a-f]{32}\b/gi, /\bxi-api-key\S*/gi, /\b(?:x-goog-api-key|api-key)[:=]\s*\S+/gi]
 export function redact(text) {
   let out = String(text ?? '')
   for (const pattern of KEYLIKE) out = out.replace(pattern, '[redacted]')
@@ -137,6 +139,21 @@ export function target(provider, {baseURL, region, realtimeURL} = {}) {
   const host = provider === 'elevenlabs' ? (ELEVEN_REGIONS[region] ?? hosts[0]) : hosts[0]
   if (override) return {provider, http: `${override.http}/${provider}`, ws: `${override.ws}/${provider}`, origins: new Set([override.http, override.ws])}
   return {provider, http: `https://${host}`, ws: `wss://${host}`, origins: new Set([`https://${host}`, `wss://${host}`])}
+}
+// Audio clips a provider answers with as a URL (SpicyAPI speech without
+// streaming): only its own CDN host over https, default port, no userinfo,
+// no fragment. Fetched without the key. Returns a request target bound to
+// that one origin, with the checked `url`; else ProviderError 'bad'.
+const CLIP_HOSTS = Object.freeze({spicyapi: ['cdn.spicyapi.com']})
+export function clipURL(provider, raw) {
+  const hosts = CLIP_HOSTS[provider] ?? fail(provider, 'policy')
+  if (typeof raw !== 'string' || raw.length > 2048 || /[\s\x00-\x1f\x7f]/.test(raw)) fail(provider, 'bad')
+  let u
+  try { u = new URL(raw) } catch { fail(provider, 'bad') }
+  if (u.username || u.password || u.hash) fail(provider, 'bad')
+  const lab = override && u.origin === override.http && u.pathname.startsWith(`/${provider}-cdn/`)
+  if (!lab && (u.protocol !== 'https:' || u.port || !hosts.includes(u.hostname.toLowerCase()))) fail(provider, 'bad')
+  return {provider, url: u.href, origins: new Set([u.origin])}
 }
 // The final check before any socket: the URL's origin must be the target's.
 function guard(t, url) {

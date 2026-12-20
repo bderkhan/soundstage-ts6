@@ -19,15 +19,16 @@ import * as compat from './compat.mjs'
 import * as elevenlabs from './elevenlabs.mjs'
 import * as google from './google.mjs'
 import * as cartesia from './cartesia.mjs'
+import * as spicyapi from './spicyapi.mjs'
 import {createRealtime} from './realtime.mjs'
 import {createGeminiLive} from './gemini-live.mjs'
 import {createPipeline} from './pipeline.mjs'
 
 export {NAMES, ProviderError, configureEndpoints, customBase, customRealtime, redact, target}
-export const PROVIDERS = Object.freeze(['openai', 'xai', 'elevenlabs', 'anthropic', 'google', 'cartesia', 'compat'])
+export const PROVIDERS = Object.freeze(['openai', 'xai', 'elevenlabs', 'anthropic', 'google', 'cartesia', 'spicyapi', 'compat'])
 // Voice engines an agent can pick (voice.provider). 'custom-realtime' uses a
 // compat credential that has a realtimeURL.
-export const VOICE_PROVIDERS = Object.freeze(['openai', 'xai', 'elevenlabs', 'google', 'custom-realtime', 'pipeline'])
+export const VOICE_PROVIDERS = Object.freeze(['openai', 'xai', 'elevenlabs', 'google', 'spicyapi', 'custom-realtime', 'pipeline'])
 export const CAPS = Object.freeze({
   openai: {text: true, realtime: true, stt: true, tts: true},
   xai: {text: true, realtime: true, voices: true},
@@ -35,13 +36,14 @@ export const CAPS = Object.freeze({
   anthropic: {text: true},
   google: {text: true, live: true, voices: true},
   cartesia: {stt: true, tts: true, voices: true},
+  spicyapi: {text: true, realtime: true, stt: true, tts: true, voices: true},
   compat: {text: true, stt: true, tts: true, realtime: 'realtimeURL'},
 })
 // Which credential providers can serve each role.
 export const ROLES = Object.freeze({
-  text: ['openai', 'xai', 'anthropic', 'google', 'compat'],
-  stt: ['openai', 'elevenlabs', 'cartesia', 'compat'],
-  tts: ['openai', 'elevenlabs', 'cartesia', 'compat'],
+  text: ['openai', 'xai', 'anthropic', 'google', 'spicyapi', 'compat'],
+  stt: ['openai', 'elevenlabs', 'cartesia', 'spicyapi', 'compat'],
+  tts: ['openai', 'elevenlabs', 'cartesia', 'spicyapi', 'compat'],
 })
 export const DEFAULTS = Object.freeze({
   openai: {text: 'gpt-6-luna', realtime: 'gpt-realtime-2.1-mini', voice: 'marin', stt: 'gpt-transcribe', tts: 'gpt-realtime-2.1-mini', ttsVoice: 'marin'},
@@ -50,14 +52,16 @@ export const DEFAULTS = Object.freeze({
   google: {realtime: google.LIVE_DEFAULT, live: google.LIVE_DEFAULT, voice: ''},
   elevenlabs: {realtime: 'eleven_realtime_v1_mini', voice: '', stt: elevenlabs.STT_LIVE, sttBatch: elevenlabs.STT_BATCH, tts: elevenlabs.TTS},
   cartesia: {tts: cartesia.TTS, stt: cartesia.STT},
+  spicyapi: {text: spicyapi.TEXT, realtime: spicyapi.LIVE, voice: spicyapi.VOICE, stt: spicyapi.STT, tts: spicyapi.TTS, ttsVoice: spicyapi.VOICE},
   compat: {stt: compat.GROQ_STT},
   'custom-realtime': {},
 })
 // When several keys could drive voice, OpenAI is the default (owner, 2026-12-14).
-export const VOICE_PREFERENCE = Object.freeze(['openai', 'google', 'xai', 'elevenlabs', 'compat'])
+export const VOICE_PREFERENCE = Object.freeze(['openai', 'google', 'xai', 'elevenlabs', 'spicyapi', 'compat'])
 // USD estimates (Dec 2026 list prices). Text: per 1M tokens in/out.
 const TEXT = {'gpt-6-luna': [0.1, 0.5], 'gpt-6.2-sol': [2, 10], 'gpt-6.2-astra': [8, 40], 'gpt-6.3-astra': [8, 40], 'gpt-6.1-terra': [1, 5],
-  'grok-4.7': [2, 6], 'grok-4.3': [1.25, 2.5], 'claude-haiku-5-5': [0.1, 0.5], 'claude-sonnet-5-5': [2, 10], 'claude-opus-5-5': [4, 20]}
+  'grok-4.7': [2, 6], 'grok-4.3': [1.25, 2.5], 'claude-haiku-5-5': [0.1, 0.5], 'claude-sonnet-5-5': [2, 10], 'claude-opus-5-5': [4, 20],
+  'spicy-companion-1': [1, 2.8], 'spicy-companion-1-flash': [0.1, 0.8], 'spicy-chat-1': [0.8, 2.4]}
 const FALLBACK_TEXT = [2, 10]
 export const PRICES = Object.freeze({
   realtimeAudio: {mini: [10, 20], full: [32, 64]},      // OpenAI per 1M audio tokens in/out
@@ -65,13 +69,18 @@ export const PRICES = Object.freeze({
   geminiLiveAudio: [3, 12], geminiLiveText: [0.75, 4.5], // Google per 1M tokens in/out
   elevenRealtimeTokens: {mini: [0.2, 6], max: [1.8, 9]},
   xaiVoicePerMin: 0.08, elevenRealtimePerMin: 0.08, elevenAgentPerMin: 0.08,
-  sttPerMin: {elevenlabs: 0.22 / 60, openai: 0.0045, cartesia: 0.39 / 60, compat: 0},
+  sttPerMin: {elevenlabs: 0.22 / 60, openai: 0.0045, cartesia: 0.39 / 60, spicyapi: 0.0042, compat: 0},
   // OpenAI = Realtime-mini speak: ~20 audio tokens/s out at $20/1M, ~15 characters/s.
-  ttsPerChar: {elevenlabs: 0.04 / 1000, openai: 27 / 1e6, cartesia: 38 / 1e6, compat: 0},
+  // SpicyAPI: Spicy Voice 3 Flash, $0.40 per 10K characters (spicy-voice-3 is $0.80).
+  ttsPerChar: {elevenlabs: 0.04 / 1000, openai: 27 / 1e6, cartesia: 38 / 1e6, spicyapi: 0.4 / 1e4, compat: 0},
 })
 // Billing model per voice engine: 'tokens' (an idle socket is ~$0) or
 // 'minutes' (billed per connected minute: close as soon as possible).
-export const BILLING = Object.freeze({openai: 'tokens', google: 'tokens', 'custom-realtime': 'tokens', pipeline: 'tokens', xai: 'minutes', elevenlabs: 'minutes'})
+// SpicyAPI reports each exact charge (spicy.usage), so it counts as 'tokens'
+// here; spicy-live-2 still bills connected minutes (see idleBilled).
+export const BILLING = Object.freeze({openai: 'tokens', google: 'tokens', 'custom-realtime': 'tokens', pipeline: 'tokens', spicyapi: 'tokens', xai: 'minutes', elevenlabs: 'minutes'})
+// Does an open, quiet voice socket cost money? (hybrid sleep closes it sooner)
+export const idleBilled = (kind, model) => BILLING[kind] === 'minutes' || (kind === 'spicyapi' && /^spicy-live-2/i.test(model || spicyapi.LIVE))
 export function textUsd(provider, model, usage) {
   if (provider === 'compat' || !usage) return 0
   const [i, o] = TEXT[model] ?? FALLBACK_TEXT
@@ -79,6 +88,8 @@ export function textUsd(provider, model, usage) {
 }
 export function voiceUsd(provider, model, u) {
   if (!u) return 0
+  // SpicyAPI: the exact amount it debited (spicy.usage events).
+  if (provider === 'spicyapi') return Number.isFinite(u.usd) && u.usd >= 0 ? u.usd : 0
   const t = u.tokens
   if (provider === 'openai' || provider === 'custom-realtime') {
     const tier = /mini/.test(model) ? 'mini' : 'full'
@@ -105,7 +116,7 @@ export function voiceUsd(provider, model, u) {
   return 0
 }
 
-const lib = {openai, xai, anthropic, compat, elevenlabs, google, cartesia}
+const lib = {openai, xai, anthropic, compat, elevenlabs, google, cartesia, spicyapi}
 // cred: {provider, baseURL?, region?, realtimeURL?}; key: the secret (may be '' for compat).
 export function where(cred) { return target(cred.provider, {baseURL: cred.baseURL, region: cred.region, realtimeURL: cred.realtimeURL}) }
 
@@ -146,6 +157,7 @@ export function voices(cred, key, signal) {
   if (cred.provider === 'xai') return xai.voices({t, key, signal})
   if (cred.provider === 'google') return google.voices({t, key, signal})
   if (cred.provider === 'cartesia') return cartesia.voices({t, key, signal})
+  if (cred.provider === 'spicyapi') return spicyapi.voices({t, key, signal})
   if (cred.provider === 'openai') return Promise.resolve(['alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse', 'marin', 'cedar'].map(id => ({id, name: id})))
   return Promise.resolve([])
 }
@@ -166,6 +178,7 @@ export function transcribe(cred, key, {model, pcm, rate, signal}) {
   if (cred.provider === 'openai') return openai.transcribe({t, key, model: model || DEFAULTS.openai.stt, pcm, rate, signal})
   if (cred.provider === 'cartesia') return cartesia.transcribe({t, key, model, pcm, rate, signal})
   if (cred.provider === 'compat') return compat.transcribe({t, key, model, pcm, rate, signal})
+  if (cred.provider === 'spicyapi') return spicyapi.transcribe({t, key, model, pcm, rate, signal})
   throw new ProviderError(cred.provider, 'request')
 }
 
@@ -204,6 +217,8 @@ export async function createVoice(kind, {parts, model, voice, instructions, seed
     // Resume not confirmed by the server: carry the conversation as text.
     if (desc.resume && seed) desc.seedInstructions = [instructions, seed].join('\n\n')
   } else if (kind === 'elevenlabs') desc = elevenlabs.realtime({t, key, model, voice, instructions: [instructions, seed].filter(Boolean).join('\n\n')})
+  // SpicyAPI live calls: the persona is fixed per session (ticket first).
+  else if (kind === 'spicyapi') desc = await spicyapi.realtime({t, key, model, voice, instructions: [instructions, seed].filter(Boolean).join('\n\n'), signal})
   else if (kind === 'custom-realtime') {
     if (!t.realtime) throw new ProviderError('compat', 'policy')
     desc = compat.realtime({t, key, cred, model, voice, instructions: [instructions, seed].filter(Boolean).join('\n\n')})

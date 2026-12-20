@@ -20,35 +20,38 @@ import {hotkeys} from './hotkeys.js'
 
 // Saved keys (credentials) by provider. OpenRouter Realtime, Azure OpenAI and
 // any other wss:// realtime address are 'compat' keys with a realtimeURL.
-const PROVIDERS=['openai','google','xai','elevenlabs','anthropic','cartesia','compat']
-const PROVIDER_NAME={openai:'OpenAI',google:'Google Gemini',xai:'xAI Grok',elevenlabs:'ElevenLabs',anthropic:'Anthropic Claude',cartesia:'Cartesia',compat:'Custom (OpenAI-compatible)'}
+const PROVIDERS=['openai','google','xai','elevenlabs','anthropic','cartesia','spicyapi','compat']
+const PROVIDER_NAME={openai:'OpenAI',google:'Google Gemini',xai:'xAI Grok',elevenlabs:'ElevenLabs',anthropic:'Anthropic Claude',cartesia:'Cartesia',spicyapi:'SpicyAPI',compat:'Custom (OpenAI-compatible)'}
 // The provider name as the engine writes it into the join notice (NAMES in
 // ai-providers/endpoints.mjs, "The" lowered mid-sentence).
-const WIRE_NAME={openai:'OpenAI',google:'Google',xai:'xAI',elevenlabs:'ElevenLabs',anthropic:'Anthropic',cartesia:'Cartesia',compat:'a custom address','custom-realtime':'a custom address'}
+const WIRE_NAME={openai:'OpenAI',google:'Google',xai:'xAI',elevenlabs:'ElevenLabs',anthropic:'Anthropic',cartesia:'Cartesia',spicyapi:'SpicyAPI',compat:'a custom address','custom-realtime':'a custom address'}
 // Realtime voice engines (agent.voice.provider), 2026+ (ai-agents-v2-027 §4
 // Option B): OpenAI Realtime, Gemini Live, xAI Grok Voice, ElevenLabs
-// Realtime (no hosted agent), and 'custom-realtime' (a compat key's wss://
-// address speaking the OpenAI Realtime or Gemini Live protocol).
-const REALTIME=['openai','google','xai','elevenlabs','custom-realtime']
-const VOICE_NAME={openai:'OpenAI Realtime',google:'Google Gemini Live',xai:'xAI Grok Voice',elevenlabs:'ElevenLabs Realtime','custom-realtime':'Custom realtime'}
-const TEXT_KINDS=['openai','google','xai','anthropic','compat'], STT_KINDS=['elevenlabs','openai','cartesia','compat'], TTS_KINDS=['elevenlabs','openai','cartesia','compat']
+// Realtime (no hosted agent), SpicyAPI live calls, and 'custom-realtime' (a
+// compat key's wss:// address speaking the OpenAI Realtime or Gemini Live protocol).
+const REALTIME=['openai','google','xai','elevenlabs','spicyapi','custom-realtime']
+const VOICE_NAME={openai:'OpenAI Realtime',google:'Google Gemini Live',xai:'xAI Grok Voice',elevenlabs:'ElevenLabs Realtime',spicyapi:'SpicyAPI Live','custom-realtime':'Custom realtime'}
+const TEXT_KINDS=['openai','google','xai','anthropic','spicyapi','compat'], STT_KINDS=['elevenlabs','openai','cartesia','spicyapi','compat'], TTS_KINDS=['elevenlabs','openai','cartesia','spicyapi','compat']
 // Shown when an agent leaves its model empty (the engine fills the same; no
 // gpt-4o anything: those shut down in January 2027).
-const DEFAULT_MODEL={text:{openai:'gpt-6-luna',xai:'grok-4.7',anthropic:'claude-haiku-5-5'},
-  realtime:{openai:'gpt-realtime-2.1-mini',google:'gemini-4-live',xai:'grok-voice-latest',elevenlabs:'eleven_realtime_v1_mini'},voice:{openai:'marin',xai:'eve'}}
+const DEFAULT_MODEL={text:{openai:'gpt-6-luna',xai:'grok-4.7',anthropic:'claude-haiku-5-5',spicyapi:'spicy-companion-1'},
+  realtime:{openai:'gpt-realtime-2.1-mini',google:'gemini-4-live',xai:'grok-voice-latest',elevenlabs:'eleven_realtime_v1_mini',spicyapi:'spicy-live-2'},voice:{openai:'marin',xai:'eve',spicyapi:'Bella Bright'}}
+// SpicyAPI preset voices (Spicy Voice 3 and spicy-live-2) until the live list loads.
+const SPICY_VOICES=['Bella Bright','Sarah','Laura','Alice','Matilda','Jessica','Lily','River','Roger','Charlie','George','Callum','Harry','Liam','Will','Eric Smooth','Chris','Brian','Daniel','Adam','Bill']
 // Settings -> AI agents, Voice engine: one row per preset (design §7).
 const PRESETS=[
   {id:'openai',name:'OpenAI',provider:'openai'},
   {id:'google',name:'Google Gemini Live',provider:'google'},
   {id:'xai',name:'xAI Grok Voice',provider:'xai'},
   {id:'elevenlabs',name:'ElevenLabs Realtime',provider:'elevenlabs'},
+  {id:'spicyapi',name:'SpicyAPI Live',provider:'spicyapi',hint:'Companion live calls'},
   {id:'openrouter',name:'OpenRouter Realtime',provider:'custom-realtime',preset:'openrouter',hint:'Many providers, one key'},
   {id:'azure',name:'Azure OpenAI',provider:'custom-realtime',preset:'azure',hint:'Your Azure resource'},
   {id:'custom',name:'Custom realtime',provider:'custom-realtime',preset:'custom',hint:'Your own wss:// address'},
   {id:'pipeline',name:'Pipeline',provider:'pipeline',hint:'Any text model, with speech'},
 ]
 // One line per key in the menu's API key list (design §4.5).
-const KEY_LINE={openai:'OpenAI · Realtime and GPT-Live',google:'Google Gemini Live',xai:'xAI Grok Voice',elevenlabs:'ElevenLabs Realtime',
+const KEY_LINE={openai:'OpenAI · Realtime and GPT-Live',google:'Google Gemini Live',xai:'xAI Grok Voice',elevenlabs:'ElevenLabs Realtime',spicyapi:'SpicyAPI · Live calls, voice and chat',
   openrouter:'OpenRouter Realtime · many providers',azure:'Azure OpenAI Realtime',custom:'Custom realtime address (wss://)'}
 // Preset realtime addresses for compat keys (the user still pastes the key).
 // Same values as the engine's REALTIME_PRESETS (ai-providers/compat.mjs);
@@ -56,7 +59,8 @@ const KEY_LINE={openai:'OpenAI · Realtime and GPT-Live',google:'Google Gemini L
 const COMPAT_PRESET={openrouter:{label:'OpenRouter',baseURL:'https://openrouter.ai/api/v1',realtimeURL:'wss://openrouter.ai/api/alpha/realtime',protocol:'openai-realtime',authStyle:'bearer',sampleRate:24000},
   azure:{label:'Azure OpenAI',baseURL:'https://<resource>.openai.azure.com/openai/v1',realtimeURL:'wss://<resource>.openai.azure.com/openai/v1/realtime',protocol:'openai-realtime',authStyle:'header',authName:'api-key',sampleRate:24000}}
 const OPENAI_VOICES=['marin','cedar','alloy','ash','ballad','coral','echo','sage','shimmer','verse']
-const MODEL_ID=/^[\w.:/@+-]{1,128}$/, VOICE_ID=/^[\w.-]{1,64}$/
+// Voice IDs, or preset names with single inner spaces (SpicyAPI "Bella Bright").
+const MODEL_ID=/^[\w.:/@+-]{1,128}$/, VOICE_ID=/^(?=.{1,64}$)[\w.-]+(?: [\w.-]+)*$/
 // Paused, needs you (amber): the engine's pause reasons that are not yours.
 const HELD=['budget','limit','moved','error']
 const TREAT_STORE='soundstage.aiTreatAsBot.v1'
@@ -675,7 +679,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     const okVoice=id=>{ const c=credById(id); return c && keyKind(c)===vp ? c.id : null }
     const g=groupOf(d)
     return {id:d.id,name:d.name.trim(),nickFormat:d.nickFormat,mode:d.mode,color:undefined,
-      text:{credentialId:okCred(d.text.credentialId,TEXT_KINDS),model:text?d.text.model.trim():'',api:credById(d.text.credentialId)?.provider==='compat'?'chat':d.text.api||'responses',maxTokens:d.text.maxTokens,temperature:d.text.temperature},
+      text:{credentialId:okCred(d.text.credentialId,TEXT_KINDS),model:text?d.text.model.trim():'',api:['compat','spicyapi'].includes(credById(d.text.credentialId)?.provider)?'chat':d.text.api||'responses',maxTokens:d.text.maxTokens,temperature:d.text.temperature},
       voice:{provider:vp,credentialId:vp==='pipeline'?null:okVoice(d.voice.credentialId),model:d.voice.model.trim(),voice:d.voice.voice.trim(),
         stt:{credentialId:okCred(d.voice.stt.credentialId,STT_KINDS),model:d.voice.stt.model.trim()},tts:{credentialId:okCred(d.voice.tts.credentialId,TTS_KINDS),voice:d.voice.tts.voice.trim(),model:d.voice.tts.model.trim()}},
       instructions:d.instructions,verbosity:d.verbosity,triggers:triggersOf(d),audience:d.audience,allowUIDs:d.allowUIDs,
@@ -873,7 +877,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     if(snap.locked){ main.replaceChildren(); return }
     if(!studio.selected){
       main.replaceChildren(h('div',{class:'oa-empty aiEmpty'},h('h3',{text:'No agents yet'}),
-        h('span',{text:'Add an agent with your own key from OpenAI, Google Gemini, xAI, ElevenLabs, Anthropic, OpenRouter or a local server.'}),
+        h('span',{text:'Add an agent with your own key from OpenAI, Google Gemini, xAI, ElevenLabs, Anthropic, SpicyAPI, OpenRouter or a local server.'}),
         btn('New agent','oa-btn--primary',()=>startNew(),{ic:'plus',id:'aiNewFirst'})))
       return
     }
@@ -1219,6 +1223,13 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       for(const s of [nick,mode,engine,verbosity,audience,sw,follow,listens]) s.paint()
       for(const t of [tMention,tWake,tAsk,tOpen,ai2ai,links]) t.sw.paint()
       for(const k of [vkey,sttKey,ttsKey,tkey,wakeKey]) k.paint()
+      // SpicyAPI presets (Bella Bright first) until Fetch voices loads the live list.
+      const seedVoices=(list,cid)=>{
+        const spicy=credById(cid)?.provider==='spicyapi'
+        if(spicy && !list.childElementCount){ list.replaceChildren(...SPICY_VOICES.map(v=>h('option',{value:v}))); list.dataset.seed='spicyapi' }
+        else if(!spicy && list.dataset.seed){ list.replaceChildren(); delete list.dataset.seed }
+      }
+      seedVoices(vvoiceList,d.voice.credentialId); seedVoices(ttsVoiceList,d.voice.tts.credentialId)
       const vp=d.voice.provider
       setText(vkeyField.label,vp==='custom-realtime'?'Realtime address key':`${PROVIDER_NAME[vp]||'Voice'} API key`)
       for(const r of provRows) r.paint()
@@ -1317,6 +1328,8 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     const extraBase=field('Base URL',baseURL,{hint:'https, or http only for this PC or your local network. A key is optional for local servers.'})
     const extraRegion=field('Data region',region)
     const extraVersion=field('API version',version)
+    // SpicyAPI: one key, every part of a voice agent.
+    const extraSpicy=h('div',{class:'is-wide oa-hint',id:'aiKeySpicyNote',text:'One SpicyAPI key covers live calls (spicy-live-2), speech with Spicy Voice 3 Flash, speech recognition and companion chat. Keys start with sk-spicy-.'})
     // A compat key can also drive realtime voice: OpenRouter Realtime, Azure
     // OpenAI, or any wss:// address speaking the OpenAI Realtime protocol.
     const kind=h('select',{id:'aiKeyKind'},h('option',{value:'text',text:'Text only (OpenAI-compatible)'}),
@@ -1359,13 +1372,13 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       if(!key && prov.value!=='compat') return result(note,'err','Type or paste the API key.')
       after(await call('setKey',{...opts(),key}))
     },{id:'aiSaveTyped'})
-    function sync(){ const p=prov.value; extraBase.hidden=extraKind.hidden=p!=='compat'; extraRt.hidden=p!=='compat' || kind.value==='text'; extraProto.hidden=p!=='compat' || kind.value!=='custom'; extraRegion.hidden=p!=='elevenlabs'; extraVersion.hidden=p!=='anthropic' }
+    function sync(){ const p=prov.value; extraBase.hidden=extraKind.hidden=p!=='compat'; extraRt.hidden=p!=='compat' || kind.value==='text'; extraProto.hidden=p!=='compat' || kind.value!=='custom'; extraRegion.hidden=p!=='elevenlabs'; extraVersion.hidden=p!=='anthropic'; extraSpicy.hidden=p!=='spicyapi' }
     prov.addEventListener('change',sync)
     // Asked for from a preset row (OpenRouter / Azure / Custom realtime).
     if(studio.keyFor==='compat'){ const d=studio.selected && studio.drafts.get(studio.selected); if(d?.voice?.provider==='custom-realtime' && COMPAT_PRESET[d.voice.preset]){ kind.value=d.voice.preset; kind.dispatchEvent(new Event('change')) } else if(d?.voice?.provider==='custom-realtime'){ kind.value='custom' } }
     sync()
     const add=h('section',{class:'aiSec aiAddKey'},h('h4',{class:'aiSecHead',text:'Add a key'}),
-      h('div',{class:'aiGrid'},field('Provider',prov),field('Name',label),extraKind,extraBase,extraRt,extraProto,extraRegion,extraVersion),
+      h('div',{class:'aiGrid'},field('Provider',prov),field('Name',label),extraKind,extraBase,extraRt,extraProto,extraRegion,extraVersion,extraSpicy),
       h('div',{class:'aiActions'},paste),
       // Same storage truth as the line above the list (snap.storage).
       h('div',{class:'aiTyped'},field('Typing instead',typed,{hint:snap.storage==='memory-only'?'Kept in memory only until Soundstage quits; the box empties as soon as you save.':'Saved encrypted on this PC; the box empties as soon as you save.'}),saveTyped),
@@ -2056,7 +2069,8 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     const build=()=>{
       const b=agentById(agentId) || a, current=voiceOf(b)
       const known=catalogs.get(cid)?.voices
-      const list=known?.length?known.map(x=>({id:x.id,name:x.name||cap(x.id)})):b.voice?.provider==='openai'?OPENAI_VOICES.map(id=>({id,name:cap(id)})):[]
+      const spicy=credById(cid)?.provider==='spicyapi'
+      const list=known?.length?known.map(x=>({id:x.id,name:x.name||cap(x.id)})):b.voice?.provider==='openai'?OPENAI_VOICES.map(id=>({id,name:cap(id)})):spicy?SPICY_VOICES.map(id=>({id,name:id})):[]
       if(current && !list.some(x=>x.id===current)) list.unshift({id:current,name:cap(current)})
       const set=id=>void choose(agentId,{action:'voice',voice:id},d=>{ if(pipeline) d.voice.tts.voice=id; else d.voice.voice=id })
       const items=[...list.map(x=>radio(x.name,x.name.toLowerCase()!==x.id.toLowerCase()?x.id:'',x.id===current,()=>set(x.id)))]
@@ -2067,7 +2081,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
         ctx.rebuild(build())
       }})
       items.push({separator:true},{icon:'text-cursor-input',label:'Custom voice ID…',run:()=>promptText({title:'Custom voice ID',lead:'A voice ID from your provider, for example a cloned voice.',label:'Voice ID',submit:'Use this voice',
-        run:async id=>{ if(!VOICE_ID.test(id)) return {error:'Voice IDs use letters, digits and . _ - only.'}; const r=await choose(agentId,{action:'voice',voice:id},d=>{ if(pipeline) d.voice.tts.voice=id; else d.voice.voice=id }); return r?.error?{error:r.error}:{done:`${n} uses the voice ${id}.`} }})},
+        run:async id=>{ id=String(id??'').trim(); if(!VOICE_ID.test(id)) return {error:'Voice IDs use letters, digits, single spaces and . _ - only.'}; const r=await choose(agentId,{action:'voice',voice:id},d=>{ if(pipeline) d.voice.tts.voice=id; else d.voice.voice=id }); return r?.error?{error:r.error}:{done:`${n} uses the voice ${id}.`} }})},
         hint(pipeline?'Applies to the next answer.':`Changing voice reconnects ${n} (about 1–2 s).`))
       return {label:'Voice',className:'is-narrow',items}
     }
