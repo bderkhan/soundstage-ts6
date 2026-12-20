@@ -329,6 +329,7 @@ span.ml-crumb{padding:0 4px;color:var(--oa-ink);font-weight:700}
 #sideFiles .fx-actions #mlUpload{flex:0 1 auto}
 .fx-sheet{width:min(380px,calc(100vw - 32px));padding:16px 18px;gap:10px;overflow-wrap:anywhere;grid-template-columns:minmax(0,1fr)}
 .fx-sheet.fx-wide{width:min(460px,calc(100vw - 32px))}
+.fx-check-size{white-space:nowrap;font-variant-numeric:tabular-nums}
 .fx-body,.fx-review,.fx-error{display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
 .fx-body form{margin:0}
 .fx-body .oa-input input{all:unset;min-width:0;flex:1;color:var(--oa-ink);font:inherit}

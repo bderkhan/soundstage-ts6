@@ -4,7 +4,7 @@ import {constants} from 'node:fs'
 import {link, lstat, open, unlink} from 'node:fs/promises'
 import pathApi, {basename, dirname, join, win32} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
-import {ErrorCode, floodWaitMs} from '@honeybbq/teamspeak'
+import {ErrorCode, floodWaitMs, getOwnPermissions} from '@honeybbq/teamspeak'
 import {explainDenied, refusalDetail} from './moderation.mjs'
 import {listFiles, uploadFile, initFileDownload, downloadFileData, deleteFile, createDirectory, renameFile, initFileUpload, uploadFileData, stopFileTransfer} from '@honeybbq/teamspeak/file/classic'
 
@@ -89,9 +89,9 @@ function nextFree(name,used,isFolder=false) {
 }
 // A fresh claim fails with 2050 (exists) or 2058 (still held). Never
 // negotiate resume to get past a clash: the server would append by name.
-async function claim(job,folder,name,size,opts) {
+async function claim(job,folder,name,size,opts,avoid) {
   const {client,channel}=job
-  const busy=new Set()
+  const busy=new Set(avoid ? [basename(avoid)] : [])
   let attempts=0
   for (let n=1; ;n++) {
     const leaf=variant(name,n,false,'.part')
@@ -111,7 +111,8 @@ async function claim(job,folder,name,size,opts) {
 }
 // Cache ownership before disconnect (the SDK clears remoteHost). Without a
 // server UID even the same endpoint and user must not inherit a file handle,
-// path or overwrite decision. Only leaf names and size survive as a reminder.
+// path or overwrite decision. Earlier observations can veto a match, never
+// authorize one: the new session still needs a picker and a byte check.
 const owners=new WeakMap(), knownServers=new Map(), reminders=new Map()
 function partialsOf(session) {
   if (!owners.has(session)) {
@@ -129,7 +130,8 @@ function partialsOf(session) {
 }
 const hintKey=p=>`${p.channel}:${p.remote}`
 function remember(session,p) {
-  owners.get(session).hints?.set(hintKey(p),{size:p.size,name:p.name,source:p.source ?? basename(p.path)})
+  const {size,name,have,mismatch}=p
+  owners.get(session).hints?.set(hintKey(p),{size,name,source:p.source ?? basename(p.path),have,stamp:p.stamp ?? p.seen,mismatch})
 }
 function forget(session,p) {
   partialsOf(session).delete(p.ref)
@@ -156,8 +158,12 @@ function updatePartials(session,cid,path,target,to) {
 }
 // A listing can settle the byte count later, even after reconnect. Neither
 // a failed listing nor a refused download should lose the recovery ticket.
+function conflicts(p,row) {
+  return !row || row.isDirectory || p.mismatch || Number(row.size)>p.size || Number(row.size)<p.have ||
+    (p.stamp && stamp(row)!==p.stamp) || (p.seen && Number(row.size)===p.have && stamp(row)!==p.seen)
+}
 function observe(p,row) {
-  if (!row || row.isDirectory || Number(row.size)>p.size || (p.stamp && stamp(row)!==p.stamp)) return false
+  if (conflicts(p,row)) return false
   p.have=Number(row.size)
   p.stamp=stamp(row)
   return true
@@ -170,6 +176,7 @@ function connection(session) {
 function describePartial(p,local,session) {
   return {ref:p.ref,name:p.name,leaf:basename(p.remote),have:p.have,size:p.size,channel:String(p.channel),folder:p.folder,
     reconnected:p.connection!==connection(session),pick:!p.path,changed:!!p.path && !local,mismatch:!!p.mismatch,denied:!!p.denied,
+    unreadable:!!p.unreadable,canDelete:!!p.canDelete,
     canResume:!p.mismatch && (local || !p.path) && p.have!==0}
 }
 // Focus and listing are metadata-only. The user's gesture authorizes the
@@ -199,19 +206,40 @@ async function verifyPartial(job,p,password) {
   }
   const mine=partialsOf(job.session), ticket=mine.get(p.ref)
   if (!ticket?.stopped || ticket.remote!==p.remote || ticket.channel!==p.channel) throw new FileNotice('List again to check the incomplete copy.')
-  if (ticket.mismatch || p.mismatch || Number(row?.size)<ticket.have || !observe(ticket,row) || !ticket.have) {
+  if (p.mismatch || !observe(ticket,row) || !ticket.have) {
     p.mismatch=ticket.mismatch=true
+    remember(job.session,ticket)
     throw new FileNotice('Couldn’t verify this incomplete copy. Nothing was replaced.')
   }
+  remember(job.session,ticket)
   p.have=ticket.have; p.stamp=ticket.stamp
 }
+// The ordinary delete is a separate user decision. Never issue a speculative
+// delete to discover permissions. Unknown rights leave the row action available.
+async function canDelete(client,channel,signal) {
+  if (channel!==client.channelID) return false
+  try {
+    const [power,needed]=await getOwnPermissions(client,[{name:'i_ft_file_delete_power'},{name:'i_ft_needed_file_delete_power'}],{signal,timeoutMs:COMMAND_MS})
+    return power.value>0 && power.value>=needed.value
+  } catch { return false }
+}
 // No content identifier on beta15. Compare the full stream, including the
-// middle, before append, recovery delete or publication. Memory stays bounded.
+// middle, before append, recovery delete or finishing any upload.
 async function comparePrefix(job,p,password,file) {
   const {client,signal}=job
-  let offset=0
+  let offset=0, info
   const options=job.options(p.name,p.have,0,true)
-  const info=await initFileDownload(client,p.channel,p.remote,{password,signal,timeoutMs:COMMAND_MS,seekPosition:BigInt(offset)})
+  const ticket=partialsOf(job.session).get(p.ref)
+  try {
+    info=await initFileDownload(client,p.channel,p.remote,{password,signal,timeoutMs:COMMAND_MS,seekPosition:0n})
+    ticket.unreadable=false
+  } catch (err) {
+    if (permissionDenied(err)) {
+      ticket.unreadable=true
+      ticket.canDelete=await canDelete(client,p.channel,signal)
+    }
+    throw err
+  }
   if (info.size!==BigInt(p.have) || info.seekPosition!==BigInt(offset)) {
     p.mismatch=true
     await stopFileTransfer(client,info.serverFileTransferID).catch(()=>{})
@@ -224,6 +252,7 @@ async function comparePrefix(job,p,password,file) {
       throw new FileNotice('The copies don’t match. Upload again from the start.')
     }
     offset+=buf.length
+    job.progress?.(offset,p.have)
   }})
   await downloadFileData(client.remoteHost,info,sink,options)
   if (offset!==p.have) throw new FileNotice('Couldn’t check the whole copy. Try again.')
@@ -235,26 +264,32 @@ async function prove(job,p,password,file) {
   if (!local.isFile() || !same(local,p.stat)) throw new FileNotice('The file changed. Choose it again.')
   await verifyPartial(job,p,password)
 }
-export async function removePartial(session,ref,passwords,win) {
+export async function removePartial(session,ref,passwords,win,{signal:cancel,progress,commit}={}) {
   const ticket=partialsOf(session).get(ref)
-  if (!ticket?.stopped || ticket.mismatch) throw new FileNotice('List again and select the file to delete.')
+  const mismatch='Another file now has this upload’s name. Nothing was deleted.'
+  if (!ticket?.stopped) throw new FileNotice('List again and select the file to delete.')
+  if (ticket.mismatch) throw new FileNotice(mismatch)
+  const {client}=session, signal=stopped(session,cancel)
   const p=ticket.path ? {...ticket} : await pickOriginal(win,ticket)
-  if (!p) return {cancelled:true}
+  if (!p || signal.aborted) return {cancelled:true}
   const password=passwords.get(String(p.channel))
-  const {client,abort:{signal}}=session
   const {file,stat}=await regular(p.path)
   try {
     if (!same(stat,p.stat)) throw new FileNotice('The file changed. Nothing was deleted.')
-    await prove({client,session,signal,options:()=>({signal,idleTimeoutMs:COMMAND_MS})},p,password,file)
+    await prove({client,session,signal,progress,options:()=>({signal,idleTimeoutMs:COMMAND_MS})},p,password,file)
+    signal.throwIfAborted()
+    commit?.()
     await deleteFile(client,p.channel,p.remote,{password,signal,timeoutMs:COMMAND_MS})
     forget(session,p)
     return {deleted:1}
-  } finally {
-    if (p.mismatch) ticket.mismatch=true
-    await file.close()
-  }
+  } catch (err) {
+    if (!p.mismatch && !ticket.mismatch) throw err
+    ticket.mismatch=true
+    remember(session,ticket)
+    throw new FileNotice(mismatch)
+  } finally { await file.close() }
 }
-const renameDenied=err=>err.code===ErrorCode.PermissionsClientInsufficient || err.code===ErrorCode.FileInvalidPermissions
+const permissionDenied=err=>err.code===ErrorCode.PermissionsClientInsufficient || err.code===ErrorCode.FileInvalidPermissions
 const renameHelp='Finishing an upload needs permission to rename files there. Ask a server admin.'
 // Guests can’t query effective file powers. beta15 checks permission before
 // rejecting an identical old/new path (2054). This can never move a file.
@@ -262,8 +297,19 @@ async function checkRename(client,channel,folder,opts) {
   const path=child(folder,'upload.part')
   try { await renameFile(client,channel,path,path,opts) }
   catch (err) {
-    if (renameDenied(err)) throw Object.assign(new FileNotice(renameHelp),{needsRename:true})
+    if (permissionDenied(err)) throw Object.assign(new FileNotice(renameHelp),{needsRename:true})
     if (!missing(err) && err.code!==ErrorCode.FileIOError) throw err
+  }
+}
+// beta15 checks download power before reporting a missing file (2051).
+// Negotiate only: never create a probe file or transfer any data.
+async function checkDownload(client,channel,folder,opts) {
+  try {
+    const info=await initFileDownload(client,channel,child(folder,randomUUID()),opts)
+    await stopFileTransfer(client,info.serverFileTransferID).catch(()=>{})
+  } catch (err) {
+    if (permissionDenied(err)) throw Object.assign(new FileNotice('Soundstage checks each upload by reading it back, and you don’t have permission to download files there. Ask a server admin.'),{needsDownload:true})
+    if (!missing(err)) throw err
   }
 }
 // folder: '/' or a checked folder of job.channel ('/clips').
@@ -281,6 +327,7 @@ async function upload(job, path, password, expected, folder='/', mode, record) {
     let from=0, remote=record.remote, info
     const opts={password,signal,timeoutMs:COMMAND_MS}
     await checkRename(client,channel,folder,opts)
+    if (!mode) await checkDownload(client,channel,folder,opts)
     if (mode) {
       const prior=mine.get(record.ref)
       if (prior) prior.denied=false
@@ -293,6 +340,7 @@ async function upload(job, path, password, expected, folder='/', mode, record) {
         // but neither a delete nor the previous Replace decision is.
         if (mode!=='restart' || !record.mismatch) throw err
         record.replace=null
+        await checkDownload(client,channel,folder,opts)
       }
       job.check()
       if (mode==='resume') from=record.have
@@ -304,12 +352,14 @@ async function upload(job, path, password, expected, folder='/', mode, record) {
     job.check()
     if (from<size) {
       if (from) info=await initFileUpload(client,channel,remote,BigInt(size),{...opts,overwrite:false,resume:true})
-      else ({info,remote}=await claim(job,folder,name,size,opts))
+      else ({info,remote}=await claim(job,folder,name,size,opts,record.mismatch ? record.remote : null))
       if (info.seekPosition!==BigInt(from)) {
         await stopFileTransfer(client,info.serverFileTransferID).catch(()=>{})
         throw new FileNotice('The incomplete copy changed. List again.')
       }
-      const p={ref:record.ref,path,stat,channel,folder,remote,name,size,replace:record.replace,original:record.original,connection:connection(job.session)}
+      // Another interruption must not forget a prefix we already verified.
+      const p={ref:record.ref,path,stat,channel,folder,remote,name,size,have:from || undefined,
+        replace:record.replace,original:record.original,connection:connection(job.session)}
       // From negotiation onwards the server can hold a partial. Register
       // before the first byte, not after a possibly impossible network check.
       mine.set(p.ref,p)
@@ -318,6 +368,7 @@ async function upload(job, path, password, expected, folder='/', mode, record) {
       // Keep it for readback; the outer finally closes it.
       try { await uploadFileData(client.remoteHost,info,source,job.options(name,size,from)) }
       catch (err) { source.destroy(); throw err }
+      p.have=size
     }
     job.check()
     const ticket=mine.get(record.ref)
@@ -325,6 +376,9 @@ async function upload(job, path, password, expected, folder='/', mode, record) {
     if (from<size) {
       const staged=await present(client,channel,remote,password,signal)
       if (Number(staged?.size)!==size || !observe(ticket,staged)) throw new FileNotice('The server did not receive the whole file.')
+      // beta15 rejects a second transfer (2058), but a peer can still
+      // rename another file over an active stage. Size and time alone
+      // cannot catch that substitution. A complete retry ran prove() above.
       await comparePrefix(job,ticket,password,file)
     }
     const local=await lstat(path,{bigint:true})
@@ -349,7 +403,7 @@ async function upload(job, path, password, expected, folder='/', mode, record) {
     job.finish(name,size)
     try { await renameFile(client,channel,remote,child(folder,final),opts) }
     catch (err) {
-      if (!renameDenied(err)) throw err
+      if (!permissionDenied(err)) throw err
       ticket.denied=true
       throw new FileNotice('Upload not finished: you need permission to rename files here.')
     }
@@ -358,10 +412,9 @@ async function upload(job, path, password, expected, folder='/', mode, record) {
   } catch (err) {
     const p=mine.get(record.ref)
     if (p) {
-      if (!p.stopped) {
-        p.stopped=performance.now()
-        remember(job.session,p)
-      } else if (record.mismatch) p.mismatch=true
+      if (!p.stopped) p.stopped=performance.now()
+      if (record.mismatch && p.remote===record.remote) p.mismatch=true
+      remember(job.session,p)
       err.partial=describePartial(p,!p.path || same(stat,p.stat),job.session)
     }
     throw err
@@ -465,9 +518,10 @@ export async function listTree(session,cid,password,{maxDepth=4,max=5000,signal}
       pending.add(p.remote)
       if (!p.stopped) continue
       const row=rows.find(r=>r.name===basename(p.remote))
-      if (!row || row.isDirectory) forget(session,p)
-      else if ((p.stamp && stamp(row)!==p.stamp) || Number(row.size)>p.size || Number(row.size)<p.have) p.mismatch=true
-      else p.have=Number(row.size) // queued bytes can drain after Cancel
+      if (!row || row.isDirectory) { forget(session,p); continue }
+      if (conflicts(p,row)) p.mismatch=true
+      else { p.have=Number(row.size); p.seen=stamp(row) } // queued bytes can drain after Cancel
+      remember(session,p)
     }
     for (const row of rows) {
       const size=Number(row.size)
@@ -476,11 +530,13 @@ export async function listTree(session,cid,password,{maxDepth=4,max=5000,signal}
       if (!Number.isSafeInteger(size) || size<0) { skipped++; continue }
       if (!row.isDirectory && incomplete(row.name) && !pending.has(path)) {
         const hint=owners.get(session).hints?.get(hintKey({channel:cid,remote:path}))
-        if (hint && size<=hint.size) {
-          // A new session can show the reminder, not reuse the original
-          // ticket. Any action requires choosing and checking a local file.
-          const ref=randomUUID()
-          mine.set(ref,{ref,channel:cid,folder:dir,remote:path,...hint,have:size,stamp:stamp(row),stopped:true})
+        if (hint) {
+          // Never adopt a replacement's shorter length or newer stamp just
+          // because the same user rejoined at the same address.
+          const p={ref:randomUUID(),channel:cid,folder:dir,remote:path,...hint,stopped:true}
+          if (!observe(p,row)) p.mismatch=true
+          mine.set(p.ref,p)
+          remember(session,p)
         }
       }
       if (entries.length>=max) { truncated=true; break }
@@ -909,7 +965,7 @@ export function installChannelFiles({win,trusted}) {
       // (never a path) goes to the page with the outcome.
       const partial=err?.partial ? {partial:{...err.partial,label:to?.label}} : {}
       const outcome=job.signal.aborted ? {cancelled:true} : fileError(job.session,err)
-      return {...outcome,...partial,sent:job.sent,needsRename:err.needsRename}
+      return {...outcome,...partial,sent:job.sent,needsRename:err.needsRename,needsDownload:err.needsDownload}
     } finally {
       running=undefined
       if (entry && current.drop===entry && !job.keep) current.drop=undefined

@@ -397,6 +397,7 @@ export function installMediaLibrary({win,trusted,session,userData}) {
     if (!sc) return
     sc.scan?.abort()
     sc.saving?.abort()
+    sc.removing?.controller.abort()
     await sc.held?.discard()
     sc.passwords.clear()
     sc.refs.clear()
@@ -412,7 +413,8 @@ export function installMediaLibrary({win,trusted,session,userData}) {
     try {
       if (op==='state') {
         const sc=scope && scope.session===session() && session()?.live ? scope : null
-        return {connected:!!session()?.live,scanning:!!sc?.scan,previews:sc?.previews.size ?? 0,locked:sc ? [...sc.passwords.keys()] : [],deleteDenied:sc ? [...sc.denied] : []}
+        return {connected:!!session()?.live,scanning:!!sc?.scan,checkingDelete:sc?.removing?.progress,
+          previews:sc?.previews.size ?? 0,locked:sc ? [...sc.passwords.keys()] : [],deleteDenied:sc ? [...sc.denied] : []}
       }
       const sc=current()
       switch (op) {
@@ -426,7 +428,13 @@ export function installMediaLibrary({win,trusted,session,userData}) {
           }
           return await scan(sc,arg)
         }
-        case 'cancel': if (arg?.download) sc.saving?.abort(); else sc.scan?.abort(); return {}
+        case 'cancel':
+          if (arg?.partial) {
+            const job=sc.removing
+            if (job?.ref===arg.partial && !job.committing) job.controller.abort()
+          } else if (arg?.download) sc.saving?.abort()
+          else sc.scan?.abort()
+          return {}
         case 'info': { const x=entryOf(sc,arg); const p=sc.previews.get(arg); return {name:x.name,size:x.size,isFolder:x.isFolder,channelName:channelName(sc,x.cid),preview:p?describe(p):null} }
         case 'preview': return await preview(sc,arg)
         case 'read': return await read(sc,arg)
@@ -439,7 +447,21 @@ export function installMediaLibrary({win,trusted,session,userData}) {
           return {}
         }
         case 'forget': sc.passwords.clear(); return {}
-        case 'remove': return arg?.partial ? await removePartial(sc.session,arg.partial,sc.passwords,win) : await remove(sc,arg)
+        case 'remove': {
+          if (!arg?.partial) return await remove(sc,arg)
+          if (sc.removing) throw new FileNotice('Finish the current file check first.')
+          const job=sc.removing={ref:arg.partial,controller:new AbortController()}
+          try {
+            return await removePartial(sc.session,job.ref,sc.passwords,win,{
+              signal:job.controller.signal,
+              progress:(bytes,total)=>{ job.progress={ref:job.ref,bytes,total} },
+              commit:()=>{ job.committing=true }
+            })
+          } catch (err) {
+            if (job.controller.signal.aborted && !job.committing) return {cancelled:true}
+            throw err
+          } finally { sc.removing=null }
+        }
         case 'save': return await save(sc,arg)
         // [w031] New folder (parents made one level at a time) and Move to
         // a folder of this or another channel. Only a reviewed clash can
