@@ -41,6 +41,7 @@ import {createOfflineMessages} from './offline-messages.js'
 import {createUserAudio} from './user-audio.js'
 import {userNotes} from './user-notes.js'
 import {createRecorder} from './recorder.js'
+import {mountRecSettings} from './rec-settings.js'
 import {createDesktop,desktopPrefs} from './tray-hotkeys.js'
 import {mountBehavior} from './behavior.js'
 import {createIdle} from './idle.js'
@@ -817,11 +818,16 @@ async function holdMic(on){
 const micTest=createMicTest({voice:()=>voice,hold:holdMic,context:()=>({connected:!!state,inVoice:!!state && inVoice,muted:voice?.muted ?? true,deaf:!!voice?.deaf,
   ptt:$('mode').value==='ptt',listen:talk.listening(),room:state ? channelName() : ''})})
 // Local recording (call bar and voice dock): opt-in, announced to the server.
-const recorder=createRecorder({api,voice:()=>voice,warn,buttons:[$('record'),$('callRecord')],channel:()=>channelName(),tip})
+const recorder=createRecorder({api,voice:()=>voice,warn,buttons:[$('record'),$('callRecord')],channel:()=>channelName(),tip,server:()=>state?.server || 'the server',
+  person:id=>{ const p=state?.people.find(p=>p.id===id); return p ? {uid:p.uid,name:p.name,here:p.channel===state.channel} : null },
+  present:()=>(state?.people ?? []).filter(p=>p.id!==state.self && p.channel===state.channel && voiceOn(p)),
+  me:()=>state?.people.find(p=>p.id===state.self) ?? {name:'You'},
+  avatar:(name,uid)=>avatar(name,uid ? state?.people.find(p=>p.uid===uid) : undefined)})
+mountRecSettings({api,openKeybinds:()=>settingsTab($('settingsTabKeybinds'))})
 // Header tally rack (ui/tally.js): the Mic bug acts exactly like #mic; Rec
-// mirrors the recorder and stops it.
+// mirrors the recorder and opens its controls.
 tally.micActions({toggle:()=>$('mic').click(),undeafen:()=>$('ears').click()})
-tally.followRecorder($('record'))
+tally.followRecorder($('record'),node=>recorder.open(node))
 // BYOK AI agents (ui/ai-agents.js): Settings tab, channel Summon popover,
 // [AI] bugs and owner controls, tally 'ai' slot, Local Assistant drawer.
 const aiAgents=createAiAgents({api,warn,state:()=>state,voice:()=>voice,whisperKey:()=>whisper.key,
@@ -2070,6 +2076,8 @@ window.onkeydown=e=>{
 window.onkeyup=e=>{if(voice && ptt.matches(e)) voice.hold('app',false)}
 window.onblur=()=>{if(voice) voice.hold('app',false)}
 api.listen((kind,value)=>{
+  // Also after the connection ended: what was saved.
+  if(kind==='recording'){recorder.stopped(value);return}
   if(!voice) return
   if(kind==='ended'){
     const sharing=!!document.querySelector('#share-picker')
@@ -2084,7 +2092,6 @@ api.listen((kind,value)=>{
   // Joining steps (SDK trace milestones) and TeamSpeak's anti-flood wait.
   if(kind==='connecting'){ if(!state){ if(value?.stage) servers.stage(value.stage); else if(value?.seconds) servers.wait(value.seconds) } return }
   if(kind==='fileProgress'){upload=value?.total && value.bytes<value.total ? value : null;media.progress(value);return}
-  if(kind==='recording'){recorder.stopped(value);return}
   if(kind==='connectionInfo'){diag.receive(value);return}
   if(kind==='voice'){voice.receive(whisper.receive(value)); pro.heard(value); return}
   if(kind==='composing'){extras.composing(value); return}

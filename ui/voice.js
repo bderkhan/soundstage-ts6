@@ -140,6 +140,9 @@ export class Voice {
   onchain = () => {}
   // Passive taps (local recording): told when the context, the peer mix or
   // the microphone tap changed, and on each transmit open/close edge.
+  // Optional: peer(id, gain) when a member's gain node is built (a tap may
+  // connect it onward; release() disconnects it) and forget(id) when that
+  // numeric ID stops being that member.
   taps = new Set()
   sending = false
   changed() {
@@ -567,6 +570,7 @@ export class Voice {
   // The member left or was replaced: never carry their gain to a reused ID.
   forget(id) {
     this.release(id)
+    for (const tap of this.taps) tap.forget?.(id)
     this.volumes.delete(id)
     this.heard.delete(id)
     if (this.heardFrom===id) this.heardFrom=null
@@ -603,6 +607,7 @@ export class Voice {
       },error:()=>{ if (this.peers.get(id)===p) this.release(id) }})
       p.decoder.configure({codec:'opus',numberOfChannels:2,sampleRate:48000})
       this.peers.set(id,p)
+      for (const tap of this.taps) tap.peer?.(id,gain)
     }
     const p=this.peers.get(id)
     const recent=p.seq!==undefined && performance.now()-p.last<500

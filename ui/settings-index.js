@@ -35,6 +35,7 @@ export const TABS = [
   {key: 'keybinds', name: 'Keybinds', icon: 'keyboard', tab: 'settingsTabKeybinds'},
   {key: 'soundboard', name: 'Soundboard', icon: 'audio-lines', tab: 'settingsTabSoundboard'},
   {key: 'clip', name: 'Clip That', icon: 'history', tab: 'settingsTabClip'},
+  {key: 'recording', name: 'Recording', icon: 'disc-3', tab: 'settingsTabRecording'},
   {key: 'agents', name: 'AI agents', icon: 'bot', tab: 'settingsTabAgents'},
   {key: 'streamer', name: 'Streamer Mode', icon: 'shield', tab: 'settingsTabStreamer'},
   {key: 'appearance', name: 'Appearance', icon: 'eye', tab: 'settingsTabAppearance'},
@@ -108,7 +109,7 @@ export const ENTRIES = [
 
   // ---------------------------------------------------------- Keybinds
   {id: 'p-keybinds', tab: 'keybinds', k: 'page', t: 'Keybinds', d: 'Keys that work while another app or game has focus. Your in-app push-to-talk key stays in Voice and audio.', a: ['hotkey', 'keyboard shortcuts', 'global hotkeys', 'mouse buttons'], p: 2},
-  {id: 'hkGlobal', tab: 'keybinds', sec: '', t: 'Global keys', d: 'Push to talk, whisper, mute, deafen, Away, Clip That and Stop all sounds while another app or game has focus. Off until you turn it on.', a: ['global hotkeys', 'system wide', 'keys in game', 'keyboard hook'], v: 'switch', p: 1, at: 'hkGlobal'},
+  {id: 'hkGlobal', tab: 'keybinds', sec: '', t: 'Global keys', d: 'Push to talk, whisper, mute, deafen, Away, Clip That, Stop all sounds and recording while another app or game has focus. Off until you turn it on.', a: ['global hotkeys', 'system wide', 'keys in game', 'keyboard hook'], v: 'switch', p: 1, at: 'hkGlobal'},
   {id: 'kb-ptt', tab: 'keybinds', sec: 'Talking', t: 'Push to talk', d: 'Hold to talk, even while a game has focus.', a: ['global ptt', 'ptt in games', 'mouse button ptt'], v: 'keys', req: 'hkGlobal', reqt: 'Works once Global keys is on.', p: 2, at: 'hkRow-ptt'},
   {id: 'kb-ptw', tab: 'keybinds', sec: 'Talking', t: 'Push to whisper', d: 'Hold to whisper to your list.', a: ['whisper key', 'ptw'], v: 'keys', req: 'hkGlobal', reqt: 'Works once Global keys is on.', at: 'hkRow-ptw'},
   {id: 'wsSets', tab: 'keybinds', sec: 'Whisper sets', t: 'Whisper sets', d: 'Name the people and rooms you whisper to, like Squad, and give each set its own key to hold.', a: ['whisper set', 'whisper group', 'whisper groups', 'named whisper', 'squad key', 'squad', 'talk to a few people', 'whisper hotkeys', 'command channel'], gate: {connected: true}, p: 1, at: 'wsSets'},
@@ -119,6 +120,8 @@ export const ENTRIES = [
   {id: 'kb-keepoff', tab: 'keybinds', sec: 'Clips and sounds', t: 'Keep the last clip off chat', d: 'During the 5 s wait, keeps a hands-free clip on your PC instead of posting it. Not set by default.', a: ['undo clip', 'cancel post', 'stop posting', 'dont post', 'keep clip'], v: 'keys', req: 'hkGlobal', reqt: 'Works once Global keys is on.', at: 'hkRow-clipKeep'},
   {id: 'kb-aitoggle', tab: 'keybinds', sec: 'AI agents', t: 'Pause/Play my AI agents', d: 'Pauses your AI agents in this channel, or plays them again. Paused agents send nothing. Not set by default.', a: ['pause ai', 'play ai', 'ai hotkey', 'pause agent', 'mute ai', 'stop ai'], v: 'keys', req: 'hkGlobal', reqt: 'Works once Global keys is on.', at: 'hkRow-aiToggle'},
   {id: 'kb-sbstop', tab: 'keybinds', sec: 'Clips and sounds', t: 'Stop all sounds', d: 'Stops every soundboard sound.', a: ['stop soundboard', 'silence soundboard', 'panic key'], v: 'keys', req: 'hkGlobal', reqt: 'Works once Global keys is on.', at: 'hkRow-sbStop'},
+  {id: 'kb-rec', tab: 'keybinds', sec: 'Recording', t: 'Start or stop recording', d: 'Starts right away with your choices in Recording, or stops and saves. Not set by default.', a: ['record hotkey', 'record key', 'recording hotkey', 'recording shortcut'], v: 'keys', req: 'hkGlobal', reqt: 'Works once Global keys is on.', at: 'hkRow-recToggle'},
+  {id: 'kb-recpause', tab: 'keybinds', sec: 'Recording', t: 'Pause or resume recording', d: 'Nothing is saved while paused. Not set by default.', a: ['pause recording', 'pause hotkey', 'resume recording'], v: 'keys', req: 'hkGlobal', reqt: 'Works once Global keys is on.', at: 'hkRow-recPause'},
   {id: 'kb-wayland', tab: 'keybinds', sec: 'Wayland', t: 'Wayland desktop shortcuts', d: 'Your desktop confirms each global key once. Keyboard keys only.', a: ['wayland', 'portal', 'gnome shortcuts', 'kde shortcuts', 'desktop shortcuts'], gate: {os: 'wayland'}, land: 'hkGlobal', at: 'hkWayland'},
   {id: 'kb-xwayland', tab: 'keybinds', sec: 'Wayland', t: 'Allow XWayland mouse buttons', d: 'Also listen in X11 and Proton games, so Mouse 3, 4 and 5 work while one of them has focus.', a: ['xwayland', 'proton', 'mouse 4', 'mouse 5'], v: 'switch', gate: {os: 'wayland'}, land: 'hkGlobal', at: 'hkXwayland'},
 
@@ -154,6 +157,13 @@ export const ENTRIES = [
   {id: 'clipSens', tab: 'clip', sec: 'Hands-free', t: 'Sensitivity', d: 'Higher catches more, and now and then “click that” too.', o: ['Low', 'Medium', 'High'], a: ['trigger sensitivity', 'false triggers', 'accidental saves'], v: 'choice', req: 'clipVoice', reqt: 'Shows when Say “clip that” to save is on.', at: 'clipSens', row: '='},
   {id: 'clipVoiceTest', tab: 'clip', sec: 'Hands-free', t: 'Test it', d: 'Try saying “clip that”. Nothing is saved or posted.', a: ['test voice trigger', 'test phrase', 'test clip that'], req: 'clipVoice', reqt: 'Shows when Say “clip that” to save is on.', at: 'clipTest', row: '='},
   {id: 'clipMoments', tab: 'clip', sec: 'Hands-free', t: 'Mark big moments', d: 'When you laugh or shout, Clip That marks the moment and keeps 0:30 of it in memory.', a: ['auto clip', 'loud moments', 'laugh', 'shout', 'auto highlights', 'moments', 'mark moments'], v: 'switch', p: 1, at: 'clipMoments'},
+
+  // ---------------------------------------------------------- Recording
+  {id: 'p-recording', tab: 'recording', k: 'page', t: 'Recording', d: 'Where recordings go, one file or a track per person, and the keys.', a: ['recorder', 'recording settings', 'podcast']},
+  {id: 'recFolder', tab: 'recording', sec: 'Save recordings to', t: 'Recording folder', d: 'Where recordings go on this PC.', a: ['save recordings to', 'recordings folder', 'recording location', 'output folder', 'directory', 'path'], at: 'recFolder'},
+  {id: 'recWhat', tab: 'recording', sec: 'What to record', t: 'Record tracks', d: 'One file, or the mix plus a file for you and each person heard, all lined up.', o: ['One file', 'Mix + a track per person'], a: ['multitrack', 'multi track', 'separate tracks', 'track per person', 'per speaker', 'audacity', 'reaper', 'stems'], v: 'choice', at: 'recWhat'},
+  {id: 'recAsk', tab: 'recording', sec: 'What to record', t: 'Ask before each recording', d: 'Off: REC and the Record key start right away with your choice.', a: ['start recording immediately', 'confirm recording', 'skip question'], v: 'switch', at: 'recAsk'},
+  {id: 'recKeys', tab: 'recording', sec: 'Keys', t: 'Recording keys', d: 'Start or stop, and pause or resume. Change opens Keybinds.', a: ['recording shortcuts'], at: 'recKeys'},
 
   // ---------------------------------------------------------- AI agents
   {id: 'p-agents', tab: 'agents', k: 'page', t: 'AI agents', d: 'Bring your own key. Agents join as visible participants, and the channel is told who hears them.', a: ['ai', 'bots', 'assistant', 'chatgpt', 'openai', 'grok', 'xai', 'claude', 'anthropic', 'elevenlabs', 'gemini', 'google', 'openrouter', 'spicyapi', 'spicy api', 'spicy', 'ollama', 'llm', 'local assistant'], p: 2},
@@ -280,5 +290,5 @@ export const ENTRIES = [
   {id: 'x-passwords', tab: 'elsewhere', k: 'info', t: 'Saved server passwords', d: 'Saved encrypted on this PC when a server accepts them, so you are not asked again. Right-click a server on the left to remove its password.', a: ['saved password', 'remember password', 'forget password', 'remove password', 'server password', 'channel password']},
   {id: 'x-shortcuts', tab: 'elsewhere', k: 'info', t: 'List of keyboard shortcuts', d: 'Press Ctrl+/ anywhere outside Settings to see every in-app shortcut.', a: ['cheat sheet', 'keys list']},
   {id: 'x-gather', tab: 'elsewhere', k: 'info', t: 'Gather windows', d: 'Brings every stream pop-out back onto this screen: press Ctrl+Shift+G, or open the layout menu above the streams. Pop-outs reopen where you left them.', a: ['pop-out', 'popout', 'pop out window', 'gather pop-outs', 'lost window', 'window off screen', 'second monitor', 'monitor unplugged', 'move windows', 'window position']},
-  {id: 'x-record', tab: 'elsewhere', k: 'info', t: 'Record a call', d: 'Record is in the voice controls at the bottom left.', a: ['record', 'recording', 'save audio', 'record voice']},
+  {id: 'x-record', tab: 'elsewhere', k: 'info', t: 'Record a call', d: 'REC is in the voice controls at the bottom left. Press it again to pause, or to stop and save.', a: ['record', 'recording', 'save audio', 'record voice']},
 ]

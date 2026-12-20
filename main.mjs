@@ -539,7 +539,7 @@ async function openWindow() {
   // [lane-hotkeys] Off until the page enables global keys and you connect;
   // on Wayland it also carries the tray's Mute/Deafen/Away shortcuts.
   hotkeys=installHotkeys({win,isLive:()=>!!active?.live,desktop,overlayHotkey:()=>overlay.hotkey(),
-    onPress:action=>{ if (action==='aiToggle') void aiRuntime?.toggleAll() }}) // [lane-ai] "Pause/Play my AI agents"
+    onPress:action=>{ if (action==='aiToggle') void aiRuntime?.toggleAll(); else if (action==='recToggle') recording?.pressed() }}) // [lane-ai] "Pause/Play my AI agents"
   provide('hotkeys',hotkeys.handle)
   const userData=app.getPath('userData')
   // [lane-E] Streamer-Safe Mode: content protection on every window (the

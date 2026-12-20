@@ -145,15 +145,18 @@ function renderMic(){
 }
 
 // Local recorder (ui/recorder.js owns its buttons): mirror its live state.
-function followRecorder(button){
+// open(node): its controls, at the bug.
+function followRecorder(button,open){
   if(!button) return
   const clock=()=>button.querySelector('.recClock')?.textContent || ''
   const sync=()=>{
-    if(!button.classList.contains('recording')) return set('rec',null)
-    const time=clock()
-    set('rec',{tone:'rec',icon:'disc-3',text:`Rec ${time}`.trim(),short:time||'Rec',
-      label:`Recording this call${time?', '+time:''}. Stop recording`,disabled:button.disabled || button.getAttribute('aria-disabled')==='true',
-      action:()=>button.click()})
+    if(!button.classList.contains('recording')){ tally.navBug('settingsTabRecording',null); return set('rec',null) }
+    const time=clock(), paused=button.classList.contains('is-paused')
+    tally.navBug('settingsTabRecording',paused?'Paused':'Rec',paused?'off':'rec')
+    // Paused: a red outline, and never hidden in a narrow header (ui/recorder.css).
+    set('rec',{tone:paused?'off':'rec',className:paused?'is-recpause':'',icon:paused?'pause':'disc-3',text:`${paused?'Paused':'Rec'} ${time}`.trim(),short:paused?'Paused':time||'Rec',
+      label:`${paused?'Recording paused':'Recording this call'}${time?(paused?' at ':', ')+time:''}. Open recording controls`,disabled:button.disabled || button.getAttribute('aria-disabled')==='true',
+      aria:{'aria-haspopup':'dialog'},action:e=>open?open(e.currentTarget):button.click()})
   }
   new MutationObserver(sync).observe(button,{attributes:true,attributeFilter:['class','disabled','aria-disabled'],subtree:true,childList:true,characterData:true})
   sync()
