@@ -335,7 +335,9 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
   function joinNotice(a,owner){
     const n=a.name||'Nova', nick=nickOf({...a,name:n}), provider=wireProvider(a), t=a.triggers||{}
     const lead=`${nick} joined for ${owner}.`
-    if(a.mode!=='text') return [lead,` What it hears in this channel is sent to ${provider} while it is here. ${askClause(n,owner,t)} ${owner} can dismiss it at any time.`]
+    // Starts a sentence: "you" (the preview's owner) becomes "You".
+    const Owner=owner.charAt(0).toUpperCase()+owner.slice(1)
+    if(a.mode!=='text') return [lead,` What it hears in this channel is sent to ${provider} while it is here. ${askClause(n,Owner,t)} ${Owner} can dismiss it at any time.`]
     return [lead,t.mention===false?` Direct messages to it are sent to ${provider}. It does not hear voice.`:` Messages in this channel that mention @${n} are sent to ${provider}. It does not hear voice.`]
   }
   // What really asks the agent, for the editor hint (the runtime's rules:
@@ -486,7 +488,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     // agents the empty card carries it instead.
     const keys=btn(`API keys${snap.credentials.length?` (${snap.credentials.length})`:''}`,'oa-btn--quiet aiKeysBtn',()=>showKeys(),{ic:'key-round','aria-pressed':String(studio.view==='keys'),id:'aiKeysOpen'})
     const store=snap.storage==='memory-only'?h('div',{class:'oa-note aiStore',role:'note'},icon('circle-alert'),h('div',null,h('b',{text:'Memory only. '}),snap.reason||'')):null
-    const sentence=h('p',{class:'aiProviders',text:'OpenAI, Google Gemini, xAI Grok, ElevenLabs, Anthropic Claude, OpenRouter, Azure OpenAI, or any OpenAI-compatible address (Ollama, LM Studio).'})
+    const sentence=h('p',{class:'aiProviders',text:'OpenAI, Google Gemini, xAI Grok, ElevenLabs, Anthropic Claude, SpicyAPI, Cartesia, OpenRouter, Azure OpenAI, or any OpenAI-compatible address (Ollama, LM Studio).'})
     const focused=list.contains(document.activeElement) && document.activeElement?.dataset.agent
     const none=!snap.agents.length && !studio.selected && studio.view==='agent'
     const top=$('aiNewAgent'); if(top) top.hidden=none
@@ -1180,7 +1182,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     // Voice engine: presets with their hourly estimate, the key, the live
     // model list, the voice (design §7 order).
     const provField=h('div',{class:'is-wide'},h('span',{class:'av-flabel',text:'Provider'}),prov,
-      h('p',{class:'oa-hint',text:'About what an hour costs with four people and ten questions. xAI and ElevenLabs bill every connected minute, so they cost more.'}))
+      h('p',{class:'oa-hint',text:'About what an hour costs with four people and ten questions. xAI, ElevenLabs and SpicyAPI’s spicy-live-2 bill every connected minute, so they cost more.'}))
     const voiceRealtime=h('div',{class:'aiGrid'},vkeyField,
       field('Model',vmodel,{wide:true}),field('Voice',h('div',{class:'aiInline'},vvoice,vvoiceBtn,vvoiceList)))
     const voicePipeline=h('div',{class:'aiGrid'},field('Speech recognition key',sttKey),field('Speech recognition model',sttModel),

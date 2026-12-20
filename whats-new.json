@@ -7,8 +7,8 @@
       "title": "Updates that install themselves, and buttons that say what they do",
       "highlights": [
         {"title": "Updates install themselves", "body": "Soundstage updates when it starts, with a progress bar and no installer window. Prefer to choose? Switch to Download, then ask, or Manual.", "action": {"label": "Update settings", "target": "behavior"}},
-        {"title": "Buttons that say what they do", "body": "Whisper, REC, Clip and AI are words now, and every voice button explains itself when you point at it or tab to it.", "action": {"label": "Voice settings", "target": "voice"}},
-        {"title": "Back in the game after a drop", "body": "If the connection drops, Soundstage reconnects to the same room in voice, muted, and keeps what you were typing."},
+        {"title": "Buttons that say what they do", "body": "Whisper, Rec, Clip and AI are words instead of icons now, and every voice button says what it does when you point at it or tab to it."},
+        {"title": "Back in the game after a drop", "body": "If the connection drops for a moment, Soundstage reconnects to the same room in voice, muted, and keeps what you were typing."},
         {"title": "Whisper sets with their own keys", "body": "Save Squad or Captains as a whisper set and give each one a key. Soundstage checks who is still here before you talk.", "action": {"label": "Keybinds", "target": "keybinds"}},
         {"title": "Pins for the whole channel or server", "body": "Pin a message or a link above the chat with an emoji or a small picture. Everyone in the channel sees the same pins."}
       ],
@@ -25,7 +25,7 @@
     },
     {
       "version": "0.1.2-alpha.8",
-      "date": null,
+      "date": "2026-12-19",
       "title": "SpicyAPI for AI agents",
       "highlights": [
         {"title": "One key for AI agents", "body": "Add a SpicyAPI key once to give agents live calls, speech, speech recognition and chat.", "action": {"label": "AI agents", "target": "agents"}}

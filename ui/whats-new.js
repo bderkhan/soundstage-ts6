@@ -38,7 +38,7 @@ export function mountWhatsNew({api,updater,inVoice,action,askLink}){
       return li
     }))
   }
-  const fixes=r=>r.fixes?.length ? [el('div','wn__fix',el('h4','','Also fixed'),el('ul','',...r.fixes.slice(0,8).map(f=>el('li','',f))))] : []
+  const fixes=r=>r.fixes?.length ? [el('div','wn__fix',el('h4','','Also in this update'),el('ul','',...r.fixes.slice(0,8).map(f=>el('li','',f))))] : []
   function older(r,open){
     const row=btn('',el('b','',r.version),el('span','',day(r.date)),ic('chevron-right')), body=el('div','wn__past',el('h3','',r.title),items(r),...fixes(r))
     const set=v=>{ row.setAttribute('aria-expanded',String(v)); body.hidden=!v }
