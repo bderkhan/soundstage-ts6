@@ -20,7 +20,7 @@
         },
         {
           "title": "Choose the apps your stream plays",
-          "body": "Pick up to eight apps for your stream’s sound, each at its own volume. Voices from your call are never included. If an app closes, its sound stops and Soundstage tells you. On Windows this needs Windows 10 version 2004 or later."
+          "body": "Pick up to eight apps for your stream’s sound, each at its own volume. Voices from your call are never included. If an app closes, its sound stops and Soundstage tells you; on Linux a few sandboxed apps can’t report this, and the list says so. On Windows this needs Windows 10 version 2004 or later."
         },
         {
           "title": "Radio and priority speakers",
@@ -32,7 +32,7 @@
         },
         {
           "title": "Rooms and files that explain themselves",
-          "body": "Room info shows limits, codec and encryption before you join. Folders can hold folders, a move or upload never replaces a file without asking, and a stopped upload or download can continue where it left off."
+          "body": "Room info shows limits, codec and encryption before you join. Folders can hold folders, and a move or upload never replaces a file without asking. A stopped upload shows as unfinished to everyone until you finish or delete it, and a stopped download can carry on where it left off."
         }
       ],
       "fixes": [
@@ -42,8 +42,8 @@
         "Server admins get People and Groups pages in Server tools, and can look anyone up by name for offline mail.",
         "Picking the same microphone again changes nothing. Picking a different one mutes you and says so.",
         "A share that can’t start says so and offers Try again.",
-        "Pins you couldn’t change become editable as soon as your rights change.",
-        "Voices you hear no longer clip, even when two loud people talk at once."
+        "Recording keys work while Soundstage is the window in front, even with Global keys off.",
+        "Loud voices no longer clip, in what you hear or in what you record."
       ]
     },
     {
