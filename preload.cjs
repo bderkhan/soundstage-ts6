@@ -152,6 +152,8 @@ const AI_SAVING = ['model','voice','credential','triggers','audience','mode','ch
 const ai = (op,arg) => op==='control' && AI_SAVING.includes(arg?.action) && !navigator.userActivation.isActive ? Promise.resolve({error:GESTURE}) : aiGated(op,arg)
 // Saved server passwords (server-passwords.mjs): state is free, saving and removal need a gesture.
 const serverPasswords = gated('server-passwords', ['state','flush','save','remove','forget-all'], ['save','remove','forget-all'])
+// Native pop-outs (detached.mjs): bring them onto the main window's display.
+const popouts = gated('popouts', ['state','gather'], ['gather'])
 // Shared pins (pins.mjs): reading lists and icons is free; a change and Paste
 // image (reads the clipboard's picture in main) need a live gesture.
 const pins = gated('pins', ['read','write','icon','clipboard-image'], ['write','clipboard-image'])
@@ -240,6 +242,8 @@ if (main) contextBridge.exposeInMainWorld('stage', {
   serverClips: (op,arg) => serverClips(op,arg),
   ai: (op,arg) => ai(op,arg),
   pins: (op,arg) => pins(op,arg),
+  popouts: (op,arg) => popouts(op,arg),
+  popoutsEvents: fn => events('popouts-event',fn),
   pinsEvents: fn => events('pins-event',fn),
   aiEvents: fn => events('ai-event',fn),
   subscribe: fn => {

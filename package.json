@@ -41,6 +41,7 @@
       "streams.mjs",
       "capture-policy.mjs",
       "detached.mjs",
+      "popout-placement.mjs",
       "browser-viewer.mjs",
       "channel-files.mjs",
       "identity-store.mjs",

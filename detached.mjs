@@ -1,4 +1,6 @@
-import { app, Menu } from 'electron'
+import { join } from 'node:path'
+import { app, Menu, screen } from 'electron'
+import { createPlacement } from './popout-placement.mjs'
 
 // The main process owns pin and full screen. It reads which footer control a
 // genuine click or key press landed on, and writes the resulting state back,
@@ -9,6 +11,11 @@ const WORLD = 1415
 const backend = app.commandLine.getSwitchValue('ozone-platform')
 const canPin = process.platform !== 'linux' || backend === 'x11' ||
   !(backend === 'wayland' || process.env.XDG_SESSION_TYPE === 'wayland' || process.env.WAYLAND_DISPLAY)
+// The same goes for positions: only the size of a pop-out is remembered there,
+// and Gather cannot move windows.
+const canPlace = canPin
+export const gatherItem = { label: canPlace ? 'Gather Windows' : 'Gather Windows (use desktop menu)',
+  enabled: canPlace, accelerator: 'CmdOrCtrl+Shift+G' }
 // Where the pin cannot work the viewer URL says so, and detached-pin.js
 // disables the button before the pop-out's first paint. Load events below
 // still apply the full state. The main page learns which URL to open from
@@ -48,6 +55,11 @@ export function installDetached({ win, page }) {
   const deny = () => ({ action: 'deny' })
   const prevent = event => event.preventDefault()
   let resetting = false
+  // Remembered spots, moves off an unplugged monitor, and Gather. Nothing is
+  // read, written or watched before the first pop-out.
+  const placement = createPlacement({ win, screen, canPlace, file: join(app.getPath('userData'), 'popouts.json'),
+    onOrphans: orphaned => { if (!host.isDestroyed() && host.getURL() === page) host.send('popouts-event', { orphaned }) } })
+  const gather = () => placement.gather()
   host.on('dom-ready', () => {
     if (host.getURL() === page) host.executeJavaScriptInIsolatedWorld(WORLD, [{ code: PIN_STATE }]).catch(() => {})
   })
@@ -58,7 +70,7 @@ export function installDetached({ win, page }) {
     return {
       action: 'allow',
       overrideBrowserWindowOptions: {
-        width: 960, height: 600, minWidth: 360, minHeight: 340,
+        width: 960, height: 600, minWidth: 360, minHeight: 340, ...placement.options(),
         backgroundColor: '#14161c', autoHideMenuBar: true, fullscreenable: true,
         webPreferences: {
           sandbox: true, contextIsolation: true, webSecurity: true,
@@ -73,6 +85,7 @@ export function installDetached({ win, page }) {
     const contents = child.webContents
     windows.add(child)
     child.once('closed', () => windows.delete(child))
+    placement.adopt(child)
     contents.setAudioMuted(true)
     contents.setWindowOpenHandler(deny)
     // Electron emits this for window.open's initial load too.
@@ -120,6 +133,7 @@ export function installDetached({ win, page }) {
           accelerator: 'CmdOrCtrl+Shift+T', click: (_, target) => target === child && run('pin') },
         { label: full ? 'Exit Full Screen' : 'Full Screen', accelerator: full ? 'Esc' : 'F11',
           registerAccelerator: false, click: (_, target) => target === child && run('fullscreen') },
+        { ...gatherItem, click: (_, target) => target === child && genuine() && gather() },
         { type: 'separator' },
         { label: 'Reattach to Soundstage', accelerator: 'CmdOrCtrl+W',
           click: (_, target) => target === child && genuine() && child.close() }
@@ -215,6 +229,7 @@ export function installDetached({ win, page }) {
 
   function reset() {
     resetting = true
+    placement.flush()
     try {
       for (const child of windows) if (!child.isDestroyed()) child.destroy()
     } finally { resetting = false }
@@ -222,5 +237,12 @@ export function installDetached({ win, page }) {
   host.on('did-start-navigation', reset)
   host.on('render-process-gone', reset)
   win.once('closed', reset)
-  return { reset }
+  // [popouts] seam for the main page's Layout menu.
+  function handle(_event, op) {
+    if (op === 'state') return { open: windows.size, placement: canPlace }
+    if (op !== 'gather') return { error: 'Unavailable' }
+    if (!canPlace) return { error: 'On Wayland your desktop places windows. Move a pop-out with its window menu.' }
+    return gather()
+  }
+  return { reset, gather, handle }
 }
