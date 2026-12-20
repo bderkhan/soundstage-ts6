@@ -327,8 +327,21 @@ export function createPins({api,$,warn,current,history,select,askLink}){
     for(const s of w.scopes) void load(s)
     return true
   }
-  let lastKey=''
+  let lastKey='', rightsSig=''
+  // A refusal is remembered only until your rights or groups change (the
+  // server pushes both): then every list may be tried again and is re-read.
+  function rightsChanged(){
+    const {state}=current()
+    const me=state?.people?.find(p=>p.id===state.self)
+    const sig=JSON.stringify([state?.rights ?? null,me?.groups ?? null,me?.cgroup ?? null])
+    if(sig===rightsSig) return
+    const first=!rightsSig
+    rightsSig=sig
+    if(first) return
+    for(const [key,l] of lists) if(l.refused) lists.set(key,{...l,refused:false,loaded:0})
+  }
   function paint(){
+    rightsChanged()
     const w=where()
     if(!place(w)) return
     // Rebuild the keys only when what they show changes.
@@ -851,7 +864,7 @@ export function createPins({api,$,warn,current,history,select,askLink}){
     canPin(){ const w=where(); return !!w && w.scopes.some(canTry) },
     pinMessage(m){ const w=where(); if(w) openAt({name:'message',msg:m,...defaults(w)}) },
     // New connection: lists, icons and jump references start over.
-    reset(){ lists.clear(); icons.clear(); localRefs.clear(); conn=Math.random().toString(36).slice(2); keySig=''; lastKey=''; stack=[]; view={name:'list'}; draftKey=''
+    reset(){ lists.clear(); icons.clear(); localRefs.clear(); conn=Math.random().toString(36).slice(2); keySig=''; lastKey=''; rightsSig=''; stack=[]; view={name:'list'}; draftKey=''
       if(dropdown.matches(':popover-open')) dropdown.hidePopover(); bar.hidden=true; backTo.hidden=true },
     get open(){ return dropdown.matches(':popover-open') },
   }

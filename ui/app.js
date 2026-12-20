@@ -1934,10 +1934,13 @@ function pickInput(id,label){
   input.choose(id,label); microphones()
   prefs.set({input:id?{id,label}:null})
   micTest.changed()
-  // Switching microphones mutes you and cancels a pending unmute.
+  // Switching microphones mutes you and cancels a pending unmute, so a new
+  // device never goes out unheard by you first. Said plainly (QA O1, alpha.9):
+  // silence after a switch must never look like a fault.
   if(!voice) return
-  if(busy){ cancelUnmute(); voice.cancelled=true }
-  else if(!voice.muted) void audio(true,voice.deaf)
+  const said=`Microphone switched to ${label || 'System default'}. You’re muted so nothing goes out on it until you unmute.`
+  if(busy){ cancelUnmute(); voice.cancelled=true; warn(said) }
+  else if(!voice.muted){ void audio(true,voice.deaf); warn(said) }
   else controls()
 }
 $('output').onchange=()=>{
