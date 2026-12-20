@@ -161,11 +161,44 @@ function updatePartials(session,cid,path,target,to) {
 function unobserved(p,session) {
   return p.connection!==connection(session) && !(p.have>0 && (p.stamp || p.seen))
 }
-// Growth may be queued bytes or a different uploader. The first listing
-// fixes the baseline; a later one may rule it out, never replace it.
+// beta15 drains queued TCP writes after Cancel. Guests can’t use ftlist,
+// but receive the final count for their own transfer on the voice connection.
+// Listen before writing (a reset can arrive first). Only that connection may
+// establish a baseline. Give the terminal event and both reads 6 s together.
+function trackUpload(client,info) {
+  const {promise,resolve}=Promise.withResolvers()
+  const off=client.on?.('notification',({name,params})=>{
+    if (name==='notifystatusfiletransfer' && Number(params.clientftfid)===info.clientFileTransferID)
+      resolve(Number(params.size))
+  })
+  return {promise,resolve,off}
+}
+async function settleUpload(session,p,password,transfer) {
+  const {client}=session, {channel,remote,ref}=p
+  const signal=stopped(session,AbortSignal.timeout(6000))
+  try {
+    signal.throwIfAborted()
+    signal.addEventListener('abort',()=>transfer.resolve(null),{once:true})
+    const size=await transfer.promise
+    if (!Number.isSafeInteger(size) || size<0 || !session.live) return
+    if (size>p.written || size<(p.have ?? 0)) { p.mismatch=true; return }
+    let previous
+    while (!signal.aborted) {
+      const row=await present(client,channel,remote,password,signal)
+      if (signal.aborted || !session.live || partialsOf(session).get(ref)!==p || p.channel!==channel || p.remote!==remote) return
+      if (row?.isDirectory || Number(row?.size)>size) { p.mismatch=true; return }
+      if (row && Number(row.size)===size && previous===stamp(row)) {
+        p.have=size; p.seen=previous; return
+      }
+      previous=stamp(row)
+      await delay(100,undefined,{signal})
+    }
+  } finally { transfer.off?.() }
+}
+// Once settled, a later listing may rule out a match, never replace it.
 function conflicts(p,row) {
   const baseline=p.stamp ?? p.seen
-  return !row || row.isDirectory || p.mismatch || Number(row.size)>p.size || Number(row.size)<p.have ||
+  return !row || row.isDirectory || p.mismatch || Number(row.size)>(p.written ?? p.size) || Number(row.size)<p.have ||
     (baseline && (Number(row.size)!==p.have || stamp(row)!==baseline))
 }
 function observe(p,row) {
@@ -182,11 +215,11 @@ function connection(session) {
   return connections.get(session)
 }
 function describePartial(p,local,session) {
-  const unverified=unobserved(p,session)
+  const settling=!!p.settling, unverified=!settling && !(p.stamp || p.seen)
   return {ref:p.ref,name:p.name,leaf:basename(p.remote),have:p.have,size:p.size,channel:String(p.channel),folder:p.folder,
     reconnected:p.connection!==connection(session),pick:!p.path,changed:!!p.path && !local,mismatch:!!p.mismatch,denied:!!p.denied,
-    unreadable:!!p.unreadable,canDelete:!!p.canDelete,unverified,
-    canResume:!unverified && !p.mismatch && (local || !p.path) && p.have!==0}
+    unreadable:!!p.unreadable,canDelete:!!p.canDelete,unverified,settling,
+    canResume:!unverified && !p.mismatch && (local || !p.path) && !!(p.stamp || p.seen) && p.have>0}
 }
 // Focus and listing are metadata-only. The user's gesture authorizes the
 // picker (if needed), password prompt and byte comparison, never a refresh.
@@ -194,6 +227,7 @@ async function uploadState(session) {
   const partials=[]
   for (const p of partialsOf(session).values()) {
     if (!p.stopped) continue
+    if (p.settling) await p.settling
     const stat=p.path && await lstat(p.path,{bigint:true}).catch(()=>null)
     if (partialsOf(session).get(p.ref)===p) partials.push(describePartial(p,!!stat?.isFile() && same(stat,p.stat),session))
   }
@@ -203,6 +237,7 @@ async function verifyPartial(job,p,password) {
   const row=await present(job.client,p.channel,p.remote,password,job.signal)
   const ticket=partialsOf(job.session).get(p.ref)
   if (!ticket?.stopped || ticket.remote!==p.remote || ticket.channel!==p.channel) throw new FileNotice('List again to check the incomplete copy.')
+  if (!(p.stamp || p.seen) || !(ticket.stamp || ticket.seen)) throw new FileNotice('List again to check the incomplete copy.')
   if (unobserved(ticket,job.session)) throw new FileNotice('That upload can’t be continued any more. Upload the file again.')
   // Check the action’s snapshot as well as the live ticket. Never copy a
   // newer baseline into an already-authorized operation.
@@ -320,7 +355,7 @@ async function upload(job, path, password, expected, folder='/', mode, record) {
   const mine=partialsOf(job.session), prior=mode && mine.get(record.ref)
   const restart=mode==='restart', baseline=record.stamp ?? record.seen
   const replace=mode && !baseline ? null : record.replace
-  let ref=record.ref
+  let ref=record.ref, transfer
   try {
     const {client,channel,signal}=job, dest=child(folder,name)
     if (reserved(dest) || incomplete(name)) throw new FileNotice('Soundstage reserves that name. Choose another one.')
@@ -353,9 +388,26 @@ async function upload(job, path, password, expected, folder='/', mode, record) {
       const source=file.createReadStream({autoClose:false,start:from,end:size-1})
       // destroy() closes even an autoClose:false stream’s shared handle.
       // Keep it for readback; the outer finally closes it.
-      try { await uploadFileData(client.remoteHost,info,source,job.options(name,size,from)) }
+      transfer=trackUpload(client,info)
+      // The SDK writes one chunk at a time. Its failed.bytes excludes the
+      // last socket write if Cancel beat the callback, even if the server
+      // got part of it. Count chunks handed to the writer, not read-ahead.
+      p.written=from
+      async function* chunks() {
+        for await (const chunk of source) {
+          signal.throwIfAborted()
+          p.written+=chunk.length
+          yield chunk
+        }
+      }
+      try { await uploadFileData(client.remoteHost,info,chunks(),job.options(name,size,from)) }
       catch (err) { source.destroy(); throw err }
-      p.have=size
+      // The SDK waits for server EOF. Cancel can still land before the
+      // first complete listing; in that case require both stable reads.
+      transfer.off?.()
+      transfer.off=null
+      transfer.resolve(size)
+      p.written=p.have=size
     }
     job.check()
     const ticket=mine.get(ref)
@@ -420,6 +472,12 @@ async function upload(job, path, password, expected, folder='/', mode, record) {
   } catch (err) {
     const p=mine.get(ref)
     if (p) {
+      if (transfer && !p.stopped && !p.stamp) {
+        p.settling=settleUpload(job.session,p,password,transfer).catch(()=>{}).finally(()=>{
+          delete p.settling
+          if (mine.get(p.ref)===p) remember(job.session,p)
+        })
+      }
       if (!p.stopped) p.stopped=performance.now()
       if (record.mismatch && p.remote===record.remote) p.mismatch=true
       remember(job.session,p)
@@ -517,19 +575,21 @@ export async function listTree(session,cid,password,{maxDepth=4,max=5000,signal}
     sig.throwIfAborted()
     const [dir,depth]=queue.shift()
     if (++folders>Math.max(64,max)) { truncated=true; break }
+    // Replies to scans started before settlement can still contain a
+    // shorter prefix. Only compare tickets already settled at request time.
+    const mine=partialsOf(session), pending=new Set(), settled=new Set()
+    for (const p of mine.values()) if (p.stopped && !p.settling) settled.add(p)
     let rows
     try { rows=await paced(()=>listFiles(session.client,cid,dir,{password,signal:sig,timeoutMs:COMMAND_MS}),sig) }
     catch (err) { if (dir==='/' || !missing(err)) throw err; continue }
-    const mine=partialsOf(session), pending=new Set()
     for (const p of mine.values()) {
       if (p.channel!==cid || p.folder!==dir) continue
       pending.add(p.remote)
-      if (!p.stopped) continue
+      if (!settled.has(p)) continue
       const row=rows.find(r=>r.name===basename(p.remote))
       if (!row || row.isDirectory) { forget(session,p); continue }
       if (unobserved(p,session)) continue
       if (conflicts(p,row)) p.mismatch=true
-      else if (!p.stamp && !p.seen) { p.have=Number(row.size); p.seen=stamp(row) }
       remember(session,p)
     }
     for (const row of rows) {
@@ -1020,6 +1080,7 @@ export function installChannelFiles({win,trusted}) {
     if (op==='resume' || op==='restart') {
       const rec=typeof ref==='string' && partialsOf(current.session).get(ref)
       if (!rec?.stopped || (op==='resume' && unobserved(rec,current.session))) return {error:'That upload can’t be continued any more. Upload the file again.'}
+      if (rec.settling) return {error:'List again to check the incomplete copy.'}
       const ch=current.session.client.view.channel(rec.channel)
       if (!ch) return {error:'That channel no longer exists.'}
       recovery={...rec,mode:op}

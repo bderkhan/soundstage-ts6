@@ -732,6 +732,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     s.dlg.onclose=()=>{ if(checking) cancel() }
     s.go.textContent='Delete'
     s.go.onclick=async()=>{
+      footMsg=null; result=null; renderFoot()
       checking=s.go.disabled=true; s.go.textContent='Checking…'
       s.err.replaceChildren(); paint(0,p.have ?? p.size); s.body.append(label,bar)
       const timer=setInterval(async()=>{
@@ -743,7 +744,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
       if(!s.dlg.open) return
       if(id!==scope){ s.dlg.close(); return }
       if(r.cancelled){
-        s.dlg.close(); result=null; footMsg={text:'Nothing was deleted.',cancelled:true}; renderFoot(); return
+        s.dlg.close(); result=null; footMsg={text:'Nothing was deleted.',receipt:true}; renderFoot(); return
       }
       if(r.error){
         label.remove(); bar.remove(); s.go.textContent='Delete'
@@ -753,7 +754,9 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
         s.err.replaceChildren(failure(r)); s.go.disabled=!current?.canResume
         return
       }
-      s.dlg.close(); stopped.delete(p.ref); renderFoot(); await scan()
+      s.dlg.close(); stopped.delete(p.ref)
+      footMsg={text:`Deleted the incomplete ${safe(p.leaf.slice(0,-5))}.`,receipt:true}
+      renderFoot(); await scan()
     }
     s.dlg.showModal()
   }
@@ -792,6 +795,11 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
       const dismiss=button('Dismiss',async()=>{
         await api.files('discard',scope,p.ref); stopped.delete(p.ref); render()
       })
+      if(p.settling){
+        rows.push(card(p,cause,here?help:`${place} · ${help}`,
+          button('Resume upload',null,true,true),button('Upload again',null,false,true),button('Delete incomplete file',null,false,true)))
+        continue
+      }
       if(p.unreadable && p.canResume){
         const remove=button('Delete file…',async()=>{
           if(viewing!==p.channel && viewing!=='all'){ viewing=p.channel; at=null; list=null; selected.clear() }
@@ -857,7 +865,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
       foot.replaceChildren(el('span',{class:'ml-foot__msg',text:`Deleting ${deleting.size} ${deleting.size===1?'item':'items'}`}),el('div',{class:'oa-load is-busy'},el('i')))
       foot.hidden=false; return
     }
-    if(footMsg && busy!=='move' && selected.size && !footMsg.relist && !footMsg.errors?.length && !footMsg.cancelled) footMsg=null
+    if(footMsg && busy!=='move' && selected.size && !footMsg.relist && !footMsg.errors?.length && !footMsg.receipt) footMsg=null
     if(footMsg){
       foot.replaceChildren(...(footMsg.errors ?? []).map(r=>failure(r)),el('span',{class:'ml-foot__msg',text:footMsg.text,title:footMsg.text}),el('div',{class:'ml-foot__acts'},
         footMsg.relist && el('button',{type:'button',class:'oa-btn oa-btn--sm',onclick:()=>{ if(!footMsg.restart) footMsg=null; void scan() }},ic('refresh'),'List again'),
@@ -1013,7 +1021,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
       const r=await ask('mkdir',{...to,name:input.value})
       if(!dlg.open) return
       if(r.error){ err.replaceChildren(failure(r)); go.disabled=input.disabled=false; input.focus(); return }
-      dlg.close(); await scan()
+      footMsg=null; dlg.close(); await scan()
     }
     input.oninput(); dlg.showModal(); input.focus()
   }
@@ -1185,7 +1193,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
   async function remove(items,onDone){
     if(busy) return
     const mine=gen, refs=items.map(e=>e.ref), before=new Map(items.map(e=>[e.ref,e]))
-    busy='delete'; result=null; refused.clear()
+    busy='delete'; result=null; footMsg=null; refused.clear()
     for(const r of refs) deleting.add(r)
     render()
     const r=await ask('remove',refs)
@@ -1315,11 +1323,10 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
       if(r.error && (r.needsDownload || (!r.partial.denied && !r.partial.changed && !r.partial.mismatch && !r.partial.unreadable))) footMsg={errors:[r],text:'',relist:true}
       if(!shown) warn('Upload stopped. Open Files to finish it or remove the incomplete copy.')
       render()
-      // Show the card now, but give queued writes time to drain before the
-      // first listing freezes the size. Don’t retire a newer scan’s refs.
-      const listing=scanGen
-      await new Promise(resolve=>setTimeout(resolve,600))
-      if(scope===id && mine===gen && listing===scanGen && !confirmDlg.open && !uploading) await scan()
+      // Show the stopped card immediately. Main waits for the server’s
+      // final count; a timer here can only guess when the socket drained.
+      if(r.partial.settling) await refreshPartials()
+      if(scope===id && mine===gen && !confirmDlg.open && !uploading) await scan()
     }else if(r.error){
       footMsg={errors:[r],text:r.sent?`Uploaded ${r.sent} before stopping.`:'',relist:true}
       if(!shown) warn(r.error)
