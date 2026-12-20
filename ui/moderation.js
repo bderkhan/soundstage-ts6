@@ -1258,8 +1258,7 @@ export function createModeration({api,select,onPoke,user={}}){
 
   // ---- Incoming notices
   const alert=el('dialog',{id:'modAlert',role:'alertdialog','aria-labelledby':'modAlertTitle','aria-describedby':'modAlertBody'})
-  let pokes=[]
-  alert.onclose=()=>{pokes=[];alert.replaceChildren()}
+  alert.onclose=()=>alert.replaceChildren()
   function notice(title,lines){
     const ok=el('button',{class:'primary',text:'OK'})
     ok.onclick=()=>alert.close()
@@ -1267,13 +1266,42 @@ export function createModeration({api,select,onPoke,user={}}){
     if(!alert.open) alert.showModal()
     ok.focus()
   }
-  function poked(v){
-    pokes.unshift({...v,time:new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})})
-    pokes=pokes.slice(0,5)
-    onPoke?.()
-    notice(`${pokes[0].from} poked you`,pokes.map((p,i)=>el('p',{class:i?'modOlder':'modPoke'},el('b',{text:i?p.from+': ':''}),el('bdi',{text:p.text||'(no message)'}),el('time',{text:' · '+p.time}))))
+  // Pokes: a toast each (design wave030-expanded §3 B.12), until you answer,
+  // dismiss or disconnect. Reply goes to exactly who poked: the same client
+  // id and UID, still here (a ref decides when the server gave no UID).
+  const pokes=el('div',{class:'modPokes',popover:'manual','aria-label':'Pokes',role:'region'})
+  const poker=p=>p.id ? state?.people.find(q=>q.id===p.id && q.id!==state.self && (p.uid?q.uid===p.uid:!!p.ref && q.ref===p.ref)) : undefined
+  function placePokes(){
+    if(!pokes.childElementCount){ if(pokes.matches(':popover-open')) pokes.hidePopover(); return }
+    // Above a dialog that opened after it; otherwise it stays as it is, so
+    // focus on one of its buttons is kept.
+    if(pokes.matches(':popover-open')){ if(!document.querySelector('dialog[open]')) return; pokes.hidePopover() }
+    pokes.showPopover()
   }
-  const because=reason=>reason?` Reason: ${reason}`:''
+  function paintPokes(){
+    for(const n of pokes.children) n.paint()
+  }
+  function clearPokes(){ if(pokes.childElementCount){ pokes.replaceChildren(); placePokes() } }
+  function poked(p){
+    onPoke?.()
+    const reply=el('button',{type:'button',class:'oa-btn oa-btn--sm oa-btn--primary modReply'},icon('reply'),'Reply')
+    const gone=el('p',{class:'modGone',text:`${p.from} left the server. Your reply can’t be delivered.`,hidden:true})
+    const away=()=>{ node.remove(); placePokes() }
+    const shut=(cls,...kids)=>{ const b=el('button',{type:'button',class:cls},...kids); b.onclick=away; return b }
+    const x=shut('oa-icbtn x',icon('close')); x.title='Dismiss'; x.setAttribute('aria-label','Dismiss')
+    const node=el('div',{class:'oa-toast modPoke',role:'alert'},
+      el('div',{class:'oa-toast__hd'},icon('hand'),el('span',{},el('bdi',{text:p.from}),' poked you'),el('time',{text:new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}),x),
+      p.text?el('p',{class:'quote','data-sensitive':'dm'},el('bdi',{text:p.text})):null,gone,
+      el('div',{class:'act'},reply,shut('oa-btn oa-btn--sm oa-btn--quiet','Dismiss')))
+    const known=!!p.id && !!(p.uid || p.ref) && !!user.openDM
+    node.paint=()=>{ const live=known && !!poker(p); reply.hidden=!live; gone.hidden=live || !known }
+    reply.onclick=()=>{ const live=poker(p); if(!live) return node.paint(); away(); user.openDM(live) }
+    node.paint()
+    pokes.prepend(node)
+    while(pokes.childElementCount>5) pokes.lastChild.remove()
+    placePokes()
+  }
+  const because=reason=>reason?` Reason: ${reason}${/[.!?]$/.test(reason)?'':'.'}`:''
 
   // ---- Session updates
   // Some servers move the creator into a new channel (beta15 did not in the
@@ -1286,8 +1314,8 @@ export function createModeration({api,select,onPoke,user={}}){
       setTimeout(()=>{if(state?.channel===id && main.dataset.live) select(id)})
     }else if(expectJoin && Date.now()>expectJoin.until) expectJoin=null
   }
-  new MutationObserver(()=>{if(!main.dataset.live){closeMenu();state=null;expectJoin=null}}).observe(main,{attributes:true,attributeFilter:['data-live']})
-  document.body.append(dialog,infoDialog,userDialog,alert,status)
+  new MutationObserver(()=>{if(!main.dataset.live){closeMenu();state=null;expectJoin=null;clearPokes()}}).observe(main,{attributes:true,attributeFilter:['data-live']})
+  document.body.append(dialog,infoDialog,userDialog,alert,status,pokes)
   api.listen((kind,value)=>{
     if(kind==='state'){
       state=value
@@ -1297,7 +1325,7 @@ export function createModeration({api,select,onPoke,user={}}){
         if(status) status.textContent=`${shownUser.person.name} left or changed identity.`
         for(const b of userDialog.querySelectorAll('.modButtons button')) if(b.textContent==='Refresh') b.disabled=true
       }
-      stillLive();joinIfArrived()
+      stillLive();joinIfArrived();paintPokes()
       return
     }
     if(kind==='ended'){
@@ -1336,5 +1364,5 @@ export function createModeration({api,select,onPoke,user={}}){
       if(!main.dataset.live || !state || !user.invite) return false
       user.invite(channel); return true
     }}
-  return {closeMenu,serverUnmute,serverMute,say,serverMenu}
+  return {closeMenu,serverUnmute,serverMute,say,serverMenu,grantTalk:p=>setTalker(p,true)}
 }
