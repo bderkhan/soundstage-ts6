@@ -416,7 +416,7 @@ async function upload(job, path, password, expected, folder='/', mode, record) {
     // Even an exact prefix can belong to somebody else. Retire the local
     // reminder only; removing a server file requires a separate decision.
     if (restart && prior && mine.get(record.ref)===prior) forget(job.session,prior)
-    return {name:final,...(old ? {earlier:true} : final!==name ? {late:name} : {}),...(from ? {resumedFrom:from} : {})}
+    return {name:final,...(restart ? {earlier:basename(record.remote)} : final!==name ? {late:name} : {}),...(from ? {resumedFrom:from} : {})}
   } catch (err) {
     const p=mine.get(ref)
     if (p) {
