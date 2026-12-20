@@ -18,9 +18,7 @@ import {icon,retarget} from './icons.js'
 import {streamer} from './streamer-mode.js'
 
 const ORDER=['mic','board','clip','moments','rec','ai','safe']
-// recpause: a paused recording, outlined, never filled (ui/recorder.css). Not
-// 'off': a narrow header hides those, and this one must stay in sight.
-const TONES=['off','live','rec','recpause','attn','plate']
+const TONES=['off','live','rec','attn','plate']
 const root=document.getElementById('tally')
 const slots=new Map()
 let menu=null
@@ -154,8 +152,9 @@ function followRecorder(button,open){
   const sync=()=>{
     if(!button.classList.contains('recording')){ tally.navBug('settingsTabRecording',null); return set('rec',null) }
     const time=clock(), paused=button.classList.contains('is-paused')
-    tally.navBug('settingsTabRecording',paused?'Paused':'Rec',paused?'recpause':'rec')
-    set('rec',{tone:paused?'recpause':'rec',icon:paused?'pause':'disc-3',text:`${paused?'Paused':'Rec'} ${time}`.trim(),short:paused?'Paused':time||'Rec',
+    tally.navBug('settingsTabRecording',paused?'Paused':'Rec',paused?'off':'rec')
+    // Paused: a red outline, and never hidden in a narrow header (ui/recorder.css).
+    set('rec',{tone:paused?'off':'rec',className:paused?'is-recpause':'',icon:paused?'pause':'disc-3',text:`${paused?'Paused':'Rec'} ${time}`.trim(),short:paused?'Paused':time||'Rec',
       label:`${paused?'Recording paused':'Recording this call'}${time?(paused?' at ':', ')+time:''}. Open recording controls`,disabled:button.disabled || button.getAttribute('aria-disabled')==='true',
       aria:{'aria-haspopup':'dialog'},action:e=>open?open(e.currentTarget):button.click()})
   }

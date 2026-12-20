@@ -51,11 +51,11 @@ const GROUPS=[
     {action:'clip',name:'Clip That',kind:'press',detail:'Saves a clip while Clip That is on.'},
     {action:'sbStop',name:'Stop all sounds',kind:'press',detail:'Stops every soundboard sound.'}]},
   {id:'rec',name:'Recording',rows:[
-    {action:'rec',name:'Start or stop recording',kind:'press',detail:'Starts with your choices in Recording, or stops and saves.'},
+    {action:'recToggle',name:'Start or stop recording',kind:'press',detail:'Starts right away with your choices in Recording, or stops and saves.'},
     {action:'recPause',name:'Pause or resume recording',kind:'press',detail:'Nothing is saved while paused.'}]},
 ]
 const ROWS=GROUPS.flatMap(g=>g.rows)
-const NAMES={ptt:'Push to talk',ptw:'Push to whisper',clip:'Clip That',sbStop:'Stop all sounds',mute:'Toggle mute',deafen:'Toggle deafen',away:'Toggle Away',rec:'Start or stop recording',recPause:'Pause or resume recording'}
+const NAMES={ptt:'Push to talk',ptw:'Push to whisper',clip:'Clip That',sbStop:'Stop all sounds',mute:'Toggle mute',deafen:'Toggle deafen',away:'Toggle Away',recToggle:'Start or stop recording',recPause:'Pause or resume recording'}
 const nameOf=a=>NAMES[a] ?? (/^sb\d+$/.test(a)?`Soundboard slot ${a.slice(2)}`:/^ws\d$/.test(a)?hotkeys.whisperSetName(a):a)
 // Keys this window already uses; a set's key works here too, so not for sets.
 const OURS=new Set(['ctrl+KeyK','ctrl+KeyF','ctrl+KeyW','ctrl+Slash','ctrl+shift+KeyB','ctrl+alt+KeyS','Tab','Enter','NumpadEnter','Space','MetaLeft','MetaRight','ContextMenu'])

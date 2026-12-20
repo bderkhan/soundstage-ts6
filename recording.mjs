@@ -4,7 +4,6 @@ import {mkdir, open, readFile, rename, rmdir, statfs, unlink} from 'node:fs/prom
 import {basename, dirname, join} from 'node:path'
 import {checkPath, validName} from './channel-files.mjs'
 import {shownFolder} from './clips.mjs'
-import {fileStamp, safePart} from './snapshot.mjs'
 import {OpusWebm} from './recording-webm.mjs'
 
 // Local voice recording, opt-in per session. The page asks for a recording
@@ -13,8 +12,9 @@ import {OpusWebm} from './recording-webm.mjs'
 // Audio arrives as Opus packets in batches of about half a second and is
 // written at once, only while that same session is live and its flag is
 // confirmed, so a crash loses at most the last batch.
-//   One file:  <folder>/Soundstage_<channel>_<stamp>.webm
-//   Tracks:    <folder>/Soundstage_<channel>_<stamp>/{Mix,You,<Name>...}.webm
+//   One file:  <folder>/<channel> <YYYY-MM-DD HH-mm>.webm
+//   Tracks:    <folder>/<channel> <YYYY-MM-DD HH-mm>/ with Mix.webm,
+//              <your name> (you).webm and <name>.webm for each person heard
 // A batch says how many 20 ms frames it covers and main adds exactly that
 // many to every track (silence where a track has none, and silence from 0:00
 // for someone first heard later), so all files of a recording have the same
@@ -38,12 +38,24 @@ async function freeSpace(path) {
     if (dirname(p) === p) return null
   }
 }
-// name, name-1, name-2 ...: make(name) must create exclusively.
+// name, name (2), name (3) ...: make(suffix) must create exclusively.
 async function unused(make) {
   for (let i = 0; i < 1000; i++) {
-    try { return await make(i ? `-${i}` : '') } catch (error) { if (error?.code !== 'EEXIST') throw error }
+    try { return await make(i ? ` (${i + 1})` : '') } catch (error) { if (error?.code !== 'EEXIST') throw error }
   }
   throw Object.assign(Error('No free file name'), {code: 'EEXIST'})
+}
+// A name as people wrote it, safe as a file name on Windows too. No path
+// separators, no control or invisible characters, no reserved device names.
+function fileName(text, fallback) {
+  const trim = s => s.replace(/^[\s.]+|[\s.]+$/g, '')
+  const clean = trim(String(text ?? '').normalize('NFC').replace(/[<>:"/\\|?*\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}]/gu, ' ').replace(/\s+/g, ' '))
+  const part = trim(Array.from(clean).slice(0, 40).join(''))
+  return !part ? fallback : validName(part) && validName(part + '.webm') ? part : `${fallback} ${part}`
+}
+function stamp(date = new Date()) {
+  const p = n => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())} ${p(date.getHours())}-${p(date.getMinutes())}`
 }
 // A 20 ms Opus packet (RFC 6716 §3.1: one frame, 20 ms configuration).
 const twentyMs = p => (p[0] & 3) === 0 && (p[0] >> 3 >= 16 ? (p[0] >> 3) % 4 === 3 : p[0] >> 3 >= 12 ? (p[0] >> 3) % 2 === 1 : (p[0] >> 3) % 4 === 1)
@@ -84,7 +96,12 @@ export function installRecording({win, trusted, session}) {
     return {folder: shownFolder(dir), free: await freeSpace(dir)}
   }
   async function create(rec, index, name) {
-    const file = await unused(suffix => open(join(rec.dir, `${name}${suffix}.webm`), 'wx', 0o600).then(handle => ({handle, name: `${name}${suffix}.webm`})))
+    const file = await unused(async suffix => {
+      const leaf = `${name}${suffix}.webm`
+      // "bob" and "Bob" are one file on Windows, whatever this disk thinks.
+      if ([...rec.tracks.values()].some(t => t.name.toLowerCase() === leaf.toLowerCase())) throw Object.assign(Error('Taken'), {code: 'EEXIST'})
+      return {handle: await open(join(rec.dir, leaf), 'wx', 0o600), name: leaf}
+    })
     return add(rec, index, file)
   }
   async function add(rec, index, {handle, name}) {
@@ -92,11 +109,6 @@ export function installRecording({win, trusted, session}) {
     rec.tracks.set(index, track)
     await track.webm.open()
     return track
-  }
-  // Portable file name for a speaker; never Mix or You, which are ours.
-  function speakerName(name) {
-    const part = safePart(name, 'Speaker')
-    return !validName(part + '.webm') || /^(mix|you)$/i.test(part) ? `Speaker_${part}` : part
   }
   async function finish(rec, {discard = false} = {}) {
     if (current === rec) current = undefined
@@ -143,11 +155,11 @@ export function installRecording({win, trusted, session}) {
       await mkdir(rec.folder, {recursive: true, mode: 0o700})
       rec.free = await freeSpace(rec.folder)
       if (rec.free !== null && rec.free < MIN_FREE) throw Object.assign(Error('Full'), {code: 'ENOSPC'})
-      const base = `Soundstage_${safePart(s.client.view.channel(channel)?.name, 'channel')}_${fileStamp()}`
+      const view = s.client.view, base = `${fileName(view.channel(channel)?.name, 'Channel')} ${stamp()}`
       if (tracks) {
         rec.dir = await unused(async suffix => { const dir = join(rec.folder, base + suffix); await mkdir(dir, {mode: 0o700}); return dir })
         await create(rec, 0, 'Mix')
-        await create(rec, 1, 'You')
+        await create(rec, 1, `${fileName(view.client(s.client.clientID)?.nickname, 'Me')} (you)`)
       } else await add(rec, 0, await unused(suffix => open(join(rec.folder, `${base}${suffix}.webm`), 'wx', 0o600).then(handle => ({handle, name: `${base}${suffix}.webm`}))))
     } catch (error) {
       starting = false
@@ -166,7 +178,7 @@ export function installRecording({win, trusted, session}) {
     if (rec.closed) return
     for (const index of rec.tracks.keys()) if (!batch.tracks.has(index)) batch.tracks.set(index, {packets: null})
     for (const [index, {name, packets}] of batch.tracks) {
-      const track = rec.tracks.get(index) ?? await create(rec, index, speakerName(name))
+      const track = rec.tracks.get(index) ?? await create(rec, index, fileName(name, 'Speaker'))
       // Someone first heard now: silence from 0:00 up to here.
       if (track.webm.frames < rec.frames) await track.webm.silence(rec.frames - track.webm.frames)
       if (packets) await track.webm.append(packets); else await track.webm.silence(batch.frames)

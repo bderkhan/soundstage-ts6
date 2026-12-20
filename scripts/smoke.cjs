@@ -554,7 +554,7 @@ function check({r, seen}, secrets) {
   // answered when Behavior is read. The request count is checked below.
   expect.match(version ?? '', /^(Soundstage \S+, (running from source|.+)\.( (Not checked yet|Automatic updates are off for this run \(SOUNDSTAGE_UPDATES=off\))\.)?|Up to date\. Soundstage \S+, .+\. Checked today at .+\.)$/, 'version line: not checked yet, updates off for this run, or up to date from the loopback check')
   expect.deepEqual(r.keybinds, {global: 'false', name: 'Global keys', groups: ['Talking', 'Your voice state', 'Clips and sounds', 'Recording', 'AI agents'],
-    rows: [['ptt', 'Not set'], ['ptw', 'Not set'], ['mute', 'Not set'], ['deafen', 'Not set'], ['away', 'Not set'], ['clip', 'Not set'], ['clipKeep', 'Not set'], ['sbStop', 'Not set'], ['rec', 'Not set'], ['recPause', 'Not set'], ['aiToggle', 'Not set']], traySummary: false, stored: null},
+    rows: [['ptt', 'Not set'], ['ptw', 'Not set'], ['mute', 'Not set'], ['deafen', 'Not set'], ['away', 'Not set'], ['clip', 'Not set'], ['clipKeep', 'Not set'], ['sbStop', 'Not set'], ['recToggle', 'Not set'], ['recPause', 'Not set'], ['aiToggle', 'Not set']], traySummary: false, stored: null},
   'Keybinds: one Global keys master (off), five groups, every key unset, nothing stored')
   expect.deepEqual(r.pro, PRO_DEFAULTS, 'pro voice & audio defaults shown; nothing stored')
   expect.deepEqual(r.searchAudit?.missing, [], 'every Settings search anchor resolves in the live DOM')

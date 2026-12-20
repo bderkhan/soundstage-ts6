@@ -820,6 +820,8 @@ const micTest=createMicTest({voice:()=>voice,hold:holdMic,context:()=>({connecte
 // Local recording (call bar and voice dock): opt-in, announced to the server.
 const recorder=createRecorder({api,voice:()=>voice,warn,buttons:[$('record'),$('callRecord')],channel:()=>channelName(),tip,server:()=>state?.server || 'the server',
   person:id=>{ const p=state?.people.find(p=>p.id===id); return p ? {uid:p.uid,name:p.name,here:p.channel===state.channel} : null },
+  present:()=>(state?.people ?? []).filter(p=>p.id!==state.self && p.channel===state.channel && voiceOn(p)),
+  me:()=>state?.people.find(p=>p.id===state.self) ?? {name:'You'},
   avatar:(name,uid)=>avatar(name,uid ? state?.people.find(p=>p.uid===uid) : undefined)})
 mountRecSettings({api,openKeybinds:()=>settingsTab($('settingsTabKeybinds'))})
 // Header tally rack (ui/tally.js): the Mic bug acts exactly like #mic; Rec

@@ -19,8 +19,8 @@ const STORE='soundstage.keybinds.v1'
 const SLOTS=Array.from({length:24},(_,i)=>'sb'+(i+1))
 export const HOLD_ACTIONS=Object.freeze(['ptt','ptw'])
 // aiToggle: Pause/Play your AI agents in this channel (ai-agents.js listens).
-// rec, recPause: start or stop, and pause or resume, a recording (recorder.js).
-export const PRESS_ACTIONS=Object.freeze(['clip','clipKeep','sbStop','mute','deafen','away','aiToggle','rec','recPause',...SLOTS])
+// recToggle, recPause: start or stop, and pause or resume, a recording (recorder.js).
+export const PRESS_ACTIONS=Object.freeze(['clip','clipKeep','sbStop','mute','deafen','away','aiToggle','recToggle','recPause',...SLOTS])
 const ACTIONS=[...HOLD_ACTIONS,...PRESS_ACTIONS]
 const SET_ACTIONS=Array.from({length:8},(_,i)=>'ws'+(i+1))
 const MODS=['ctrl','alt','shift','meta']

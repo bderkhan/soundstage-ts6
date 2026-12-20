@@ -31,40 +31,40 @@ const loadTap=ctx=>{
 const bare=text=>String(text).replace(/\.$/,'')
 
 // The button is the word REC (wave030-expanded SPEC §1): outlined when idle,
-// red with the time while recording (REC 03:12), red outline with a pause
-// mark and a still time while paused, unavailable (aria-disabled, never
+// red with the time while recording (REC 03:12), the word PAUSED in a red
+// outline with the time standing still while paused, unavailable (aria-disabled, never
 // disabled, so it still explains itself) while browsing. While recording, a
 // press opens the panel: stopping is never one stray click away.
 // channel(), server(): names for the copy. person(id): {uid, name, here} of
-// a roster entry, or null. avatar(name, uid): a small avatar node.
-export function createRecorder({api,voice,warn,buttons,channel=()=>'this channel',server=()=>'the server',person=()=>null,avatar,openSettings=()=>{},tip=()=>{}}){
+// a roster entry, or null. present(): [{uid, name}] of the others in your
+// channel. me(): {uid, name}. avatar(name, uid): a small avatar node.
+export function createRecorder({api,voice,warn,buttons,channel=()=>'this channel',server=()=>'the server',person=()=>null,present=()=>[],me=()=>({name:'You'}),avatar,tip=()=>{}}){
   let rec=null, busy=false, gated=false, lost=null
   const key=action=>{ const p=hotkeys.prefs, b=p.global && p.binds[action]?.global; return b ? hotkeys.label(b) : '' }
   const live=document.createElement('div')
   live.className='srOnly'; live.setAttribute('role','status')
   document.body.append(live)
   const say=text=>{ live.textContent=text }
-  const panel=createRecPanel({api,warn,avatar,channel,server,key,openSettings,view,
-    start:tracks=>start(tracks),pause:()=>togglePause(),stop:()=>rec && stop(rec),
-    onopen:open=>{ rec?.worker.postMessage({watch:!!open}); for(const {button} of parts) button.setAttribute('aria-expanded','false'); if(open?.matches?.('.recordButton')) open.setAttribute('aria-expanded','true') }})
+  const panel=createRecPanel({api,warn,avatar,channel,server,key,view,
+    start:(tracks,at)=>start(tracks,at),pause:()=>togglePause(),stop:()=>rec && stop(rec),
+    onopen:open=>{ rec?.worker.postMessage({watch:!!open}); for(const {button} of parts) button.setAttribute('aria-expanded',String(button===open)) }})
   // Built once: a press is never interrupted by replacing the button's nodes.
   const parts=buttons.map(button=>{
-    const mark=document.createElement('span'), word=document.createElement('span'), count=document.createElement('span')
-    mark.className='pz'; mark.hidden=true; mark.setAttribute('aria-hidden','true')
+    const word=document.createElement('span'), count=document.createElement('span')
     word.className='recWord'; count.className='recClock t'
     word.textContent='REC'
     button.classList.add('recordButton','oa-key')
-    button.replaceChildren(mark,word,count)
+    button.replaceChildren(word,count)
     button.removeAttribute('title')
     button.setAttribute('aria-haspopup','dialog'); button.setAttribute('aria-expanded','false')
     button.onclick=()=>press(button)
-    return {button,mark,count}
+    return {button,word,count}
   })
   // The REC key and the rack's Rec bug.
   function press(anchor){
     if(rec) return rec.state==='stopping' ? undefined : panel.deck(anchor)
     if(!voice() || busy || gated) return
-    if(recPrefs.get().ask) panel.ask(anchor); else void start(recPrefs.get().tracks)
+    if(recPrefs.get().ask) panel.ask(anchor); else void start(recPrefs.get().tracks,anchor)
   }
   // What is recorded, by the audio itself: stands still while paused and if
   // the audio device ever stalls.
@@ -72,21 +72,21 @@ export function createRecorder({api,voice,warn,buttons,channel=()=>'this channel
   function render(){
     const on=!!rec, paused=on && rec.paused, text=on?clock(elapsed(rec)):''
     const off=!on && (gated || busy) || rec?.state==='stopping', prefs=recPrefs.get()
-    for(const {button,mark,count} of parts){
+    for(const {button,word,count} of parts){
       button.classList.toggle('recording',on)
       button.classList.toggle('is-rec',on && !paused)
       button.classList.toggle('is-paused',paused)
       button.classList.toggle('stopping',rec?.state==='stopping')
-      if(mark.hidden===paused) mark.hidden=!paused
+      if(word.textContent!==(paused?'PAUSED':'REC')) word.textContent=paused?'PAUSED':'REC'
       if(button.disabled) button.disabled=false
       button.setAttribute('aria-disabled',String(off))
       if(count.textContent!==text) count.textContent=text
       const label=paused?'Recording paused. Open recording controls':on?'Recording this call. Open recording controls':gated?'Record this call. Join voice to record':'Record this call'
       if(button.getAttribute('aria-label')!==label) button.setAttribute('aria-label',label)
-      const k=key('rec'), pk=key('recPause')
+      const k=key('recToggle'), pk=key('recPause')
       tip(button,paused
         ? {name:`Paused · ${text}`,what:`Nothing is being saved. Others still see you as recording until you stop.${pk?` ${pk} resumes.`:''}`}
-        : on ? {name:`Recording · ${text}`,what:`Click to pause, see what is recorded or stop.${k?` ${k} stops and saves.`:''}`,tone:'rec'}
+        : on ? {name:`Recording · ${text}`,what:`Click to pause, see the tracks or stop.${k?` ${k} stops and saves.`:''}`,tone:'rec'}
         : gated ? {name:'Record this call',what:'Join voice to record.'}
         : {name:'Record this call',key:k,what:`${prefs.ask?'Choose one file or a track per person.':`Starts right away: ${prefs.tracks?'the mix and a track per person':'one file'}.`} **Everyone on the server sees that you’re recording.**`})
       button.setAttribute('aria-pressed',String(on))
@@ -98,11 +98,25 @@ export function createRecorder({api,voice,warn,buttons,channel=()=>'this channel
     const r=rec
     if(!r) return null
     return {state:r.state,paused:r.paused,pausedFor:r.paused?performance.now()-r.pausedAt:0,ms:elapsed(r),tracks:r.tracks,bytes:r.bytes,free:r.free,full:r.full,
-      mix:r.levels.get(0) ?? 0,
-      people:r.tracks ? [{input:1,name:'You',self:true,level:r.levels.get(1) ?? 0,here:true},
-        ...[...r.people.values()].filter(p=>p.heard!==null).map(p=>({input:p.input,name:p.name,uid:p.uid,level:r.levels.get(p.input) ?? 0,heard:p.heard,here:p.left===null,left:p.left,dropped:p.dropped}))] : []}
+      mix:r.levels.get(0) ?? 0,people:r.tracks ? rows(r) : []}
   }
-  async function start(tracks){
+  // You, then everyone who was here or was heard. A person without a track
+  // is listed while they are here (they get one with their first words).
+  function rows(r){
+    people(r)
+    const own=me(), list=[{key:'you',name:`${own.name} (you)`,avatar:own.name,uid:own.uid,self:true,level:r.levels.get(1) ?? 0,here:true,joined:0,heard:0}], done=new Set()
+    for(const p of r.people.values()){
+      const s=p.uid && r.seen.get(p.uid)
+      if(p.heard===null) continue
+      if(p.uid) done.add(p.uid)
+      list.push({key:p.uid || 'i'+p.input,name:p.name || 'Speaker',uid:p.uid,level:r.levels.get(p.input) ?? 0,heard:p.heard,dropped:p.dropped,
+        joined:s?.joined ?? 0,here:s ? s.left===null : p.id!==null,left:s?.left ?? elapsed(r)})
+    }
+    for(const s of r.seen.values()) if(s.left===null && !done.has(s.uid)) list.push({key:s.uid,name:s.name,uid:s.uid,level:0,heard:null,joined:s.joined,here:true})
+    return list
+  }
+  // at: the key that asked, for a note beside it; none for the Record key.
+  async function start(tracks,at=null){
     const v=voice()
     if(rec || busy) return
     if(!v || gated) return warn('Join voice to record.')
@@ -118,7 +132,9 @@ export function createRecorder({api,voice,warn,buttons,channel=()=>'this channel
       const refused=v===voice() ? await api.request('recording',{active:true}) : 'Disconnected.'
       if(refused || v!==voice()){
         await api.recording('discard')
-        if(v===voice()) warn(`Recording not started: the server refused the recording indicator (${bare(refused)}). Nothing was recorded.`)
+        if(v!==voice()) return
+        if(at?.checkVisibility?.()) panel.refused(at,refused)
+        else warn(`${server()} refused the recording sign, so nothing was recorded (${bare(refused)}).`)
         return
       }
       try { if(v.ctx!==ctx) throw Error('moved'); begin(v,tracks,made) }
@@ -130,7 +146,7 @@ export function createRecorder({api,voice,warn,buttons,channel=()=>'this channel
     const node=new AudioWorkletNode(ctx,'rec-tap',{numberOfInputs:tracks?INPUTS:1,numberOfOutputs:0,channelCount:2,channelCountMode:'explicit',channelInterpretation:'speakers'})
     const worker=new Worker(new URL('./rec-worker.js',import.meta.url),{type:'module',name:'Recorder'})
     const r={v,ctx,node,worker,tracks,name:made.name,state:'live',frames:0,bytes:0,free:made.free ?? null,queue:Promise.resolve(),pending:0,
-      paused:false,pausedAt:0,pauses:0,pausedMs:0,people:new Map(),next:FIRST_PERSON,connected:new Map(),levels:new Map(),full:false}
+      paused:false,pausedAt:0,pauses:0,pausedMs:0,people:new Map(),seen:new Map(),next:FIRST_PERSON,connected:new Map(),levels:new Map(),full:false}
     r.ended=new Promise(resolve=>{ r.end=resolve })
     const wires=new MessageChannel()
     worker.onmessage=({data})=>message(r,data)
@@ -157,6 +173,7 @@ export function createRecorder({api,voice,warn,buttons,channel=()=>'this channel
     v.taps.add(r.tap)
     if(tracks) for(const [id,p] of v.peers) follow(r,id,p.gain)
     rec=r
+    people(r)
     chimes.play('recordStart'); say('Recording started.')
   }
   // A member's gain node was built (first words, or again after a deafen):
@@ -168,27 +185,33 @@ export function createRecorder({api,voice,warn,buttons,channel=()=>'this channel
     if(!p){
       for(const x of r.people.values()) if(x.id===id && (!uid || x.uid!==uid)) leave(r,x)
       if(r.next>=INPUTS){ r.full=true; return }
-      p={input:r.next++,id,uid,name:who?.name || '',heard:null,left:null,dropped:false}
+      p={input:r.next++,id,uid,name:who?.name || '',heard:null,dropped:false}
       r.people.set(p.input,p)
     }
-    p.id=id; p.left=null
+    p.id=id
     gain.connect(r.node,0,p.input)
     r.connected.set(id,gain)
   }
   function leave(r,p){
     r.connected.delete(p.id)
     p.id=null
-    p.left??=elapsed(r)
   }
-  // Roster facts for the panel, and the name of someone heard before the
-  // roster had them.
+  // Who is here, for the panel (by identity), and the name of someone heard
+  // before the roster had them.
   function people(r){
     for(const p of r.people.values()){
-      if(p.id===null) continue
-      const who=person(p.id)
-      if(who && !p.uid){ p.uid=who.uid; p.name ||= who.name }
-      if(who && (!p.uid || p.uid===who.uid)) p.left=who.here ? null : p.left ?? elapsed(r)
+      const who=p.id!==null && !p.uid && person(p.id)
+      if(who){ p.uid=who.uid; p.name ||= who.name }
     }
+    const now=elapsed(r), here=new Set()
+    for(const {uid,name} of present()){
+      if(!uid) continue
+      here.add(uid)
+      const s=r.seen.get(uid)
+      if(!s) r.seen.set(uid,{uid,name,joined:now,left:null})
+      else if(s.left!==null){ s.left=null; s.joined=now }
+    }
+    for(const s of r.seen.values()) if(!here.has(s.uid)) s.left??=now
   }
   function message(r,data){
     if(data.batch) return save(r,data.batch)
@@ -283,16 +306,10 @@ export function createRecorder({api,voice,warn,buttons,channel=()=>'this channel
     panel.saved({...saved,pauses:r?.pauses ?? 0,pausedMs:r?.pausedMs ?? 0,why:[message,flag].filter(Boolean).join(' ')})
     say(`${message ? message+' ' : ''}Recording saved.`)
   }
-  // The Record and Pause keys (Settings > Keybinds), from any app. With
-  // another app in front, Record starts at once with the saved choices: a
-  // question in a window behind a game would look like a recording that never
-  // began. In front, it asks if REC does (and REC is there to ask at).
-  hotkeys.on('rec',()=>{
-    if(rec) return void stop(rec)
-    if(busy) return
-    const at=recPrefs.get().ask && !gated && document.hasFocus() && !document.querySelector('dialog:modal') && buttons.find(b=>b.checkVisibility())
-    if(at) panel.ask(at); else void start(recPrefs.get().tracks)
-  })
+  // The Record and Pause keys (Settings > Keybinds), from any app. Record
+  // never asks: a question in a window behind a game would look like a
+  // recording that never began.
+  hotkeys.on('recToggle',()=>{ if(rec) void stop(rec); else if(!busy) void start(recPrefs.get().tracks) })
   hotkeys.on('recPause',()=>togglePause())
   hotkeys.onStatus(()=>render())
   recPrefs.watch(()=>render())

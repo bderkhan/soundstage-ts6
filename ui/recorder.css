@@ -2,7 +2,7 @@
    the wave031 design draft. The REC text key in the voice dock and the call
    strip (.oa-key, wave030-expanded SPEC §1; sizes in voice-keys.css): idle =
    the outlined word; recording = red with the elapsed time (REC 03:12);
-   paused = a red outline with a pause mark and the time standing still, so it
+   paused = the word PAUSED in a red outline, the time standing still, so it
    differs from both without colour; browsing = unavailable (aria-disabled,
    still has its tooltip). Steady: nothing pulses (D9). */
 .recordButton .recClock:empty{display:none}
@@ -10,21 +10,29 @@
 /* One REC at a time: while the call strip is on screen the dock drops its
    REC (the strip has one; the rack shows the Rec bug while recording). */
 main[data-sh=connected]:has(#callBar:not([hidden])) footer .controls #record{display:none}
-/* The dock has no room for a time beside the mark: the rack and the tooltip
-   carry it. */
+/* The dock has no room for a time: the rack and the tooltip carry it. */
 footer .controls .recordButton .recClock{display:none}
 
 /* Two-bar pause mark. */
 .pz{display:inline-flex;gap:2px;width:8px;height:10px;flex:none}
-.pz[hidden]{display:none}
 .pz::before,.pz::after{content:"";width:3px;height:100%;background:currentColor;border-radius:.5px}
 :is(#sidebar,#homeSide) footer .controls button.oa-key.is-paused,
 :is(#sidebar,#homeSide) footer .controls button.oa-key.is-paused:hover,
 #callBar button.oa-key.is-paused,#callBar button.oa-key.is-paused:hover{background:none;box-shadow:inset 0 0 0 2px var(--oa-rec);color:var(--oa-rec-text)}
 :is(#sidebar,#homeSide) footer .controls button.oa-key.is-paused:hover,#callBar button.oa-key.is-paused:hover{background:var(--oa-s3)}
-#tally .oa-bug.is-recpause,#tally .oa-bug.is-recpause:hover,#settingsTabs .oa-bug.is-recpause{background:none;box-shadow:inset 0 0 0 1.5px var(--oa-rec);color:var(--oa-rec-text)}
+#tally .oa-bug.is-recpause,#tally .oa-bug.is-recpause:hover,#settingsTabRecording>.oa-bug.is-off{background:none;box-shadow:inset 0 0 0 1.5px var(--oa-rec);color:var(--oa-rec-text)}
 #tally .oa-bug.is-recpause .icon{fill:currentColor;stroke:none}
-.recordButton[aria-expanded=true]{outline:var(--oa-focus-w) solid var(--oa-ink2);outline-offset:2px}
+/* A narrow header hides off bugs; a paused recording stays in sight. */
+article header #tally button.oa-bug.is-off.is-recpause[data-slot=rec]{display:inline-flex}
+/* PAUSED is about 24 px wider than REC: while the dock says it, Voice settings
+   moves up beside Disconnect (the .apNarrow layout, ui/voice-keys.css). */
+main:not([data-sh=connected]:has(#callBar:not([hidden]))) :is(#sidebar,#homeSide) footer .controls:has(#record.is-paused){
+  &>button#me{order:-3;flex-basis:calc(100% - 72px);width:calc(100% - 72px)}
+  &:has(>#meLeave[hidden])>button#me{flex-basis:calc(100% - 36px);width:calc(100% - 36px)}
+  &>button#meLeave{order:-2}
+  &>button#prefs{order:-1;margin-block:4px}
+}
+.recordButton.is-open,#tally .oa-bug.is-open{outline:var(--oa-focus-w) solid var(--oa-ink2);outline-offset:2px}
 
 /* ---------- Panel over REC ---------- */
 .recPop{position:fixed;inset:auto;margin:0;padding:0;border:0;text-align:start;font-family:var(--oa-font);background:var(--oa-s1);color:var(--oa-ink);
@@ -48,8 +56,10 @@ body:has(#recPop:popover-open) #oaTip{display:none}
 /* A long channel name gives way; the facts after it stay whole. */
 .rd__sub span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .rd__sub span:last-child{flex:none}
-.rd__trk{display:grid;padding:4px 6px 6px;border-top:1px solid var(--oa-rule);max-height:196px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent}
-.rd__trk[hidden],.rd__mix[hidden],.rd__note[hidden]{display:none}
+.rd__trk{display:grid;padding:2px 6px 6px;border-top:1px solid var(--oa-rule);max-height:196px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent}
+.rd__trk[hidden],.rd__mix[hidden],.rd__note[hidden],.rd__dn[hidden]{display:none}
+.rd__trk>h5{display:flex;gap:6px;margin:0;padding:8px 8px 4px;font-size:12px;font-weight:600;color:var(--oa-ink3);letter-spacing:0;text-transform:none}
+.rd__trk>h5 span{margin-left:auto;font-weight:500}
 .rd__trk:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:-2px}
 .rd__t{display:grid;grid-template-columns:22px minmax(0,1fr) 64px;align-items:center;gap:1px 8px;min-height:36px;padding:2px 8px}
 .rd__av{grid-row:1/span 2;display:grid;place-items:center;width:22px;height:22px;color:var(--oa-ink2)}
@@ -61,8 +71,17 @@ body:has(#recPop:popover-open) #oaTip{display:none}
 .rd__t.is-gone b{color:var(--oa-ink2);font-weight:500}
 .rd__note{padding:8px 14px;font-size:12.5px;line-height:1.4;color:var(--oa-ink2);border-top:1px solid var(--oa-rule)}
 .rd__note b{color:var(--oa-ink);font-weight:600}
-.rd__low{display:flex;gap:8px;color:var(--oa-attn-text)}
-.rd__low .ic{width:14px;height:14px;margin-top:2px}
+/* A warning in the panel: little room left, or the server refused the sign. */
+.rd__dn{display:grid;grid-template-columns:16px minmax(0,1fr);gap:4px 9px;padding:10px 14px;color:var(--oa-ink);border-top:1px solid var(--oa-rule)}
+.rd__dn>.ic{width:16px;height:16px;color:var(--oa-attn-text);margin-top:1px}
+.rd__dn>b{font-size:13.5px;font-weight:600;line-height:1.35}
+.rd__dn>:is(p,details){grid-column:2;margin:0;font-size:12.5px;line-height:1.45;color:var(--oa-ink2);text-align:start}
+.rd__dn summary{display:inline-flex;align-items:center;gap:4px;font-weight:500;list-style:none;cursor:pointer}
+.rd__dn summary::-webkit-details-marker{display:none}
+.rd__dn summary .ic{width:14px;height:14px;color:var(--oa-ink3)}
+.rd__dn details[open] summary .ic{transform:rotate(90deg)}
+.rd__dn code{display:block;margin-top:6px;font-family:var(--oa-mono);font-size:12px;overflow-wrap:anywhere}
+.rs>.rd__dn{padding:0;border:0}
 .rd__act{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;padding:10px 14px 12px;border-top:1px solid var(--oa-rule)}
 .rd__act .oa-btn{padding:0 8px;min-width:0}
 .rd__act .sq{width:10px;height:10px;background:currentColor;border-radius:1px;flex:none}
@@ -75,15 +94,18 @@ body:has(#recPop:popover-open) #oaTip{display:none}
 .rs .ol{display:grid;gap:8px}
 .rs__to{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--oa-ink2);min-width:0}
 .rs__to .ic{width:15px;height:15px;color:var(--oa-ink3)}
-.rs__to span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rs__to span{min-width:0;line-height:1.35;overflow-wrap:anywhere}
 .rs__to span b{color:var(--oa-ink);font-weight:600}
 .rs__to .oa-btn{margin-left:auto;flex:none}
 .rs__warn{font-size:12.5px;line-height:1.4;display:flex;gap:8px;align-items:flex-start}
 .rs__warn::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--oa-rec);flex:none;margin-top:5px}
 .rs__ft{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
-.rs__ft .cb{display:flex;align-items:center;gap:7px;width:100%;margin:0;font-size:12.5px;color:var(--oa-ink2);letter-spacing:0;text-transform:none}
-.rs__ft .cb input{width:16px;height:16px;margin:0;flex:none}
-@media (max-height:640px){.rs{gap:8px;padding:12px}}
+.rs__ft .cb{position:relative;display:flex;align-items:center;gap:7px;width:100%;margin:0;font-size:12.5px;color:var(--oa-ink2);letter-spacing:0;text-transform:none}
+/* As behavior.css .bh-cb: the native checkbox keeps its semantics, .oa-check draws it. */
+.rs__ft .cb input{position:absolute;left:0;top:50%;width:18px;height:18px;min-height:0;margin:-9px 0 0;padding:0;opacity:0;cursor:pointer}
+.rs__ft .cb input:focus-visible+.oa-check{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+.rs__ft .cb .oa-check.is-off .ic{visibility:hidden}
+@media (max-height:640px){.rs{gap:8px;padding:12px}.rs .ol__o small{display:none}}
 
 /* ---------- Saved ---------- */
 .rsum__files{display:grid;border-radius:var(--oa-r-bug);background:var(--oa-s2);padding:2px 0}
