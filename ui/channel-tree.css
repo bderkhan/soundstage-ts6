@@ -32,6 +32,35 @@
 #channels .onAir{height:var(--oa-bug);padding:0 6px;border-radius:var(--oa-r-bug);background:var(--oa-rec);color:var(--oa-rec-ink);font-size:var(--oa-t-12);font-weight:700;font-stretch:var(--oa-w-cnd);line-height:1;letter-spacing:.04em;text-transform:uppercase}
 #channels .watchLink{border-radius:var(--oa-r-ctl)}
 
+/* Words stay legible when the name has to give way. */
+.tg{display:inline-flex;align-items:center;height:18px;padding:0 5px;border-radius:var(--oa-r-bug);box-shadow:inset 0 0 0 1px var(--oa-s4);
+  font:700 12px/1 var(--oa-font);font-stretch:var(--oa-w-cnd);letter-spacing:.05em;text-transform:uppercase;color:var(--oa-ink2);white-space:nowrap;flex:none}
+.tg.is-prio{box-shadow:inset 0 0 0 1.5px var(--oa-ink2);color:var(--oa-ink)}
+:is(#channels,#people) .presence:has(.tg){margin-left:auto}
+:is(#channels,#people) .presence:has(.tg)~.icon{margin-left:0}
+#channels .channelGroup .st{margin-left:auto;font-size:12px;color:var(--oa-ink2);white-space:nowrap;flex:none;display:flex;gap:4px;align-items:center}
+#channels .st .icon{width:13px;height:13px}
+#channels .channelGroup:has(>button.st){display:grid;grid-template-columns:minmax(0,1fr) auto}
+#channels .channelGroup:has(>button.st)>:not(.item,.st){grid-column:1/-1}
+#channels .channelGroup>button.st{padding:0 8px 0 0;background:transparent;font-weight:400}
+#channels .channelGroup>button.st:is(:hover,:focus-visible){text-decoration:underline}
+#channels .item .fl{margin-left:auto;width:14px;height:14px;color:var(--oa-ink3);flex:none}
+#channels .item .fl~:is(.occupancy,.st){margin-left:0}
+#channels.sn-browsing .channelGroup:has(>.item .st,>button.st)>.rowJoin{display:none}
+.treeHead,.treeProgress{display:flex;align-items:center;gap:4px}
+.treeHead{align-items:end}
+.treeHead #category{flex:1}
+.treeHead button:last-child{width:26px;height:24px;padding:4px;color:var(--oa-ink3)}
+.treeProgress{padding:4px;font-size:12px;color:var(--oa-ink2)}
+.treeProgress button{margin-left:auto;color:var(--oa-ink);font-size:12px}
+#modMenu.treeOptions{width:280px}
+#modMenu.treeOptions .av-opt-t :is(b,small){white-space:normal;text-align:start}
+#modMenu:has(.treeStep) [role=menuitem].is-two small{text-align:start}
+#modMenu:has(.treeStep) [role=menuitem]{flex:none}
+#modMenu .treeStep[aria-disabled=true]{color:var(--oa-ink3)}
+.treeDenied{position:fixed;inset:auto auto 16px 50%;transform:translateX(-50%);width:min(400px,90vw);margin:0;border:none;background:var(--oa-s1);color:var(--oa-ink);border-radius:var(--oa-r-pop);box-shadow:0 0 0 1px var(--oa-edge);padding:12px}
+.treeDenied .oa-btn{margin-top:8px}
+
 /* Drag a member onto a channel (channel-tree.js): every channel shows it can
    take the drop, the one under the pointer is highlighted, the member's own
    channel is not a target. Indicators use --oa-focus. */
@@ -40,6 +69,13 @@ body.treeDragging,body.treeDragging *{cursor:grabbing!important;user-select:none
 #channels.treeDropping .channelGroup>.item.treeDropTarget{background:var(--oa-s4);color:var(--oa-ink);box-shadow:inset 0 0 0 2px var(--oa-focus)}
 #channels .channelGroup>.item.treeDropTarget .icon{color:var(--oa-ink)}
 #channels .participant.treeDragSource{opacity:.5}
+#channels .channelGroup>.item.treeDragSource{opacity:.55;box-shadow:inset 0 0 0 1.5px var(--oa-edge)}
+.treeDragGhost.is-lift{display:flex;align-items:center;gap:8px;background:var(--oa-s3);box-shadow:inset 0 0 0 1.5px var(--oa-edge);font-size:14px;height:var(--oa-row)}
+.treeDragGhost.is-lift .icon{width:14px;color:var(--oa-ink3)}
+#channels .ins{position:absolute;height:0;left:6px;right:6px;z-index:3;pointer-events:none}
+#channels .ins::before{content:'';position:absolute;left:0;right:0;top:-1px;height:2px;border-radius:1px;background:var(--oa-plate)}
+#channels .ins::after{content:'';position:absolute;left:-3px;top:-4px;width:8px;height:8px;border-radius:50%;box-shadow:inset 0 0 0 2px var(--oa-plate);background:var(--oa-s1)}
+#channels .ins>span{position:absolute;right:0;top:-11px;height:20px;padding:0 6px;max-width:95%;overflow:hidden;text-overflow:ellipsis;border-radius:var(--oa-r-bug);background:var(--oa-plate);color:var(--oa-plate-ink);font-size:12px;font-weight:600;line-height:20px;white-space:nowrap;z-index:2}
 .treeDragGhost{position:fixed;top:0;left:0;z-index:1000;pointer-events:none;max-width:320px;padding:5px 10px;border:0;border-radius:var(--oa-r-ctl);background:var(--oa-s1);color:var(--oa-ink);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 0 0 2px var(--oa-focus)}
 .treeDragGhost.invalid{box-shadow:0 0 0 1px var(--oa-edge);color:var(--oa-ink2)}
 
