@@ -4,7 +4,7 @@
 // made when the page asks (once after connecting, on opening the inbox, on
 // Refresh); nothing polls. Texts go to the page as plain strings.
 import {deleteMessage, ErrorCode, findClientDatabase, findClientDatabaseByUID, floodWaitMs, getClientDatabaseInfo, getClientIDs, getClientNameByUID, getMessage, listClientDatabase, listMessages, sendOfflineMessage, updateMessageFlag} from '@honeybbq/teamspeak'
-import {explain} from './moderation.mjs'
+import {explain, refusalDetail} from './moderation.mjs'
 // Directory rows per page / per search (one clientdbinfo each on search).
 const DIRECTORY_PAGE = 25
 // dbid -> uid the page was shown (server-admin group ops add members by it).
@@ -57,7 +57,7 @@ const operations = {
   async list(session) {
     let list
     try { list = await listMessages(session.client, options(session)) }
-    catch (err) { throw new Refused(denied(err, 'Reading offline messages')) }
+    catch (err) { throw new Refused(denied(err, 'Reading offline messages'),{cause:err}) }
     const messages = list.slice(0, LIST).map(m => row(session, m)).sort((a, b) => (b.sent ?? 0) - (a.sent ?? 0))
     seen.set(session, new Map(messages.map(m => [m.id, m])))
     return {messages, unread: list.filter(m => !m.isRead).length, total: list.length, at: Date.now()}
@@ -66,12 +66,12 @@ const operations = {
     const entry = known(session, id), c = session.client
     let m
     try { m = await getMessage(c, BigInt(id), options(session)) }
-    catch (err) { throw new Refused(denied(err, 'Reading offline messages')) }
+    catch (err) { throw new Refused(denied(err, 'Reading offline messages'),{cause:err}) }
     let marked = !!m.isRead
     // Opening it is reading it: mark it read on the server too.
     if (!marked) {
       try { await updateMessageFlag(c, BigInt(id), {read: true}, options(session)); marked = true }
-      catch (err) { if (floodWaitMs(err) === undefined && err?.code !== ErrorCode.PermissionsClientInsufficient) throw new Refused(denied(err, 'Marking a message read')) }
+      catch (err) { if (floodWaitMs(err) === undefined && err?.code !== ErrorCode.PermissionsClientInsufficient) throw new Refused(denied(err, 'Marking a message read'),{cause:err}) }
     }
     entry.read = marked
     return {...row(session, m), read: marked, body: text(m.message, BODY * 2)}
@@ -80,14 +80,14 @@ const operations = {
     const entry = known(session, id)
     if (typeof read !== 'boolean') throw new Refused('Invalid request.')
     try { await updateMessageFlag(session.client, BigInt(id), {read}, options(session)) }
-    catch (err) { throw new Refused(denied(err, 'Changing a message')) }
+    catch (err) { throw new Refused(denied(err, 'Changing a message'),{cause:err}) }
     entry.read = read
     return {id, read}
   },
   async remove(session, {id}) {
     known(session, id)
     try { await deleteMessage(session.client, BigInt(id), options(session)) }
-    catch (err) { throw new Refused(denied(err, 'Deleting offline messages')) }
+    catch (err) { throw new Refused(denied(err, 'Deleting offline messages'),{cause:err}) }
     seen.get(session)?.delete(id)
     return {id}
   },
@@ -102,7 +102,7 @@ const operations = {
     try { name = await getClientNameByUID(c, id, options(session)) }
     catch (err) {
       if (err?.code === ErrorCode.ClientInvalidID || err?.code === ErrorCode.DatabaseEmptyResult) return {uid: id, known: false}
-      throw new Refused(denied(err, 'Looking up a unique ID'))
+      throw new Refused(denied(err, 'Looking up a unique ID'),{cause:err})
     }
     let online = null
     try { online = (await getClientIDs(c, id, options(session))).length > 0 } catch (err) { if (floodWaitMs(err) !== undefined) throw err }
@@ -135,7 +135,7 @@ const operations = {
     } catch (err) {
       if (err?.code === ErrorCode.DatabaseEmptyResult) return {entries: out, start, more: false, at: Date.now()}
       if (err?.code === ErrorCode.PermissionsClientInsufficient) throw new Refused('This server doesn’t let you look through everyone who has connected. You can still enter a unique ID.')
-      throw new Refused(denied(err, 'Searching users'))
+      throw new Refused(denied(err, 'Searching users'),{cause:err})
     } finally {
       const known = directorySeen.get(session) ?? new Map()
       for (const e of out) known.set(e.dbid, e.uid)
@@ -155,7 +155,7 @@ const operations = {
     try { await sendOfflineMessage(session.client, to.uid, subject, body, options(session)) }
     catch (err) {
       if (err?.code === ErrorCode.ClientInvalidID || err?.code === ErrorCode.DatabaseEmptyResult) throw new Refused('This server has never seen that unique ID. Offline messages can only go to people who have connected here before.')
-      throw new Refused(denied(err, 'Sending offline messages'))
+      throw new Refused(denied(err, 'Sending offline messages'),{cause:err})
     }
     return {to: to.name || to.uid}
   },
@@ -171,6 +171,6 @@ export async function offlineMessages(session, arg) {
   if (mine.has(op)) return {error: 'Still working on the previous request.'}
   mine.add(op)
   try { return {value: await run(session, arg)} }
-  catch (err) { return {error: err instanceof Refused ? err.message : explain(err)} }
+  catch (err) { const detail = refusalDetail(session, err); return {error: err instanceof Refused ? err.message : explain(err, session), ...(detail && {detail})} }
   finally { mine.delete(op) }
 }

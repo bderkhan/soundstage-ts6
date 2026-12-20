@@ -549,6 +549,16 @@ export function explainDenied(session,err) {
   const id=err?.failedPermissionID ?? null
   return {text:NEEDS[name] ? `This server doesn’t let you ${NEEDS[name]}.` : 'Permission denied by the server.', detail:{code:err?.code ?? null, permission:name ?? null, id:id===null ? null : Number(id)}}
 }
+// The raw refusal for a folded "Server details" line (ui/denial.js): code,
+// permission name and id when the server named one. undefined when the
+// error is not a server answer (the plain sentence is then all there is).
+export function refusalDetail(session,err) {
+  const e=err?.cause?.code!==undefined && err?.code===undefined ? err.cause : err
+  if (typeof e?.code!=='number') return undefined
+  if (e.code===ErrorCode.PermissionsClientInsufficient) return explainDenied(session,e).detail
+  const named=/failed on (\w+)/.exec(String(e.serverMessage ?? e.message ?? ''))?.[1]
+  return {code:e.code,permission:named ?? null,id:null}
+}
 export function explain(err,session) {
   if (err instanceof Refused) return err.message
   const wait=floodWaitMs(err)
@@ -576,9 +586,7 @@ export async function moderate(session,arg) {
   catch (err) {
     const named=floodWaitMs(err)
     if (named!==undefined) session.floodUntil=Math.max(session.floodUntil ?? 0,Date.now()+named+250)
-    // detail: the raw refusal (code + permission name/id) for an expandable
-    // "Details" line; the sentence above stays plain words.
-    const detail=typeof err?.code==='number' ? (err.code===ErrorCode.PermissionsClientInsufficient ? explainDenied(session,err).detail : {code:err.code,permission:null,id:null}) : undefined
+    const detail=refusalDetail(session,err)
     return {error:explain(err,session),...(detail && {detail})}
   }
 }
