@@ -5,7 +5,7 @@
 // title; each keeps its full text as aria-label when the header compacts.
 //
 // Feature lanes push state with tally.set(slot, state):
-//   slot  'mic' | 'board' | 'clip' | 'moments' | 'rec' | 'share' | 'ai' | 'safe'
+//   slot  'mic' | 'prio' | 'board' | 'clip' | 'moments' | 'rec' | 'share' | 'ai' | 'safe'
 //   state null/false hides the slot (mic always shows), or
 //     {tone:'off'|'live'|'rec'|'attn'|'plate', text, short?, label?, icon?,
 //      title?, disabled?, action?(event), className?, aria?:{'aria-*': value|null},
@@ -17,7 +17,7 @@
 import {icon,retarget} from './icons.js'
 import {streamer} from './streamer-mode.js'
 
-const ORDER=['mic','board','clip','moments','rec','share','ai','safe']
+const ORDER=['mic','prio','board','clip','moments','rec','share','ai','safe']
 const TONES=['off','live','rec','attn','plate']
 const root=document.getElementById('tally')
 const slots=new Map()
@@ -205,7 +205,7 @@ export const tally=Object.freeze({
   slot(slot){ return slots.get(slot)?.[0]?.button || null },
   reset(){
     clearTimeout(hang); talking=false
-    for(const slot of ['board','clip','moments','ai']) set(slot,null)
+    for(const slot of ['prio','board','clip','moments','ai']) set(slot,null)
     mic={muted:true,deaf:false,unmuting:false,lost:false,disabled:true}
     renderMic()
   }
