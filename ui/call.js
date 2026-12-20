@@ -2,6 +2,7 @@ import {createStreamEngine} from './streams.js'
 import {createTheater} from './theater.js'
 import {chooseSource} from './share.js'
 import {openYourStreams,closeYourStreams,addable,CAP} from './your-streams.js'
+import {openStreamSound} from './sound-mix.js'
 import {tally} from './tally.js'
 import {createDetached} from './detached.js'
 import {createBrowserPopout} from './browser-popout.js'
@@ -73,8 +74,17 @@ export function createCall(warn,refreshRoster){
   const mine=new Map()
   let engine, picking=false, rosterSignature
   const ownSource=new Map() // publication id -> source kind, known at publish
-  // Your streams › Stream sound… (the live sound popover, stream-audio lane).
-  let streamSound=null
+  // Your streams › Stream sound…: the live sound popover (ui/sound-mix.js)
+  // for your screen or window stream (a camera carries no app sound), over
+  // the Share button. published: id -> the MediaStream that was published.
+  const published=new Map()
+  let streamSound=(anchor=$('share'))=>{
+    const entry=[...mine.entries()].find(([,m])=>m.source!=='camera') ?? [...mine.entries()][0]
+    if(!entry) return
+    const [id,m]=entry, media=published.get(id) ?? m.preview
+    const what=m.source==='camera' ? 'Camera' : m.source==='window' ? 'Window' : 'Screen'
+    openStreamSound(anchor,{media,label:[what,m.name && m.name!==m.source ? m.name : ''].filter(Boolean).join(' · '),watching:m.viewers.size})
+  }
   const actions=new Map()
   // Stream audio follows the same confirmed speakers as voice.
   const theater=createTheater($('theater'),{
@@ -233,7 +243,7 @@ export function createCall(warn,refreshRoster){
       const name=`${local?'You':entry?.nickname || 'Live'} · ${entry?.name || entry?.source || 'Stream'}`
       theater.addStream({id,name,stream,local,muted:local || watching.size>1})
     }else if(type==='removed'){
-      mine.delete(id); ownSource.delete(id)
+      mine.delete(id); ownSource.delete(id); published.delete(id)
       const open=watching.delete(id) || held.has(id)
       if(reason==='retry') return
       pending.delete(id)
@@ -284,6 +294,7 @@ export function createCall(warn,refreshRoster){
       // A second capture of the same kind is refused before publishing.
       if(only && !only.includes(source)){ media.getTracks().forEach(t=>t.stop()); return }
       const id=await engine.publish(media,{name,source,encoding})
+      published.set(id,media)
       ownSource.set(id,source)
       if(mine.has(id)) mine.get(id).source=source
     }catch(error){
