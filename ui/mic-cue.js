@@ -21,8 +21,8 @@ function cue(id){
   return node
 }
 // lost: the chosen microphone is gone and a new explicit choice is required.
-export function micCue(lost,label){
-  const detail=`${label} is disconnected or blocked. You are muted. Choose a microphone in Voice settings, then unmute.`
+export function micCue(lost,label,remedy='Choose a microphone in Voice settings, then unmute.'){
+  const detail=`${label} is disconnected or blocked. You are muted. ${remedy}`
   for(const node of cues){
     if(node.hidden===!lost && node.title===(lost?detail:'')) continue
     node.hidden=!lost

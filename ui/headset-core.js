@@ -59,14 +59,13 @@ export function systemDefault(devices,kind){
   const match=devices.filter(x=>x.kind===kind && real(x) && (named ? x.label===named : d.groupId && x.groupId===d.groupId))
   return match.length===1 ? match[0].label : named ?? null
 }
-// Which of the three answers describes the current choice.
-export function routeOf({strict,separate,input,output}){
+// Which answer describes the current choice; 'separate' is neither of the two.
+export function routeOf({strict,input,output}){
   if(strict) return 'headset'
-  return separate || input.id || output.id ? 'separate' : 'system'
+  return input.id || output.id ? 'separate' : 'system'
 }
 // A lost route's own device is listed again: {input?, output?} to offer, else
-// null. Only offered, never applied by itself. A strict headset that came
-// back under new ids is recognised by its name when exactly one pair has it.
+// null. A strict headset that came back under new ids is recognised by its name when exactly one pair has it.
 export function returned(devices,{input,output,strict}){
   const at=(kind,route)=>route.ready ? null : route.id ? devices.find(d=>d.kind===kind && d.deviceId===route.id) ?? null : devices.some(d=>d.kind===kind) ? {deviceId:'',label:'System default'} : null
   const pick=d=>d && {id:d.deviceId,label:d.label}

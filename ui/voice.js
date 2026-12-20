@@ -113,7 +113,13 @@ export class Voice {
     if (!h) this.heard.set(id,h={at:undefined,late:0,missing:0,skipped:0,dry:0})
     return h
   }
-  #count(id,what,n=1) { this.#tally(id)[what]+=n; this.counts[what]+=n }
+  #count(id,what,n=1) {
+    this.#tally(id)[what]+=n; this.counts[what]+=n
+    if (what==='late') { const now=performance.now(); this.#minute(now); this.lately.push(now) }
+  }
+  // When the late packets of the last minute came (kept to that minute).
+  lately = []
+  #minute(now) { while (this.lately.length && now-this.lately[0]>60000) this.lately.shift(); return this.lately.length }
   // kind: 'outputs' | 'inputs'. Also called when the system default this app
   // follows became another device (ui/headset.js).
   routeChanged(kind) { this.counts[kind]++; this.routeAt=performance.now() }
@@ -127,7 +133,7 @@ export class Voice {
   playback() {
     const now=performance.now(), ago=at=>at===undefined ? null : Math.max(0,now-at)
     const speakers=[...this.heard].map(([id,h])=>({id,...h,ago:ago(h.at)})).sort((a,b)=>(a.ago??Infinity)-(b.ago??Infinity))
-    return {paused:!this.routed,deaf:this.deaf,ago:ago(this.heardAt),by:this.heardFrom ?? null,routeAgo:ago(this.routeAt),...this.counts,speakers}
+    return {paused:!this.routed,deaf:this.deaf,ago:ago(this.heardAt),by:this.heardFrom ?? null,lateMinute:this.#minute(now),routeAgo:ago(this.routeAt),...this.counts,speakers}
   }
   // Called after the context, the capture graph or its processing changed
   // (Voice settings status, microphone test).

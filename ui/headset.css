@@ -1,12 +1,32 @@
-/* Voice settings: the headset choice, the devices really in use and the test
-   sound (ui/headset.js). The three answers are Behavior's answer cards. */
+/* Voice settings: the headset choice, the test sound, the unplugged card
+   (ui/headset.js) and the mic check card (ui/mic-test.js). The choices are
+   Behavior's answer cards, one per row. */
 .hs{margin:0 0 16px;min-width:0}
-#settings #headsetPick{margin:12px 0 0}
-#settings #headsetNote{margin:6px 0 0;text-wrap:pretty}
+.bh-ans.hs-ans{grid-template-columns:minmax(0,1fr);gap:6px}
+.hs-ans .bh-a b{display:flex;align-items:baseline;justify-content:space-between;gap:4px 10px;min-width:0}
+.hs-ans .bh-a i{flex:none;font-style:normal;font-weight:400;font-size:12.5px;color:var(--oa-ink2)}
+.hs-ans .bh-a strong{font-weight:600;color:var(--oa-ink)}
+/* Not possible right now: the words say why, so they stay readable. */
+.hs-ans .bh-a[aria-disabled=true],:root[data-theme] .hs-ans .bh-a[aria-disabled=true]:hover{cursor:default;background:var(--oa-s2)}
+.hs-ans .bh-a[aria-disabled=true] b{color:var(--oa-ink2)}
+#settings #headsetPick{margin:0}
+#settings #headsetNote{margin:8px 0 0;text-wrap:pretty}
+.hs-test{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;margin:12px 0 0}
+.hs-test>button{flex:none}
+#settings .hs-test>p,#settings .hs-said{margin:0;font-size:12.5px;line-height:1.4;color:var(--oa-ink3);overflow-wrap:anywhere}
+#settings .hs-test>p{flex:1 1 220px}
+#settings .hs-said{margin:6px 0 0}
+#settings .hs-said:empty{display:none}
+.hs-test .icon,#micTestRow .icon{width:16px;height:16px;flex:none}
 #headsetBack{align-items:center;margin-top:10px}
 #headsetBack>span{flex:1;min-width:0}
 #headsetBack>button{flex:none}
-#settings .hs-active{margin:6px 0 0;font-size:12.5px;line-height:1.4;color:var(--oa-ink3);overflow-wrap:anywhere}
-.hs-test{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;margin:12px 0 0}
-.hs-test>button{flex:none}
-#settings .hs-test>p{flex:1 1 220px;margin:0;font-size:12.5px;line-height:1.4;color:var(--oa-ink3);overflow-wrap:anywhere}
+/* One card, one action: the headset is gone, or a check is running. */
+.hs-card{display:grid;gap:8px;min-width:0;padding:14px 16px;border-radius:var(--oa-r-pop);background:var(--oa-s1);box-shadow:inset 0 0 0 1px var(--oa-edge);color:var(--oa-ink)}
+.hs-card[hidden]{display:none}
+#headsetLost,#micCard.hs-card{margin-top:12px}
+.hs-card__hd{display:flex;align-items:center;gap:8px;min-width:0;font-size:14.5px;font-weight:650;line-height:1.3;overflow-wrap:anywhere}
+.hs-card__hd[hidden]{display:none}
+.hs-card__hd .icon{width:16px;height:16px;flex:none;color:var(--oa-attn-text)}
+.hs-card__hd span{min-width:0}
+#settings .hs-card p{margin:0;font-size:13px;line-height:1.45;color:var(--oa-ink2);text-wrap:pretty}

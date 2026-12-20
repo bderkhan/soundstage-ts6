@@ -1,17 +1,21 @@
 // Voice settings: one answer for the microphone and speakers together.
-//   Follow system       whatever the computer has set as default.
 //   Only this headset   one paired microphone and speakers, never anything
 //                       else: kept over restarts, and a headset that is
 //                       missing (also at startup) counts as lost.
-//   Choose separately   the two lists below, as before.
+//   Follow system       whatever the computer has set as default.
+// Choosing in the two lists below instead is neither, and the page says so.
 // A lost route only pauses: the microphone mutes with the Microphone lost cue
-// (ui/voice.js input, ui/mic-cue.js), the speakers pause (ui/output.js). When
-// the device is listed again this page offers it; nothing resumes or unmutes
-// by itself. Also here: a test sound on the chosen speakers and the names of
-// the devices really used. Pairing rules: ui/headset-core.js.
+// (ui/voice.js input, ui/mic-cue.js), the speakers pause (ui/output.js). "Only
+// this headset" is a standing choice of those two exact devices, so when they
+// are listed again they are chosen again, through the same explicit-choice
+// path (which mutes you). Nothing here ever unmutes. Any other lost device,
+// or the same headset under new ids, is only offered. Also here: a test sound
+// on the chosen speakers and the names of the devices used. Pairing rules:
+// ui/headset-core.js.
 import {input} from './voice.js'
 import {output} from './output.js'
 import {prefs} from './prefs.js'
+import {icon} from './icons.js'
 import {pairs,systemDefault,routeOf,returned,deviceName} from './headset-core.js'
 const $=id=>document.getElementById(id)
 const STORE='soundstage.headset.v1'
@@ -30,8 +34,11 @@ function save(pair){
 // pickInput / pickOutput(id, label): the app's own device changes, which
 // remember the choice and mute you when the microphone changes.
 export function createHeadset({voice,warn,pickInput,pickOutput}){
-  let strict=load(), separate=false, devices=null, turn=0, tone=null, defaults=null
+  let strict=load(), devices=null, turn=0, tone=null, defaults=null
   const route=$('headsetRoute'), list=$('headset'), note=$('headsetNote'), back=$('headsetBack')
+  const os=/Windows/.test(navigator.userAgent)?'Windows':'your desktop'
+  $('headsetSystem').textContent=`Uses whatever ${os} picks as default, like before.`
+  $('headsetLostHead').prepend(icon('headphones')); $('outputTest').prepend(icon('speaker'))
   const answers=[...route.querySelectorAll('[role=radio]')]
   const inputState=()=>({id:input.chosen.id,ready:input.ready}), outputState=()=>({id:output.chosen.id,ready:output.ready})
   // A saved headset applies before anything can open a device, present or
@@ -46,20 +53,40 @@ export function createHeadset({voice,warn,pickInput,pickOutput}){
     if(mine!==turn) return
     devices=found
     const now={inputs:systemDefault(devices,'audioinput'),outputs:systemDefault(devices,'audiooutput')}
-    // The default this app follows became another device.
-    if(defaults && voice()){
-      if(now.outputs!==defaults.outputs && !output.chosen.id && output.ready) voice().routeChanged('outputs')
-      if(now.inputs!==defaults.inputs && !input.chosen.id && input.ready && voice().stream) voice().routeChanged('inputs')
+    // The default this app follows became another device (learning its name
+    // for the first time is not a change).
+    const other=kind=>defaults?.[kind] && now[kind] && now[kind]!==defaults[kind]
+    if(voice()){
+      if(other('outputs') && !output.chosen.id && output.ready) voice().routeChanged('outputs')
+      if(other('inputs') && !input.chosen.id && input.ready && voice().stream) voice().routeChanged('inputs')
     }
     defaults=now
+    restore()
     paint()
   }
+  // Seen unplugged since it was lost: a device that is listed but will not
+  // open is not tried again by itself.
+  const gone={input:false,output:false}
+  function restore(){
+    if(!strict) return
+    let mic=false
+    for(const [kind,route,pick] of [['input',input,pickInput],['output',output,pickOutput]]){
+      const own=strict[kind], there=devices.some(d=>d.kind==='audio'+kind && d.deviceId===own.id)
+      if(route.ready || route.chosen.id!==own.id) gone[kind]=false
+      else if(!there) gone[kind]=true
+      else if(gone[kind]){ gone[kind]=false; mic||=kind==='input'; pick(own.id,own.label) }
+    }
+    if(mic && voice()) warn(`${strict.name} is back. You stay muted until you unmute.`)
+  }
+  // Linux virtual and Bluetooth devices can go and return without a
+  // devicechange (ui/output.js), so look while a headset is lost.
+  setInterval(()=>{ if(strict && (!input.ready || !output.ready)) void refresh() },500)
   async function start(){
     const saved=strict
     await refresh()
     if(!saved || strict!==saved) return
     await Promise.all([input.check(devices),output.check(devices)])
-    if(!input.ready || !output.ready) warn(`${saved.name} isn’t connected. Soundstage won’t use another device. Connect it, or choose another in Voice settings.`)
+    if(!input.ready || !output.ready) warn(`${saved.name} isn’t connected. Soundstage won’t use another device. Plug it in, or choose another in Voice settings.`)
     paint()
   }
   function options(found){
@@ -67,45 +94,55 @@ export function createHeadset({voice,warn,pickInput,pickOutput}){
     const key=JSON.stringify(all.map(p=>[p.key,p.option ?? p.name]))
     if(list.dataset.key===key) return all
     list.dataset.key=key
-    list.replaceChildren(...all.map(p=>new Option(p.option ?? p.name,p.key)))
+    const none=new Option(all.length?'Choose a headset':'No headset found','')
+    none.disabled=none.hidden=true
+    list.replaceChildren(none,...all.map(p=>new Option(p.option ?? `${p.name} · microphone and speakers`,p.key)))
     return all
   }
   let shown=[]
   function paint(){
-    const now=routeOf({strict,separate,input:inputState(),output:outputState()})
-    for(const a of answers){ const on=a.dataset.value===now; a.setAttribute('aria-checked',String(on)); a.tabIndex=on?0:-1 }
-    $('headsetPick').hidden=now!=='headset'
+    const now=routeOf({strict,input:inputState(),output:outputState()})
+    for(const a of answers){ const on=a.dataset.value===now; a.setAttribute('aria-checked',String(on)); a.tabIndex=on || now==='separate' && a===answers[0]?0:-1 }
     const found=devices ? pairs(devices) : []
     shown=options(found)
-    if(strict){ const at=shown.find(p=>p.input.id===strict.input.id && p.output.id===strict.output.id); if(at) list.value=at.key }
-    note.hidden=now!=='headset' || strict.sure
-    note.textContent=note.hidden?'':'Soundstage isn’t sure this microphone and these speakers are the same headset. Check both with the tests below.'
+    list.disabled=!shown.length
+    list.value=strict ? shown.find(p=>p.input.id===strict.input.id && p.output.id===strict.output.id)?.key ?? '' : ''
+    const missing=['input','output'].map(k=>!(k==='input'?input:output).chosen.id && prefs.get(k)).filter(d=>d?.id).map(d=>d.label)
+    const text=strict && !strict.sure ? 'Soundstage isn’t sure this microphone and these speakers are the same headset. Try both below.'
+      : now==='separate' ? 'You chose the microphone and speakers separately, below.'
+      : missing.length ? `${missing.join(' and ')} ${missing.length>1?'aren’t':'isn’t'} connected, so the system default is used.` : ''
+    tell(text)
     const offer=devices && returned(devices,{input:inputState(),output:outputState(),strict})
     back.hidden=!offer
     if(offer) $('headsetBackText').textContent=offer.input ? `${offer.name} is available again. You stay muted until you unmute.` : `${offer.name} is available again. Sound stays paused until you use it.`
-    $('inputActive').textContent=microphone()
-    $('outputActive').textContent=speakers()
+    unplugged(!!strict && !offer)
+    // The card or the offer already says what happened to a saved headset.
+    $('inputState').hidden=input.ready || !!strict; $('outputState').hidden=output.ready || !!strict
+    $('headsetUsing').textContent=`Using: ${input.ready?used('input'):'no microphone'} · ${output.ready?used('output'):'no speakers'}`
     $('outputTest').disabled=!output.ready || !!tone
   }
-  // The devices really used, as far as the system says.
-  function microphone(){
-    if(!input.ready) return 'Nothing is being used.'
-    const track=voice()?.stream?.getAudioTracks()[0], open=track?.readyState==='live', def=devices && systemDefault(devices,'audioinput')
-    const saved=prefs.get('input')
-    if(input.chosen.id) return `${open?'In use':'Opens'}: ${open && track.label || input.chosen.label}`
-    const name=def || (open && !/^default$/i.test(track.label) ? track.label.replace(/^default\s+-\s+/i,'') : '')
-    const missing=saved?.id ? `${saved.label} isn’t connected. ` : ''
-    return missing+(name ? `${open?'In use':'Opens'}: ${name} (system default)` : 'Uses the system default. Your system doesn’t say which device that is.')
+  function tell(text){ note.hidden=!text; if(note.textContent!==text) note.textContent=text }
+  function unplugged(on){
+    const mic=!input.ready, sound=!output.ready
+    $('headsetLost').hidden=!on || !mic && !sound
+    if($('headsetLost').hidden) return
+    $('headsetLostName').textContent=mic && sound ? `${strict.name} unplugged` : `${strict.name} ${mic?'microphone':'speakers'} unavailable`
+    const now=mic && sound ? 'You’re muted and sound is paused.' : mic ? 'You’re muted.' : 'Sound is paused.'
+    const next=mic ? 'Plug it back in, then unmute yourself.' : 'Sound returns when it’s back.'
+    const at=$('headsetLostText'), text=`${now} ${next}`
+    if(at.textContent!==text) at.textContent=text
   }
-  function speakers(){
-    if(!output.ready) return 'Sound is paused.'
-    if(output.chosen.id) return `Plays on: ${output.chosen.label}`
-    const name=devices && systemDefault(devices,'audiooutput'), saved=prefs.get('output')
-    return (saved?.id ? `${saved.label} isn’t connected. ` : '')+(name ? `Plays on: ${name} (system default)` : 'Uses the system default. Your system doesn’t say which device that is.')
+  $('headsetOther').onclick=()=>(input.ready?$('output'):$('input')).focus()
+  // The device really used, as far as the system says.
+  function used(kind){
+    const {chosen}=kind==='input'?input:output
+    const track=kind==='input' && voice()?.stream?.getAudioTracks()[0], open=track?.readyState==='live' && !/^default$/i.test(track.label) ? track.label.replace(/^default\s+-\s+/i,'') : ''
+    if(chosen.id) return open || chosen.label
+    const name=devices && systemDefault(devices,'audio'+kind) || open
+    return name ? `${name} (system default)` : `system default ${kind==='input'?'microphone':'speakers'}`
   }
   const same=(route,d)=>route.ready && route.chosen.id===d.id
   function use(pair){
-    separate=false
     strict={name:pair.name,sure:!!pair.sure,input:pair.input,output:pair.output}
     save(strict)
     if(!same(input,pair.input)) pickInput(pair.input.id,pair.input.label)
@@ -117,16 +154,13 @@ export function createHeadset({voice,warn,pickInput,pickOutput}){
       if(strict) return
       const found=devices ? pairs(devices) : []
       const best=found.find(p=>p.input.id===input.chosen.id && p.output.id===output.chosen.id) ?? found.find(p=>p.input.id===input.chosen.id) ?? found.find(p=>p.output.id===output.chosen.id) ?? found.find(p=>p.sure) ?? found[0]
-      if(!best){ note.hidden=false; note.textContent='No headset with both a microphone and speakers was found. Connect one, or choose the two separately.'; return }
+      if(!best) return tell('No headset with both a microphone and speakers was found. Plug one in, or choose the two below.')
       return use(best)
     }
     strict=null; save(null)
-    separate=value==='separate'
-    if(value==='system'){
-      // Also drops a remembered device, so the next start follows the system too.
-      if(input.chosen.id || !input.ready || prefs.get('input')) pickInput('','System default')
-      if(output.chosen.id || !output.ready || prefs.get('output')) pickOutput('','System default')
-    }
+    // Also drops a remembered device, so the next start follows the system too.
+    if(input.chosen.id || !input.ready || prefs.get('input')) pickInput('','System default')
+    if(output.chosen.id || !output.ready || prefs.get('output')) pickOutput('','System default')
     void refresh()
   }
   for(const a of answers){
@@ -177,13 +211,19 @@ export function createHeadset({voice,warn,pickInput,pickOutput}){
   $('outputTest').onclick=()=>void play()
   output.watch(()=>{ if(tone && !output.ready) void tone.suspend().catch(()=>{}); paint() })
   navigator.mediaDevices?.addEventListener('devicechange',()=>void refresh())
-  $('settings').addEventListener('close',()=>{ separate=false; $('outputTestState').textContent='' })
+  $('settings').addEventListener('close',()=>{ $('outputTestState').textContent='' })
   paint()
   void start()
   return {
     // A saved headset decides the devices at startup (ui/app.js restore).
     get strict(){return !!strict},
-    get route(){return routeOf({strict,separate,input:inputState(),output:outputState()})},
+    get route(){return routeOf({strict,input:inputState(),output:outputState()})},
+    // What a lost device needs: a saved headset comes back by itself.
+    remedy(kind){
+      const name=strict?.[kind].id===(kind==='input'?input:output).chosen.id && strict.name
+      if(kind==='input') return name?`Plug ${name} back in or choose another microphone in Voice settings, then unmute.`:'Choose a microphone in Voice settings, then unmute.'
+      return name?`Voice and stream audio are paused until ${name} is back or you choose other speakers.`:'Voice and stream audio are paused until you choose speakers.'
+    },
     refresh, paint,
     // One of the two lists was used directly: no longer "only this headset",
     // unless it is the headset's own device again.

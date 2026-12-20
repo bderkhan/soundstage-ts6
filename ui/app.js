@@ -1532,20 +1532,20 @@ function controls(){
   else if($(id) && !gate && $(id).title==='Join voice to record'){ $(id).disabled=false; $(id).removeAttribute('title') }
   talk.update() // [lane-talk]
   if($('settings').open){ micTest.update(); headset.paint() } // [lane-audio]
-  micCue(!input.ready,input.chosen.label)
+  micCue(!input.ready,input.chosen.label,headset.remedy('input'))
   tally.mic({muted:voice.muted,deaf:voice.deaf,unmuting,lost:!input.ready,disabled:$('mic').disabled,listen:talk.listening()})
   desktop.status({connected:!!state,muted:voice.muted,deaf:voice.deaf,away:!!state?.people.find(p=>p.id===state.self)?.isAway,micLocked:$('mic').disabled,busy})
   // Home while in voice follows mute, deafen and voice (ui/servers.js).
   document.dispatchEvent(new CustomEvent('soundstage:voice'))
 }
-const micLost=()=>`Microphone lost: ${input.chosen.label}. You are muted. Choose a microphone in Voice settings, then unmute.`
+const micLost=()=>`Microphone lost: ${input.chosen.label}. You are muted. ${headset.remedy('input')}`
 // failure: notice for a microphone that cannot be opened (join uses its own).
 // tone: a user's own mute/deafen press, answered with a feedback tone once applied.
 async function audio(muted,deaf,failure='Microphone unavailable. Check permissions and device settings.',tone=false){
   const v=voice
   if(!v || busy) return
   const wasDeaf=v.deaf
-  if(!muted && micTest.holding) return warn('End the private microphone test first, then unmute.')
+  if(!muted && micTest.holding) return warn('Stop the private mic check first, then unmute.')
   if(!muted && !input.ready) return warn(micLost())
   if(muted) whisper.end()
   if(deaf) whisper.deafened()
@@ -1771,9 +1771,9 @@ function microphones(){
     choose.className='choose'; choose.disabled=true; list.prepend(choose); choose.selected=true
   }
   note.hidden=input.ready
-  note.textContent=input.ready?'':`${label} was disconnected or blocked. You stay muted until you choose a microphone and unmute.`
+  note.textContent=input.ready?'':`${label} was disconnected or blocked. You are muted. ${headset.remedy('input')}`
   deviceAttention()
-  micCue(!!voice && !input.ready,label)
+  micCue(!!voice && !input.ready,label,headset.remedy('input'))
   headset.paint()
 }
 // Show the speakers actually in use, or require an explicit new choice.
@@ -1786,10 +1786,10 @@ function speakers(){
     choose.className='choose'; choose.disabled=true; list.prepend(choose); choose.selected=true
   }
   note.hidden=output.ready
-  note.textContent=output.ready?'':`${label} is unavailable. Voice and stream audio are paused until you choose speakers.`
+  note.textContent=output.ready?'':`${label} is unavailable. ${headset.remedy('output')}`
   deviceAttention()
 }
-output.warn=warn
+output.warn=()=>warn(`Speakers unavailable: ${output.chosen.label}. ${headset.remedy('output')}`)
 output.onchange=()=>{ if($('settings').open) speakers() }
 $('input').onchange=()=>{
   const option=$('input').selectedOptions[0]
