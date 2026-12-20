@@ -15,7 +15,6 @@ body {
 /* Watching and mixing are controlled exclusively in the main window. */
 .ss-hud :is(.ss-volume, .ss-level, .ss-percent, .ss-close) { display: none; }
 .ss-theater .ss-hud { flex-wrap: nowrap; padding: 4px 8px 4px 12px; min-height: 42px; }
-.ss-hud .ss-name { flex-basis: 0; }
 
 /* Header and window bar share one 48px rhythm and the same inset. */
 .ss-theater .ss-header { min-block-size: 48px; padding: 6px 10px 6px 14px; }

@@ -3,6 +3,7 @@ import {createTheater} from './theater.js'
 import {chooseSource} from './share.js'
 import {createDetached} from './detached.js'
 import {createBrowserPopout} from './browser-popout.js'
+import './popout-toast.js'
 import {glyph} from './icons.js'
 import {output} from './output.js'
 
@@ -54,7 +55,13 @@ function approveViewer({nickname,uid,signal}){
 // to a different channel. The stream engine alone owns tracks and peers.
 export function createCall(warn,refreshRoster){
   const life=new AbortController(), {signal}=life
-  const detached=createDetached(), watching=new Set(), pending=new Map(), viewers=new Set()
+  const watching=new Set(), pending=new Map(), viewers=new Set()
+  // Native pop-outs: theirs is the same per-feed Retry and peer reading.
+  const detached=createDetached({retry:id=>void retry(id),probe:id=>engine?.probe(id)})
+  // Feeds that lost their connection stay on the wall and say so: lost or
+  // retrying until you act, ended for a few seconds. Never watched again by
+  // themselves. id -> {phase, timer}
+  const held=new Map()
   const browser=createBrowserPopout(detached,warn)
   let engine, localId, picking=false, rosterSignature
   const actions=new Map()
@@ -64,17 +71,60 @@ export function createCall(warn,refreshRoster){
     // Layout menu and Pop out live in the call header row (contract §6.2).
     controls:$('layoutTools'),
     onPopout:browser.open,
+    onRetry:id=>void retry(id),
+    probe:id=>engine?.probe(id),
+    onGather:gather,
+    // The main process marks this page where windows cannot be placed (Wayland).
+    popouts:()=>({native:detached.count,browser:browser.count,movable:!document.documentElement.hasAttribute('data-popout-nopin')}),
     onTeardown(id,reason){
       if(reason==='closed' || reason==='ended') stop(id)
     }
   })
   const report=error=>{if(!signal.aborted) warn(error.message)}
+  function sync(){
+    const selection=theater.selection()
+    detached.sync(selection)
+    browser.sync(selection)
+  }
+  async function gather(){
+    const result=await window.stage.popouts('gather').catch(()=>null)
+    if(!result || result.error) report(Error(result?.error || 'Could not gather the windows. Try again.'))
+  }
+  const listed=id=>!!engine?.list().some(entry=>entry.id===id)
+  function unhold(id){
+    clearTimeout(held.get(id)?.timer)
+    return held.delete(id)
+  }
+  // Take a feed off the wall for good.
+  function drop(id){
+    unhold(id)
+    theater.removeStream(id)
+  }
+  function hold(id,phase,detail){
+    unhold(id)
+    if(phase==='lost' && !listed(id)){ phase='ended';detail='' }
+    const entry={phase}
+    held.set(id,entry)
+    theater.hold(id,{phase,detail})
+    if(phase!=='ended') return
+    // Gone after a moment; a little later while you point at it or use it.
+    let more=4
+    entry.timer=setTimeout(function away(){
+      if(more-->0 && theater.busy(id)) return void (entry.timer=setTimeout(away,3000))
+      drop(id);render();sync()
+    },10000)
+  }
   function stop(id){
     if(signal.aborted || !engine) return
+    const request=pending.get(id)
+    if(request) request.cancelled=true
+    // A held feed may have no connection left to report its removal.
+    if(held.has(id)){ pending.delete(id);drop(id);render();sync() }
     const action=id===localId ? engine.stop(id) : engine.leave(id)
     action.catch(report)
   }
   async function watch(id){
+    if(held.has(id)) return retry(id)
     if($('notice').textContent==='Viewer request declined') $('notice').hidden=true
     const token={}
     pending.set(id,token); render()
@@ -82,6 +132,22 @@ export function createCall(warn,refreshRoster){
     catch(error){
       if(pending.get(id)===token){pending.delete(id);render()}
       if(!token.cancelled) report(error)
+    }
+  }
+  // This feed only, on your click: leave it, then one new request that the
+  // streamer decides on. Its tile keeps its place, volume and mute; the other
+  // feeds keep playing. A refusal is said on the tile, with Retry again.
+  async function retry(id){
+    if(signal.aborted || !engine || id===localId || pending.has(id)) return
+    const token={}
+    pending.set(id,token);watching.delete(id)
+    hold(id,'retrying');render();sync()
+    try { await engine.retry(id,()=>!!token.cancelled || signal.aborted) }
+    catch(error){
+      if(signal.aborted || token.cancelled) return
+      if(pending.get(id)===token) pending.delete(id)
+      hold(id,'lost',error.message==='Viewer request declined' ? 'The streamer declined.' : error.message)
+      render();sync()
     }
   }
   function render(){
@@ -96,7 +162,8 @@ export function createCall(warn,refreshRoster){
       const action=open?'Leave':request?'Cancel':watching.size?'+ Watch too':'Watch'
       const button=text('button','')
       button.append(text('bdi',nickname),text('span',name),text('strong',action))
-      button.className=open?'watching':request?'pending':'watch'
+      // A feed on the wall says its state and has its own Retry there.
+      button.className=open || held.has(id)?'watching':request?'pending':'watch'
       button.title=`${action} ${nickname} · ${name}${entry.audio?' with audio':''} · Direct peer connection may reveal your IP address`
       button.onclick=()=>{
         if(request) request.cancelled=true
@@ -110,7 +177,7 @@ export function createCall(warn,refreshRoster){
     $('liveCount').hidden=!live.length
     $('liveCount').textContent=`${live.length} LIVE`
     $('liveCount').title='Show live streams in your voice channel'
-    $('stage').hidden=sharing || !!watching.size
+    $('stage').hidden=sharing || !!watching.size || !!held.size
     $('theater').hidden=!$('stage').hidden
     $('stopShare').hidden=!sharing
     $('stopShare').textContent=`Stop sharing · ${viewers.size} watching`
@@ -122,11 +189,11 @@ export function createCall(warn,refreshRoster){
   }
   function onEvent(event){
     if(signal.aborted) return
-    const {type,id,local,media,clientId}=event
+    const {type,id,local,media,clientId,reason}=event
     if(type==='warning' || type==='error') return warn(event.message,type==='warning')
     if(type==='feed'){
       const entry=engine.list().find(item=>item.id===id)
-      pending.delete(id)
+      pending.delete(id);unhold(id)
       if(local) localId=id
       else watching.add(id)
       // A local preview must never play captured audio back to the device.
@@ -135,18 +202,22 @@ export function createCall(warn,refreshRoster){
       theater.addStream({id,name,stream,local,muted:local || watching.size>1})
     }else if(type==='removed'){
       if(localId===id){localId=undefined;viewers.clear()}
-      pending.delete(id);watching.delete(id)
-      theater.removeStream(id)
+      const open=watching.delete(id) || held.has(id)
+      if(reason==='retry') return
+      pending.delete(id)
+      if(open && ['ended','closed','failed'].includes(reason)) hold(id,reason==='ended'?'ended':'lost',event.message)
+      else drop(id)
+    }else if(type==='catalog'){
+      // The stream behind a disconnected feed ended meanwhile.
+      const over=[...held.keys()].filter(key=>held.get(key).phase==='lost' && !listed(key))
+      for(const key of over) hold(key,'ended')
+      if(over.length) sync()
     }else if(type==='peer' && id===localId){
       if(event.state==='connected') viewers.add(clientId)
       else viewers.delete(clientId)
     }
     render()
-    if(type==='feed' || type==='removed'){
-      const selection=theater.selection()
-      detached.sync(selection)
-      browser.sync(selection)
-    }
+    if(type==='feed' || type==='removed') sync()
   }
   async function share(){
     if(localId!=null) return stop(localId)
@@ -195,6 +266,7 @@ export function createCall(warn,refreshRoster){
   }
   return {shortcuts,streamsOf,unpin,setDeaf:theater.setDeaf,duck:theater.duck,spotlightTrack:theater.spotlightTrack,onSpotlightChange:theater.onSpotlightChange,destroy(){
     life.abort()
+    for(const id of [...held.keys()]) unhold(id)
     browser.reset()
     engine?.dispose().catch(()=>{})
     detached.reset();theater.destroy()

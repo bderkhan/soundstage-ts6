@@ -265,5 +265,6 @@ export const ENTRIES = [
   {id: 'x-nick', tab: 'elsewhere', k: 'info', t: 'Nickname', d: 'Select your name at the bottom left, then Change nickname.', a: ['change name', 'rename me']},
   {id: 'x-passwords', tab: 'elsewhere', k: 'info', t: 'Saved server passwords', d: 'Saved encrypted on this PC when a server accepts them, so you are not asked again. Right-click a server on the left to remove its password.', a: ['saved password', 'remember password', 'forget password', 'remove password', 'server password', 'channel password']},
   {id: 'x-shortcuts', tab: 'elsewhere', k: 'info', t: 'List of keyboard shortcuts', d: 'Press Ctrl+/ anywhere outside Settings to see every in-app shortcut.', a: ['cheat sheet', 'keys list']},
+  {id: 'x-gather', tab: 'elsewhere', k: 'info', t: 'Gather windows', d: 'Brings every stream pop-out back onto this screen: press Ctrl+Shift+G, or open the layout menu above the streams. Pop-outs reopen where you left them.', a: ['pop-out', 'popout', 'pop out window', 'gather pop-outs', 'lost window', 'window off screen', 'second monitor', 'monitor unplugged', 'move windows', 'window position']},
   {id: 'x-record', tab: 'elsewhere', k: 'info', t: 'Record a call', d: 'Record is in the voice controls at the bottom left.', a: ['record', 'recording', 'save audio', 'record voice']},
 ]

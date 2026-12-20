@@ -1,10 +1,16 @@
 // Load theater.css in the renderer and give the mount point a width and height.
 // Streams are borrowed: only the host can stop tracks or close a peer connection.
 import { createFeedStats } from './feed-stats.js';
+import { createFeedState, describe } from './feed-state.js';
 import { createCanvasLayout } from './canvas-layout.js';
 import { captureFrame } from './snapshot.js';
 
 const paths = {
+  again: 'M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16 M8 16H3v5',
+  wait: 'M21 12a9 9 0 1 1-6.219-8.56',
+  pause: 'M15 3h3a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z M6 3h3a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z',
+  alert: 'm21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3 M12 9v4 M12 17h.01',
+  stop: 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M9 9h6v6H9z',
   soundstage: 'M3 10v4m4-8v12m5-15v18m5-14v10m4-8v6',
   grid: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
   spotlight: 'M3 4h12v16H3z M18 4h3v6h-3z M18 14h3v6h-3z',
@@ -19,6 +25,7 @@ const paths = {
   muted: 'M3 9h4l5-4v14l-5-4H3z M16 10l5 5m0-5-5 5',
   play: 'M6 4v16l14-8z',
   stats: 'M3 12h4l3-7 4 14 3-7h4',
+  gather: 'M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M14 4v4 M18 4v4 M2 8h20',
   snapshot: 'M3 8h4l2-3h6l2 3h4v12H3z M15.5 13.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0',
 };
 
@@ -40,6 +47,9 @@ function icon(key) {
   svg.append(path);
   return svg;
 }
+
+/** "Maya · Game": who streams it. @param {string} name */
+const streamerOf = name => name.split(' · ')[0];
 
 /** @param {HTMLElement} control @param {string} text */
 function label(control, text) {
@@ -126,9 +136,13 @@ function fitGrid(wall, count) {
  * @param {{streams?: Source[], onPopout?: (id: StreamId|Subset|null, selection: Selection) => void,
  *   onTeardown?: (id: StreamId, reason: string, stream: MediaStream) => void,
  *   output?: {subscribe: (fn: (sinkId: string|null) => void) => () => void},
- *   onSnapshot?: (op: 'arm'|'save'|'copy', png?: Uint8Array, streamer?: string) => any}} [options]
+ *   onSnapshot?: (op: 'arm'|'save'|'copy', png?: Uint8Array, streamer?: string) => any,
+ *   onGather?: () => void, popouts?: () => {native: number, browser: number, movable: boolean}, onRetry?: (id: StreamId) => void, canRetry?: (id: StreamId) => boolean,
+ *   probe?: (id: StreamId) => Promise<import('./feed-state.js').Sample|null>|undefined}} [options]
+ * onRetry asks for one stalled or disconnected feed again; probe reads that
+ * feed's peer counters, only when its picture went quiet (ui/feed-state.js).
  */
-export function createTheater(host, { streams = [], onPopout, onTeardown, output, controls = null,
+export function createTheater(host, { streams = [], onPopout, onTeardown, output, controls = null, onGather, popouts, onRetry, canRetry = () => true, probe,
   onSnapshot = typeof window.stage?.snapshot === 'function' ? window.stage.snapshot : undefined } = {}) {
   const feeds = new Map();
   /** @type {StreamId | null} */
@@ -220,9 +234,27 @@ export function createTheater(host, { streams = [], onPopout, onTeardown, output
     const sizeRow = element('label', 'sizerow');
     sizeRow.append(element('span', 'sizelabel', 'Filmstrip size'), size);
     chooser.trigger.append(element('span', 'caption', 'Choose streams to pop out'));
-    panel.append(modes, arrange, sizeRow, chooser.trigger);
+    // Native pop-outs back onto this screen; shown only while one is open.
+    const gather = button('gather', 'Gather windows', () => { panel.hidePopover(); onGather?.(); }, 'Gather windows');
+    gather.setAttribute('aria-keyshortcuts', 'Control+Shift+G');
+    const gatherKeys = element('small', 'gatherkeys', 'Ctrl Shift G');
+    gatherKeys.setAttribute('aria-hidden', 'true');
+    gather.append(gatherKeys);
+    const gatherNote = element('p', 'gathernote');
+    gatherNote.id = `${panel.id}-gather`;
+    gather.setAttribute('aria-describedby', gatherNote.id);
+    gather.hidden = gatherNote.hidden = true;
+    panel.append(modes, arrange, sizeRow, chooser.trigger, gather, gatherNote);
     place.append(trigger, popAll, panel);
     let current = '';
+    panel.addEventListener('beforetoggle', event => {
+      if (event.newState !== 'open') return;
+      const { native = 0, browser = 0, movable = true } = popouts?.() ?? {};
+      gather.hidden = gatherNote.hidden = !onGather || !native;
+      gather.disabled = !movable;
+      gatherNote.textContent = !movable ? 'On Wayland your desktop places windows. Move a pop-out with its window menu.'
+        : `Brings every pop-out back onto this screen. Sizes are kept.${browser ? ' Views open in your browser stay where they are.' : ''}`;
+    });
     panel.addEventListener('toggle', event => {
       const open = event.newState === 'open';
       trigger.setAttribute('aria-expanded', String(open));
@@ -462,7 +494,9 @@ export function createTheater(host, { streams = [], onPopout, onTeardown, output
     const selection = id === null ? [...feeds.values()] : [feeds.get(id)];
     return {
       spotlightId: id === null ? spotlightId : null,
-      streams: selection.map(({ id, name, video, userMuted, volume }) => ({
+      // Feeds without a connection right now: an open pop-out keeps its place.
+      holding: new Map(selection.filter(feed => feed.link).map(feed => [feed.id, feed.link])),
+      streams: selection.filter(feed => !feed.link).map(({ id, name, video, userMuted, volume }) => ({
         id, name, stream: video.srcObject, muted: userMuted(), volume: volume(),
       })),
     };
@@ -497,7 +531,7 @@ export function createTheater(host, { streams = [], onPopout, onTeardown, output
     wall.classList.toggle('ss-reorderable', layout === 'grid' && spotlightId === null && n > 1);
     free.setAttribute('aria-pressed', String(freeform()));
     arrange.hidden = !freeform();
-    popAll.hidden = !onPopout || n < 2;
+    popAll.hidden = !onPopout || [...feeds.values()].filter(feed => !feed.link).length < 2;
     // With two streams, single and all cover every choice.
     chooser.trigger.hidden = !onPopout || n === 0 || (n < 3 && !chooser.isOpen());
     if (n === 0) chooser.close();
@@ -698,9 +732,44 @@ export function createTheater(host, { streams = [], onPopout, onTeardown, output
     message.setAttribute('role', 'status');
     const retry = button('play', 'Play stream', () => play(), 'Play stream');
     retry.hidden = true;
+    // What this feed is doing, in words, with Retry for this feed only.
+    const plate = element('div', 'state');
+    const plateIcon = icon('wait');
+    const plateTitle = element('strong', 'state-title');
+    plateTitle.setAttribute('aria-hidden', 'true');
+    const said = element('span', 'state-said');
+    said.setAttribute('role', 'status');
+    const plateNote = element('span', 'state-note');
+    const again = button('again', 'Retry', () => { if (again.getAttribute('aria-disabled') !== 'true') onRetry?.(id); }, 'Retry this stream');
+    plate.append(plateIcon, plateTitle, said, plateNote, again);
+    const state = createFeedState(video, { local, probe: probe && (() => probe(id)), onChange: () => status() });
+    /** Set by the host while the connection is down. @type {{phase: string, detail?: string} | null} */
+    let link = null;
+    function showState() {
+      const phase = link?.phase ?? state.state;
+      const camera = link || stream.getVideoTracks().some(track => track.readyState === 'live') || !stream.getAudioTracks().length;
+      // Playback that needs a click has its own button.
+      const view = retry.hidden && camera ? describe(phase, { why: state.why, detail: link?.detail, local, name: streamerOf(feed.name), quiet: state.quiet }) : null;
+      tile.dataset.state = phase;
+      plateTitle.textContent = view?.title ?? '';
+      if (view) plateIcon.firstElementChild.setAttribute('d', paths[view.icon]);
+      // Changes only with the state, so screen readers hear it once.
+      if (said.textContent !== (view?.said ?? '')) said.textContent = view?.said ?? '';
+      plateNote.textContent = view?.detail ?? '';
+      plateNote.hidden = !plateNote.textContent;
+      const focused = document.activeElement === again;
+      again.hidden = !view?.retry || !onRetry || !canRetry(id);
+      // Frames came back under a focused Retry: keep the keyboard here.
+      if (focused && again.hidden) info.focus();
+      const busy = phase === 'retrying';
+      again.setAttribute('aria-disabled', String(busy));
+      again.querySelector('.ss-caption').textContent = busy ? 'Retrying' : 'Retry this stream';
+      label(again, busy ? `Retrying ${feed.name}` : `Retry ${feed.name}: watch this stream again`);
+      plate.classList.toggle('ss-empty-state', !view);
+    }
     // Stream info is per feed and on demand; a replacement keeps the choice.
     const stats = createFeedStats(video, { local });
-    picture.append(video, stats.node, message, retry);
+    picture.append(video, stats.node, message, retry, plate);
     const hud = element('div', 'hud');
     const caption = element('bdi', 'name');
     const info = button('stats', '', () => showInfo(!stats.shown));
@@ -779,7 +848,7 @@ export function createTheater(host, { streams = [], onPopout, onTeardown, output
         let shot;
         try { shot = await captureFrame(video, flash); } catch { tell('No video frame to capture yet.'); return; }
         if (feeds.get(id) !== feed) return;
-        const streamer = feed.name.split(' · ')[0];
+        const streamer = streamerOf(feed.name);
         let result;
         try { result = await onSnapshot(copy ? 'copy' : 'save', new Uint8Array(shot.png), streamer); } catch { result = null; }
         if (feeds.get(id) !== feed) return;
@@ -795,6 +864,7 @@ export function createTheater(host, { streams = [], onPopout, onTeardown, output
     tile.append(picture, hud);
     const feed = {
       id, name, tile, video, focus, play, detach, rename, route, gate, setFill, applyVolume,
+      get link() { return link; }, hold,
       userMuted: () => userMuted, volume: () => userVolume, info: () => stats.shown, fill: () => fill,
     };
     let lastVolume = userVolume || 1;
@@ -906,12 +976,13 @@ export function createTheater(host, { streams = [], onPopout, onTeardown, output
       const camera = stream.getVideoTracks().find(track => track.readyState === 'live');
       mute.disabled = level.disabled = !audio;
       snap.disabled = !camera;
+      pop.disabled = !!link;
       percent.hidden = !audio;
       const playing = stream.active && !video.paused && video.readyState >= 2;
-      tile.classList.toggle('ss-playing', playing && !camera?.muted);
-      message.textContent = !retry.hidden ? '' : !playing ? 'Waiting for stream…'
-        : !camera ? 'Audio only' : camera.muted ? 'Waiting for video…' : '';
+      tile.classList.toggle('ss-playing', playing && !link && !['paused', 'stalled'].includes(state.state));
+      message.textContent = retry.hidden && playing && !camera && !link ? 'Audio only' : '';
       message.hidden = !message.textContent;
+      showState();
       mix();
       spotlightChanged();
     }
@@ -932,13 +1003,23 @@ export function createTheater(host, { streams = [], onPopout, onTeardown, output
     function detach() {
       events.abort();
       clearTimeout(noteTimer);
+      state.stop();
       stats.destroy();
       video.pause();
       video.srcObject = null;
     }
     function ended() {
-      if (!stream.active) removeStream(id, 'ended');
+      if (!stream.active && !link) removeStream(id, 'ended');
       else status();
+    }
+    // The connection is gone but the tile stays, with its mix, place and
+    // layout, until the host brings a new stream or removes it.
+    /** @param {{phase: string, detail?: string}} next */
+    function hold(next) {
+      link = next;
+      state.stop();
+      status();
+      refresh();
     }
     /** @param {MediaStreamTrack} track */
     function watch(track) {
@@ -964,7 +1045,10 @@ export function createTheater(host, { streams = [], onPopout, onTeardown, output
     video.addEventListener('playing', status, options);
     video.addEventListener('waiting', status, options);
     const previousStream = old?.video.srcObject;
-    const restore = old?.tile.contains(document.activeElement);
+    // Focus stays on the same control of the new tile. After Retry there is no
+    // such control: the harmless Stream info takes it, never Stop watching.
+    const active = document.activeElement;
+    const restore = old?.tile.contains(active) && [...active.classList].find(name => name.startsWith('ss-'));
     showInfo(Boolean(old?.info()));
     fill = Boolean(old?.fill());
     if (old) {
@@ -979,7 +1063,10 @@ export function createTheater(host, { streams = [], onPopout, onTeardown, output
     rename(name);
     refresh();
     syncTracks();
-    if (restore) close.focus();
+    if (restore) {
+      const same = tile.querySelector(`button.${restore}, input.${restore}`);
+      (same && !same.hidden && !same.disabled ? same : info).focus();
+    }
     if (old) onTeardown?.(id, 'replaced', previousStream);
   }
 
@@ -1012,6 +1099,13 @@ export function createTheater(host, { streams = [], onPopout, onTeardown, output
     if (layout === 'canvas' && spotlightId === null && id !== null) return;
     setSpotlight(id);
   }
-  return { addStream, removeStream, setSpotlight: hostSpotlight, setDeaf, duck: setDucking, selection: () => selectionFor(), destroy,
+  /** Keep a feed whose connection ended on the wall. @param {StreamId} id @param {{phase: string, detail?: string}} link */
+  function hold(id, link) { feeds.get(id)?.hold(link); }
+  /** The viewer is pointing at this tile or on one of its controls. @param {StreamId} id */
+  function busy(id) {
+    const tile = feeds.get(id)?.tile;
+    return !!tile && (tile.matches(':hover') || tile.contains(document.activeElement));
+  }
+  return { addStream, removeStream, hold, busy, setSpotlight: hostSpotlight, setDeaf, duck: setDucking, selection: () => selectionFor(), destroy,
     spotlightTrack, onSpotlightChange };
 }

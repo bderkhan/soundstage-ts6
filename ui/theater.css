@@ -240,6 +240,47 @@
 .ss-stats-readout:is([data-state='measuring'], [data-state='unavailable']) { color: var(--ss-secondary); }
 .ss-hud .ss-stats[aria-pressed='true'] { color: var(--ss-live); }
 .ss-message { padding: 5px 10px; color: var(--ss-secondary); background: var(--oa-scrim); border-radius: var(--oa-r-ctl); font-size: 13px; }
+/* Feed state (wave030 B.5): icon, words and Retry for this feed only, on a
+   solid scrim in the middle of the picture. */
+.ss-state {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  max-inline-size: min(300px, calc(100% - 16px));
+  padding: 10px 14px;
+  border-radius: var(--oa-r-ctl);
+  background: var(--oa-scrim);
+  color: var(--oa-wall-ink2);
+  font-size: var(--oa-t-13);
+  line-height: 1.35;
+  text-align: center;
+  text-wrap: balance;
+}
+.ss-state > svg { width: 20px; height: 20px; color: var(--oa-wall-ink2); }
+.ss-state-title { color: var(--oa-wall-ink); font-size: 14.5px; font-weight: 650; overflow-wrap: anywhere; }
+.ss-state-said, .ss-state.ss-empty-state { position: absolute; inline-size: 1px; block-size: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+.ss-tile:is([data-state='stalled'], [data-state='lost']) .ss-state > svg { color: var(--oa-attn); }
+.ss-theater .ss-again {
+  margin-block-start: 4px;
+  padding: 0 12px 0 10px;
+  min-block-size: 30px;
+  color: var(--oa-lt-ink);
+  background: var(--oa-lt);
+  transition: none;
+  font-size: var(--oa-t-13);
+  font-weight: 700;
+}
+.ss-theater .ss-again svg { width: 15px; height: 15px; }
+.ss-theater .ss-again:focus-visible { outline-color: var(--oa-focus); outline-offset: 2px; }
+.ss-theater .ss-again[aria-disabled='true'] { color: var(--oa-wall-ink2); background: var(--oa-wall-tile); cursor: default; }
+/* Layout menu: Gather windows, its shortcut, and what it does. */
+.ss-layoutmenu .ss-gather { box-shadow: inset 0 1px 0 var(--oa-rule); border-radius: 0 0 var(--oa-r-ctl) var(--oa-r-ctl); }
+.ss-gatherkeys { margin-inline-start: auto; color: var(--oa-ink3); font-size: var(--oa-t-12); font-weight: 500; }
+.ss-gathernote { margin: 0; padding: 0 10px 6px; color: var(--oa-ink3); font-size: var(--oa-t-13); line-height: 1.4; text-wrap: pretty; }
+.ss-layoutmenu .ss-gather:disabled { color: var(--oa-ink3); cursor: default; }
+.ss-layoutmenu :is(.ss-gather, .ss-gathernote)[hidden] { display: none; }
 /* Spotlight keeps the other players and their audio controls in a strip.
    Thumbnails shrink together to fit the strip, then it scrolls (5+ feeds). */
 .ss-focused > .ss-tile { flex: 1; }
@@ -429,12 +470,13 @@
 .ss-guide-x { top: -8px; bottom: -8px; left: 0; width: 1px; }
 .ss-guide-y { left: -12px; right: -12px; top: 0; height: 1px; }
 @media (hover: hover) {
-  .ss-theater button:enabled:not([aria-pressed='true'], .ss-play):hover {
+  .ss-theater button:enabled:not([aria-pressed='true'], .ss-play, .ss-again):hover {
     color: var(--ss-text);
     background: var(--oa-hud-hover);
   }
 .ss-theater .ss-hud button:enabled:not([aria-pressed='true']):hover { background: linear-gradient(var(--oa-hud-hover), var(--oa-hud-hover)) var(--oa-scrim); }
 .ss-theater .ss-hud .ss-close:enabled:hover { color: var(--oa-wall-ink); }
+  .ss-theater .ss-again:not([aria-disabled='true']):hover { background: color-mix(in srgb, var(--oa-lt) 86%, var(--oa-s4)); }
 .ss-theater .ss-play:hover { color: var(--oa-lt-ink); background: color-mix(in srgb, var(--oa-lt) 86%, var(--oa-s4)); }
 .ss-theater .ss-chooser button:enabled:not(.ss-confirm):hover { color: var(--oa-ink); background: var(--oa-s3); }
 .ss-theater .ss-chooser .ss-confirm:enabled:hover { color: var(--oa-plate-ink); background: color-mix(in srgb, var(--oa-plate) 86%, var(--oa-s4)); }
@@ -454,6 +496,14 @@
 .ss-level { flex: 1; min-width: 40px; }
 .ss-hud:has(> .ss-level:enabled) .ss-spotlight { margin-inline-start: auto; }
 .ss-stats-readout { inset-block-start: 4px; inset-inline-start: 4px; max-inline-size: calc(100% - 8px); padding-inline: 5px; font-size: var(--oa-t-12); }
+}
+/* Thumbnails and narrow tiles: the title and Retry are enough. */
+@container feed (width < 300px) {
+  .ss-state { gap: 0; padding: 5px 8px; }
+  .ss-state > svg { display: none; }
+  .ss-state-note { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
+  .ss-state-title { font-size: var(--oa-t-13); line-height: 1.25; }
+  .ss-theater .ss-again { margin-block-start: 3px; min-block-size: 26px; }
 }
 /* Three layout buttons plus Reset: drop captions before anything overflows.
    Every button keeps its accessible name and tooltip. */
@@ -497,7 +547,7 @@
   .ss-theater button[aria-pressed='true'] { border: 2px solid Highlight; }
 .ss-theater :focus-visible, .ss-choice:has(:focus-visible) { outline-color: Highlight; }
 .ss-chooser { border: 1px solid CanvasText; }
-.ss-stats-readout { border: 1px solid CanvasText; }
+.ss-stats-readout, .ss-state:not(.ss-empty-state) { border: 1px solid CanvasText; }
 .ss-stage.ss-canvas .ss-tile { border: 1px solid CanvasText; }
 .ss-grip::before, .ss-guide { forced-color-adjust: none; color: Highlight; background-color: Highlight; }
 .ss-grip-nw::before, .ss-grip-ne::before, .ss-grip-sw::before, .ss-grip-se::before { background: none; }

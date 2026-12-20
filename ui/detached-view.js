@@ -6,12 +6,17 @@ function start() {
   if (!host || host.location.href !== new URL('./index.html', location.href).href) return window.close()
 
   const sources = new Map()
+  // The main window's connection: its counters and Retry, for each feed.
+  let link = {}
   const theater = createTheater(document.querySelector('main'), {
     onTeardown(id, reason) {
       if (reason !== 'ended') return
       sources.delete(id)
       if (!sources.size) window.close()
     },
+    probe: id => link.probe?.(id),
+    canRetry: () => !!link.retry,
+    onRetry: id => link.retry?.(id),
     // Snapshots are encoded here at the stream's native size and saved or
     // copied through the main window, which owns the only bridge; the main
     // process accepts them only after a genuine press on this Snapshot button.
@@ -26,9 +31,11 @@ function start() {
   document.querySelector('.ss-reattach').addEventListener('click', () => window.close())
   window.addEventListener('pagehide', () => theater.destroy(), { once: true })
 
-  function render(feeds, spotlightId) {
+  function render(feeds, spotlightId, { holding = new Map(), ...host } = {}) {
+    link = host
     for (const id of sources.keys()) {
       if (feeds.some(feed => feed.id === id)) continue
+      if (holding.has(id)) { theater.hold(id, holding.get(id)); continue }
       sources.delete(id)
       theater.removeStream(id)
     }
@@ -44,7 +51,8 @@ function start() {
     }
     // undefined keeps this window's own spotlight (chosen subsets after opening).
     if (spotlightId !== undefined) theater.setSpotlight(spotlightId)
-    document.title = `${feeds.length === 1 ? feeds[0].name : 'Theater'} — Soundstage`
+    if (sources.size === 1 && feeds.length === 1) document.title = `${feeds[0].name} — Soundstage`
+    else if (sources.size > 1) document.title = 'Theater — Soundstage'
   }
 
   // Same-origin DOM handoff only; neither IPC nor a message listener.

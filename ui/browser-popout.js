@@ -67,7 +67,7 @@ export function createBrowserPopout(detached, warn) {
       life: new AbortController()
     }))
     const changed = () => subset && feeds.some(f => !f.track || !subset.current(f.id, f.track))
-    const view = {feeds, close, remove}
+    const view = {feeds, close, remove, get live() { return live }}
     let live = false, dropped = false
     views.add(view)
 
@@ -120,5 +120,5 @@ export function createBrowserPopout(detached, warn) {
   function reset() {
     for (const view of views) view.close()
   }
-  return {open, sync, reset}
+  return {open, sync, reset, get count() { return [...views].filter(view => view.live).length }}
 }

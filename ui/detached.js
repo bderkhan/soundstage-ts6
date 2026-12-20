@@ -8,7 +8,12 @@ const viewerURL = () => new URL(document.documentElement.hasAttribute('data-popo
 // subset object. A single feed's onPopout selection is partial: never sync
 // other windows from it. A subset shows only its pinned tracks: it drops a
 // stream that ends or is replaced and never takes on another one.
-export function createDetached() {
+//
+// A feed that lost its connection does not close the window that shows it:
+// the window stays where it is, says what happened and shows the new picture
+// after Retry. A subset window cannot take a new track, so it still drops it.
+// retry(id) and probe(id) act on the main window's one connection.
+export function createDetached({ retry, probe } = {}) {
   const windows = new Map()
 
   function close(id) {
@@ -29,11 +34,13 @@ export function createDetached() {
       if (!track || (subset && !subset.current(key, track))) continue
       feeds.push({ id: key, name, track })
     }
-    if (entry.child.closed || !feeds.length) return close(id)
+    const holding = new Map(subset ? [] : [...selection.holding ?? []]
+      .filter(([key, { phase }]) => (id === null || id === key) && phase !== 'ended'))
+    if (entry.child.closed || (!feeds.length && !holding.size)) return close(id)
     // A subset window owns its spotlight once shown; later syncs leave it.
     const spotlight = subset && entry.shown ? undefined : selection.spotlightId
     if (entry.render) {
-      entry.render(feeds, spotlight)
+      entry.render(feeds, spotlight, { holding, probe, retry: subset ? undefined : retry })
       entry.shown = true
     } else entry.pending = selection
   }
@@ -75,5 +82,5 @@ export function createDetached() {
   function reset() {
     for (const id of windows.keys()) close(id)
   }
-  return { open, sync, reset }
+  return { open, sync, reset, get count() { return [...windows.values()].filter(entry => !entry.child.closed).length } }
 }
