@@ -111,7 +111,10 @@ export class Ear {
   // nothing it said can be in this frame. `seq`: its packet number, when
   // known (places it on the sender's own 20 ms grid). Returns {k, voiced, echo}.
   hear(t, rms, out = null, seq) {
-    const k = Number.isInteger(seq) ? this.heard.place(t, seq, rms) : this.heard.push(t, rms)
+    // A frame that lost its number on a speaker already on the packet grid
+    // stays on it (next number), never back on arrival time.
+    const k = Number.isInteger(seq) ? this.heard.place(t, seq, rms)
+      : this.heard.seq !== undefined ? this.heard.place(t, (this.heard.seq + 1) & 0xffff, rms) : this.heard.push(t, rms)
     this.#noise(rms)
     const voiced = rms > Math.max(ABS, this.floor * OVER)
     this.k = k

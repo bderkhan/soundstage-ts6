@@ -99,8 +99,9 @@ function decoderFor(a, agent, key) {
   d.codec = new AudioDecoder({
     output: frame => {
       try {
-        const seq = d.seqs.get(frame.timestamp)
-        d.seqs.delete(frame.timestamp)
+        // By 20 ms frame index: the decoder hands timestamps back rounded (279999 for 280000).
+        const at = Math.round(frame.timestamp / 20000), seq = d.seqs.get(at)
+        d.seqs.delete(at)
         const f = new Float32Array(frame.numberOfFrames)
         frame.copyTo(f, {planeIndex: 0, format: 'f32-planar'})
         const pcm = toInt16(d.res.process(f))
@@ -145,7 +146,7 @@ function flushHeld(a, key, d, skip) {
 }
 function decodeOne(a, key, d, data, seq) {
   if (!data.length || a.decoders.get(key) !== d) return
-  d.seqs.set(d.ts += 20000, seq)
+  d.seqs.set((d.ts += 20000) / 20000, seq)
   if (d.seqs.size > 64) d.seqs.delete(d.seqs.keys().next().value)
   try { d.codec.decode(new EncodedAudioChunk({type: 'key', timestamp: d.ts, data})) } catch { dropDecoder(a, key) }
 }
