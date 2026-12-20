@@ -23,7 +23,7 @@
 <link rel="stylesheet" href="menus.css">
 <link rel="stylesheet" href="soundboard.css">
 <link rel="stylesheet" href="ts-icons.css"><link rel="stylesheet" href="invites.css"><link rel="stylesheet" href="server-branding.css"><link rel="stylesheet" href="profile-depth.css"><link rel="stylesheet" href="streamer-settings.css">
-<link rel="stylesheet" href="theater.css"><link rel="stylesheet" href="call.css"><link rel="stylesheet" href="channel-tree.css"><link rel="stylesheet" href="rich-message.css"><link rel="stylesheet" href="chat-extras.css"><link rel="stylesheet" href="diagnostics.css"><link rel="stylesheet" href="whisper.css"><link rel="stylesheet" href="mic-test.css"><link rel="stylesheet" href="updater.css"><link rel="stylesheet" href="overlay-settings.css"><link rel="stylesheet" href="chat-search.css"><link rel="stylesheet" href="user-pop.css"><link rel="stylesheet" href="user-audio.css"><link rel="stylesheet" href="recorder.css"><link rel="stylesheet" href="qol.css"><link rel="stylesheet" href="appearance.css"><link rel="stylesheet" href="streamer-mode.css"><link rel="stylesheet" href="editor/editor-imovie.css"><link rel="stylesheet" href="admin-auth.css"><link rel="stylesheet" href="settings-search.css"><link rel="stylesheet" href="shell-nav.css"><script src="appearance.js"></script><script type="module" src="app.js"></script></head>
+<link rel="stylesheet" href="theater.css"><link rel="stylesheet" href="call.css"><link rel="stylesheet" href="channel-tree.css"><link rel="stylesheet" href="rich-message.css"><link rel="stylesheet" href="chat-extras.css"><link rel="stylesheet" href="diagnostics.css"><link rel="stylesheet" href="whisper.css"><link rel="stylesheet" href="whisper-sets.css"><link rel="stylesheet" href="mic-test.css"><link rel="stylesheet" href="updater.css"><link rel="stylesheet" href="overlay-settings.css"><link rel="stylesheet" href="chat-search.css"><link rel="stylesheet" href="user-pop.css"><link rel="stylesheet" href="user-audio.css"><link rel="stylesheet" href="recorder.css"><link rel="stylesheet" href="qol.css"><link rel="stylesheet" href="appearance.css"><link rel="stylesheet" href="streamer-mode.css"><link rel="stylesheet" href="editor/editor-imovie.css"><link rel="stylesheet" href="admin-auth.css"><link rel="stylesheet" href="settings-search.css"><link rel="stylesheet" href="shell-nav.css"><script src="appearance.js"></script><script type="module" src="app.js"></script></head>
 <body>
 <main tabindex="-1" data-sh="home">
   <!-- Wave 028 Home shell (wave028-ux contract A + U3): the rail is always
@@ -108,12 +108,16 @@
   <aside id="sideFiles" class="sn-col" hidden></aside>
   <aside id="soundboard" class="sn-col" aria-label="Sounds" hidden></aside>
   <dialog id="whisperPanel" aria-labelledby="whisperTitle" aria-describedby="whisperHelp">
-    <div class="whisperHead"><h2 id="whisperTitle">Whisper list</h2><button id="whisperClose" aria-label="Close whisper list">×</button></div>
+    <div class="whisperHead"><h2 id="whisperTitle">Whisper</h2><button id="whisperClose" aria-label="Close whisper">×</button></div>
+    <div class="whisperBody">
+    <section id="whisperSets" aria-labelledby="whisperSetsTitle"></section>
+    <h3 class="whisperSub">Whisper list</h3>
     <p id="whisperHelp">Hold <kbd id="whisperKeyName"></kbd> to talk only to who is checked here, in any channel. Your channel won't hear you. Needs an unmuted microphone. Cleared when you disconnect; anyone who leaves, reconnects or is renamed drops off.</p>
     <div class="whisperKey"><span>Push-to-whisper key</span><button id="whisperRebind" aria-pressed="false" aria-describedby="whisperKeyState">Change key</button></div>
     <p id="whisperKeyState" role="status"></p>
     <fieldset><legend>Members</legend><div id="whisperPeopleList"></div><p id="whisperLimit" hidden>Up to 32 members.</p></fieldset>
     <fieldset><legend>Channels</legend><div id="whisperRoomList"></div></fieldset>
+    </div>
     <div class="whisperFoot"><button id="whisperClear">Clear list</button><button id="whisperDone" class="primary">Done</button></div>
   </dialog>
 </main>

@@ -165,6 +165,7 @@ Press **Ctrl+/** or **?** inside Soundstage for the complete interactive shortcu
 | Anywhere | **Esc** | Close the nearest menu, sheet, viewer, or panel (never disconnects or closes editor tab) |
 | Voice | **Right Ctrl** (rebindable, in-app or global) | Push to talk (supports Mouse 3/4/5 with Global hold keys) |
 | Voice | **Right Alt** (rebindable, in-app or global) | Push to whisper to your whisper list |
+| Voice | Your choice per set (Keybinds > Whisper sets) | Hold to whisper to a saved set of people and rooms, like Squad |
 | Chat | **Enter** · **Shift+Enter** · **Ctrl+E** · **Ctrl+F** | Send · new line · offline emoji picker · search conversation |
 | Members, channels, tiles | **Shift+F10** | Open context menu (same as right-click; Home jumps to volume slider) |
 | Canvas (tile focused) | **Arrows** · **Shift+Arrows** · **PgUp/PgDn** | Move 10 px · resize 10 px · reorder z-stack |

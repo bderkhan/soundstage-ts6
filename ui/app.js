@@ -19,6 +19,7 @@ import {mountEmoji} from './emoji.js'
 import {createDiagnostics,badges,ptt} from './diagnostics.js'
 import {createModeration} from './moderation.js'
 import {createWhisper} from './whisper.js'
+import {mountWhisperSets} from './whisper-sets-ui.js' // [lane-whisper]
 import {createTalkRequest} from './talk-request.js' // [lane-talk]
 import {createServerAdmin} from './server-admin.js'
 import {createClipThat} from './clip-that.js'
@@ -745,7 +746,8 @@ const userPop=createUserPop({api,state:()=>state,avatar,server:()=>servers.curre
 const search=createChatSearch({$,current:()=>({state,room}),visible:()=>main.dataset.sh==='connected' && !$('conversation').hidden,changed:()=>reader.check()})
 // First unread / Latest and the New messages line (Wave 029).
 const reader=createUnread({$,current:()=>({room}),searching:()=>search.busy,changed:()=>{ if(state) channels() }})
-const whisper=createWhisper({api,warn,activity:speaking,voice:()=>voice,state:()=>state,pttCode:()=>ptt.code})
+const whisper=createWhisper({api,warn,activity:speaking,voice:()=>voice,state:()=>state,pttCode:()=>ptt.code,
+  server:()=>servers.current?.key ?? null,changed:()=>{ if(state) voicePanel() }})
 // [lane-talk] Moderated voice: Listen only + Request to speak (ui/talk-request.js).
 const talk=createTalkRequest({api,warn,state:()=>state,inVoice:()=>inVoice && !voiceBusy})
 // [lane-pins] Pins for this conversation: My pins on this device, Shared
@@ -754,7 +756,9 @@ pins=createPins({api,$,warn,current:()=>({state,room,endpoint:servers.current?.k
 extras.onPin({can:()=>pins.canPin(),pin:m=>pins.pinMessage(m)})
 // Global hold keys: push to talk / whisper from other apps ('global' hold source).
 mountHotkeys({api,voice:()=>voice,whisper})
-mountKeybinds({whisperKey:()=>whisper.key,desktop})
+const keybinds=mountKeybinds({whisperKey:()=>whisper.key,desktop})
+// [lane-whisper] Named whisper sets: Whisper panel, Settings > Keybinds, editor.
+mountWhisperSets({whisper,keybinds,state:()=>state})
 const micTest=createMicTest({voice:()=>voice})
 // Local recording (call bar and voice dock): opt-in, announced to the server.
 const recorder=createRecorder({api,voice:()=>voice,warn,buttons:[$('record'),$('callRecord')]})
@@ -883,7 +887,7 @@ async function start(record,save,send,{muted=false}={}){
   }else if(voice){
     servers.connected(record,save)
     // The first roster may have rendered before the shell knew the server.
-    if(state) servers.where(state.channels.find(c=>c.id===state.channel)?.name ?? '',state.server)
+    if(state){ servers.where(state.channels.find(c=>c.id===state.channel)?.name ?? '',state.server); whisper.update(state) } // [lane-whisper] its sets are saved per server
     main.focus()
     defaultChannel()
     // Browse by default: connected, listed, sound off. "Join voice right
@@ -1373,11 +1377,15 @@ function voicePanel(ch=state?.channels.find(c=>c.id===state.channel)){
   const name=ch?.name || 'Voice', vp=$('voicePanel')
   const s=voiceBusy && !inVoice ? 'joining' : inVoice ? 'live' : 'browse'
   vp.dataset.state=s
-  const head={live:'In voice',joining:'Joining voice…',browse:'Not in voice'}[s]
+  // [lane-whisper] While a whisper key is down this says who hears you instead.
+  const to=s==='live' ? whisper.destination : null
+  vp.dataset.whisper=to?.phase ?? ''
+  const head=to?.head ?? {live:'In voice',joining:'Joining voice…',browse:'Not in voice'}[s]
   if($('ping').textContent!==head) $('ping').replaceChildren(icon(s==='live'?'bars':'speakerOff'),head)
-  const sub=s==='browse' ? `Chatting in #${ch?.name || 'channel'}` : name
+  const sub=to ? to.where : s==='browse' ? `Chatting in #${ch?.name || 'channel'}` : name
   if($('where').textContent!==sub) $('where').textContent=sub
   connectionTitle()
+  if(to) $('connection').title=to.title
 }
 // Browsing, the strip's tooltip is the honesty note: other TeamSpeak apps
 // draw you in the channel with sound off.
