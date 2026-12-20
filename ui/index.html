@@ -17,6 +17,7 @@
 <link rel="stylesheet" href="offline-messages.css">
 <link rel="stylesheet" href="soundpack.css">
 <link rel="stylesheet" href="unread.css">
+<link rel="stylesheet" href="composer.css">
 <link rel="stylesheet" href="ai-agents.css">
 <link rel="stylesheet" href="ai-v2.css">
 <link rel="stylesheet" href="hotkeys-settings.css">
@@ -102,7 +103,7 @@
       <div id="messages" role="log"></div>
       <div id="broadcastDenied" role="alert" hidden><div class="deniedText"><b>Only server admins can broadcast to the whole server.</b><span>Your message was not sent. It is still in the box below.</span></div><button type="button" id="deniedSwitch" class="primary"></button><button type="button" id="deniedDismiss" aria-label="Dismiss" title="Dismiss"></button></div>
       <div id="composeScope" hidden><span id="composeScopeText">Server broadcast · Admin permission required on most servers</span><button type="button" id="scopeSwitch"></button></div>
-      <form id="composer"><button type="button" id="attach" hidden></button><textarea rows="1" maxlength="1024" id="text" required aria-label="Message" title="Enter to send · Shift+Enter for a new line"></textarea><button id="send">Send</button></form><div id="typing" role="status" aria-live="polite"></div>
+      <form id="composer"><button type="button" id="attach" hidden></button><textarea rows="1" id="text" required aria-label="Message" title="Enter to send · Shift+Enter for a new line"></textarea><button id="send">Send</button></form><div id="typing" role="status" aria-live="polite"></div>
   </div>
   <aside class="members sn-col" id="members" aria-labelledby="onlineText" hidden><header id="online" class="sn-colhd"><h2 id="onlineText">People</h2><small id="onlineCount"></small></header><div id="people"></div></aside>
   <aside id="sideFiles" class="sn-col" hidden></aside>

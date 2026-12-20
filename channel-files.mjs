@@ -59,7 +59,8 @@ export async function regular(path) {
   } catch (err) { await file.close(); throw err }
 }
 const same=(a,b)=>a.dev===b.dev && a.ino===b.ino && a.size===b.size && a.mtimeNs===b.mtimeNs
-async function upload(job, path, password, expected) {
+// folder: '/' or a checked folder of job.channel ('/clips').
+async function upload(job, path, password, expected, folder='/') {
   const {file,stat,size}=await regular(path)
   try {
     // A dropped file was confirmed by name and size: send exactly that file.
@@ -69,7 +70,7 @@ async function upload(job, path, password, expected) {
     const options=job.options(name,size)
     const source=file.createReadStream({autoClose:false,end:size-1})
     try {
-      await uploadFile(job.client,job.channel,'/'+name,source,{...options,password,size,overwrite:false,resume:false})
+      await uploadFile(job.client,job.channel,(folder==='/'?'':folder)+'/'+name,source,{...options,password,size,overwrite:false,resume:false})
     } finally { source.destroy() }
     return {name}
   } finally { await file.close() }
@@ -300,6 +301,9 @@ export async function uploadInternal(session,cid,path,data,{password,signal,size
   }
 }
 
+// Soundstage's own shared lists (pins.mjs) are never an upload destination.
+const reserved=folder=>folder==='/.soundstage' || folder.startsWith('/.soundstage/')
+
 export function installChannelFiles({win,trusted}) {
   let scope, running
   function reset() {
@@ -317,9 +321,21 @@ export function installChannelFiles({win,trusted}) {
     }
     return scope.id
   }
+  // Where an upload goes: {channel, folder} as the page named it on the
+  // button, checked here (a channel that exists, a plain path), or the top of
+  // the channel you are in. `label` is what the picker and the card say.
+  function destination(current,to) {
+    const view=current.session.client.view
+    const id=to===undefined ? current.channel : typeof to?.channel==='string' && /^\d{1,20}$/.test(to.channel) ? BigInt(to.channel) : undefined
+    const ch=id && view.channel(id)
+    if (!ch) throw new FileNotice('That channel no longer exists.')
+    const folder=to===undefined || to.folder==='/' ? '/' : serverPath(to.folder)
+    if (reserved(folder)) throw new FileNotice('Soundstage keeps its shared lists in this folder. Choose another one.')
+    return {channel:ch.id,folder,name:ch.name,locked:!!ch.hasPassword,label:`#${ch.name}${folder==='/'?'':' / '+folder.slice(1).split('/').join(' / ')}`}
+  }
   // A room join doesn't authorize file commands. Never put a password on
   // the session, scope, progress events or file references.
-  async function run(job, current, op, entry, password) {
+  async function run(job, current, op, entry, password, to) {
     try {
       job.check()
       if (op==='list') return await list(job,current,password)
@@ -328,14 +344,16 @@ export function installChannelFiles({win,trusted}) {
         let path=entry?.path
         if (!entry) {
           current.drop=undefined
-          const result=await dialog.showOpenDialog(win,{title:`Upload to ${channelName}`,buttonLabel:'Upload',properties:['openFile','dontAddToRecent']})
+          const result=await dialog.showOpenDialog(win,{title:`Upload to ${to.label}`,buttonLabel:'Upload',properties:['openFile','dontAddToRecent']})
           job.check()
           if (result.canceled || result.filePaths.length!==1) return {cancelled:true,picker:true}
           path=result.filePaths[0]
         }
-        const uploaded=await upload(job,path,password,entry?.stat)
+        const uploaded=await upload(job,path,password,entry?.stat,to.folder)
         job.check()
         job.committing=true
+        // The scope's own list is the top of the channel you are in.
+        if (to.channel!==current.channel || to.folder!=='/') return uploaded
         try {return {...uploaded,...await list(job,current,password)}}
         catch {return uploaded} // Upload may be allowed without browse access.
       }
@@ -346,6 +364,7 @@ export function installChannelFiles({win,trusted}) {
     } catch (err) {
       // A confirmed drop stays staged only while its channel password is asked.
       if (err.code===ErrorCode.ChannelInvalidPassword) {job.keep=true;return {needsPassword:true}}
+      if (op==='upload' && missing(err)) return {error:`${to.label} no longer exists. List the files again.`}
       return job.signal.aborted ? {cancelled:true} : {error:message(err)}
     } finally {
       running=undefined
@@ -354,19 +373,20 @@ export function installChannelFiles({win,trusted}) {
   }
   // Only the preload's native drop handoff stages a file. Its path stays in
   // memory with this channel scope and is never returned to the page.
-  async function stage(current, path) {
+  async function stage(current, path, dest) {
     current.drop=undefined
     if (typeof path!=='string' || !path || path.length>32767) return {error:'Drop a file saved on this computer.'}
     try {
+      const to=destination(current,dest)
       const {file,stat,size}=await regular(path)
       await file.close()
       if (scope!==current || !current.session.live || current.session.client.channelID!==current.channel) return {error:'Channel changed. Reopen Files.'}
       const ref=randomUUID()
-      current.drop={ref,path,stat}
-      return {ref,name:basename(path),size,channel:current.session.client.view.channel(current.channel)?.name || 'current channel',locked:current.locked}
+      current.drop={ref,path,stat,to}
+      return {ref,name:basename(path),size,channel:to.name,label:to.label,locked:to.locked}
     } catch (err) { return {error:message(err)} }
   }
-  ipcMain.handle('channel-files',(e,op,id,ref,password)=>{
+  ipcMain.handle('channel-files',(e,op,id,ref,password,dest)=>{
     const current=scope
     if (!trusted(e) || !current || current.id!==id || !current.session.live || !current.channel ||
         current.channel!==current.session.client.channelID) return {error:'Channel changed. Reopen Files.'}
@@ -380,16 +400,19 @@ export function installChannelFiles({win,trusted}) {
       return {}
     }
     if (running) return {error:'Finish the current file request first.'}
-    if (op==='drop') return password===undefined ? stage(current,ref) : {error:'Drop the file again.'}
+    if (op==='drop') return password===undefined ? stage(current,ref,dest) : {error:'Drop the file again.'}
     // Uploads take no path: the native picker, or this scope's staged drop.
     const entry=op!=='upload' ? current.entries.get(ref) : ref===undefined ? undefined : current.drop?.ref===ref ? current.drop : null
     if (entry===null) return {error:'Drop the file again.'}
     if (op!=='list' && op!=='upload' && !(op==='download' && entry)) return {error:'Refresh the list and select a file.'}
+    // A dropped file goes where its card said, whatever is browsed by now.
+    let to
+    if (op==='upload') try { to=entry?.to ?? destination(current,dest) } catch (err) { return {error:message(err)} }
     const controller=new AbortController(), {signal}=controller
-    const job=running={client:current.session.client,channel:current.channel,signal,controller,
+    const job=running={client:current.session.client,channel:to?.channel ?? current.channel,signal,controller,
       check(){
         signal.throwIfAborted()
-        if (scope!==current || !current.session.live || this.client.channelID!==this.channel) throw new FileNotice('Channel changed.')
+        if (scope!==current || !current.session.live || this.client.channelID!==current.channel) throw new FileNotice('Channel changed.')
       },
       options(name,total){
         let last=-Infinity
@@ -403,7 +426,7 @@ export function installChannelFiles({win,trusted}) {
         return {signal,timeoutMs:15000,idleTimeoutMs:15000,trace:{progress}}
       }
     }
-    job.done=run(job,current,op,entry,password)
+    job.done=run(job,current,op,entry,password,to)
     return job.done
   })
   return {bind,reset}

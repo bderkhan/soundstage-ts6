@@ -143,8 +143,17 @@
 /* The Files column takes the call view's side slot, like the side chat. */
 main.withFiles{--side:var(--ml-w)}
 #sideFiles{grid-area:1/4/-1;position:relative;box-shadow:inset 1px 0 var(--oa-rule);color:var(--oa-ink);font-size:var(--oa-t-14)}
-/* Head: Files, #channel, Upload, × (.sn-colhd in shell-nav.css). */
-#sideFiles>.hd #mlUpload{margin-left:auto}
+/* Head: Files, #channel, × (.sn-colhd in shell-nav.css). */
+#sideFiles>.hd .sideClose{margin-left:auto}
+/* Upload, under the head: the button names the room and folder it uploads
+   to, the line below says who can open it there. */
+.ml-updest{flex:none;display:grid;gap:4px;padding:10px 14px 0}
+#sideFiles #mlUpload{justify-self:start;max-width:100%;min-width:0}
+#mlUpload>.ic{flex:none}
+.ml-updest__lbl,.ml-upempty>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ml-updest__who{overflow-wrap:anywhere}
+.ml-updest__who:empty{display:none}
+.ml-upempty{max-width:100%}
 #sideFiles .oa-icbtn{padding:0}
 #sideFiles .oa-icbtn .ic{width:18px;height:18px}
 #sideFiles .oa-btn{padding:0 14px}

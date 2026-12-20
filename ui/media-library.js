@@ -4,8 +4,9 @@
 //
 // Network: a listing is mediaLibrary('scan') (file lists only, never a
 // transfer). A file is downloaded only when the user opens it on the stage
-// or saves it. Uploads go through stage.files('upload') into the channel you
-// are in. Names and every server string are rendered as text nodes.
+// or saves it. Uploads go through stage.files('upload') into the folder that
+// is open here, the one its button names; a file dropped on the chat goes to
+// the top of that channel's Files. Names and every server string are rendered as text nodes.
 import {output} from './output.js'
 
 const GESTURE='Select the button again to continue.'
@@ -293,7 +294,7 @@ function nativePlayer(node){
   return player
 }
 
-export function createMediaLibrary({api,warn,layout,server,people,channels}){
+export function createMediaLibrary({api,warn,layout,server,people,channels,room=()=>here?.id}){
   const $=id=>document.getElementById(id)
   const column=$('sideFiles'), stage=$('mlStage'), chat=$('conversation'), hint=$('fileDropHint')
   const ask=(op,arg)=>api.mediaLibrary(op,arg).then(r=>r && typeof r==='object'?r:{error:'File request failed. Try again.'},()=>({error:'File request failed. Try again.'}))
@@ -318,11 +319,15 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
   const titleEl=el('h2',{id:'mlTitle',text:'Files'}), ctxEl=el('small',{id:'mlContext'})
   const uploadBtn=el('button',{type:'button',class:'oa-icbtn',id:'mlUpload','aria-label':'Upload a file',title:'Upload a file'},ic('upload'))
   uploadBtn.onclick=()=>upload()
+  // The button says where the file goes; who can read it stands under it.
+  const upLabel=el('span',{class:'ml-updest__lbl'}), upWho=el('span',{class:'oa-hint ml-updest__who'})
+  uploadBtn.className='oa-btn oa-btn--sm'; uploadBtn.removeAttribute('title'); uploadBtn.append(upLabel)
+  const upRow=el('div',{class:'ml-updest'},uploadBtn,upWho)
   column.setAttribute('aria-labelledby','mlTitle')
   column.classList.add('chat','ml')
   const closeBtn=el('button',{type:'button',class:'oa-icbtn sideClose',id:'mlClose','aria-label':'Close files',title:'Close files (Esc)'},ic('x','icon'))
   closeBtn.onclick=()=>layout.close?.()
-  const head=el('div',{class:'hd sn-colhd'},titleEl,ctxEl,uploadBtn,closeBtn)
+  const head=el('div',{class:'hd sn-colhd'},titleEl,ctxEl,closeBtn)
   const dropCard=el('form',{class:'ml-drop',hidden:true,'aria-labelledby':'mlDropTitle'})
   const askCard=el('form',{class:'ml-drop ml-pw-ask',hidden:true,autocomplete:'off'})
   // Space block
@@ -375,7 +380,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
   const stateEl=el('div',{class:'ml-state',hidden:true})
   const foot=el('div',{class:'ml-foot',id:'mlFoot',hidden:true})
   const resultEl=el('div',{class:'ml-result',id:'mlResult',hidden:true})
-  column.replaceChildren(head,dropCard,askCard,space,note,filter,listEl,stateEl,foot,resultEl,say)
+  column.replaceChildren(head,dropCard,askCard,upRow,space,note,filter,listEl,stateEl,foot,resultEl,say)
 
 
   // ---- menus (popover, positioned under their button)
@@ -545,8 +550,27 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
     refresh.title=refresh.ariaLabel=list?`Listed at ${clock(list.at)}. List again`:'List files'
     refresh.disabled=busy==='scan' || busy==='delete'
     whereBtn.disabled=busy==='delete'
-    uploadBtn.disabled=!scope || !!transfer || !!drop || uploading
-    uploadBtn.title=uploadBtn.ariaLabel=here?`Upload a file to ${here.name}`:'Upload a file'
+    paintUpload()
+  }
+  // ---- where an upload goes: the folder open here, or the top of the
+  // channel shown ("Every channel": the one you are in). One rule for the
+  // button, the picker, the empty list and a drop on this column.
+  const RESERVED='/.soundstage'
+  function dest(){
+    const channel=at?.channel ?? (viewing==='all' ? here?.id : viewing ?? here?.id)
+    return channel ? {channel,folder:at?.path ?? '/'} : null
+  }
+  const top=()=>here ? {channel:here.id,folder:'/'} : null
+  const roomName=to=>channels().find(c=>c.id===to?.channel)?.name || (to?.channel===here?.id && here?.name) || 'channel'
+  const destText=to=>to ? `#${roomName(to)}${to.folder==='/'?'':' / '+to.folder.slice(1).split('/').map(safe).join(' / ')}` : 'a channel'
+  const audience=to=>`Anyone who can read #${roomName(to)}’s files`
+  const reserved=to=>to?.folder===RESERVED || !!to?.folder.startsWith(RESERVED+'/')
+  function paintUpload(){
+    const to=dest(), own=reserved(to), text=own?'Can’t upload here':`Upload to ${destText(to)}`
+    if(upLabel.textContent!==text) upLabel.textContent=text
+    uploadBtn.title=text; uploadBtn.setAttribute('aria-label',text)
+    upWho.textContent=own?'Soundstage keeps its shared lists in this folder.':to?`${audience(to)} can open it.`:''
+    uploadBtn.disabled=!scope || !to || own || !!transfer || !!drop || uploading
   }
   function renderFilter(){
     for(const s of segs){ const on=s.dataset.kind===kind; s.setAttribute('aria-checked',String(on)); s.tabIndex=on?0:-1 }
@@ -610,12 +634,11 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
     if(status==='hidden') return el('div',{class:'oa-empty'},el('h3',{text:`You can’t see files in ${name}`}),el('p',{text:'The server doesn’t let your group browse files in this channel. A server admin can change that.'}))
     if(status==='error') return el('div',{class:'oa-empty'},el('h3',{text:'The list didn’t load'}),el('p',{class:'oa-err'},ic('circle-alert'),scanError || 'File request failed. Try again.'),el('button',{type:'button',class:'oa-btn',onclick:()=>scan()},ic('refresh'),'List again'))
     if(status==='empty'){
-      const up=viewing===here?.id || viewing==='all'
       const others=viewing==='all' ? notListed() : []
       return el('div',{class:'oa-empty'},el('h3',{text:viewing==='all'?(others.length?'No files in the channels you can list':'No files on this server yet'):`No files in ${name} yet`}),
-        el('p',{text:'Files shared in this channel show up here. Drop a file on the chat, or upload one.'}),
+        el('p',{text:'Files shared in this channel show up here. Drop a file here, or upload one.'}),
         others.length>0 && el('p',{class:'oa-hint',id:'mlNotListed',text:`Not listed: ${others.join('; ')}.`}),
-        up && el('button',{type:'button',class:'oa-btn oa-btn--primary',onclick:()=>upload()},ic('upload'),'Upload a file'),
+        dest() && el('button',{type:'button',class:'oa-btn oa-btn--primary ml-upempty',title:`Upload to ${destText(dest())}`,onclick:()=>upload()},ic('upload'),el('span',{text:`Upload to ${destText(dest())}`})),
         el('p',{class:'oa-hint',text:'Uploading needs permission on this server.'}))
     }
     return null
@@ -936,39 +959,40 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
   function clearDrop(){ if(drop?.ref) discard(drop.ref); drop=null; dropCard.hidden=true; renderSpace() }
   function clearAsk(){ if(pending?.op==='upload' && pending.ref) discard(pending.ref); pending=null; askCard.hidden=true }
   function notify(text,relist=false){ if(!shown) return warn(text); footMsg={text,relist}; renderFoot() }
-  function promptPassword(ref,failed){
+  function promptPassword(ref,failed,to){
     clearAsk()
-    pending={op:'upload',ref}
+    pending={op:'upload',ref,to}
     const input=el('input',{type:'password',maxLength:256,autocomplete:'off',required:true,'aria-label':'Channel password'})
-    askCard.replaceChildren(el('h3',{text:`Uploading to ${here?.name ?? 'this channel'} needs the channel password`}),
+    askCard.replaceChildren(el('h3',{text:`Uploading to ${destText(to)} needs the channel password`}),
       el('div',{class:'ml-pw'},el('span',{class:'oa-input'},input),el('button',{class:'oa-btn oa-btn--primary',type:'submit'},ref?'Upload':'Choose file…')),
       failed?el('p',{class:'oa-err',role:'alert'},ic('circle-alert'),'Incorrect channel password. Try again.'):'',
       el('p',{text:'Used for this upload only. Soundstage doesn’t save it.'}),
       el('div',{class:'acts'},el('button',{type:'button',class:'oa-btn oa-btn--quiet oa-btn--sm',onclick:()=>{ clearAsk(); notify('Cancelled. Nothing was sent.') }},'Cancel')))
-    askCard.onsubmit=e=>{ e.preventDefault(); const p=pending, pw=input.value; input.value=''; if(!p) return; pending=null; askCard.hidden=true; void upload(p.ref,pw) }
+    askCard.onsubmit=e=>{ e.preventDefault(); const p=pending, pw=input.value; input.value=''; if(!p) return; pending=null; askCard.hidden=true; void upload(p.ref,pw,p.to) }
     askCard.hidden=false
     input.focus()
   }
   let lateUpload=null   // a name uploaded while the list could not be re-read
-  async function upload(ref,password){
-    if(!scope || uploading || transfer) return
+  async function upload(ref,password,to=dest()){
+    if(!scope || uploading || transfer || !to || reserved(to)) return
     // The picker opens first, in this press; the column follows.
     const id=scope, mine=gen
     uploading=true; footMsg=null
-    const answer=api.files('upload',id,ref,password)
+    const answer=api.files('upload',id,ref,password,to), place=destText(to)
     if(!shown) layout.show(true)
     renderSpace(); renderFoot()
     let r
     try { r=await answer } catch { r={error:'File request failed. Try again.'} }
     if(scope!==id || mine!==gen) return
     uploading=false; transfer=null
-    if(r.needsPassword){ render(); return promptPassword(ref,password!==undefined) }
+    if(r.needsPassword){ render(); return promptPassword(ref,password!==undefined,to) }
     if(r.error) notify(r.error)
     else if(r.cancelled) notify(r.picker?'Cancelled. Nothing was sent.':'Upload cancelled. List again to check for a partial file. Ask a channel admin to remove it before retrying.',!r.picker)
     else {
-      const name=r.name, text=`Uploaded ${safe(name)} to ${here?.name ?? 'this channel'}.`
-      if(viewing!==here?.id && viewing!=='all'){ viewing=here?.id ?? viewing; list=null }
-      lateUpload={name,channel:here?.id}
+      const name=r.name, text=`Uploaded ${safe(name)} to ${place}.`
+      // Show it where it went (a drop on the chat may be another channel's).
+      if(viewing!==to.channel && viewing!=='all'){ viewing=to.channel; at=null; list=null }
+      lateUpload={name,...to}
       if(await scan()) notify(text)
       else notify(text+' List again to see it.',true)
     }
@@ -978,7 +1002,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
   function markUploaded(){
     const u=lateUpload
     if(!u) return
-    const e=entries().filter(x=>x.channel===u.channel && x.folder==='/' && x.name===u.name).sort((a,b)=>(b.modified||0)-(a.modified||0))[0]
+    const e=entries().filter(x=>x.channel===u.channel && x.folder===u.folder && x.name===u.name).sort((a,b)=>(b.modified||0)-(a.modified||0))[0]
     if(!e) return
     lateUpload=null
     const k=keys.get(e.ref)
@@ -991,12 +1015,16 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
     const zone=blocked ? null : shown ? column : !chat.hidden && chat.contains(e.target) ? chat : null
     if(!files) return {zone,editable,text:zone && !editable && types.includes('text/uri-list') ? 'Only files from your computer can be uploaded. Links aren’t shared.' : ''}
     if(blocked) return {files,text:''}
-    const channel=visible ? `#${here?.name ?? 'channel'}` : ''
+    const channel=visible ? `#${here?.name ?? 'channel'}` : '', to=zone===column ? dest() : top()
     if(!zone) return {files,text:channel ? `Drop on the ${channel} chat or Files to upload.` : 'Open your voice channel chat to share a file.'}
-    if(!channel) return {zone,files,text:'Private messages can’t receive files.\nOpen your voice channel chat to share one.'}
+    if(!channel || !to) return {zone,files,text:'Open a channel chat to share a file.'}
+    // A channel file is never a private attachment: refuse on a DM or the
+    // broadcast, and say where it could go instead.
+    if(zone===chat && room()!==here?.id) return {zone,files,text:`${String(room()).startsWith('dm:')?'Private messages':'Server broadcasts'} can’t carry files.\nOpen ${channel} to share one with that channel.`}
+    if(zone===column && reserved(to)) return {zone,files,text:'Soundstage keeps its shared lists in this folder.\nOpen another folder to upload.'}
     if([...data.items].filter(i=>i.kind==='file').length>1) return {zone,files,text:'Drop one file at a time.'}
     if(uploading || transfer || drop || pending) return {zone,files,text:'Finish the current file request first.'}
-    return {zone,files,ok:true,text:`Drop to upload to ${channel}\nYou’ll confirm the file before it’s sent.`}
+    return {zone,files,to,ok:true,text:`Drop to upload to ${destText(to)}\nYou’ll confirm the file before it’s sent.`}
   }
   function mark(v={}){
     const zone=v.text && v.zone
@@ -1029,7 +1057,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
     if([...data.items].some(i=>i.webkitGetAsEntry?.()?.isDirectory)) return notify('Folders can’t be uploaded. Drop one file.')
     if(data.files.length!==1) return notify('Drop one file at a time.')
     // The preload hands over only this event's native file; call it now.
-    const id=scope, ticket=drop={id}, response=api.files('drop',id)
+    const id=scope, ticket=drop={id,to:v.to}, response=api.files('drop',id,undefined,undefined,v.to)
     if(!shown) layout.show(true)
     const name=el('bdi',{text:'…'}), size=el('dd',{text:'…'}), to=el('bdi',{text:'…'}), dnote=el('p'), send=el('button',{class:'oa-btn oa-btn--primary oa-btn--sm',type:'submit',disabled:true},'Upload')
     const cancel=el('button',{type:'button',class:'oa-btn oa-btn--sm'},'Cancel')
@@ -1042,7 +1070,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
       const t=drop
       if(!t?.ref || t.id!==scope || transfer) return
       drop=null; dropCard.hidden=true
-      void upload(t.ref)
+      void upload(t.ref,undefined,t.to)
     }
     response.then(result=>{
       if(drop!==ticket || scope!==id) return
@@ -1050,8 +1078,8 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
       ticket.ref=result.ref
       name.textContent=safe(result.name)
       size.textContent=`${bytes(result.size)} (${result.size.toLocaleString()} bytes)`
-      to.textContent=`#${result.channel} · channel files${serverName?' on '+serverName:''}`
-      dnote.textContent=result.locked?'Protected channel. You’ll be asked for its password for this upload.':'Visible to everyone with access to this channel.'
+      to.textContent=`${safe(result.label)} · Files${serverName?' on '+serverName:''}`
+      dnote.textContent=`${audience(v.to)} can open it.${result.locked?' You’ll be asked for the channel password for this upload.':''}`
       send.disabled=false
       cancel.focus()
     },()=>{ if(drop===ticket){ clearDrop(); notify('File request failed. Try again.') } })
@@ -1529,6 +1557,23 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
   column.hidden=true
   stage.hidden=true
   render()
-  return {update,reset,progress,toggle,column:column_,get shown(){ return shown },get viewing(){ return viewer.open },get available(){ return !!scope },closeViewer,
+  // A picture posted to chat names its file: show it in Files (listing only).
+  function reveal(name){
+    if(!here) return
+    const away=viewing!==here.id
+    if(away){ viewing=here.id; list=null; selected.clear(); result=null }
+    at=null; kind='all'
+    if(!shown) layout.show(true)
+    setQuery(String(name))
+    if(away || !list || !entries().some(e=>e.name===name)) void scan()
+  }
+  // A picture posted from chat is in this channel's Files now: list again if
+  // that is on screen (without a live press the list says it is out of date).
+  function posted(name){
+    if(!here || !shown || (viewing!==here.id && viewing!=='all')) return
+    lateUpload={name,channel:here.id,folder:'/'}
+    void scan({keep:true})
+  }
+  return {update,reset,progress,toggle,reveal,posted,column:column_,get shown(){ return shown },get viewing(){ return viewer.open },get available(){ return !!scope },closeViewer,
     escape(){ if(menuEl){ menuEl.hidePopover(); return true } if(selected.size){ clear(); return true } if(shown && at){ up(); return true } return false }}
 }

@@ -4,6 +4,9 @@ import { createHash, randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createStreamAdapter } from './streams.mjs'
 import { watchModeration } from './moderation.mjs'
+// Longest text message in UTF-8 bytes, channel, private and broadcast alike:
+// beta15 takes 8192 and answers 8193 with 1541 (ui/composer.js has the same).
+export const CHAT_BYTES = 8192
 
 const CONNECT_BUDGET = 18000
 const FLOOD_MARGIN = 250
@@ -282,11 +285,12 @@ export class Session {
       }
       return
     }
-    if (kind === 'chat' && typeof arg.text === 'string' && arg.text.trim() && Buffer.byteLength(arg.text)<=1024) {
-      if (arg.room === String(c.channelID)) return sendChannelMessage(c,arg.text)
-      if (arg.room === 'server') return sendServerMessage(c,arg.text)
+    if (kind === 'chat' && typeof arg.text === 'string' && arg.text.trim() && Buffer.byteLength(arg.text)<=CHAT_BYTES) {
+      const {onSent} = arg // chat.mjs: told when the line was written
+      if (arg.room === String(c.channelID)) return sendChannelMessage(c,arg.text,{onSent})
+      if (arg.room === 'server') return sendServerMessage(c,arg.text,{onSent})
       const id = this.bound(arg)
-      if (id !== undefined) { this.composed?.delete(id); return sendPrivateMessage(c,id,arg.text) }
+      if (id !== undefined) { this.composed?.delete(id); return sendPrivateMessage(c,id,arg.text,{onSent}) }
     }
     // Typing notice to a live DM recipient; at most one per 3 s each.
     if (kind === 'composing') {

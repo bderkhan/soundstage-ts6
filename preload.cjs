@@ -155,6 +155,18 @@ const serverPasswords = gated('server-passwords', ['state','flush','save','remov
 // Shared pins (pins.mjs): reading lists and icons is free; a change and Paste
 // image (reads the clipboard's picture in main) need a live gesture.
 const pins = gated('pins', ['read','write','icon','clipboard-image'], ['write','clipboard-image'])
+// A pasted picture (chat.mjs): main reads the clipboard's picture only for the
+// paste the user just made in the message box (Ctrl+V is that gesture);
+// posting it to the channel needs its own live one.
+let pasted=-Infinity
+if (main) window.addEventListener('paste',e=>{ if (e.isTrusted && e.target?.id==='text') pasted=performance.now() },true)
+const pasteOps = gated('paste', ['post','cancel','discard'], ['post'])
+function paste(op,arg) {
+  if (op!=='read') return pasteOps(op,arg)
+  const fresh=performance.now()-pasted<1000
+  pasted=-Infinity
+  return fresh ? ipcRenderer.invoke('paste','read') : Promise.resolve({error:'Paste the picture into the message box.'})
+}
 // Main -> page events for these namespaces (trusted page only, sent by main).
 const events = (channel, fn) => { if (typeof fn==='function') ipcRenderer.on(channel,(_,...values) => fn(...values)) }
 function confirmedLink(href) {
@@ -167,13 +179,14 @@ if (main) contextBridge.exposeInMainWorld('stage', {
   transmit: bytes => ipcRenderer.send('opus',bytes),
   whisper: (op,targets,bytes) => op==='frame' ? ipcRenderer.send('whisper',bytes,targets) : ipcRenderer.invoke('whisper',op,targets),
   capture: (op,arg) => ipcRenderer.invoke('capture',op,arg),
-  files: (op,scope,ref,password) => {
+  // to: an upload's {channel, folder}, as named on its button (checked in main).
+  files: (op,scope,ref,password,to) => {
     if (op==='drop') {
       const {path,error}=droppedPath()
-      return error ? Promise.resolve({error}) : ipcRenderer.invoke('channel-files','drop',scope,path)
+      return error ? Promise.resolve({error}) : ipcRenderer.invoke('channel-files','drop',scope,path,undefined,to)
     }
     if ((op==='upload' || op==='download') && !navigator.userActivation.isActive) return Promise.resolve({error:'Select a file action to continue.'})
-    return ipcRenderer.invoke('channel-files',op,scope,ref,password)
+    return ipcRenderer.invoke('channel-files',op,scope,ref,password,to)
   },
   // Metadata only. File dialogs and every identity change need a live user gesture.
   // Reading the official TeamSpeak client's identities (read-only) and the
@@ -240,6 +253,7 @@ if (main) contextBridge.exposeInMainWorld('stage', {
   serverClips: (op,arg) => serverClips(op,arg),
   ai: (op,arg) => ai(op,arg),
   pins: (op,arg) => pins(op,arg),
+  paste: (op,arg) => paste(op,arg),
   pinsEvents: fn => events('pins-event',fn),
   aiEvents: fn => events('ai-event',fn),
   subscribe: fn => {

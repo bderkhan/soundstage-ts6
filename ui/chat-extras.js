@@ -1,6 +1,7 @@
 import {chimes} from './chimes.js'
 import {icon} from './icons.js'
 import {analyze,webAddress} from './rich-message.js'
+import {CHAT_BYTES,byteLength} from './composer.js'
 // Server chat scope, private typing indicator, link confirmation, mention
 // highlight and notification tones. current() returns the app's live
 // {state, room, viewing}; viewing = the conversation pane is visible.
@@ -59,8 +60,8 @@ export function createChatExtras({api,$,warn,current,rerender}){
     const lines=(own.some(l=>l.trim())?own:all).map(l=>'> '+l).join('\n')+'\n'
     const value=text.value, glue=value && !value.endsWith('\n') ? '\n' : ''
     const next=value+glue+lines
-    if((text.maxLength>0 && next.length>text.maxLength) || new TextEncoder().encode(next).length>1024)
-      return warn('No room to quote: messages are limited to 1,024 bytes.')
+    if(byteLength(next)>CHAT_BYTES)
+      return warn(`No room to quote: messages can be up to ${CHAT_BYTES.toLocaleString('en-US')} bytes.`)
     text.focus({preventScroll:true})
     text.setSelectionRange(value.length,value.length)
     let inserted=false

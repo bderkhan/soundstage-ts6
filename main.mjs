@@ -47,7 +47,9 @@ import {installClipEars} from './clip-ears.mjs' // [lane-clip-ears]
 let clipEars // [lane-clip-ears]
 import {installClips} from './clips.mjs' // [lane-clips]
 import {installPins} from './pins.mjs' // [lane-pins] shared channel pins (Wave 030)
+import {installPaste, sendChat} from './chat.mjs' // [lane-chat] send outcomes, pasted pictures (Wave 030)
 let pins // [lane-pins]
+let paste // [lane-chat]
 let clips // [lane-clips]
 // [lane-admin-auth] Saved server (and opt-in channel) passwords, encrypted,
 // main process only; endpoints computed here, never taken from the page.
@@ -99,6 +101,7 @@ const SEAMS={
   'server-clips':{},
   editor:{state:{open:false}},
   pins:{},
+  paste:{},
 }
 const provided=new Map()
 function provide(channel,handler) {
@@ -152,6 +155,7 @@ async function leave() {
   // [lane-B] [lane-C] icon transfers and banner fetches stop; images forgotten.
   icons?.reset()
   branding?.reset()
+  paste?.reset() // [lane-chat] the previewed picture is forgotten, its upload stops
   // [lane-ai] Companions leave first (bounded 2.5 s), provider sockets close.
   await aiRuntime?.dismissAll('left')
   resetMedia()
@@ -290,6 +294,8 @@ ipcMain.handle('action',async(e,kind,arg)=>{
     }
     else if (kind==='moderation') return await moderate(active,arg)
     else if (kind==='serverAdmin') return await administer(active,arg)
+    // [lane-chat] null or {error, delivery, code, waitMs}: says whether it may have gone out.
+    else if (kind==='chat') return await sendChat(active,arg)
     else if (kind==='inbox') return await offlineMessages(active,arg)
     else if (active) await active.action(kind,arg)
     else return 'Not connected.'
@@ -443,6 +449,9 @@ async function openWindow() {
   // changed only on the page's request; notices from other clients reload it.
   pins=installPins({win,session:()=>active,clipboard})
   provide('pins',pins.handle)
+  // [lane-chat] A picture pasted into the composer: read here on that paste only.
+  paste=installPaste({session:()=>active,clipboard})
+  provide('paste',paste.handle)
   identity.install({win,trusted,busy:()=>connecting || !!active})
   // [lane-admin-auth] The page asks booleans only ({saved:true} per address)
   // and removes entries on a gesture; nothing is read before it asks.
