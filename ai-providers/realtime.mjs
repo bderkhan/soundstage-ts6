@@ -21,8 +21,12 @@
 //   adapter.hears                     'transcript' when the provider reports
 //                                     what it heard ('heard' events), else null
 //   adapter.resume                    {kind, id} for a native resume, or null
-// Callbacks: onAudio(int16, rate), onText(text, final), onEvent(kind, value)
-// with kinds 'done' (reply finished), 'usage' {audioIn, audioOut, tokens,
+// Callbacks: onAudio(int16, rate) with the true rate of that chunk (never
+// resampled here; rateOut is only the usual one), onText(text, final),
+// onEvent(kind, value) with kinds 'done' (no more audio of this reply: status
+// 'completed' whenever some was handed up and we did not cancel it, also when
+// the server cut it short, so it is played out; else 'failed', 'cancelled' or
+// 'ignored'), 'usage' {audioIn, audioOut, tokens,
 // minutes}, 'heard' {text} (provider input transcription), 'resume'
 // {kind, id}, 'error' (fixed message), 'closed' (fixed kind or null).
 //
@@ -33,17 +37,28 @@
 // and optional: truncate:false (no conversation.item.truncate), quiet
 // (RegExp of non-fatal error codes to ignore), autoTurns (the server takes
 // turns by itself, e.g. spicy-live-2: commit ends the turn with a silence
-// tail instead of commit + response.create, barge-in stops playback here).
+// tail instead of commit + response.create, barge-in stops playback here),
+// manual (sent when the server reports its own turn detection still on).
 // SpicyAPI extras: 'spicy.usage' {cost_usd} -> usage {usd}; after
 // 'spicy.session_expired' the close reports 'down' (one fresh session).
 import {ProviderError, closeKind, socket} from './endpoints.mjs'
+import {frames, looksJson, rateOf} from './pcm.mjs'
 
 const b64 = int16 => Buffer.from(int16.buffer, int16.byteOffset, int16.byteLength).toString('base64')
-export const pcmFrom64 = text => { const raw = Buffer.from(text, 'base64'); return new Int16Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + (raw.length & ~1))) }
 // A group reply stays short: ~12 s of speech is ~240 audio tokens out (1 per
 // 50 ms) plus its transcript; this hard cap sits above the spoken target.
 export const GROUP_MAX_OUTPUT = 400
 const READY_MS = 2500
+// A reply with no event for this long is over (it must not hold the floor).
+const STALL_MS = 30000
+// How long a cancelled reply may take to report its own end (spicy-live-1
+// ignores the cancel and finishes sending it). The next reply's own
+// response.created ends the wait sooner.
+const CANCEL_MS = 3000
+// A server that takes turns itself and stays silent this long gets a notice.
+const SILENT_MS = 15000
+// The output rate the server says it uses (session.updated), or null.
+export const sessionRate = session => rateOf(session?.audio?.output?.format?.rate)
 
 // A refused WebSocket upgrade has no readable status: one models request
 // with the same key tells a bad key or quota from an outage, and a model the
@@ -58,12 +73,14 @@ export async function openWithProbe(t, url, options, probe, model) {
   }
 }
 
-const errorKind = code => /model|not[_ ]?found|unknown/i.test(code) ? 'notFound' : /rate|quota|insufficient|limit/i.test(code) ? 'rate' : /auth|key|permission|unauthori/i.test(code) ? 'auth' : 'request'
+export const errorKind = code => /blocked|content_(filter|policy)/i.test(code) ? 'declined' : /unavailable|overloaded|server_error/i.test(code) ? 'down' : /model|not[_ ]?found|unknown/i.test(code) ? 'notFound' : /\brate|quota|insufficient|limit|payment/i.test(code) ? 'rate' : /auth|key|permission|unauthori/i.test(code) ? 'auth' : 'request'
 
 export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}) {
   const ws = await openWithProbe(t, desc.url, {headers: desc.headers, signal}, desc.probe, desc.model)
-  let closed = false, responding = false, pending = false, itemId = null, inSamples = 0, outSamples = 0, transcript = '', configured = false
+  let closed = false, responding = false, pending = false, itemId = null, inSamples = 0, outSeconds = 0, transcript = '', configured = false
   let conversationId = null, resumeChecked = false, seeded = false, expired = false
+  let rateOut = desc.rateOut, spoke = false, itemSeconds = 0, stall, unanswered, told = false
+  const carry = frames()
   const tags = [], items = new Map()
   // spicy-live-2 sends a reply's audio BEFORE its response.created, and with
   // a response_id one behind the reply's own (live: audio resp_1, then
@@ -71,7 +88,31 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
   // tell replies apart. A cancelled reply is muted until the user's next turn
   // (speech, a committed turn, a reply we ask for), never by id.
   let muted = false
-  const begin = () => { if (!responding) { responding = true; pending = false; transcript = '' } }
+  // Where replies are asked for one by one, a cancelled reply still ends with
+  // its own response.done. Until then (CANCEL_MS at most) everything is its
+  // tail, even after the next question: neither played nor taken for that
+  // question's answer. {created: its response.created was seen, timer}
+  let stale = null, created = false
+  const settled = () => { clearTimeout(stale?.timer); stale = null }
+  const dropped = () => muted || !!stale
+  const alive = () => {
+    clearTimeout(stall)
+    if (responding || pending) stall = setTimeout(() => { if (closed) return; end('failed'); onEvent('error', new ProviderError(t.provider, 'down').message) }, STALL_MS)
+  }
+  const begin = () => { if (!responding) { responding = true; pending = false; transcript = ''; spoke = false; carry.reset(); clearTimeout(unanswered); told = false } alive() }
+  // The reply is over: what was handed up is played out whatever the server calls it.
+  const end = status => {
+    responding = false; pending = false
+    clearTimeout(stall); carry.reset()
+    const played = spoke
+    spoke = false
+    onEvent('done', {status: played ? 'completed' : status})
+  }
+  const play = pcm => {
+    if (!pcm.length) return
+    spoke = true; outSeconds += pcm.length / rateOut; itemSeconds += pcm.length / rateOut
+    onAudio(pcm, rateOut)
+  }
   const send = message => { if (!closed && ws.readyState === 1) ws.send(JSON.stringify(message)) }
   // Native resume asked for but not confirmed: carry the conversation as text.
   const seedNow = () => { if (!seeded && desc.seedInstructions && desc.update) { seeded = true; send(desc.update(desc.seedInstructions)) } }
@@ -79,6 +120,7 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
   const close = (code = 1000) => {
     if (closed) return
     closed = true; closedByUs = true
+    clearTimeout(stall); clearTimeout(unanswered); settled()
     try { ws.close(code) } catch {}
   }
   let settle
@@ -93,22 +135,30 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
     // The provider's time limit (not ours, not a Pause): one fresh session.
     const kind = expired && !closedByUs ? 'down' : closeKind(event.code)
     closed = true
+    clearTimeout(stall); clearTimeout(unanswered); settled()
     // Refused before the session was configured: a bad model, key or quota.
     settle(new ProviderError(t.provider, kind === 'refused' ? 'refused' : kind === 'rate' ? 'rate' : kind ? 'down' : 'request'))
     onEvent('closed', kind)
   })
   ws.addEventListener('message', ({data}) => {
-    if (typeof data !== 'string') {
-      // Binary transport (xAI): raw PCM at the output rate.
-      const pcm = new Int16Array(data.slice(0, data.byteLength & ~1))
-      if (responding && pcm.length) { outSamples += pcm.length; onAudio(pcm, desc.rateOut) }
-      return
-    }
     let event
-    try { event = JSON.parse(data) } catch { return }
+    if (typeof data !== 'string') {
+      // Binary transport (xAI): raw PCM at the output rate. Some gateways send
+      // their JSON events in binary frames.
+      const raw = Buffer.from(data)
+      if (looksJson(raw)) try { event = JSON.parse(raw.toString()) } catch {}
+      if (!event) { if (!dropped()) { begin(); play(carry.pcm(raw)) } return }
+    } else try { event = JSON.parse(data) } catch { return }
     switch (event?.type) {
       case 'session.created': case 'session.updated':
-        if (event.type === 'session.updated' || !desc.session) { configured = true; settle() }
+        // Its own turn detection would compete with ours for the same audio
+        // (see spicyapi.mjs): switch it off, the next session.updated confirms.
+        if (desc.manual && event.session?.turn_detection) { if (event.type === 'session.updated') send(desc.manual); break }
+        if (event.type === 'session.updated' || !desc.session) {
+          const rate = sessionRate(event.session)
+          if (rate && rate !== rateOut) { rateOut = rate; carry.reset() }
+          configured = true; settle()
+        }
         break
       case 'conversation.created': {
         // xAI session resumption: the server-assigned id (30-minute window).
@@ -121,18 +171,24 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
         }
         break
       }
-      case 'response.created': if (!muted) begin(); break
-      case 'input_audio_buffer.speech_started': muted = false; break
-      case 'response.output_item.added': if (typeof event.item?.id === 'string' && !muted) itemId = event.item.id; break
-      case 'response.output_audio.delta': case 'response.audio.delta':
-        if (!muted && typeof event.delta === 'string') { begin(); const pcm = pcmFrom64(event.delta); outSamples += pcm.length; onAudio(pcm, desc.rateOut) }
+      case 'response.created':
+        if (stale && !stale.created) { stale.created = true; break }
+        if (stale) settled()
+        if (!muted) { created = true; begin() }
         break
+      case 'input_audio_buffer.speech_started': muted = false; break
+      case 'response.output_item.added': if (typeof event.item?.id === 'string' && !dropped()) { itemId = event.item.id; itemSeconds = 0 } break
+      case 'response.output_audio.delta': case 'response.audio.delta':
+        if (!dropped() && typeof event.delta === 'string') { begin(); play(carry.base64(event.delta)) }
+        break
+      // One audio part is over: the next starts on a whole sample.
+      case 'response.output_audio.done': case 'response.audio.done': if (!dropped()) carry.reset(); break
       case 'response.output_audio_transcript.delta': case 'response.audio_transcript.delta': case 'response.output_text.delta':
-        if (!muted && typeof event.delta === 'string') { transcript += event.delta; onText(event.delta, false) }
+        if (!dropped() && typeof event.delta === 'string') { alive(); transcript += event.delta; onText(event.delta, false) }
         break
       // spicy-live-2 sends the whole transcript once, with no deltas before it.
       case 'response.output_audio_transcript.done': case 'response.audio_transcript.done':
-        if (!muted && !transcript && typeof event.transcript === 'string') { transcript = event.transcript.slice(0, 8000); onText(transcript, false) }
+        if (!dropped() && !transcript && typeof event.transcript === 'string') { transcript = event.transcript.slice(0, 8000); onText(transcript, false) }
         break
       case 'input_audio_buffer.committed':
         muted = false
@@ -154,17 +210,18 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
         break
       }
       case 'response.done': {
-        // The end of a cancelled reply: finished on our side already.
-        if (muted) { transcript = ''; break }
-        const wasResponding = responding
-        responding = false; pending = false
-        const u = event.response?.usage
-        onEvent('usage', {audioIn: inSamples / desc.rateIn, audioOut: outSamples / desc.rateOut, tokens: u ? {
+        // Billed whether or not it was cancelled.
+        const u = event.response?.usage, status = event.response?.status ?? 'completed'
+        onEvent('usage', {audioIn: inSamples / desc.rateIn, audioOut: outSeconds, tokens: u ? {
           audioIn: u.input_token_details?.audio_tokens ?? 0, textIn: u.input_token_details?.text_tokens ?? 0,
           audioOut: u.output_token_details?.audio_tokens ?? 0, textOut: u.output_token_details?.text_tokens ?? 0} : null})
-        inSamples = outSamples = 0
+        inSamples = outSeconds = 0
+        // The end of a cancelled reply: finished on our side already.
+        if (dropped()) { settled(); if (!pending) transcript = ''; break }
         if (transcript) onText(transcript, true)
-        if (wasResponding) onEvent('done', {status: event.response?.status ?? 'completed'})
+        if (status === 'failed') onEvent('error', new ProviderError(t.provider, errorKind(String(event.response?.status_details?.error?.code ?? event.response?.status_details?.error?.type ?? ''))).message)
+        if (responding || (pending && status === 'failed')) end(status)
+        else pending = false
         break
       }
       case 'spicy.usage': {
@@ -176,20 +233,38 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
       case 'error': {
         const code = String(event.error?.code ?? event.error?.type ?? '')
         // Cancelling with nothing to cancel, or a reply already running, is harmless.
-        if (/no_active_response|response_cancel_not_active|cancel|already_has_active_response/i.test(code)) break
+        // (Some servers say so in the message only.)
+        const said = `${code} ${event.error?.message ?? ''}`
+        if (/no[_ ]active[_ ]response|cancel/i.test(said)) { settled(); break }
+        if (/already[_ ]has[_ ](an[_ ])?active[_ ]response/i.test(said)) break
+        // The provider's session time limit: the close that follows reconnects.
+        if (configured && /expired|session_timeout/i.test(code)) { expired = true; break }
+        // The turn held no usable audio. An answer now would repeat the last
+        // one: take the question back, quietly (a cough, a click).
+        if (/commit/i.test(said)) {
+          if (desc.transcribe && tags.length) onEvent('heard', {text: '', tag: tags.shift()})
+          if (pending && !responding) {
+            muted = true; settled(); stale = {created: false, timer: setTimeout(settled, CANCEL_MS)}
+            send({type: 'response.cancel'})
+            end('ignored')
+          }
+          break
+        }
         // Events this provider does not take (the session goes on).
         if (desc.quiet?.test(code)) break
         const error = new ProviderError(t.provider, errorKind(code))
         if (!configured) settle(error)
         onEvent('error', error.message)
-        if (responding || pending) { responding = false; pending = false; onEvent('done', {status: 'failed'}) }
+        // A refused question gets no answer; a running reply goes on to its response.done.
+        if (pending && !responding) end('failed')
         break
       }
     }
   })
-  if (desc.session) send(desc.session); else settle()
+  if (desc.session) send(desc.session); else if (!desc.manual) settle()
   const reply = group => {
-    pending = true; muted = false
+    pending = true; muted = false; created = false; spoke = false; itemId = null
+    alive()
     send(group && desc.maxOutput ? {type: 'response.create', response: {max_output_tokens: GROUP_MAX_OUTPUT}} : {type: 'response.create'})
   }
   await ready
@@ -201,7 +276,7 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
     for (let i = 0; i < 8; i++) send({type: 'input_audio_buffer.append', audio: b64(new Int16Array(chunk))})
   }
   return {
-    rateIn: desc.rateIn, rateOut: desc.rateOut,
+    rateIn: desc.rateIn, get rateOut() { return rateOut },
     ready: Promise.resolve(),
     hears: desc.transcribe ? 'transcript' : null,
     // A server that answers by itself can't keep speech as unanswered context.
@@ -222,7 +297,11 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
         // Transcript lines still map to the asker; respond:false is not
         // possible here (the runtime gates by name on this PC instead).
         tags.push(tag ?? null); if (tags.length > 32) tags.shift()
-        if (respond) tail()
+        if (respond) {
+          tail()
+          clearTimeout(unanswered)
+          if (!told) unanswered = setTimeout(() => { if (closed || responding) return; told = true; onEvent('error', new ProviderError(t.provider, 'silent').message) }, SILENT_MS)
+        }
         return
       }
       if (speaker) send({type: 'conversation.item.create', item: {type: 'message', role: 'user', content: [{type: 'input_text', text: `[Speaker: ${speaker}]`}]}})
@@ -240,10 +319,16 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
       const wasResponding = responding || pending
       // Everything of the stopped reply is dropped until the user's next turn
       // (see muted), also where the server ignores the cancel.
-      if (wasResponding) muted = true
-      responding = false; pending = false
+      if (wasResponding) {
+        muted = true
+        if (!desc.autoTurns) { settled(); stale = {created, timer: setTimeout(settled, CANCEL_MS)} }
+      }
+      responding = false; pending = false; spoke = false
+      clearTimeout(stall); clearTimeout(unanswered); carry.reset()
       if (!desc.autoTurns) send({type: 'response.cancel'})
-      if (itemId && desc.truncate !== false) send({type: 'conversation.item.truncate', item_id: itemId, content_index: 0, audio_end_ms: Math.max(0, Math.round(playedMs))})
+      // Past its own length the server refuses the cut (nothing to cut then).
+      if (itemId && desc.truncate !== false && playedMs < itemSeconds * 1000) send({type: 'conversation.item.truncate', item_id: itemId, content_index: 0, audio_end_ms: Math.max(0, Math.round(playedMs))})
+      itemId = null
       return wasResponding
     },
     // A room note (1:1 <-> group) rides along with the instructions.

@@ -212,7 +212,8 @@ export async function createVoice(kind, {parts, model, voice, instructions, seed
   let desc
   if (kind === 'openai') desc = openai.realtime({t, key, model, voice, instructions: [instructions, seed].filter(Boolean).join('\n\n')})
   else if (kind === 'xai') {
-    const r = resume?.kind === 'xai' ? resume : null
+    // Too old to resume: the conversation goes along as text instead.
+    const r = resume?.kind === 'xai' && Date.now() - (resume.at ?? 0) < xai.RESUME_MS ? resume : null
     desc = xai.realtime({t, key, model, voice, instructions: r ? instructions : [instructions, seed].filter(Boolean).join('\n\n'), resume: r})
     // Resume not confirmed by the server: carry the conversation as text.
     if (desc.resume && seed) desc.seedInstructions = [instructions, seed].join('\n\n')
