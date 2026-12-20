@@ -174,11 +174,14 @@ export async function chooseSource(signal, warn = () => {}, { only } = {}) {
     node('figure', { class: 'share-preview', hidden: '' }, video,
       node('figcaption', {}, 'Live preview · only you can see this', node('span', { class: 'share-size' }))),
     node('fieldset', { class: 'share-quality', 'aria-label': 'Stream quality', hidden: '' }),
-    node('div', { class: 'share-actions' }, node('button', {}, 'Cancel'), node('button', { class: 'primary', disabled: '' }, 'Share')))
+    node('div', { class: 'share-actions' }, node('button', {}, 'Cancel'), node('button', { class: 'primary', disabled: '' }, 'Share'),
+      node('button', { class: 'primary', hidden: '' }, 'Try again')))
   const kinds = dialog.querySelector('.share-kinds')
   const list = dialog.querySelector('[role=radiogroup]')
   const status = dialog.querySelector('[role=status]')
-  const [cancel, share] = dialog.querySelectorAll('.share-actions button')
+  const [cancel, share, again] = dialog.querySelectorAll('.share-actions button')
+  // The first line under the title; Try again returns to it.
+  let intro = status.textContent
   const previewBox = dialog.querySelector('.share-preview')
   const previewVideo = previewBox.querySelector('video')
   const previewSize = previewBox.querySelector('.share-size')
@@ -468,7 +471,10 @@ export async function chooseSource(signal, warn = () => {}, { only } = {}) {
   }
 
   const opened = capture('open').then(info => {
-    if (!info) return finish()
+    if (!active()) return info && capture('cancel', { id: info.id })
+    // Main refused to open a picker (not live, or another one is open):
+    // the sentence and Close, never a silent close.
+    if (!info) return showFailure(false)
     id = info.id
     if (done) return capture('cancel', { id })
     if (info.portal) {
@@ -487,6 +493,7 @@ export async function chooseSource(signal, warn = () => {}, { only } = {}) {
     if (only && !portalMode) status.textContent = only.length === 1 && only[0] === 'camera' ? 'Adds your camera as a second stream.'
       : only.includes('camera') ? 'Adds a second stream. What you’re sharing now keeps streaming.'
       : 'Adds a window or screen as a second stream. Your camera keeps streaming.'
+    intro = status.textContent
     kinds.hidden = quality.hidden = false
     capture('watch', { id }).then(completed => {
       if (completed === 'expired') finish(null, 'expired')
@@ -494,7 +501,7 @@ export async function chooseSource(signal, warn = () => {}, { only } = {}) {
     }, abort)
     follow()
     return info
-  }).catch(abort)
+  }).catch(() => { if (active()) showFailure(false) })
 
   async function load(kind, note) {
     clearTimeout(refresh)
@@ -648,10 +655,46 @@ export async function chooseSource(signal, warn = () => {}, { only } = {}) {
     const state = await capture('failed', { id }).catch(() => null)
     if (!active()) return
     if (state === 'changed') return retry('changed')
+    showFailure(true)
+  }
+  // The failure state: one sentence, no dead controls (kinds, quality, sound
+  // and Share are hidden). canRetry adds Try again (primary) beside Close.
+  function showFailure(canRetry) {
     status.textContent = 'Could not start sharing. Check the source and system permissions, then try again.'
-    share.hidden = true
+    kinds.hidden = quality.hidden = share.hidden = true
+    sound.hide()
+    again.hidden = !canRetry
     cancel.textContent = 'Close'
-    cancel.focus()
+    ;(canRetry ? again : cancel).focus()
+  }
+  // Try again: main puts the picker back to choosing (no grant survives), and
+  // the picker shows the source kinds as it did when it opened.
+  let retrying = false
+  again.onclick = async event => {
+    if (!event.isTrusted || retrying || !active() || again.hidden) return
+    retrying = true
+    const ok = await capture('retry', { id }).catch(() => null)
+    retrying = false
+    if (!active()) return
+    if (ok !== true) {
+      // Main can't take a new choice (the call ended or the picker lapsed).
+      again.hidden = true
+      return cancel.focus()
+    }
+    endPreview()
+    stop()
+    tracks = []
+    pending = interrupted = false
+    clearChoices()
+    press()
+    requested = source = undefined
+    again.hidden = true
+    share.hidden = false
+    cancel.textContent = 'Cancel'
+    kinds.hidden = quality.hidden = quality.disabled = false
+    if (portalMode) void sound.show(id)
+    status.textContent = intro
+    kinds.querySelector('button')?.focus()
   }
   return promise
 }

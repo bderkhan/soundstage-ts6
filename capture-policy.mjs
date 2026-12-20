@@ -303,6 +303,17 @@ export function installCapturePolicy({ win, page, trusted, isLive, streamer }) {
     }
     if (op === 'cancel') { close(false); return true }
     invalidate()
+    // Try again after a failed start: back to choosing a source kind. Nothing
+    // is granted here; the user lists and picks again from scratch.
+    if (op === 'retry') {
+      if (!['failed', 'choosing', 'stale'].includes(picker.state) || !live()) return null
+      picker.state = 'choosing'
+      picker.source = picker.video = picker.choices = picker.layout = picker.outcome = undefined
+      picker.audio = false
+      clearTimeout(picker.timer)
+      picker.timer = setTimeout(expire, 120000)
+      return true
+    }
     if (picker.state === 'stale' && op !== 'list') return ['grant', 'finish', 'failed'].includes(op) ? 'changed' : null
     if (op === 'failed' && picker.state !== 'choosing') {
       // Device selection can fail before Chromium even asks for permission.
@@ -311,6 +322,10 @@ export function installCapturePolicy({ win, page, trusted, isLive, streamer }) {
       picker.source = picker.video = picker.layout = undefined
       policy.audio?.release(picker.id)
       unshield(picker.id)
+      // The failure sentence gets a normal picker budget, not what the
+      // 10 s grant window left (it would close as "timed out" mid-read).
+      clearTimeout(picker.timer)
+      picker.timer = setTimeout(expire, 120000)
       return true
     }
     // Wayland: arm exactly one getDisplayMedia call from the user's click.

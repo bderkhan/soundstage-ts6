@@ -174,7 +174,7 @@ export function createChannelTree({api,choose,renderPeer,openChat,drop,say,quiet
     const opt=(mode,label,sub)=>({kind:'opt',label,sub,checked:only===mode,run:()=>{only=mode;save();applyMode()}})
     openSectionMenu({label:'Who’s shown',className:'treeOptions',head:el('b','nt-head','Who’s shown'),items:[null,
       opt(false,'Every room','Rooms the server hides say “Hidden by server”.'),
-      opt(true,'Only my room and rooms I follow','Other rooms say “Hidden by you”. Joining a room shows it.'),
+      opt(true,'Only my room and rooms I follow','Other rooms hide who’s in them. Joining a room shows it.'),
     ]},{anchor:more})
   }
   function follow({id}){
