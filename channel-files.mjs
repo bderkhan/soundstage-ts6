@@ -93,7 +93,7 @@ async function claim(job,folder,name,size,opts,avoid) {
   const {client,channel}=job
   const busy=new Set(avoid ? [basename(avoid)] : [])
   let attempts=0
-  for (let n=1; ;n++) {
+  for (let n=avoid ? 2 : 1; ;n++) {
     const leaf=variant(name,n,false,'.part')
     if (busy.has(leaf) || busy.has(incomplete(leaf))) continue
     if (++attempts>8) throw new FileNotice('The folder keeps changing. Try again.')
@@ -156,14 +156,17 @@ function updatePartials(session,cid,path,target,to) {
     if (p.stopped) remember(session,p)
   }
 }
-// A listing can settle the byte count later, even after reconnect. Neither
-// a failed listing nor a refused download should lose the recovery ticket.
-function conflicts(p,row) {
-  return !row || row.isDirectory || p.mismatch || Number(row.size)>p.size || Number(row.size)<p.have ||
-    (p.stamp && stamp(row)!==p.stamp) || (p.seen && Number(row.size)===p.have && stamp(row)!==p.seen)
+// A first listing after reconnect may already describe someone else’s file.
+// Never promote that reminder to a ticket, even after repeated refreshes.
+function unobserved(p,session) {
+  return p.connection!==connection(session) && !(p.have>0 && (p.stamp || p.seen))
 }
-function observe(p,row) {
-  if (conflicts(p,row)) return false
+function conflicts(p,row,session) {
+  return !row || row.isDirectory || p.mismatch || Number(row.size)>p.size || Number(row.size)<p.have ||
+    (p.stamp && stamp(row)!==p.stamp) || (p.seen && (Number(row.size)===p.have || p.connection!==connection(session)) && stamp(row)!==p.seen)
+}
+function observe(p,row,session) {
+  if (conflicts(p,row,session)) return false
   p.have=Number(row.size)
   p.stamp=stamp(row)
   return true
@@ -174,10 +177,11 @@ function connection(session) {
   return connections.get(session)
 }
 function describePartial(p,local,session) {
+  const unverified=unobserved(p,session)
   return {ref:p.ref,name:p.name,leaf:basename(p.remote),have:p.have,size:p.size,channel:String(p.channel),folder:p.folder,
     reconnected:p.connection!==connection(session),pick:!p.path,changed:!!p.path && !local,mismatch:!!p.mismatch,denied:!!p.denied,
-    unreadable:!!p.unreadable,canDelete:!!p.canDelete,
-    canResume:!p.mismatch && (local || !p.path) && p.have!==0}
+    unreadable:!!p.unreadable,canDelete:!!p.canDelete,unverified,
+    canResume:!unverified && !p.mismatch && (local || !p.path) && p.have!==0}
 }
 // Focus and listing are metadata-only. The user's gesture authorizes the
 // picker (if needed), password prompt and byte comparison, never a refresh.
@@ -206,7 +210,8 @@ async function verifyPartial(job,p,password) {
   }
   const mine=partialsOf(job.session), ticket=mine.get(p.ref)
   if (!ticket?.stopped || ticket.remote!==p.remote || ticket.channel!==p.channel) throw new FileNotice('List again to check the incomplete copy.')
-  if (p.mismatch || !observe(ticket,row) || !ticket.have) {
+  if (unobserved(ticket,job.session)) throw new FileNotice('That upload can’t be continued any more. Upload the file again.')
+  if (p.mismatch || !observe(ticket,row,job.session) || !ticket.have) {
     p.mismatch=ticket.mismatch=true
     remember(job.session,ticket)
     throw new FileNotice('Couldn’t verify this incomplete copy. Nothing was replaced.')
@@ -267,7 +272,7 @@ async function prove(job,p,password,file) {
 export async function removePartial(session,ref,passwords,win,{signal:cancel,progress,commit}={}) {
   const ticket=partialsOf(session).get(ref)
   const mismatch='Another file now has this upload’s name. Nothing was deleted.'
-  if (!ticket?.stopped) throw new FileNotice('List again and select the file to delete.')
+  if (!ticket?.stopped || unobserved(ticket,session)) throw new FileNotice('List again and select the file to delete.')
   if (ticket.mismatch) throw new FileNotice(mismatch)
   const {client}=session, signal=stopped(session,cancel)
   const p=ticket.path ? {...ticket} : await pickOriginal(win,ticket)
@@ -318,7 +323,9 @@ async function checkDownload(client,channel,folder,opts) {
 async function upload(job, path, password, expected, folder='/', mode, record) {
   const {file,stat,size}=await regular(path)
   const name=record?.name ?? basename(path)
-  const mine=partialsOf(job.session)
+  const mine=partialsOf(job.session), prior=mode && mine.get(record.ref)
+  const restart=mode==='restart'
+  let ref=record.ref
   try {
     const {client,channel,signal}=job, dest=child(folder,name)
     if (reserved(dest) || incomplete(name)) throw new FileNotice('Soundstage reserves that name. Choose another one.')
@@ -327,39 +334,24 @@ async function upload(job, path, password, expected, folder='/', mode, record) {
     let from=0, remote=record.remote, info
     const opts={password,signal,timeoutMs:COMMAND_MS}
     await checkRename(client,channel,folder,opts)
-    if (!mode) await checkDownload(client,channel,folder,opts)
-    if (mode) {
-      const prior=mine.get(record.ref)
-      if (prior) prior.denied=false
-      let verified=false
-      try {
-        await prove(job,record,password,file)
-        verified=true
-      } catch (err) {
-        // A different .part can occupy this path. A fresh claim is safe,
-        // but neither a delete nor the previous Replace decision is.
-        if (mode!=='restart' || !record.mismatch) throw err
-        record.replace=null
-        await checkDownload(client,channel,folder,opts)
-      }
-      job.check()
-      if (mode==='resume') from=record.have
-      else {
-        if (verified) await deleteFile(client,channel,record.remote,opts)
-        forget(job.session,record)
-      }
-    }
+    if (prior) prior.denied=false
+    if (mode==='resume') {
+      await prove(job,record,password,file)
+      from=record.have
+    } else await checkDownload(client,channel,folder,opts)
     job.check()
     if (from<size) {
       if (from) info=await initFileUpload(client,channel,remote,BigInt(size),{...opts,overwrite:false,resume:true})
-      else ({info,remote}=await claim(job,folder,name,size,opts,record.mismatch ? record.remote : null))
+      else ({info,remote}=await claim(job,folder,name,size,opts,restart ? record.remote : null))
       if (info.seekPosition!==BigInt(from)) {
         await stopFileTransfer(client,info.serverFileTransferID).catch(()=>{})
         throw new FileNotice('The incomplete copy changed. List again.')
       }
-      // Another interruption must not forget a prefix we already verified.
-      const p={ref:record.ref,path,stat,channel,folder,remote,name,size,have:from || undefined,
-        replace:record.replace,original:record.original,connection:connection(job.session)}
+      // A restart has its own ticket. A failed claim, transfer or rename
+      // must not cost the user the previous copy or its recovery actions.
+      if (restart) ref=randomUUID()
+      const p={ref,path,stat,channel,folder,remote,name,size,have:from || undefined,
+        replace:restart ? null : record.replace,original:record.original,connection:connection(job.session)}
       // From negotiation onwards the server can hold a partial. Register
       // before the first byte, not after a possibly impossible network check.
       mine.set(p.ref,p)
@@ -371,11 +363,26 @@ async function upload(job, path, password, expected, folder='/', mode, record) {
       p.have=size
     }
     job.check()
-    const ticket=mine.get(record.ref)
+    const ticket=mine.get(ref)
     if (!ticket || ticket.remote!==remote || ticket.channel!==channel) throw new FileNotice('List again to check the incomplete copy.')
+    // Only a proven old prefix can release its name or carry forward a
+    // Replace decision. Never read an unobserved reconnect row as ours.
+    let verified=false
+    if (restart && prior && !prior.mismatch && !unobserved(prior,job.session)) {
+      try {
+        await prove(job,record,password,file)
+        verified=true
+      } catch {
+        if (record.mismatch && mine.get(record.ref)===prior) {
+          prior.mismatch=true
+          remember(job.session,prior)
+        }
+      }
+      job.check()
+    }
     if (from<size) {
       const staged=await present(client,channel,remote,password,signal)
-      if (Number(staged?.size)!==size || !observe(ticket,staged)) throw new FileNotice('The server did not receive the whole file.')
+      if (Number(staged?.size)!==size || !observe(ticket,staged,job.session)) throw new FileNotice('The server did not receive the whole file.')
       // beta15 rejects a second transfer (2058), but a peer can still
       // rename another file over an active stage. Size and time alone
       // cannot catch that substitution. A complete retry ran prove() above.
@@ -387,15 +394,18 @@ async function upload(job, path, password, expected, folder='/', mode, record) {
     // immediately before publication. Never delete a destination first.
     const rows=await listFiles(client,channel,folder,opts)
     const staged=rows.find(r=>r.name===basename(remote))
-    if (mine.get(record.ref)!==ticket || ticket.remote!==remote || ticket.channel!==channel ||
+    if (mine.get(ref)!==ticket || ticket.remote!==remote || ticket.channel!==channel ||
         !staged || stamp(staged)!==ticket.stamp) throw new FileNotice('The incomplete copy changed. The upload wasn’t finished.')
     job.check()
+    const samePrior=()=>prior && mine.get(record.ref)===prior && prior.remote===record.remote && prior.channel===channel
+    const old=verified && rows.find(r=>r.name===basename(record.remote))
+    const cleanup=old && samePrior() && !prior.mismatch && stamp(old)===record.stamp
     const target=rows.find(r=>r.name===name)
-    const approved=target && !target.isDirectory && record.replace?.replace && stamp(target)===record.replace.stamp
+    const approved=(!restart || cleanup) && target && !target.isDirectory && record.replace?.replace && stamp(target)===record.replace.stamp
     // A late arrival, including another pending claim, always keeps its name.
     const used=new Set()
     for (const row of rows) {
-      if (row.name===basename(remote) || (approved && row===target)) continue
+      if (row.name===basename(remote) || (approved && row===target) || (cleanup && row===old)) continue
       used.add(row.name)
       if (!row.isDirectory && incomplete(row.name)) used.add(incomplete(row.name))
     }
@@ -408,9 +418,18 @@ async function upload(job, path, password, expected, folder='/', mode, record) {
       throw new FileNotice('Upload not finished: you need permission to rename files here.')
     }
     forget(job.session,ticket)
-    return {name:final,...(final!==name ? {late:name} : {}),...(from ? {resumedFrom:from} : {})}
+    // The replacement is now in place. Failure to confirm or remove the
+    // old row leaves an ordinary incomplete file, not a failed upload.
+    if (cleanup) try {
+      const row=await present(client,channel,record.remote,password,signal)
+      if (samePrior() && !prior.mismatch && stamp(row)===record.stamp) await deleteFile(client,channel,record.remote,opts)
+    } catch { /* keep the old copy */ }
+    if (restart && samePrior()) forget(job.session,prior)
+    // A retained .part already reserved its name before this restart.
+    const late=final!==name && (!restart || target || incomplete(basename(record.remote))!==name)
+    return {name:final,...(late ? {late:name} : {}),...(from ? {resumedFrom:from} : {})}
   } catch (err) {
-    const p=mine.get(record.ref)
+    const p=mine.get(ref)
     if (p) {
       if (!p.stopped) p.stopped=performance.now()
       if (record.mismatch && p.remote===record.remote) p.mismatch=true
@@ -519,7 +538,8 @@ export async function listTree(session,cid,password,{maxDepth=4,max=5000,signal}
       if (!p.stopped) continue
       const row=rows.find(r=>r.name===basename(p.remote))
       if (!row || row.isDirectory) { forget(session,p); continue }
-      if (conflicts(p,row)) p.mismatch=true
+      if (unobserved(p,session)) continue
+      if (conflicts(p,row,session)) p.mismatch=true
       else { p.have=Number(row.size); p.seen=stamp(row) } // queued bytes can drain after Cancel
       remember(session,p)
     }
@@ -534,7 +554,7 @@ export async function listTree(session,cid,password,{maxDepth=4,max=5000,signal}
           // Never adopt a replacement's shorter length or newer stamp just
           // because the same user rejoined at the same address.
           const p={ref:randomUUID(),channel:cid,folder:dir,remote:path,...hint,stopped:true}
-          if (!observe(p,row)) p.mismatch=true
+          if (!unobserved(p,session) && !observe(p,row,session)) p.mismatch=true
           mine.set(p.ref,p)
           remember(session,p)
         }
@@ -1010,7 +1030,7 @@ export function installChannelFiles({win,trusted}) {
     const choices=dest?.choices
     if (op==='resume' || op==='restart') {
       const rec=typeof ref==='string' && partialsOf(current.session).get(ref)
-      if (!rec?.stopped) return {error:'That upload can’t be continued any more. Upload the file again.'}
+      if (!rec?.stopped || (op==='resume' && unobserved(rec,current.session))) return {error:'That upload can’t be continued any more. Upload the file again.'}
       const ch=current.session.client.view.channel(rec.channel)
       if (!ch) return {error:'That channel no longer exists.'}
       recovery={...rec,mode:op}
