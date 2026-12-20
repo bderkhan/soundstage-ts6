@@ -480,6 +480,11 @@ export async function chooseSource(signal, warn = () => {}, { only } = {}) {
     }
     // A second publication: only the kinds that may go next to the live one.
     if (only) for (const button of [...kinds.children]) if (!only.includes(button.value === 'portal' ? 'screen' : button.value)) button.remove()
+    // SPEC w031 §3: say what a second share does.
+    // (The Wayland picker keeps its own instructions.)
+    if (only && !portalMode) status.textContent = only.length === 1 && only[0] === 'camera' ? 'Adds your camera as a second stream.'
+      : only.includes('camera') ? 'Adds a second stream. What you’re sharing now keeps streaming.'
+      : 'Adds a window or screen as a second stream. Your camera keeps streaming.'
     kinds.hidden = quality.hidden = false
     capture('watch', { id }).then(completed => {
       if (completed === 'expired') finish(null, 'expired')
