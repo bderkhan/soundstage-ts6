@@ -1937,6 +1937,13 @@ let micNote
 function showMicNote(kind,name){
   micNote?.stop()
   const where=$('title')?.textContent?.trim() || 'your channel'
+  // Settings closed (headset choice, tray): the same sentence as a notice;
+  // #notice sits under the Settings backdrop, so with Settings open it goes
+  // inline under Microphone (design verdict SPEC §6.1).
+  if(!$('settings').open){
+    if(kind==='held') warn(`Switched to ${name}. You’re muted for now, so nothing from it reaches ${where} before you’ve checked it.`)
+    return
+  }
   const note=document.createElement('div'), text=document.createElement('span'), b=document.createElement('b')
   note.className=`ms is-${kind}`; note.setAttribute('role','status')
   if(kind==='live'){
