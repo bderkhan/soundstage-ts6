@@ -3,7 +3,10 @@
 //   ptt  -> voice.hold('global', down)   (OR with the in-app key: transmit
 //           stays open while either is held; release delay and mic clicks
 //           as for the in-app key; a forced release cuts the delay)
-//   ptw  -> whisper.hold('global', down)
+//   ptw, ws1..ws8 -> whisper.hold('global', down, 'list' | 'ws1'..): the
+//           whisper list, and a named whisper set's own key. Set keys belong
+//           to the sets of the server you are on (ui/whisper-sets.js), never
+//           to this store: whisper.js hands them over with setWhisperKeys().
 //   clip, clipKeep, sbStop, sb1..sb24 -> the bus below: hotkeys.on('clip' | 'clipKeep' | 'sbStop'
 //           | 'sb:N', fn) for Clip That and the soundboard. In-app presses of
 //           the same actions go through hotkeys.trigger(name), so a key seen
@@ -18,6 +21,7 @@ export const HOLD_ACTIONS=Object.freeze(['ptt','ptw'])
 // aiToggle: Pause/Play your AI agents in this channel (ai-agents.js listens).
 export const PRESS_ACTIONS=Object.freeze(['clip','clipKeep','sbStop','mute','deafen','away','aiToggle',...SLOTS])
 const ACTIONS=[...HOLD_ACTIONS,...PRESS_ACTIONS]
+const SET_ACTIONS=Array.from({length:8},(_,i)=>'ws'+(i+1))
 const MODS=['ctrl','alt','shift','meta']
 const flag=v=>v===true
 // Same shape main accepts: {type:'key', code:<KeyboardEvent.code>, mods} | {type:'mouse', button:3|4|5}.
@@ -40,8 +44,11 @@ let saved=(()=>{
   try { const data=JSON.parse(localStorage.getItem(STORE) ?? 'null'); return data?.v===1?clean(data):clean({}) }
   catch { return clean({}) }
 })()
+// Whisper set keys of this connection: action -> {name, bind}.
+let setKeys=new Map()
 // What main gets: flags and one global bind per action.
-const forMain=p=>({global:p.global,xwaylandMouse:p.xwaylandMouse,portalSetup:p.portalSetup,binds:Object.fromEntries(ACTIONS.map(a=>[a,p.binds[a].global]))})
+const forMain=p=>({global:p.global,xwaylandMouse:p.xwaylandMouse,portalSetup:p.portalSetup,binds:{...Object.fromEntries(ACTIONS.map(a=>[a,p.binds[a].global])),
+  ...Object.fromEntries([...setKeys].map(([a,k])=>[a,k.bind]))}})
 
 // A recorder's DOM event -> global bind (keyboard code + held modifiers, or
 // mouse middle/back/forward). null for anything else.
@@ -76,7 +83,9 @@ export const hotkeys={
     emit(name)
     return true
   },
-  get prefs(){ return structuredClone(saved) },
+  // binds includes the whisper set keys in use, so every recorder's
+  // "already used" check sees them; they are never written here.
+  get prefs(){ const p=structuredClone(saved); for(const [a,k] of setKeys) p.binds[a]={global:{...k.bind}}; return p },
   // changes: {global?, xwaylandMouse?, binds?: {action: bind|null}} (global binds).
   async set(changes={}){
     const binds=Object.fromEntries(ACTIONS.map(a=>[a,{...saved.binds[a]}]))
@@ -85,6 +94,17 @@ export const hotkeys={
     try { localStorage.setItem(STORE,JSON.stringify(saved)) } catch { /* this run only */ }
     return configure()
   },
+  // [{action:'ws1'.., name, bind}] for the sets of the connected server.
+  setWhisperKeys(list){
+    const next=new Map(list.filter(k=>SET_ACTIONS.includes(k.action) && cleanBind(k.bind)).map(k=>[k.action,{name:k.name,bind:cleanBind(k.bind)}]))
+    const binds=m=>JSON.stringify([...m].map(([a,k])=>[a,k.bind]).sort())
+    const same=binds(next)===binds(setKeys)
+    setKeys=next
+    return same || !api ? Promise.resolve(status) : configure()
+  },
+  // The whisper set a key belongs to ('' for none), for the in-app recorders.
+  whisperSetOn:code=>[...setKeys.values()].find(k=>k.bind.type==='key' && k.bind.code===code)?.name ?? '',
+  whisperSetName:action=>setKeys.has(action) ? `Whisper set “${setKeys.get(action).name}”` : `Whisper set ${action.slice(2)}`,
   get status(){ return status },
   onStatus(fn){ if(typeof fn==='function'){ statusWatchers.add(fn); return ()=>statusWatchers.delete(fn) } return ()=>{} },
   // Wayland: shows the desktop's shortcut dialog (needs a user gesture).
@@ -140,6 +160,8 @@ export function mountHotkeys({api:stage,voice,whisper}){
   api.hotkeyEvents(value=>{
     if(!value || typeof value!=='object') return
     if(value.status) return receiveStatus(value.status)
+    // Screen locked or going to sleep: the key-up may never arrive.
+    if(value.release===true) return whisper.releaseAll()
     const {action,down}=value
     if(typeof action!=='string' || typeof down!=='boolean') return
     if(action==='ptt'){
@@ -150,7 +172,7 @@ export function mountHotkeys({api:stage,voice,whisper}){
       if(!down && value.forced===true && !v.holds.length) v.pttUntil=0
       return
     }
-    if(action==='ptw') return whisper.hold('global',down)
+    if(action==='ptw' || SET_ACTIONS.includes(action)) return whisper.hold('global',down,action==='ptw'?'list':action,value.forced===true)
     if(down && PRESS_ACTIONS.includes(action)) hotkeys.trigger(eventName(action))
   })
   const watch=new MutationObserver(pause)

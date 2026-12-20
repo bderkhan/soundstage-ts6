@@ -39,6 +39,8 @@
 /* WHISPER: the count lives in its tooltip (no corner badge on a word); a
    dashed live-green outline while the whisper key is held. */
 :is(#whisper,#callWhisper).oa-key[data-count]::after{content:none}
+/* A set needing review is the amber outline (.is-attn), not the corner dot. */
+:is(#whisper,#callWhisper).oa-key.review::before{content:none}
 body.whispering :is(#sidebar,#homeSide) footer .controls button#whisper.oa-key,body.whispering #callBar button#callWhisper.oa-key{
   background:none;box-shadow:none;outline:2px dashed var(--oa-live);outline-offset:-2px;color:var(--oa-live-text)}
 body.whispering #callBar button#callWhisper.oa-key{background:var(--oa-s3)}

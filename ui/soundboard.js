@@ -36,7 +36,7 @@ const RESERVED=new Set(['ctrl+KeyA','ctrl+KeyC','ctrl+KeyV','ctrl+KeyX','ctrl+Ke
 const MODIFIER=/^(Control|Alt|Shift|Meta)(Left|Right)$/
 const typing=code=>/^(Key[A-Z]|Digit\d|Numpad\d)$/.test(code) || ['Space','Enter','Tab','Backspace','Semicolon','Equal','Comma','Minus','Period','Slash','Backquote','BracketLeft','Backslash','BracketRight','Quote'].includes(code)
 const ACTION_NAMES={ptt:'Push to talk',ptw:'Push to whisper',clip:'Clip That',sbStop:'Stop all sounds',mute:'Toggle mute',deafen:'Toggle deafen',away:'Toggle away'}
-const actionName=a=>ACTION_NAMES[a] ?? (/^sb\d+$/.test(a)?`Soundboard slot ${a.slice(2)}`:a)
+const actionName=a=>ACTION_NAMES[a] ?? (/^sb\d+$/.test(a)?`Soundboard slot ${a.slice(2)}`:/^ws\d$/.test(a)?hotkeys.whisperSetName(a):a)
 
 // ---------- tiny DOM helpers ----------
 function h(tag,props,...kids){

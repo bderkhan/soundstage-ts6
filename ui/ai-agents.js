@@ -1164,7 +1164,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
         if(['Control','Shift','Alt','AltGraph','Meta','OS'].includes(e.key)) return
         const keys=askKeys()
         if(e.key==='Backspace'){ delete keys[d.id]; saveAskKeys(keys); setText(askState,'Push-to-Ask key cleared.'); return done() }
-        const clash=e.code===ptt.code?'push-to-talk':e.code===whisperKey()?'push-to-whisper':Object.entries(keys).some(([k,v])=>k!==d.id && v===e.code)?'another agent':''
+        const clash=e.code===ptt.code?'push-to-talk':e.code===whisperKey()?'push-to-whisper':hotkeys.whisperSetOn(e.code)?'whisper set':Object.entries(keys).some(([k,v])=>k!==d.id && v===e.code)?'another agent':''
         if(clash){ setText(askState,`${keyName(e.code)} is your ${clash} key. Choose another.`); return }
         keys[d.id]=e.code; saveAskKeys(keys); setText(askState,`Hold ${keyName(e.code)} to ask ${d.name||'the agent'}. Works while Soundstage is focused.`); done()
       }

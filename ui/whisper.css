@@ -14,15 +14,16 @@ body.whispering #whisper,body.whispering #callWhisper{background:var(--oa-live);
 .whisperHead{display:flex;align-items:center;gap:10px;background:var(--oa-s0);padding:14px 16px;border-bottom:1px solid var(--oa-rule)}
 .whisperHead h2{flex:1;margin:0;font-size:18px;font-weight:700;font-stretch:var(--oa-w-cnd);letter-spacing:0}
 #whisperClose{width:32px;height:32px;font-size:23px}
-#whisperHelp{margin:12px 16px 4px;font-size:13px;line-height:1.45;color:var(--oa-ink2)}
+/* Sets and the list scroll together; only the long people list scrolls inside. */
+.whisperBody{flex:1 1 auto;min-height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent}
+#whisperHelp{margin:6px 16px 4px;font-size:13px;line-height:1.45;color:var(--oa-ink2)}
 .whisperKey{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:10px 16px 0;font-size:13px;font-weight:600}
 #whisperPanel button:where(:not(#whisperClose)){border-radius:var(--oa-r-ctl);background:var(--oa-s3);color:var(--oa-ink);padding:8px 11px;font-size:13px}
 #whisperPanel button:where(:not(#whisperClose)):hover{background:var(--oa-s4)}
 #whisperRebind[aria-pressed=true]{background:var(--oa-plate);color:var(--oa-plate-ink)}
 #whisperKeyState{min-height:18px;margin:6px 16px 0;font-size:12px;color:var(--oa-ink2)}
-#whisperPanel fieldset{border:0;margin:0;padding:4px 12px 8px;min-height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent}
-#whisperPanel fieldset:first-of-type{flex:0 1 auto;max-height:42%}
-#whisperPanel fieldset:last-of-type{flex:1 1 auto}
+#whisperPanel fieldset{border:0;margin:0;padding:4px 12px 8px;min-width:0}
+#whisperPeopleList{max-height:260px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent}
 #whisperPanel legend{padding:8px 4px 4px;font-size:12px;font-weight:600;color:var(--oa-ink2)}
 #whisperPanel label{display:flex;align-items:center;gap:10px;margin:0;padding:7px 8px 7px calc(8px + var(--depth,0) * 14px);border-radius:var(--oa-r-ctl);font-size:14px;font-weight:500;color:var(--oa-ink);cursor:pointer;min-width:0}
 #whisperPanel label:hover,#whisperPanel label:focus-within{background:var(--oa-s3)}
@@ -39,6 +40,10 @@ body.whispering #whisper,body.whispering #callWhisper{background:var(--oa-live);
 #whisperBanner[hidden],#whisperIncoming[hidden]{display:none}
 /* Outgoing: plate bar ("Whispering to 3"). */
 #whisperBanner{top:62px;background:var(--oa-plate);color:var(--oa-plate-ink)}
+/* Nobody to whisper to, muted, or cut off: nothing goes out. */
+#whisperBanner:is([data-phase=blocked],[data-phase=paused]){background:var(--oa-attn);color:var(--oa-attn-ink)}
+#whisperBanner:is([data-phase=blocked],[data-phase=paused]) span{white-space:normal}
+#whisperBanner button{flex:none;height:26px;padding:0 10px;border:0;border-radius:var(--oa-r-ctl);background:var(--oa-attn-ink);color:var(--oa-attn);font-size:12.5px;font-weight:600;pointer-events:auto;cursor:pointer}
 /* Incoming: s1 bar with the dashed whisper ring. */
 #whisperIncoming{top:62px;background:var(--oa-s1);color:var(--oa-ink);border:0;outline:2px dashed var(--oa-live);outline-offset:-2px}
 body.whispering #whisperIncoming{top:106px}
