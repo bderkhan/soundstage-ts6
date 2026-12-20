@@ -2,7 +2,7 @@
 !include "x64.nsh"
 !include "Win\COM.nsh"
 !include "FileFunc.nsh"
-!include "WinMessages.nsh"
+!include "WordFunc.nsh"
 !define STAGE_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}"
 !define HOME_DIR "$LOCALAPPDATA\Programs\Soundstage"
 !ifdef APP_BUILD_DIR
@@ -28,22 +28,107 @@ Var priorVersion
 Var priorPublisher
 Var priorSize
 Var tries
-; /LAUNCH (from Soundstage's in-app update): close the progress window and
-; open Soundstage after a successful install. /S /BACKGROUND (an update at
-; sign-in): silent, then open Soundstage with --background (hidden, as the
-; sign-in entry starts it). After a failed install either one opens the
-; installed Soundstage again. /S alone (an update when you quit Soundstage)
+; An in-app update never shows this installer. /S /LAUNCH: silent, then open
+; Soundstage; its slate stays on screen while the files change (ShowSlate).
+; /S /BACKGROUND (an update at sign-in): silent, no slate, then open Soundstage
+; with --background (hidden, as the sign-in entry starts it). After a failed
+; install either one opens the installed Soundstage again and tells it why
+; (--update-failed=<exit code>). /S alone (an update when you quit Soundstage)
 ; never launches it.
 Var launch
+; The picture of the slate on screen, or 0.
+Var slate
+
+; Soundstage has to close before its files can be replaced, so this process
+; shows its slate meanwhile: the picture Soundstage saved beside this file
+; (slate.bmp, with /SLATE=x,y,width,height in physical pixels), taken away
+; from disk once it shows, which tells Soundstage it can close. Versions up to
+; 0.1.2-alpha.7 save none: the same slate from here, in the size that fits the
+; main screen. A plain picture window: no input, no taskbar button, never the
+; foreground. Anything that fails here only means no picture.
+Function ShowSlate
+  ; $1 file, $2 x, $3 y, $4 width, $5 height, $6 previous DPI context, $7 bitmap
+  System::Call 'user32::DisableProcessWindowsGhosting()'
+  System::Call 'user32::SetThreadDpiAwarenessContext(p -4) p.r6'
+  StrCpy $1 ""
+  ClearErrors
+  ${GetOptions} $0 "/SLATE=" $8
+  ${IfNot} ${Errors}
+  ${AndIf} ${FileExists} "$EXEDIR\slate.bmp"
+    StrCpy $1 "$EXEDIR\slate.bmp"
+    ${WordFind} $8 "," "+1" $2
+    ${WordFind} $8 "," "+2" $3
+    ${WordFind} $8 "," "+3" $4
+    ${WordFind} $8 "," "+4" $5
+  ${Else}
+    StrCpy $9 96
+    System::Call 'user32::GetDpiForSystem() i.r9'
+    ${If} $9 == "error"
+      StrCpy $9 96
+    ${EndIf}
+    InitPluginsDir
+    ${If} $9 >= 192
+      StrCpy $4 960
+      StrCpy $5 540
+      File "/oname=$PLUGINSDIR\slate.bmp" "${PROJECT_DIR}\assets\slate-200.bmp"
+    ${ElseIf} $9 >= 144
+      StrCpy $4 720
+      StrCpy $5 405
+      File "/oname=$PLUGINSDIR\slate.bmp" "${PROJECT_DIR}\assets\slate-150.bmp"
+    ${ElseIf} $9 >= 120
+      StrCpy $4 600
+      StrCpy $5 338
+      File "/oname=$PLUGINSDIR\slate.bmp" "${PROJECT_DIR}\assets\slate-125.bmp"
+    ${Else}
+      StrCpy $4 480
+      StrCpy $5 270
+      File "/oname=$PLUGINSDIR\slate.bmp" "${PROJECT_DIR}\assets\slate-100.bmp"
+    ${EndIf}
+    StrCpy $1 "$PLUGINSDIR\slate.bmp"
+    ; The middle of the main screen's work area (SPI_GETWORKAREA), where
+    ; Soundstage puts its own.
+    System::Call '*(i 0, i 0, i 0, i 0) p.r7'
+    System::Call 'user32::SystemParametersInfoW(i 48, i 0, p r7, i 0)'
+    System::Call '*$7(i.r2, i.r3, i.r8, i.r9)'
+    System::Free $7
+    IntOp $2 $2 + $8
+    IntOp $2 $2 - $4
+    IntOp $2 $2 / 2
+    IntOp $3 $3 + $9
+    IntOp $3 $3 - $5
+    IntOp $3 $3 / 2
+  ${EndIf}
+  ; IMAGE_BITMAP, LR_LOADFROMFILE
+  System::Call 'user32::LoadImageW(p 0, w r1, i 0, i 0, i 0, i 0x10) p.r7'
+  ${If} $7 P<> 0
+    ; WS_EX_NOACTIVATE|TOOLWINDOW|TOPMOST, WS_POPUP|WS_DISABLED|SS_BITMAP
+    System::Call 'user32::CreateWindowExW(i 0x08000088, w "STATIC", w "Soundstage", i 0x8800000E, i r2, i r3, i r4, i r5, p 0, p 0, p 0, p 0) p.r8'
+    ${If} $8 P<> 0
+      ; STM_SETIMAGE, then HWND_TOPMOST with NOACTIVATE|SHOWWINDOW
+      System::Call 'user32::SendMessageW(p r8, i 0x172, p 0, p r7)'
+      System::Call 'user32::SetWindowPos(p r8, p -1, i r2, i r3, i r4, i r5, i 0x50)'
+      System::Call 'user32::UpdateWindow(p r8)'
+      StrCpy $slate $8
+    ${EndIf}
+  ${EndIf}
+  System::Call 'user32::SetThreadDpiAwarenessContext(p r6)'
+  Delete "$EXEDIR\slate.bmp"
+FunctionEnd
 
 Function .onInit
   StrCpy $launch 0
+  StrCpy $slate 0
   ${GetParameters} $0
   ClearErrors
   ${GetOptions} $0 "/LAUNCH" $1
   ${IfNot} ${Errors}
   ${AndIf} $1 == ""
     StrCpy $launch 1
+    ; Versions up to 0.1.2-alpha.7 pass /LAUNCH without /S and expected a
+    ; progress window: silent for them too.
+    SetSilent silent
+    Call ShowSlate
+    ${GetParameters} $0
   ${EndIf}
   ClearErrors
   ${GetOptions} $0 "/BACKGROUND" $1
@@ -53,42 +138,47 @@ Function .onInit
   ${EndIf}
 FunctionEnd
 
-; Opens the installed Soundstage the way the in-app update asked for.
-!macro Relaunch
+; Opens the installed Soundstage the way the in-app update asked for. The
+; picture stays until Soundstage shows its own slate (or window) in the same
+; place, 15 s at most; it goes with this process.
+!macro Relaunch args
   ${If} $launch == 1
-    Exec '"$INSTDIR\Soundstage.exe"'
+    System::Call 'user32::AllowSetForegroundWindow(i -1)'
+    Exec '"$INSTDIR\Soundstage.exe"${args}'
+    ${If} $slate P<> 0
+      StrCpy $tries 0
+      ${Do}
+        Sleep 50
+        FindWindow $0 "Chrome_WidgetWin_1" "Soundstage"
+        ${If} $0 P<> 0
+          System::Call 'user32::IsWindowVisible(p r0) i.r1'
+          ${If} $1 <> 0
+            Sleep 150
+            ${ExitDo}
+          ${EndIf}
+        ${EndIf}
+        IntOp $tries $tries + 1
+      ${LoopUntil} $tries >= 300
+    ${EndIf}
   ${ElseIf} $launch == 2
-    Exec '"$INSTDIR\Soundstage.exe" --background'
+    Exec '"$INSTDIR\Soundstage.exe" --background${args}'
   ${EndIf}
 !macroend
-; An in-app update (/LAUNCH): progress only. Title "Updating Soundstage",
-; no Back/Next/Cancel buttons, no details list (ShowInstDetails nevershow
-; below); it closes by itself and reopens Soundstage.
-Function .onGUIInit
-  ${If} $launch == 1
-    SendMessage $HWNDPARENT ${WM_SETTEXT} 0 "STR:Updating ${PRODUCT_NAME}"
-    GetDlgItem $0 $HWNDPARENT 1
-    ShowWindow $0 ${SW_HIDE}
-    GetDlgItem $0 $HWNDPARENT 2
-    ShowWindow $0 ${SW_HIDE}
-    GetDlgItem $0 $HWNDPARENT 3
-    ShowWindow $0 ${SW_HIDE}
-  ${EndIf}
-FunctionEnd
 
 !macro Fail code text
   MessageBox MB_OK|MB_ICONEXCLAMATION "${text}" /SD IDOK
   SetErrorLevel ${code}
   Quit
 !macroend
-; A failed in-app update (/LAUNCH, /BACKGROUND) opens the installed
-; Soundstage again after the message: it tries the update once more at that
-; start and drops it after a second failure, so you are never left without it.
+; A failed in-app update (/LAUNCH, /BACKGROUND) is silent (/SD) and opens the
+; installed Soundstage again, which says so; it tries the update once more at
+; the next start and leaves it after a second failure, so you are never left
+; without it.
 !macro FailReopen code text
   MessageBox MB_OK|MB_ICONEXCLAMATION "${text}" /SD IDOK
   SetErrorLevel ${code}
   ${If} ${FileExists} "$INSTDIR\Soundstage.exe"
-    !insertmacro Relaunch
+    !insertmacro Relaunch " --update-failed=${code}"
   ${EndIf}
   Quit
 !macroend
@@ -104,7 +194,8 @@ FunctionEnd
 ; Opening the installed image for writing (without truncation) fails while it
 ; is mapped. Never kill unrelated processes, including a running portable copy.
 ; An in-app update starts Setup just before Soundstage quits, so wait up to
-; 15 seconds (60 tries, 250 ms apart) for the image to be released before asking.
+; 15 seconds (60 tries, 250 ms apart) for the image to be released before
+; asking; 30 when Soundstage opens again by itself, since nobody is asked.
 !macro CheckClosed
   StrCpy $tries 0
   ${Do}
@@ -117,6 +208,8 @@ FunctionEnd
       ${ExitDo}
     ${EndIf}
     ${If} $tries < 60
+    ${OrIf} $launch != 0
+    ${AndIf} $tries < 120
       IntOp $tries $tries + 1
       Sleep 250
       ${Continue}
@@ -131,7 +224,7 @@ FunctionEnd
   ${IfNot} ${RunningX64}
     !insertmacro Fail 1633 "Soundstage requires 64-bit Windows."
   ${EndIf}
-  ; One setup at a time. An in-app or silent update waits up to 30 s for
+  ; One setup at a time. An in-app or silent update waits up to 60 s for
   ; another one to finish (Soundstage reopened while the update started at
   ; quit is still running); a setup run by hand reports it at once.
   StrCpy $tries 0
@@ -149,12 +242,22 @@ FunctionEnd
     ${AndIfNot} ${Silent}
       Goto busy
     ${EndIf}
-    ${If} $tries >= 120
+    ${If} $tries >= 240
       Goto busy
     ${EndIf}
     IntOp $tries $tries + 1
     Sleep 250
   ${Loop}
+  !if "${mode}" == "install"
+    ; The setup we waited for installed this same version (Soundstage.exe goes
+    ; in last): nothing left to do but open it, or bring it to the front.
+    ${If} $launch != 0
+    ${AndIf} $tries > 0
+    ${AndIf} ${FileExists} "${HOME_DIR}\Soundstage.exe"
+      ReadRegStr $1 HKCU "${STAGE_KEY}" "DisplayVersion"
+      StrCmp $1 "${VERSION}" done
+    ${EndIf}
+  !endif
   StrCmp $INSTDIR "${HOME_DIR}" 0 unsafe
   !insertmacro CheckDir "$INSTDIR"
   !insertmacro CheckDir "$INSTDIR\resources"
@@ -231,6 +334,13 @@ FunctionEnd
     !insertmacro OtherFiles RestoreFile
     !insertmacro RestoreFile "Soundstage.exe"
     ${If} ${Errors}
+      ; The one message an in-app update shows: Soundstage can't open again
+      ; by itself, so silence would leave you with nothing (no /SD).
+      ${If} $launch == 1
+        MessageBox MB_OK|MB_ICONEXCLAMATION "The update could not restore all files. The previous files are in $work\old. Run the Soundstage installer again to repair it."
+        SetErrorLevel 1603
+        Quit
+      ${EndIf}
       !insertmacro Fail 1603 "Could not restore all files. The previous files are in $work\old."
     ${EndIf}
     RMDir /r "$work"
@@ -239,18 +349,18 @@ FunctionEnd
     ${If} $work != ""
       RMDir /r "$work"
     ${EndIf}
-    ; Never reopened: Soundstage itself, or the other setup, is still running.
+    ; Nothing was changed. /LAUNCH opens Soundstage: the one still running
+    ; comes to the front, else it starts again. Otherwise it is never
+    ; reopened: Soundstage itself, or the other setup, is still running.
+    ${If} $launch == 1
+      !insertmacro FailReopen 32 "Soundstage or another setup is still running."
+    ${EndIf}
     !insertmacro Fail 32 "Soundstage or another setup is still running."
   unsafe:
     !insertmacro FailReopen 1603 "Cannot use this Soundstage installation folder."
 !macroend
 
 Section "Install"
-  ${If} $launch == 1
-    DetailPrint "Installing v${VERSION}. ${PRODUCT_NAME} reopens when it's done."
-    ; Keep that line: later file operations go to the hidden list only.
-    SetDetailsPrint listonly
-  ${EndIf}
   !insertmacro BeginChange install
   !insertmacro StagePayload
   WriteUninstaller "$work\new\Uninstall.exe"
@@ -295,7 +405,7 @@ Section "Install"
   !insertmacro Replace "Soundstage.exe"
   RMDir /r "$work"
   ; A first install, or Setup run by hand, adds the shortcuts. An in-app
-  ; update (/LAUNCH, /BACKGROUND or silent) never brings back one you removed.
+  ; update (always silent) never brings back one you removed.
   StrCpy $0 1
   ${If} $registered != ""
     ${If} $launch != 0
@@ -328,10 +438,7 @@ Section "Install"
   !insertmacro FailurePaths
   done:
   ; Reached only after a complete install (every failure path quits above).
-  ${If} $launch != 0
-    SetAutoClose true
-  ${EndIf}
-  !insertmacro Relaunch
+  !insertmacro Relaunch ""
 SectionEnd
 
 ; Leave shortcuts alone if another app owns the name or the user retargeted it.
