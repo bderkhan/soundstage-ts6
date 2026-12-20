@@ -505,10 +505,12 @@ export class Session {
     const t=this.whisperTargets(list), any=t.clients.length || t.channels.length
     if (op==='start') {
       if (this.browsing) throw Error('Not in voice')
-      if (!any) throw Error('No whisper targets')
-      // End any channel speech in progress before the whisper begins.
+      // End any channel speech in progress before the whisper begins. The
+      // channel stays closed until 'stop' even when nobody can be whispered
+      // to: those words were not meant for the room.
       if (!this.whispering) this.send(new Uint8Array())
       this.whispering=true
+      if (!any) throw Error('No whisper targets')
       return {clients:t.clients, channels:t.channels.map(String)}
     }
     if (op==='stop') {
