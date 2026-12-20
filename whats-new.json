@@ -2,6 +2,51 @@
   "v": 1,
   "releases": [
     {
+      "version": "0.1.2-alpha.11",
+      "date": "2026-12-20",
+      "title": "Studio tools for recording, streaming and running a server",
+      "highlights": [
+        {
+          "title": "A track for every voice",
+          "body": "Rec saves the full mix and one file per person into a folder for that session, all lined up. Pause and resume as often as you like; others still see you as recording until you stop.",
+          "action": {
+            "label": "Recording settings",
+            "target": "recording"
+          }
+        },
+        {
+          "title": "Camera and screen at once",
+          "body": "Share your camera and a screen together. Each stream has its own Stop, and people can watch both side by side."
+        },
+        {
+          "title": "Choose the apps your stream plays",
+          "body": "Stream sound can take up to eight apps, each at its own volume, and never your call. If an app closes, its sound stops and Soundstage tells you. On Windows this needs Windows 10 version 2004 or later."
+        },
+        {
+          "title": "Radio and priority speakers",
+          "body": "Save a Radio set to talk to commanders or a server group anywhere on the server with one key. When a priority speaker talks, other voices get quieter for you, 12 dB unless you change it.",
+          "action": {
+            "label": "Voice settings",
+            "target": "voice"
+          }
+        },
+        {
+          "title": "Rooms and files that explain themselves",
+          "body": "Room info shows limits, codec and encryption before you join. Folders nest, a move never replaces a file without asking, and a stopped upload or download picks up where it left off."
+        }
+      ],
+      "fixes": [
+        "Hide a room’s list of people to keep things tidy. A DM with someone in it keeps working.",
+        "Drag rooms, or press Alt+Shift+Up and Down, to reorder them where the server allows it.",
+        "When the server says no, Soundstage says why in plain words, with the details folded away.",
+        "Server admins get People and Groups pages in Server tools, and can look anyone up by name for offline mail.",
+        "Picking the same microphone again keeps you live. Picking a different one mutes you and says so.",
+        "A share that can’t start says so and offers Try again.",
+        "Pins you couldn’t change become editable as soon as your rights change.",
+        "Voices you hear no longer clip, even when two loud people talk at once."
+      ]
+    },
+    {
       "version": "0.1.2-alpha.10",
       "date": "2026-12-20",
       "title": "AI voices that sound clear and stay steady",
