@@ -2,6 +2,34 @@
   "v": 1,
   "releases": [
     {
+      "version": "0.1.2-alpha.10",
+      "date": "2026-12-20",
+      "title": "AI voices that sound clear and never break up",
+      "highlights": [
+        {
+          "title": "Smooth AI voices",
+          "body": "AI agents in your channel now speak on a steady beat with a short head start, so their voice keeps flowing on busy PCs, on Wi-Fi and on Windows."
+        },
+        {
+          "title": "Clearer sound",
+          "body": "Agent voices go out in full-band quality at a higher bitrate and never clip. The Local Assistant plays the provider's audio as it is, with nothing lost on the way.",
+          "action": {
+            "label": "AI agents",
+            "target": "agents"
+          }
+        },
+        {
+          "title": "Interruptions that make sense",
+          "body": "An agent keeps talking when someone's speakers echo it back, and still stops when you talk over it or say its name and stop."
+        }
+      ],
+      "fixes": [
+        "Replies built from separate sentences play one after another without pauses.",
+        "Voices that change sample rate mid-reply keep the right pitch.",
+        "Someone on a shaky connection gets a slightly longer cushion instead of breaking up."
+      ]
+    },
+    {
       "version": "0.1.2-alpha.9",
       "date": "2026-12-19",
       "title": "Updates that install themselves, and buttons that say what they do",

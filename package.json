@@ -3,7 +3,7 @@
   "productName": "Soundstage",
   "desktopName": "io.github.soundstage_ts6.Soundstage.desktop",
   "description": "An independent desktop client for TeamSpeak 6 servers",
-  "version": "0.1.2-alpha.9",
+  "version": "0.1.2-alpha.10",
   "author": "Soundstage contributors",
   "license": "MIT",
   "engines": {
