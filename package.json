@@ -58,6 +58,7 @@
       "tray-hotkeys.mjs",
       "idle.mjs",
       "recording.mjs",
+      "recording-webm.mjs",
       "snapshot.mjs",
       "sounds.mjs",
       "soundboard.mjs",

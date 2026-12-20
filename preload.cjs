@@ -45,12 +45,13 @@ function updater(op,flag) {
   if (!['state','check','download','cancel','install','reveal','set-mode','whats-new','whats-new-seen'].includes(op)) return Promise.resolve({error:'Unavailable'})
   return ipcRenderer.invoke('updater',op,op==='install' ? {disconnect:flag===true} : op==='download' ? {install:flag===true} : op==='set-mode' ? {mode:String(flag)} : undefined)
 }
-// Local recording: the Save dialog opens only from a live user gesture; chunks
-// and stop go to main, which writes only behind a confirmed recording flag.
+// Local recording: starting needs a live user gesture here or a Record key
+// press that main itself just saw; so do the folder picker and Show in
+// folder. Chunks and stop go to main, which writes only behind a confirmed
+// recording flag.
 function recording(op,arg) {
-  if (op==='start' && !navigator.userActivation.isActive) return Promise.resolve({error:'Select Record again to continue.'})
-  if (!['start','chunk','stop','discard'].includes(op)) return Promise.resolve({error:'Unavailable'})
-  return ipcRenderer.invoke('recording',op,arg)
+  if (!['start','chunk','stop','discard','info','folder','reveal','copy-path'].includes(op)) return Promise.resolve({error:'Unavailable'})
+  return ipcRenderer.invoke('recording',op,arg,navigator.userActivation.isActive)
 }
 // Stream snapshots: 'arm' runs synchronously in the click handler and notes a
 // live user gesture; the save/copy that follows (after the off-thread PNG

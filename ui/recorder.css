@@ -1,10 +1,120 @@
-/* Local recording: the REC text key in the voice dock and the call strip
-   (.oa-key, wave030-expanded SPEC §1; sizes in voice-keys.css). Idle = the
-   outlined word; recording = red with the elapsed time (REC 03:12), clicking
-   it stops; browsing = unavailable (aria-disabled, still has its tooltip).
-   Steady: nothing pulses (D9). */
+/* Local recording (ui/recorder.js, ui/rec-panel.js, ui/rec-settings.js), from
+   the wave031 design draft. The REC text key in the voice dock and the call
+   strip (.oa-key, wave030-expanded SPEC §1; sizes in voice-keys.css): idle =
+   the outlined word; recording = red with the elapsed time (REC 03:12);
+   paused = a red outline with a pause mark and the time standing still, so it
+   differs from both without colour; browsing = unavailable (aria-disabled,
+   still has its tooltip). Steady: nothing pulses (D9). */
 .recordButton .recClock:empty{display:none}
 .recordButton.stopping{opacity:.7}
 /* One REC at a time: while the call strip is on screen the dock drops its
    REC (the strip has one; the rack shows the Rec bug while recording). */
 main[data-sh=connected]:has(#callBar:not([hidden])) footer .controls #record{display:none}
+/* The dock has no room for a time beside the mark: the rack and the tooltip
+   carry it. */
+footer .controls .recordButton .recClock{display:none}
+
+/* Two-bar pause mark. */
+.pz{display:inline-flex;gap:2px;width:8px;height:10px;flex:none}
+.pz[hidden]{display:none}
+.pz::before,.pz::after{content:"";width:3px;height:100%;background:currentColor;border-radius:.5px}
+:is(#sidebar,#homeSide) footer .controls button.oa-key.is-paused,
+:is(#sidebar,#homeSide) footer .controls button.oa-key.is-paused:hover,
+#callBar button.oa-key.is-paused,#callBar button.oa-key.is-paused:hover{background:none;box-shadow:inset 0 0 0 2px var(--oa-rec);color:var(--oa-rec-text)}
+:is(#sidebar,#homeSide) footer .controls button.oa-key.is-paused:hover,#callBar button.oa-key.is-paused:hover{background:var(--oa-s3)}
+#tally .oa-bug.is-recpause,#tally .oa-bug.is-recpause:hover,#settingsTabs .oa-bug.is-recpause{background:none;box-shadow:inset 0 0 0 1.5px var(--oa-rec);color:var(--oa-rec-text)}
+#tally .oa-bug.is-recpause .icon{fill:currentColor;stroke:none}
+.recordButton[aria-expanded=true]{outline:var(--oa-focus-w) solid var(--oa-ink2);outline-offset:2px}
+
+/* ---------- Panel over REC ---------- */
+.recPop{position:fixed;inset:auto;margin:0;padding:0;border:0;text-align:start;font-family:var(--oa-font);background:var(--oa-s1);color:var(--oa-ink);
+  border-radius:var(--oa-r-pop);box-shadow:0 0 0 1px var(--oa-edge);max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow:auto}
+.recPop button{font-family:var(--oa-font)}
+.recPop .oa-btn--rec{background:var(--oa-rec);color:var(--oa-rec-ink)}
+.recPop .oa-btn--rec:hover{background:color-mix(in srgb,var(--oa-rec) 88%,var(--oa-ink));color:var(--oa-rec-ink)}
+.recPop .oa-btn .kb{margin-left:4px;font-size:12px;font-weight:600;opacity:.8}
+.recPop .oa-btn:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+/* The clock under the pointer would bring REC's tooltip back over it. */
+body:has(#recPop:popover-open) #oaTip{display:none}
+.rd:popover-open,.rs:popover-open{display:grid}
+.rd{width:320px}
+.rd__hd{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:2px 10px;padding:12px 14px 10px}
+.rd__st{display:flex;align-items:center;gap:7px;font-stretch:var(--oa-w-cnd);font-weight:700;font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--oa-rec-text)}
+.rd__st::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--oa-rec);flex:none}
+.rd.is-paused .rd__st::before{background:none;box-shadow:inset 0 0 0 2px var(--oa-rec)}
+.rd__time{grid-row:span 2;font-stretch:var(--oa-w-cnd);font-weight:700;font-size:32px;line-height:.9;font-variant-numeric:tabular-nums}
+.rd.is-paused .rd__time{color:var(--oa-ink2)}
+.rd__sub{display:flex;font-size:12.5px;color:var(--oa-ink2);white-space:pre;min-width:0;font-variant-numeric:tabular-nums}
+/* A long channel name gives way; the facts after it stay whole. */
+.rd__sub span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.rd__sub span:last-child{flex:none}
+.rd__trk{display:grid;padding:4px 6px 6px;border-top:1px solid var(--oa-rule);max-height:196px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent}
+.rd__trk[hidden],.rd__mix[hidden],.rd__note[hidden]{display:none}
+.rd__trk:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:-2px}
+.rd__t{display:grid;grid-template-columns:22px minmax(0,1fr) 64px;align-items:center;gap:1px 8px;min-height:36px;padding:2px 8px}
+.rd__av{grid-row:1/span 2;display:grid;place-items:center;width:22px;height:22px;color:var(--oa-ink2)}
+.rd__av .avatar{width:22px;height:22px;min-width:0;margin:0;font-size:10px}
+.rd__t b{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;line-height:1.2}
+.rd__t small{grid-column:2;margin:0;text-align:start;font-size:12px;color:var(--oa-ink3);line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rd__t .oa-meter{grid-column:3;grid-row:1/span 2}
+.rd :is(.rd__t,.rd__mix) .oa-meter>i{background:var(--oa-live)}
+.rd__t.is-gone b{color:var(--oa-ink2);font-weight:500}
+.rd__note{padding:8px 14px;font-size:12.5px;line-height:1.4;color:var(--oa-ink2);border-top:1px solid var(--oa-rule)}
+.rd__note b{color:var(--oa-ink);font-weight:600}
+.rd__low{display:flex;gap:8px;color:var(--oa-attn-text)}
+.rd__low .ic{width:14px;height:14px;margin-top:2px}
+.rd__act{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;padding:10px 14px 12px;border-top:1px solid var(--oa-rule)}
+.rd__act .oa-btn{padding:0 8px;min-width:0}
+.rd__act .sq{width:10px;height:10px;background:currentColor;border-radius:1px;flex:none}
+.rd__mix{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:10px;padding:10px 14px;border-top:1px solid var(--oa-rule);font-size:12.5px;color:var(--oa-ink2)}
+@media (max-height:640px){.rd__trk{max-height:132px}.rd__hd{padding:10px 14px 8px}.rd__time{font-size:28px}}
+
+/* ---------- Before one starts ---------- */
+.rs{width:360px;gap:10px;padding:14px 14px 12px}
+.rs h3{font-stretch:var(--oa-w-cnd);font-weight:700;font-size:20px;line-height:1.1;margin:0;overflow-wrap:anywhere}
+.rs .ol{display:grid;gap:8px}
+.rs__to{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--oa-ink2);min-width:0}
+.rs__to .ic{width:15px;height:15px;color:var(--oa-ink3)}
+.rs__to span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rs__to span b{color:var(--oa-ink);font-weight:600}
+.rs__to .oa-btn{margin-left:auto;flex:none}
+.rs__warn{font-size:12.5px;line-height:1.4;display:flex;gap:8px;align-items:flex-start}
+.rs__warn::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--oa-rec);flex:none;margin-top:5px}
+.rs__ft{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.rs__ft .cb{display:flex;align-items:center;gap:7px;width:100%;margin:0;font-size:12.5px;color:var(--oa-ink2);letter-spacing:0;text-transform:none}
+.rs__ft .cb input{width:16px;height:16px;margin:0;flex:none}
+@media (max-height:640px){.rs{gap:8px;padding:12px}}
+
+/* ---------- Saved ---------- */
+.rsum__files{display:grid;border-radius:var(--oa-r-bug);background:var(--oa-s2);padding:2px 0}
+:root[data-theme=onyx] .rsum__files{box-shadow:inset 0 0 0 1px var(--oa-rule)}
+.rsum__f{display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:8px;align-items:center;min-height:30px;padding:0 10px;font-size:12.5px}
+.rsum__f .ic{width:15px;height:15px;color:var(--oa-ink3)}
+.rsum__f span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--oa-ink)}
+.rsum__f em{font-style:normal;color:var(--oa-ink3);font-variant-numeric:tabular-nums;white-space:nowrap}
+.rsum__f+.rsum__f{border-top:1px solid var(--oa-rule)}
+.rsum p{overflow-wrap:anywhere}
+.rsum .oa-toast__hd .x{width:24px;height:24px;padding:0}
+.rsum .oa-toast__hd>.ic{color:var(--oa-live-text)}
+.rsum .why{display:flex;gap:6px;font-size:12.5px;color:var(--oa-attn-text);line-height:1.4}
+.rsum .why .ic{width:14px;height:14px;margin-top:2px}
+
+/* ---------- Settings > Recording ---------- */
+#settingsSlotRecording{display:grid;gap:20px;max-width:620px;min-width:0}
+.recSet{display:grid;gap:8px;min-width:0}
+.recSet h4{margin:0;font-stretch:var(--oa-w-cnd);font-weight:700;font-size:var(--oa-t-17);line-height:1.2}
+#settingsSlotRecording .ic{width:16px;height:16px;flex:none}
+.recSet p{margin:0;text-align:start}
+.recSet p:empty{display:none}
+.recSet__row{display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap;font-size:13.5px}
+.recSet__row .oa-input{flex:1 1 220px}
+.recSet__row .oa-btn{flex:none}
+.recSet .oa-seg{justify-self:start;flex-wrap:wrap}
+#settings .recSet .oa-seg>button{height:auto;min-height:28px;background:none;color:var(--oa-ink2)}
+#settings .recSet .oa-seg>button:hover{background:var(--oa-s3);color:var(--oa-ink)}
+#settings .recSet .oa-seg>button[aria-checked=true]{background:var(--oa-plate);color:var(--oa-plate-ink)}
+.recSet__sw{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+.recSet__sw b{font-size:13.5px;font-weight:600}
+.recSet .oa-switch{border:0;padding:0}
+.recKey{display:inline-flex;gap:4px;margin-right:8px}
+#recKeys{margin-left:auto}
