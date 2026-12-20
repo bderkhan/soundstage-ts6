@@ -348,7 +348,9 @@ export function createPins({api,$,warn,current,history,select,askLink}){
     // A read still in flight was asked with the old rights: let it finish
     // (two reads at once trip the server's flood limit), then read once more.
     for(const [key,l] of lists){
-      if(l.loading){ l.again=true; continue }
+      // The old refusal is cleared on the entry itself (both reads spread it);
+      // a refusal that lands after this point still marks it again.
+      if(l.loading){ l.again=true; l.refused=false; continue }
       if(l.refused || l.error){ lists.set(key,{...l,refused:false,loaded:0}); again.add(key) }
     }
     for(const s of where()?.scopes ?? []) if(again.has(s.key)) void load(s,true)
