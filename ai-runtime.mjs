@@ -655,7 +655,7 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
     const mine = inst.floor?.key === key
     // End of speech: the empty marker, then a short hangover.
     inst.audio?.feed(key, v.seq, v.data)
-    if (!v.data.length) { sp.endSeq = v.seq; if (mine) arm(inst, HANGOVER); return }
+    if (!v.data.length) { sp.endSeq = v.seq; sp.ear.heard.ended(v.seq); if (mine) arm(inst, HANGOVER); return }
     // UDP may deliver the marker before the last frame: a frame numbered
     // before the marker is still played but does not reopen the turn. A new
     // talk spurt does; if its marker is lost, silence ends the turn.

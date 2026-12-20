@@ -17,7 +17,7 @@ const FLOOR_FRAMES = 150               // noise floor: the quietest of the last 
 const STEADY = 30, STEADY_RANGE = 1.8  // 600 ms within 5 dB is noise, not speech
 const ABS = 0.0025, OVER = 2.5         // voiced: above -52 dBFS and 8 dB over the floor
 const LAG_MIN = 2, LAG_MAX = 36, WINDOW = 80
-const R_ECHO = 0.8, R_LEARN = 0.85, R_OTHER = 0.5, R_KNOWN = 0.85
+const R_ECHO = 0.8, R_LEARN = 0.85, R_KNOWN = 0.85
 const LASTS = 6                        // voiced frames in a row unlike the agent before it can be a person
 const CLEAN = 50, R_CLEAN = 0.93        // 1 s of the agent's speech that never came back: only a near-perfect match is echo
 const LEARNED = 10                     // confident frames before the remembered echo counts
@@ -58,15 +58,26 @@ export class Curve {
   // network delay seen (a late packet keeps its own slot). Arriving RESYNC
   // slots later than that starts a new talk spurt (packet numbers do not
   // advance while a client is silent) or follows a lasting change of path.
+  // A client whose voice gate closes and reopens sends an end marker, which
+  // uses one packet number, then goes on numbering as if no time had passed:
+  // the first frame after a marker (or after any skipped number that comes
+  // later than its number says) re-anchors instead of keeping the old
+  // offset (QA alpha.10 RC3 H1: short gate gaps added up until the agent's
+  // own echo no longer lined up and read as someone else talking).
   place(t, seq, rms) {
-    this.n = this.seq === undefined ? 0 : this.n + ((((seq - this.seq) & 0xffff) ^ 0x8000) - 0x8000)
+    const step = this.seq === undefined ? 0 : (((seq - this.seq) & 0xffff) ^ 0x8000) - 0x8000
+    this.n = this.seq === undefined ? 0 : this.n + step
     this.seq = seq
     const c = t / SLOT - this.n
-    if (this.off === undefined || Math.abs(c - this.off) > RESYNC) this.off = c
+    const after = this.endSeq !== undefined && ((seq - this.endSeq) & 0xffff) > 0 && ((seq - this.endSeq) & 0xffff) < 0x8000
+    if (after) this.endSeq = undefined
+    if (this.off === undefined || Math.abs(c - this.off) > RESYNC || after || (step > 1 && c > this.off + 1)) this.off = c
     else if (c < this.off) this.off = c
     else this.off += Math.min(c - this.off, DRIFT)
     return this.#set(Math.round(this.n + this.off), rms)
   }
+  // The sender's end-of-speech marker (packet number `seq`).
+  ended(seq) { this.endSeq = seq }
   #set(k, rms) {
     if (k - this.last > RUN_GAP || this.last < 0) this.start = k
     const i = ((k % SIZE) + SIZE) % SIZE
@@ -216,10 +227,13 @@ export class Ear {
     let level = 1, want = need
     if (over) want = BARGE.learned
     else if (this.knowsEcho && this.r >= -0.99 && this.rs) {
-      // A listener known to bleed: only what the echo can't explain counts,
-      // or speech that has nothing in common with the agent's any more.
-      const same = Math.max(...[-2, -1, 0, 1, 2].map(d => this.rs[this.echo.lag + d] ?? -1))
-      if (same >= R_OTHER) { level = 2; want = Math.min(need, BARGE.learned) }
+      // A listener known to bleed, while the agent's voice can be in what
+      // they send: only what its echo can't explain counts. A person adds
+      // level (marks 2, or `over`); a curve that merely stops matching does
+      // not (a voice gate chopping the echo, its delay drifting a few
+      // frames: QA alpha.10 RC3 H1, where every such frame was within the
+      // echo's own level).
+      level = 2; want = Math.min(need, BARGE.learned)
     }
     // Enough frames, and moving like speech does: a fan never heard before
     // holds one level.
