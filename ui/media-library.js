@@ -1055,7 +1055,10 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
         busy=null; selected.clear(); const refreshed=await scan()
         if(mine!==gen) return
         const failed=r.skipped?.filter(x=>!x.left) ?? []
-        const text=r.error?'':`Moved ${r.moved} of ${items.length} to ${destText(to)}.`
+        // "Leave it where it is" is a choice, not a failure: say what stayed.
+        const left=r.skipped?.filter(x=>x.left).length ?? 0, where=n=>`${n===1?'it was':'they were'}`
+        const text=r.error?'':!r.moved && left===items.length?`Nothing moved. Left where ${where(left)}.`
+          :`Moved ${r.moved} of ${items.length} to ${destText(to)}.${left?` ${left} left where ${where(left)}.`:''}`
         footMsg={text,relist:!refreshed,errors:r.error?[r]:failed.map(x=>({error:`${safe(x.name)}: ${x.reason}`,detail:x.detail}))}
         render(); say.textContent=text
       })
@@ -1239,7 +1242,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     }else if(r.error){
       footMsg={errors:[r],text:r.sent?`Uploaded ${r.sent} before stopping.`:'',relist:true}
       if(!shown) warn(r.error)
-    }else if(r.skipped) notify('Upload skipped.')
+    }else if(r.left) notify('Nothing was sent. The file stays on this PC.')
     else if(r.cancelled) notify(r.picker?'Cancelled. Nothing was sent.':'Upload stopped. List again to check for a partial file.',!r.picker)
     else {
       const name=r.name, text=`Uploaded ${r.count?`${r.count} files`:safe(name)} to ${place}.`

@@ -690,13 +690,16 @@ export function installChannelFiles({win,trusted}) {
           job.sent=count
           throw err
         }
-        if (!uploaded) return {skipped:true}
+        // Every clash was answered "Leave it on this PC": nothing was sent.
+        // Its own key: list() below also returns a `skipped` count.
+        if (!uploaded) return {left:true}
         if (items.length>1) uploaded.count=count
         job.check()
         job.committing=true
         // The scope's own list is the top of the channel you are in.
         if (to.channel!==current.channel || to.folder!=='/') return uploaded
-        try {return {...uploaded,...await list(job,current,password)}}
+        // The fresh listing rides along; its count of unlisted rows does not.
+        try { const {skipped:_unlisted,...listed}=await list(job,current,password); return {...uploaded,...listed} }
         catch {return uploaded} // Upload may be allowed without browse access.
       }
       const result=await dialog.showSaveDialog(win,{title:`Save from ${channelName}`,defaultPath:entry.name,properties:['dontAddToRecent','showOverwriteConfirmation']})
