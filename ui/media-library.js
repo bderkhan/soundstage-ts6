@@ -614,7 +614,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
   }
   // Only a main-owned ticket for this exact server leaf gives a total.
   function ownPartial(e){
-    if(e.incomplete) return [...stopped.values()].find(p=>!p.mismatch && !p.unverified && p.channel===e.channel && p.folder===e.folder && p.leaf===e.name)
+    if(e.incomplete) return [...stopped.values()].find(p=>!p.mismatch && !p.unverified && p.have===e.size && p.channel===e.channel && p.folder===e.folder && p.leaf===e.name)
   }
   function row(e){
     const on=selected.has(e.ref), [h,t]=cut(safe(e.incomplete || e.name)), fact=facts.get(e.ref)
@@ -860,7 +860,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     if(footMsg && busy!=='move' && selected.size && !footMsg.relist && !footMsg.errors?.length && !footMsg.cancelled) footMsg=null
     if(footMsg){
       foot.replaceChildren(...(footMsg.errors ?? []).map(r=>failure(r)),el('span',{class:'ml-foot__msg',text:footMsg.text,title:footMsg.text}),el('div',{class:'ml-foot__acts'},
-        footMsg.relist && el('button',{type:'button',class:'oa-btn oa-btn--sm',onclick:()=>{ footMsg=null; void scan() }},ic('refresh'),'List again'),
+        footMsg.relist && el('button',{type:'button',class:'oa-btn oa-btn--sm',onclick:()=>{ if(!footMsg.restart) footMsg=null; void scan() }},ic('refresh'),'List again'),
         el('button',{type:'button',class:'oa-btn oa-btn--quiet oa-btn--sm',onclick:()=>{ footMsg=null; renderFoot() }},'Dismiss')))
       foot.hidden=false; return
     }
@@ -960,6 +960,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     await Promise.all([decorate(),refreshPartials()])
     if(my!==scanGen || mine!==gen) return false
     markUploaded()
+    if(footMsg?.restart) footMsg=restartResult(footMsg.restart)
     if(viewer.open) viewer.relist()
     render()
     say.textContent=status==='ok'?`${fileEntries().length} files, ${bytes(sizeOf(fileEntries()))} in ${placeName()}.`:''
@@ -1314,10 +1315,10 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
       if(r.error && (r.needsDownload || (!r.partial.denied && !r.partial.changed && !r.partial.mismatch && !r.partial.unreadable))) footMsg={errors:[r],text:'',relist:true}
       if(!shown) warn('Upload stopped. Open Files to finish it or remove the incomplete copy.')
       render()
-      // Queued TCP bytes can still land after Cancel. A newer listing or
-      // an open Delete confirmation owns its row refs; don’t retire them.
+      // Show the card now, but give queued writes time to drain before the
+      // first listing freezes the size. Don’t retire a newer scan’s refs.
       const listing=scanGen
-      await new Promise(resolve=>setTimeout(resolve,150))
+      await new Promise(resolve=>setTimeout(resolve,600))
       if(scope===id && mine===gen && listing===scanGen && !confirmDlg.open && !uploading) await scan()
     }else if(r.error){
       footMsg={errors:[r],text:r.sent?`Uploaded ${r.sent} before stopping.`:'',relist:true}
@@ -1330,11 +1331,28 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
         (r.late?` Someone added ${safe(r.late)} while yours was uploading.`:'')
       // Show it where it went (a drop on the chat may be another channel's).
       if(viewing!==to.channel && viewing!=='all'){ viewing=to.channel; at=null; list=null }
+      // Don’t leave the earlier, unverified row selected for deletion or
+      // let its selection controls hide the result.
+      if(r.earlier){ selected.clear(); anchor=null }
       lateUpload={name,...to}
-      if(await scan()) notify(text)
-      else notify(text+' List again to see it.',true)
+      const refreshed=await scan()
+      if(scope!==id || mine!==gen) return
+      if(r.earlier){
+        const msg=restartResult({text,leaf:r.earlier,channel:to.channel,folder:to.folder},!refreshed)
+        if(shown) footMsg=msg
+        else warn(msg.text)
+      }else notify(refreshed?text:text+' List again to see it.',!refreshed)
     }
     render()
+  }
+  // The earlier leaf can be numbered, trimmed or gone by the time we list.
+  // Only name a copy the user can actually find in that folder.
+  function restartResult(restart,relist=false){
+    const {text,leaf,channel,folder}=restart
+    if(relist) return {text:text+' List again to see it.',relist,restart}
+    const old=entries().find(e=>e.channel===channel && e.folder===folder && e.name===leaf && e.incomplete)
+    if(!old) return {text}
+    return {text:`${text} The incomplete ${safe(old.incomplete)} from before is still there. Delete it when you’re sure it’s yours.`,restart}
   }
   // After a re-list: the file this PC uploaded gets its local fact.
   function markUploaded(){

@@ -161,14 +161,19 @@ function updatePartials(session,cid,path,target,to) {
 function unobserved(p,session) {
   return p.connection!==connection(session) && !(p.have>0 && (p.stamp || p.seen))
 }
-function conflicts(p,row,session) {
+// Growth may be queued bytes or a different uploader. The first listing
+// fixes the baseline; a later one may rule it out, never replace it.
+function conflicts(p,row) {
+  const baseline=p.stamp ?? p.seen
   return !row || row.isDirectory || p.mismatch || Number(row.size)>p.size || Number(row.size)<p.have ||
-    (p.stamp && stamp(row)!==p.stamp) || (p.seen && (Number(row.size)===p.have || p.connection!==connection(session)) && stamp(row)!==p.seen)
+    (baseline && (Number(row.size)!==p.have || stamp(row)!==baseline))
 }
-function observe(p,row,session) {
-  if (conflicts(p,row,session)) return false
-  p.have=Number(row.size)
-  p.stamp=stamp(row)
+function observe(p,row) {
+  if (conflicts(p,row)) return false
+  if (!p.stamp) {
+    p.have=Number(row.size)
+    p.stamp=p.seen ?? stamp(row)
+  }
   return true
 }
 const connections=new WeakMap()
@@ -195,29 +200,18 @@ async function uploadState(session) {
   return {partials,reminder:!!owners.get(session).hints?.size}
 }
 async function verifyPartial(job,p,password) {
-  const read=()=>present(job.client,p.channel,p.remote,password,job.signal)
-  let row=await read()
-  if (!p.stamp) {
-    // Check that the first size we bind to has settled. A busy transfer or
-    // network failure leaves the ticket intact for another attempt.
-    for (const ms of [100,250,500]) {
-      await delay(ms,undefined,{signal:job.signal})
-      const next=await read()
-      if (stamp(row)===stamp(next)) break
-      if (ms===500) throw new FileNotice('The server is still saving this file. Try again in a moment.')
-      row=next
-    }
-  }
-  const mine=partialsOf(job.session), ticket=mine.get(p.ref)
+  const row=await present(job.client,p.channel,p.remote,password,job.signal)
+  const ticket=partialsOf(job.session).get(p.ref)
   if (!ticket?.stopped || ticket.remote!==p.remote || ticket.channel!==p.channel) throw new FileNotice('List again to check the incomplete copy.')
   if (unobserved(ticket,job.session)) throw new FileNotice('That upload can’t be continued any more. Upload the file again.')
-  if (p.mismatch || !observe(ticket,row,job.session) || !ticket.have) {
+  // Check the action’s snapshot as well as the live ticket. Never copy a
+  // newer baseline into an already-authorized operation.
+  if (!observe(p,row) || !observe(ticket,row) || !ticket.have) {
     p.mismatch=ticket.mismatch=true
     remember(job.session,ticket)
     throw new FileNotice('Couldn’t verify this incomplete copy. Nothing was replaced.')
   }
   remember(job.session,ticket)
-  p.have=ticket.have; p.stamp=ticket.stamp
 }
 // The ordinary delete is a separate user decision. Never issue a speculative
 // delete to discover permissions. Unknown rights leave the row action available.
@@ -324,7 +318,8 @@ async function upload(job, path, password, expected, folder='/', mode, record) {
   const {file,stat,size}=await regular(path)
   const name=record?.name ?? basename(path)
   const mine=partialsOf(job.session), prior=mode && mine.get(record.ref)
-  const restart=mode==='restart'
+  const restart=mode==='restart', baseline=record.stamp ?? record.seen
+  const replace=mode && !baseline ? null : record.replace
   let ref=record.ref
   try {
     const {client,channel,signal}=job, dest=child(folder,name)
@@ -351,7 +346,7 @@ async function upload(job, path, password, expected, folder='/', mode, record) {
       // must not cost the user the previous copy or its recovery actions.
       if (restart) ref=randomUUID()
       const p={ref,path,stat,channel,folder,remote,name,size,have:from || undefined,
-        replace:restart ? null : record.replace,original:record.original,connection:connection(job.session)}
+        replace:restart ? null : replace,original:record.original,connection:connection(job.session)}
       // From negotiation onwards the server can hold a partial. Register
       // before the first byte, not after a possibly impossible network check.
       mine.set(p.ref,p)
@@ -368,7 +363,7 @@ async function upload(job, path, password, expected, folder='/', mode, record) {
     // Only a proven old prefix can release its name or carry forward a
     // Replace decision. Never read an unobserved reconnect row as ours.
     let verified=false
-    if (restart && prior && !prior.mismatch && !unobserved(prior,job.session)) {
+    if (restart && baseline && prior && !prior.mismatch && !unobserved(prior,job.session)) {
       try {
         await prove(job,record,password,file)
         verified=true
@@ -382,7 +377,7 @@ async function upload(job, path, password, expected, folder='/', mode, record) {
     }
     if (from<size) {
       const staged=await present(client,channel,remote,password,signal)
-      if (Number(staged?.size)!==size || !observe(ticket,staged,job.session)) throw new FileNotice('The server did not receive the whole file.')
+      if (Number(staged?.size)!==size || !observe(ticket,staged)) throw new FileNotice('The server did not receive the whole file.')
       // beta15 rejects a second transfer (2058), but a peer can still
       // rename another file over an active stage. Size and time alone
       // cannot catch that substitution. A complete retry ran prove() above.
@@ -397,15 +392,15 @@ async function upload(job, path, password, expected, folder='/', mode, record) {
     if (mine.get(ref)!==ticket || ticket.remote!==remote || ticket.channel!==channel ||
         !staged || stamp(staged)!==ticket.stamp) throw new FileNotice('The incomplete copy changed. The upload wasn’t finished.')
     job.check()
-    const samePrior=()=>prior && mine.get(record.ref)===prior && prior.remote===record.remote && prior.channel===channel
-    const old=verified && rows.find(r=>r.name===basename(record.remote))
-    const cleanup=old && samePrior() && !prior.mismatch && stamp(old)===record.stamp
+    const old=restart && rows.find(r=>!r.isDirectory && r.name===basename(record.remote))
+    const unchanged=old && verified && mine.get(record.ref)===prior && !prior.mismatch &&
+      prior.remote===record.remote && prior.channel===channel && stamp(old)===baseline
     const target=rows.find(r=>r.name===name)
-    const approved=(!restart || cleanup) && target && !target.isDirectory && record.replace?.replace && stamp(target)===record.replace.stamp
+    const approved=(!restart || unchanged) && target && !target.isDirectory && replace?.replace && stamp(target)===replace.stamp
     // A late arrival, including another pending claim, always keeps its name.
     const used=new Set()
     for (const row of rows) {
-      if (row.name===basename(remote) || (approved && row===target) || (cleanup && row===old)) continue
+      if (row.name===basename(remote) || (approved && row===target) || (unchanged && row===old)) continue
       used.add(row.name)
       if (!row.isDirectory && incomplete(row.name)) used.add(incomplete(row.name))
     }
@@ -418,16 +413,10 @@ async function upload(job, path, password, expected, folder='/', mode, record) {
       throw new FileNotice('Upload not finished: you need permission to rename files here.')
     }
     forget(job.session,ticket)
-    // The replacement is now in place. Failure to confirm or remove the
-    // old row leaves an ordinary incomplete file, not a failed upload.
-    if (cleanup) try {
-      const row=await present(client,channel,record.remote,password,signal)
-      if (samePrior() && !prior.mismatch && stamp(row)===record.stamp) await deleteFile(client,channel,record.remote,opts)
-    } catch { /* keep the old copy */ }
-    if (restart && samePrior()) forget(job.session,prior)
-    // A retained .part already reserved its name before this restart.
-    const late=final!==name && (!restart || target || incomplete(basename(record.remote))!==name)
-    return {name:final,...(late ? {late:name} : {}),...(from ? {resumedFrom:from} : {})}
+    // Even an exact prefix can belong to somebody else. Retire the local
+    // reminder only; removing a server file requires a separate decision.
+    if (restart && prior && mine.get(record.ref)===prior) forget(job.session,prior)
+    return {name:final,...(restart ? {earlier:basename(record.remote)} : final!==name ? {late:name} : {}),...(from ? {resumedFrom:from} : {})}
   } catch (err) {
     const p=mine.get(ref)
     if (p) {
@@ -539,8 +528,8 @@ export async function listTree(session,cid,password,{maxDepth=4,max=5000,signal}
       const row=rows.find(r=>r.name===basename(p.remote))
       if (!row || row.isDirectory) { forget(session,p); continue }
       if (unobserved(p,session)) continue
-      if (conflicts(p,row,session)) p.mismatch=true
-      else { p.have=Number(row.size); p.seen=stamp(row) } // queued bytes can drain after Cancel
+      if (conflicts(p,row)) p.mismatch=true
+      else if (!p.stamp && !p.seen) { p.have=Number(row.size); p.seen=stamp(row) }
       remember(session,p)
     }
     for (const row of rows) {
@@ -554,7 +543,7 @@ export async function listTree(session,cid,password,{maxDepth=4,max=5000,signal}
           // Never adopt a replacement's shorter length or newer stamp just
           // because the same user rejoined at the same address.
           const p={ref:randomUUID(),channel:cid,folder:dir,remote:path,...hint,stopped:true}
-          if (!unobserved(p,session) && !observe(p,row,session)) p.mismatch=true
+          if (!unobserved(p,session) && !observe(p,row)) p.mismatch=true
           mine.set(p.ref,p)
           remember(session,p)
         }
