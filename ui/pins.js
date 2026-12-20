@@ -210,7 +210,9 @@ export function createPins({api,$,warn,current,history,select,askLink}){
     const r=await api.pins('read',{scope:wire(s)}).catch(()=>({error:`${s.title} unavailable. Check your connection and try again.`}))
     if(lists.get(s.key)!==entry) return
     // A failed read never empties what was shown; it says why.
-    lists.set(s.key,r?.error ? {...entry,loading:false,loaded:Date.now(),error:r.error,blind:r.refused==='read'} : {...entry,pins:(r.pins ?? []).map(cleanPin).filter(Boolean),at:r.at,loading:false,loaded:Date.now(),error:'',blind:false})
+    lists.set(s.key,r?.error ? {...entry,loading:false,loaded:Date.now(),error:r.error,blind:r.refused==='read',again:false} : {...entry,pins:(r.pins ?? []).map(cleanPin).filter(Boolean),at:r.at,loading:false,loaded:Date.now(),error:'',blind:false,again:false})
+    // Rights changed while this read was out: its answer may be stale.
+    if(entry.again){ const l=lists.get(s.key); if(l.error) lists.set(s.key,{...l,refused:false,loaded:0}); if(where()?.scopes.some(x=>x.key===s.key)) return void load(s,true) }
     paint()
   }
   api.pinsEvents?.(value=>{
@@ -343,7 +345,12 @@ export function createPins({api,$,warn,current,history,select,askLink}){
     // A refused write and a failed read (e.g. "You need file upload
     // permission…") both may be stale now: read the shown lists again.
     const again=new Set()
-    for(const [key,l] of lists) if(l.refused || l.error){ lists.set(key,{...l,refused:false,loaded:0}); again.add(key) }
+    // A read still in flight was asked with the old rights: let it finish
+    // (two reads at once trip the server's flood limit), then read once more.
+    for(const [key,l] of lists){
+      if(l.loading){ l.again=true; continue }
+      if(l.refused || l.error){ lists.set(key,{...l,refused:false,loaded:0}); again.add(key) }
+    }
     for(const s of where()?.scopes ?? []) if(again.has(s.key)) void load(s,true)
   }
   function paint(){
@@ -459,7 +466,9 @@ export function createPins({api,$,warn,current,history,select,askLink}){
     const r=await api.pins('write',{scope:wire(s),change,...(image?{image}:{})}).catch(()=>({error:`${s.title} unavailable. Check your connection and try again.`}))
     const entry=lists.get(s.key) ?? {pins:[]}
     if(r?.error){
-      if(r.code===2568) lists.set(s.key,{...entry,refused:true})
+      // A read in flight keeps its entry (replacing it would drop that read
+      // and leave loading:true for good): mark the refusal on it instead.
+      if(r.code===2568){ if(entry.loading) entry.refused=true; else lists.set(s.key,{...entry,refused:true}) }
       if(r.code==='gone' || r.code==='changed') void load(s,true)
       return r
     }
