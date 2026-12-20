@@ -119,25 +119,66 @@ const codecs={0:'Speex Narrowband',1:'Speex Wideband',2:'Speex Ultra-Wideband',3
 const bytes=n=>n<1024?`${n} B`:n<1048576?`${(n/1024).toFixed(1)} KiB`:`${(n/1048576).toFixed(2)} MiB`
 const rate=n=>n<1024?`${Math.round(n)} B/s`:`${(n/1024).toFixed(1)} KiB/s`
 const pct=f=>Number.isFinite(f)?`${(f*100).toFixed(f>0 && f<0.001?2:1)}%`:'—'
+const plural=(n,one,many=one+'s')=>`${n.toLocaleString()} ${n===1?one:many}`
+// Late packets in a minute that call for attention (a talker sends 3,000).
+const LATE_MANY=10
+const since=ms=>ms===null?'':ms<1500?'just now':ms<60000?`${Math.round(ms/1000)} s ago`:`${span(ms).replace(/ \d+ s$/,'')} ago`
 const span=ms=>{const s=Math.floor(ms/1000),h=Math.floor(s/3600),m=Math.floor(s/60)%60;return (h?h+' h ':'')+(h||m?m+' min ':'')+(s%60)+' s'}
 
 // closeOthers: closes the bottom-left user card (ui/user-pop.js), so only one
 // dock popover is open at a time.
-export function createDiagnostics({request,state,whisperKey,closeOthers}){
+// playback(): this computer's own playback counters (ui/voice.js playback()),
+// name(id): a speaker's shown name. They are kept apart from the server's
+// figures: a gap heard here is not called packet loss.
+export function createDiagnostics({request,state,whisperKey,closeOthers,playback=()=>null,name=()=>''}){
   if(typeof whisperKey==='function') whisperCode=whisperKey
   // ---------- Connection Info ----------
   const info=popover('connectionPanel','Connection info')
   const heading=el('header','','ssPopHead'); heading.append(el('h3','Connection info'))
   const close=el('button','×','ssClose'); close.setAttribute('aria-label','Close connection info'); close.type='button'
   heading.append(close)
-  const grid=el('dl','','ssStats'), fields={}
-  for(const [key,label] of [['rtt','Ping (round trip)'],['codec','Voice codec'],['loss','Packet loss · total'],['speech','Speech loss'],['keepalive','Keepalive loss'],
-    ['control','Control loss'],['sent','Upload'],['received','Download'],['connected','Connected for'],['version','Server version']]){
-    const dt=el('dt',label), dd=el('dd','…'); dd.id='conn-'+key; fields[key]=dd; grid.append(dt,dd)
+  const fields={}, here={}
+  const rows=(into,prefix,cls,list)=>{
+    const dl=el('dl','',cls)
+    for(const [key,label] of list){ const dd=el('dd','…'); dd.id=prefix+key; into[key]=dd; dl.append(el('dt',label),dd) }
+    return dl
   }
-  const note=el('p','Traffic, loss (from you to the server) and connected time are the server’s figures; ping is measured by this client. Updates every 2 s while open.','ssNote')
+  const part=(title,dl)=>{ const d=el('div'); d.append(el('h4',title),dl); return d }
+  // Two sources side by side: what this computer played, and the server's word.
+  const two=el('div','','ssTwo'), mine=part('Measured on this PC',rows(here,'play-','',[['last','Last voice heard'],['late','Late packets dropped'],['restarts','Playback restarts'],['speakers','Speaker changes']]))
+  two.append(mine,part('Reported by the server',rows(fields,'conn-','',[['rtt','Round trip'],['loss','Your upload lost'],['connected','Connected']])))
+  const note=el('p','Late packets are a delay on your network or PC, not lost upload. Round trip is timed from here. Updates every 2 s while open.','ssNote')
   const status=el('p','','ssStatus'); status.setAttribute('role','status')
-  info.append(heading,grid,note,status)
+  const more=el('details','','ssMore'), speakers=el('ul','','ssHeard')
+  speakers.id='playSpeakers'; speakers.setAttribute('aria-label','Last voice heard by person')
+  const played=rows(here,'play-','ssStats',[['missing','Missing in order'],['skipped','Skipped to catch up'],['routes','Microphone changes']])
+  more.append(el('summary','More figures'),rows(fields,'conn-','ssStats',[['codec','Voice codec'],['speech','Speech loss, upload'],['keepalive','Keepalive loss, upload'],['control','Control loss, upload'],
+    ['sent','Upload'],['received','Download'],['version','Server version']]),played,speakers,
+    el('p','Playback is counted here since you connected. A gap can start at the speaker, on the way or on this PC.','ssNote'))
+  function paintHere(){
+    const p=playback()
+    mine.hidden=played.hidden=!p
+    if(!p){ speakers.hidden=true; return }
+    const off=p.deaf?'Deafened':p.paused?'Speakers paused':''
+    here.last.textContent=off || (p.ago===null?'Nothing yet':since(p.ago))
+    here.last.title=[p.by===null?'':name(p.by),off && p.ago!==null?since(p.ago):''].filter(Boolean).join(' · ')
+    here.late.textContent=p.lateMinute?`${p.lateMinute.toLocaleString()} in 1 min`:p.late?`0 in 1 min`:'0'
+    here.late.title=p.late?`${p.late.toLocaleString()} since you connected`:''
+    here.late.classList.toggle('is-attn',p.lateMinute>=LATE_MANY)
+    here.restarts.textContent=(p.dry+p.renewed).toLocaleString()
+    here.restarts.title=p.dry+p.renewed?`${p.dry} ran out mid-speech, ${p.renewed} audio restarts`:''
+    here.speakers.textContent=p.outputs.toLocaleString()
+    here.missing.textContent=plural(p.missing,'packet')
+    here.skipped.textContent=plural(p.skipped,'frame')
+    here.routes.textContent=p.inputs.toLocaleString()
+    speakers.replaceChildren(...p.speakers.slice(0,5).map(s=>{
+      const li=el('li'), who=document.createElement('bdi'); who.textContent=name(s.id)
+      const bits=[s.ago===null?'nothing played yet':since(s.ago),s.late && `${s.late.toLocaleString()} late`,s.missing && `${s.missing.toLocaleString()} missing`,s.dry && plural(s.dry,'restart')]
+      li.append(who,el('span',bits.filter(Boolean).join(' · '))); return li
+    }))
+    speakers.hidden=!p.speakers.length
+  }
+  info.append(heading,two,note,status,more)
   let timer=null, inflight=false, ticks=0
   const trigger=$('connectionInfo')
   if(trigger){
@@ -148,7 +189,9 @@ export function createDiagnostics({request,state,whisperKey,closeOthers}){
   }
   close.onclick=()=>closeInfo(true)
   async function poll(){
-    if(!timer || inflight) return
+    if(!timer) return
+    paintHere()
+    if(inflight) return
     inflight=true; ticks++
     try{
       const error=await request('connectionInfo')
@@ -161,6 +204,7 @@ export function createDiagnostics({request,state,whisperKey,closeOthers}){
     closeOthers?.()
     for(const dd of Object.values(fields)) dd.textContent='…'
     status.textContent='Measuring…'
+    paintHere()
     info.showPopover(); place(info,$('connection')||trigger)
     trigger?.setAttribute('aria-expanded','true'); trigger?.classList.add('active')
     timer=setInterval(poll,2000); void poll()

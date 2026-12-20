@@ -13,6 +13,24 @@
 .ssClose:hover{background:var(--oa-s3);color:var(--oa-ink)}
 .ssStats{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;margin:0;font-size:12.5px}
 .ssStats dt{color:var(--oa-ink3)}.ssStats dd{margin:0;color:var(--oa-ink);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+/* Connection info: what this computer measured beside the server's figures. */
+#connectionPanel{width:min(420px,calc(100vw - 16px));scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent}
+.ssTwo{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+.ssTwo h4{margin:0 0 4px;font-size:12px;font-weight:600;color:var(--oa-ink3)}
+.ssTwo dl{display:grid;grid-template-columns:minmax(0,1fr) auto;margin:0}
+.ssTwo dt,.ssTwo dd{margin:0;padding:5px 0;border-top:1px solid var(--oa-rule);font-size:13px;line-height:1.45}
+.ssTwo dt{color:var(--oa-ink2);padding-inline-end:8px}
+.ssTwo dd{color:var(--oa-ink);font-weight:600;font-variant-numeric:tabular-nums;text-align:end}
+.ssTwo dd.is-attn{color:var(--oa-attn-text)}
+.ssMore{margin-top:10px;padding-top:10px;border-top:1px solid var(--oa-rule)}
+.ssMore summary{font-size:12.5px;font-weight:600;color:var(--oa-ink2);cursor:pointer;border-radius:var(--oa-r-bug)}
+.ssMore summary:hover{color:var(--oa-ink)}
+.ssMore summary:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+.ssMore .ssStats{margin-top:8px}
+.ssHeard{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:3px;font-size:12px}
+.ssHeard li{display:flex;gap:10px;justify-content:space-between;min-width:0}
+.ssHeard bdi{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--oa-ink2)}
+.ssHeard span{flex:none;max-width:70%;text-align:end;color:var(--oa-ink3);font-variant-numeric:tabular-nums}
 .ssNote{font-size:12px;margin:10px 0 0;line-height:1.45;color:var(--oa-ink3)}
 /* Status lines need you (warnings, errors, "press a key"): amber text, never red. */
 .ssStatus{font-size:12px;margin:8px 0 0;color:var(--oa-attn-text)}.ssStatus:empty{display:none}

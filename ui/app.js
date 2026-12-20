@@ -54,6 +54,7 @@ import {mountStreamer} from './streamer-settings.js'
 import {mountCallHeader} from './call-header.js'
 import {mountSettingsSearch} from './settings-search.js' // [lane-settings-search]
 import {createPins} from './pins.js' // [lane-pins] emoji pins above the chat (Wave 030)
+import {createHeadset} from './headset.js' // [lane-audio] paired microphone and speakers
 const $=id=>document.getElementById(id), api=window.stage
 // Theme, density, font scale, clock and channel list width (classic script in <head>).
 const appearance=window.soundstageAppearance
@@ -741,7 +742,8 @@ function onStageFor(which){ return which==='place' && !!state && ((inVoice && ro
 $('editorOpen').prepend(icon('clapperboard'))
 $('editorOpen').addEventListener('click',()=>void openEditor())
 window.soundstageEditor=Object.freeze({open:arg=>openEditor(arg)})
-const diag=createDiagnostics({request:api.request,state:()=>state,whisperKey:()=>whisper.key,closeOthers:()=>userPop.close()})
+const diag=createDiagnostics({request:api.request,state:()=>state,whisperKey:()=>whisper.key,closeOthers:()=>userPop.close(),
+  playback:()=>voice?.playback(),name:id=>{ const p=state?.people.find(p=>p.id===id); return p ? shown(p) : 'Someone who left' }})
 // Bottom-left user card on #me; only one dock popover (it or Connection info) at a time.
 const userPop=createUserPop({api,state:()=>state,avatar,server:()=>servers.current?.label,warn,
   closeOthers:()=>diag.closeInfo(),openSettings:()=>$('prefs').click(),openSheet:()=>diag.openSheet(),openIdentity:from=>identity.open(from),
@@ -760,7 +762,16 @@ extras.onPin({can:()=>pins.canPin(),pin:m=>pins.pinMessage(m)})
 // Global hold keys: push to talk / whisper from other apps ('global' hold source).
 mountHotkeys({api,voice:()=>voice,whisper})
 mountKeybinds({whisperKey:()=>whisper.key,desktop})
-const micTest=createMicTest({voice:()=>voice})
+// [lane-audio] Private mic test: main stops every send path and mutes you at
+// the server (session.mjs micCheck). Ending it only lifts that; you unmute.
+async function holdMic(on){
+  const v=voice
+  if(!v) return null
+  if(on){ cancelUnmute(); whisper.end(); v.stop(); controls() }
+  try { return await api.request('micCheck',{on}) } catch { return 'Request failed.' }
+}
+const micTest=createMicTest({voice:()=>voice,hold:holdMic,context:()=>({connected:!!state,inVoice:!!state && inVoice,muted:voice?.muted ?? true,deaf:!!voice?.deaf,
+  ptt:$('mode').value==='ptt',listen:talk.listening(),room:state ? channelName() : ''})})
 // Local recording (call bar and voice dock): opt-in, announced to the server.
 const recorder=createRecorder({api,voice:()=>voice,warn,buttons:[$('record'),$('callRecord')],channel:()=>channelName(),tip})
 // Header tally rack (ui/tally.js): the Mic bug acts exactly like #mic; Rec
@@ -1536,19 +1547,21 @@ function controls(){
   // Browsing: REC is unavailable but still explains itself (aria-disabled).
   recorder.gate(gate && !recorder.active); recorder.refresh()
   talk.update() // [lane-talk]
-  micCue(!input.ready,input.chosen.label)
+  if($('settings').open){ micTest.update(); headset.paint() } // [lane-audio]
+  micCue(!input.ready,input.chosen.label,headset.remedy('input'))
   tally.mic({muted:voice.muted,deaf:voice.deaf,unmuting,lost:!input.ready,disabled:$('mic').disabled,listen:talk.listening()})
   desktop.status({connected:!!state,muted:voice.muted,deaf:voice.deaf,away:!!state?.people.find(p=>p.id===state.self)?.isAway,micLocked:$('mic').disabled,busy})
   // Home while in voice follows mute, deafen and voice (ui/servers.js).
   document.dispatchEvent(new CustomEvent('soundstage:voice'))
 }
-const micLost=()=>`Microphone lost: ${input.chosen.label}. You are muted. Choose a microphone in Voice settings, then unmute.`
+const micLost=()=>`Microphone lost: ${input.chosen.label}. You are muted. ${headset.remedy('input')}`
 // failure: notice for a microphone that cannot be opened (join uses its own).
 // tone: a user's own mute/deafen press, answered with a feedback tone once applied.
 async function audio(muted,deaf,failure='Microphone unavailable. Check permissions and device settings.',tone=false){
   const v=voice
   if(!v || busy) return
   const wasDeaf=v.deaf
+  if(!muted && micTest.holding) return warn('Stop the private mic check first, then unmute.')
   if(!muted && !input.ready) return warn(micLost())
   if(muted) whisper.end()
   if(deaf) whisper.deafened()
@@ -1706,6 +1719,7 @@ $('identitySettings').addEventListener('click',()=>settingsTab($('settingsTabAcc
 $('prefs').onclick=()=>{
   settingsTab(settingsTabs[0])
   $('settings').showModal()
+  micTest.update(); headset.paint()
   void listDevices()
 }
 // [lane-settings-search] Settings search (ui/settings-search.js): the field
@@ -1760,6 +1774,7 @@ async function listDevices(){
   }
   await Promise.all([output.check(devices),input.check(devices)])
   speakers(); microphones()
+  void headset.refresh(devices)
 }
 // Show the chosen microphone, or require an explicit new choice. The list
 // never stands in for the choice: a missing device is not replaced.
@@ -1772,9 +1787,10 @@ function microphones(){
     choose.className='choose'; choose.disabled=true; list.prepend(choose); choose.selected=true
   }
   note.hidden=input.ready
-  note.textContent=input.ready?'':`${label} was disconnected or blocked. You stay muted until you choose a microphone and unmute.`
+  note.textContent=input.ready?'':`${label} was disconnected or blocked. You are muted. ${headset.remedy('input')}`
   deviceAttention()
-  micCue(!!voice && !input.ready,label)
+  micCue(!!voice && !input.ready,label,headset.remedy('input'))
+  headset.paint()
 }
 // Show the speakers actually in use, or require an explicit new choice.
 function speakers(){
@@ -1786,16 +1802,21 @@ function speakers(){
     choose.className='choose'; choose.disabled=true; list.prepend(choose); choose.selected=true
   }
   note.hidden=output.ready
-  note.textContent=output.ready?'':`${label} is unavailable. Voice and stream audio are paused until you choose speakers.`
+  note.textContent=output.ready?'':`${label} is unavailable. ${headset.remedy('output')}`
   deviceAttention()
 }
-output.warn=warn
+output.warn=()=>warn(`Speakers unavailable: ${output.chosen.label}. ${headset.remedy('output')}`)
 output.onchange=()=>{ if($('settings').open) speakers() }
 $('input').onchange=()=>{
   const option=$('input').selectedOptions[0]
   if(!option || option.classList.contains('choose')) return
-  input.choose(option.value,option.text); microphones()
-  prefs.set({input:option.value?{id:option.value,label:option.text}:null})
+  pickInput(option.value,option.text); headset.manual('input')
+}
+// Explicit choices only: the lists, or the headset choice (ui/headset.js).
+function pickInput(id,label){
+  input.choose(id,label); microphones()
+  prefs.set({input:id?{id,label}:null})
+  micTest.changed()
   // Switching microphones mutes you and cancels a pending unmute.
   if(!voice) return
   if(busy){ cancelUnmute(); voice.cancelled=true }
@@ -1805,9 +1826,14 @@ $('input').onchange=()=>{
 $('output').onchange=()=>{
   const option=$('output').selectedOptions[0]
   if(!option || option.classList.contains('choose')) return
-  void output.choose(option.value,option.text)
-  prefs.set({output:option.value?{id:option.value,label:option.text}:null})
+  pickOutput(option.value,option.text); headset.manual('output')
 }
+function pickOutput(id,label){
+  void output.choose(id,label)
+  prefs.set({output:id?{id,label}:null})
+  if($('settings').open) speakers()
+}
+const headset=createHeadset({voice:()=>voice,warn,pickInput,pickOutput})
 // Saved preferences. Transmit settings apply at once; joining muted applies
 // from the next connection, and the start screen says which to expect.
 $('mode').value=prefs.get('mode')
@@ -1824,7 +1850,9 @@ $('clickJoins').onchange=()=>prefs.set({clickJoins:$('clickJoins').checked})
 // A saved device is only a hint: it applies at startup when present and before
 // any choice or loss in this run. A missing device leaves System default and
 // keeps the hint; a device lost later stays lost until chosen again.
+// "Only this headset" has already applied its own pair, present or not.
 void (async()=>{
+  if(headset.strict) return
   const mic=input.chosen, speaker=output.chosen
   let devices
   try { devices=await navigator.mediaDevices.enumerateDevices() } catch { return }
@@ -1923,6 +1951,7 @@ api.listen((kind,value)=>{
     // Clip That: a channel change wipes the replay ring at once.
     clipThat.update()
     if(changed){
+      micTest.moved() // [lane-audio]
       call?.destroy()
       call=createCall(warn,channels)
       call.setDeaf(voice.deaf)

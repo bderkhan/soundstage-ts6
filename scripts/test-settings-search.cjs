@@ -36,7 +36,7 @@ const ACCEPT = [
   ['update', 'updateAuto'], ['updates', 'updateAuto'], ['version', 'bhCheckNow'],
   ['away', 'awayAfter'], ['afk', 'awayAfter'], ['idle', 'awayAfter'],
   ['tray', 'bhClose-tray'], ['echo', 'echoCancellation'], ['dnd', 'quietMode'], ['do not disturb', 'quietMode'],
-  ['microphone', 'input'], ['headset', 'output'], ['instant replay', 'p-clip'], ['clip length', 'clipLen'],
+  ['microphone', 'input'], ['headset', 'headsetRoute'], ['instant replay', 'p-clip'], ['clip length', 'clipLen'],
   ['8 minutes', 'clipLen'], ['say clip that', 'clipVoice'], ['overlay', 'p-overlay'], ['opacity', 'ovOpacity'],
   ['font size', 'apFont'], ['24 hour', 'apTime'], ['stream quality', 'x-share'], ['user volume', 'x-uservol'],
   ['ban', 'x-server'], ['nickname', 'x-nick'], ['identity', 'identity'], ['avatar', 'avatar'], ['pfp', 'avatar'],

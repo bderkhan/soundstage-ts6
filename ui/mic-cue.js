@@ -13,14 +13,16 @@ function cue(id){
   node.append(icon('mute'),Object.assign(document.createElement('span'),{textContent:'Microphone lost'}))
   node.onclick=()=>{
     $('prefs').click()
-    if($('settings').open) $('input').focus()
+    if(!$('settings').open) return
+    // Plugged in again: start on the offer to use it (ui/headset.js).
+    ;($('headsetUse')?.checkVisibility() ? $('headsetUse') : $('input')).focus()
   }
   cues.push(node)
   return node
 }
 // lost: the chosen microphone is gone and a new explicit choice is required.
-export function micCue(lost,label){
-  const detail=`${label} was disconnected or blocked. You are muted. Choose a microphone in Voice settings, then unmute.`
+export function micCue(lost,label,remedy='Choose a microphone in Voice settings, then unmute.'){
+  const detail=`${label} is disconnected or blocked. You are muted. ${remedy}`
   for(const node of cues){
     if(node.hidden===!lost && node.title===(lost?detail:'')) continue
     node.hidden=!lost

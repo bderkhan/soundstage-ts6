@@ -94,6 +94,14 @@ export class Session {
     this.recordSent = false
     // Voice frames refused for exceeding MAX_VOICE_FRAME_SIZE (484 bytes).
     this.droppedVoiceFrames = 0
+    // Private mic check (action 'micCheck'): while on, nothing that carries
+    // speech leaves this session, whoever asks: channel voice, push to
+    // whisper (also a key already held), the soundboard mixed into voice, and
+    // Push-to-Ask (main.mjs). Ending it never unmutes.
+    this.txHold = false
+    // Voice and whisper packets handed to the SDK, and those the private
+    // check refused (connectionInfo reports them as `tx`).
+    this.tx = {voice: 0, whisper: 0, held: 0}
     // Optional main-process hook (AI runtime): clid -> this app's own companion.
     this.isOwnCompanion = undefined
     this.groupTableHash = ''
@@ -337,6 +345,8 @@ export class Session {
     if (kind === 'audio') {
       // Not in voice: nothing to mute or unmute (join voice first).
       if (this.browsing) throw Error('Not in voice')
+      // Only an explicit end of the private mic check makes unmuting possible again.
+      if (this.txHold && arg.muted === false && !arg.deaf) throw Error('Mic check')
       const muted = arg.muted !== false || !!arg.deaf, turn = this.audioTurn = (this.audioTurn ?? 0) + 1
       if (muted) {this.send(new Uint8Array()); this.muted = true}
       this.deaf = !!arg.deaf
@@ -353,6 +363,42 @@ export class Session {
         throw error
       } finally { if (this.unmuting === pending) this.unmuting = undefined }
       if (turn === this.audioTurn) this.muted = muted
+      return
+    }
+    // Private mic check (ui/mic-test.js). On: close speech in progress, block
+    // every send path at once, then set the server's mute flag. Off: only
+    // lifts the block; you stay muted until you unmute yourself.
+    if (kind === 'micCheck' && typeof arg?.on === 'boolean') {
+      const turn = this.holdTurn = (this.holdTurn ?? 0) + 1
+      if (!arg.on) { this.txHold = false; return }
+      if (!this.txHold) {
+        if (this.whispering && !this.muted && !this.deaf) {
+          const t = this.whisperTargets(this.whisperTo)
+          if (t.clients.length || t.channels.length) this.whisperFrame(new Uint8Array(), t)
+        }
+        this.send(new Uint8Array())
+      }
+      const settled = this.muted && !this.unmuting && c.view.client(c.clientID)?.isInputMuted === true
+      this.txHold = true
+      this.muted = true
+      this.audioTurn = (this.audioTurn ?? 0) + 1
+      this.unmuting?.abort()
+      // Browse has the microphone off at the server already.
+      if (this.browsing || settled) return
+      const signal = this.abort.signal, mute = () => updateClient(c, {isInputMuted:true, isOutputMuted:this.deaf, hasInputHardware:true, hasOutputHardware:true}, {signal})
+      try {
+        try { await mute() } catch (error) {
+          const wait = floodWaitMs(error)
+          if (wait === undefined || wait > 6000) throw error
+          await delay(wait + FLOOD_MARGIN, undefined, {signal})
+          if (!this.live) throw Error('Offline')
+          if (!this.browsing) await mute()
+        }
+      } catch (error) {
+        // Not started. Still muted here, so nothing goes out.
+        if (turn === this.holdTurn) this.txHold = false
+        throw error
+      }
       return
     }
     if (kind === 'away' && typeof arg?.away === 'boolean') {
@@ -443,6 +489,8 @@ export class Session {
         sent:traffic('received'), received:traffic('sent'),
         channel:String(c.channelID), codec:ch?.codec, quality:ch?.codecQuality,
         version:c.serverCapabilities.version,
+        // Packets this client really handed over, counted here (not the server's figures).
+        tx:{...this.tx}, micCheck:this.txHold,
       })
       return
     }
@@ -475,13 +523,14 @@ export class Session {
   }
   send(bytes) {
     if (bytes instanceof Uint8Array && bytes.length > MAX_VOICE_FRAME_SIZE) { this.droppedVoiceFrames++; return }
+    if (this.txHold) { if (bytes?.length) this.tx.held++; return }
     if (!this.live || this.muted || this.deaf || !(bytes instanceof Uint8Array)) return
     // Browse: an end-of-speech frame may still close speech that was in
     // progress when voice was left; nothing else goes out.
     if (this.browsing && bytes.length) return
     if (this.whispering || performance.now() < this.whisperQuiet) return
     const c=this.client, codec=c.view.channel(c.channelID)?.codec
-    if (codec===4 || codec===5) c.sendVoice(bytes, codec)
+    if (codec===4 || codec===5) { this.tx.voice++; c.sendVoice(bytes, codec) }
   }
   // Whisper targets as the renderer names them: clients by id plus this
   // session's roster ref (never a bare numeric id, which the server reuses),
@@ -505,10 +554,12 @@ export class Session {
     const t=this.whisperTargets(list), any=t.clients.length || t.channels.length
     if (op==='start') {
       if (this.browsing) throw Error('Not in voice')
+      if (this.txHold) throw Error('Mic check')
       if (!any) throw Error('No whisper targets')
       // End any channel speech in progress before the whisper begins.
       if (!this.whispering) this.send(new Uint8Array())
       this.whispering=true
+      this.whisperTo=list
       return {clients:t.clients, channels:t.channels.map(String)}
     }
     if (op==='stop') {
@@ -521,13 +572,17 @@ export class Session {
   }
   sendWhisper(bytes, list) {
     if (bytes instanceof Uint8Array && bytes.length > MAX_VOICE_FRAME_SIZE) { this.droppedVoiceFrames++; return }
+    if (this.txHold) { if (bytes?.length) this.tx.held++; return }
     if (!this.live || this.browsing || !this.whispering || this.muted || this.deaf || !(bytes instanceof Uint8Array)) return
     const t=this.whisperTargets(list)
+    this.whisperTo=list
     if (t.clients.length || t.channels.length) this.whisperFrame(bytes, t)
   }
   whisperFrame(bytes, targets) {
+    if (this.txHold) return
     const c=this.client, codec=c.view.channel(c.channelID)?.codec
     // Frames are always Opus; a non-Opus home channel still whispers Opus voice.
+    this.tx.whisper++
     c.sendWhisper(bytes, targets, codec===5 ? 5 : 4)
   }
   async close() {

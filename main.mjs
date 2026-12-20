@@ -213,7 +213,7 @@ async function connect(options) {
       aiRuntime.bindSession(s)
       // Local Assistant Push-to-Ask hears the owner's own frames (kept only while held).
       const send=s.send.bind(s)
-      s.send=bytes=>{ try { aiRuntime.ownVoice(s,bytes) } catch { /* never blocks voice */ } return send(bytes) }
+      s.send=bytes=>{ try { if (!s.txHold) aiRuntime.ownVoice(s,bytes) } catch { /* never blocks voice */ } return send(bytes) }
     }
     try { await s.start() } catch(e) {
       if (active===s) await leave()
@@ -305,6 +305,8 @@ ipcMain.handle('action',async(e,kind,arg)=>{
     if (kind==='connect' && err?.code===1028 && err.savedPassword) return 'The saved password was refused. Enter the new one.'
     if (kind==='connect' && err?.code===781 && err.defaultChannelPassword) return 'The saved password for your default channel was refused. Remove the saved password for this server, then connect again.'
     if (err?.message==='Not in voice') return 'Join voice to use this.'
+    // [lane-audio] Unmuting while the private mic check runs (session.mjs txHold).
+    if (err?.message==='Mic check') return 'End the private mic check first, then unmute.'
     // Request to speak (session.mjs talkRequest): its own plain refusals.
     if (kind==='talkRequest' && typeof err?.talk==='string') return err.talk
     // A connect while the last session is still closing (wave028 F1): never
@@ -321,7 +323,7 @@ ipcMain.handle('whisper',(e,op,targets)=>{
   if (!trusted(e)) return {error:'Unavailable'}
   if (!active?.live) return {error:'Not connected.'}
   try { return {value:active.whisper(op,targets)} }
-  catch (err) { return {error:err.message==='No whisper targets' ? 'Nobody on your whisper list is available.' : err.message==='Not in voice' ? 'Join voice to whisper.' : 'Whisper failed. Check permissions and connection.'} }
+  catch (err) { return {error:err.message==='No whisper targets' ? 'Nobody on your whisper list is available.' : err.message==='Not in voice' ? 'Join voice to whisper.' : err.message==='Mic check' ? 'End the private mic check to whisper.' : 'Whisper failed. Check permissions and connection.'} }
 })
 // Chat links: only a canonical http(s) address without credentials, after the
 // renderer's confirmation dialog. Handed to the OS browser; never loaded here.
