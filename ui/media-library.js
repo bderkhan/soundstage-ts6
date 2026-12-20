@@ -734,16 +734,19 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     }
     if(!uploading) for(const p of [...stopped.values()].reverse()){
       const name=safe(p.name), place=destText(p.to), complete=p.have===p.size && p.canResume
-      const cause=p.changed?'The file on this PC changed.':p.mismatch?'The copies don’t match.':
-        p.denied?'You need permission to rename files here.':complete?'The file hasn’t been published yet.':
+      const cause=p.changed?`${name} changed on this PC.`:p.mismatch?'Another file now has this upload’s name.':
+        p.denied?'Upload not finished: you need permission to rename files here.':complete?'Upload not finished.':
         p.reconnected?'Upload stopped before you reconnected.':'Upload stopped: the file transfer was interrupted.'
-      const help=p.changed?'Choose the file again to review any name clashes. The incomplete copy stays on the server.':
-        p.mismatch?'Upload again to send a separate copy. The other file will stay in place.':
-        (p.denied?'Ask a server admin, then choose Publish. ':'')+(p.pick?'Choose the original file again. ':'')+
-        `Soundstage checks the server copy first. Until then others see an incomplete ${safe(p.leaf.slice(0,-5))}.`
+      const until=`Until then others see an incomplete ${name}.`
+      const help=p.changed?'It can’t carry on from where it stopped. Choose it again to send it from the start; you’ll see any name clashes first. The incomplete copy stays on the server.':
+        p.mismatch?'Upload again to send yours as a separate copy. That file stays as it is.':
+        p.denied?`All of ${name} is on the server. Ask a server admin, then choose Finish upload. ${until}`:
+        complete?`All of ${name} is on the server. Choose Finish upload; Soundstage checks the server copy first. ${until}`:
+        p.pick?`To carry on, choose ${name} on this PC again. Soundstage checks it against the server copy first. ${until}`:
+        `Soundstage checks the server copy first. ${until}`
       const here=dest()?.channel===p.to.channel && dest()?.folder===p.to.folder
       rows.push(card(p,cause,here?help:`${place} · ${help}`,
-        ...(p.canResume?[button(complete?'Publish':'Resume upload',()=>upload(p.ref,undefined,p.to,'resume'),true)]:[]),
+        ...(p.canResume?[button(complete?'Finish upload':'Resume upload',()=>upload(p.ref,undefined,p.to,'resume'),true)]:[]),
         ...(!complete?[button('Upload again',()=>p.changed?upload(undefined,undefined,p.to):upload(p.ref,undefined,p.to,'restart'),!p.canResume)]:[]),
         !p.canResume ? button('Dismiss',async()=>{
           await api.files('discard',scope,p.ref); stopped.delete(p.ref); render()
@@ -795,10 +798,10 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
   const cancelUpload=el('button',{type:'button',class:'oa-btn oa-btn--sm ml-upload-cancel',onclick:()=>{ cancelUpload.disabled=true; void api.files('cancel',scope) }},'Cancel')
   function paintProgress(){
     const t=transfer
-    progressLabel.textContent=`${t.checking?'Checking':t.finishing?'Finishing':'Uploading'} ${safe(t.name)}`
+    progressLabel.textContent=t.checking?`Checking ${safe(t.name)} on the server`:`${t.finishing?'Finishing':'Uploading'} ${safe(t.name)}`
     progressBar.firstChild.style.width=t.total?`${Math.floor(t.bytes/t.total*100)}%`:'0%'
-    progressBytes.textContent=bytes(t.bytes)
-    cancelUpload.disabled=t.finishing
+    progressBytes.textContent=t.checking?`${bytes(t.bytes)} of ${bytes(t.total)}`:bytes(t.bytes)
+    cancelUpload.disabled=!!t.finishing
   }
   function renderFoot(){
     renderTransfers()
@@ -1000,6 +1003,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
       option('leave',uploading?'Leave it on this PC':'Leave it where it is',uploading?'Skip this file.':null)
       host.replaceChildren()
       if(!uploading) host.append(denial({title,text:'Moving it there would replace that copy on the server for everyone.'}))
+      else if(c.folder) host.append(denial({title:'That’s a folder, so it can’t be replaced.'}))
       host.append(box)
       if(rest.length) host.append(el('label',{class:'fx-all'},all,`Do this for the other ${rest.length} ${rest.length===1?'clash':'clashes'}`))
       all.onchange=update; update()
@@ -1253,6 +1257,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     try { r=await answer } catch { r={error:'File request failed. Try again.'} }
     if(scope!==id || mine!==gen) return
     uploading=false; transfer=null
+    if(r.needsRename) r.error=`You can’t upload to ${place}. ${r.error}`
     if(r.needsPassword){ render(); return promptPassword(ref,password!==undefined && (r.detail || true),to,op) }
     if(r.clashes){
       const s=sheet('Upload files')
@@ -1267,7 +1272,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     }
     if(r.partial){
       stopped.set(r.partial.ref,{...r.partial,to:{channel:to.channel,folder:to.folder}})
-      if(r.error) footMsg={errors:[r],text:'',relist:true}
+      if(r.error && !r.partial.denied && !r.partial.changed && !r.partial.mismatch) footMsg={errors:[r],text:'',relist:true}
       if(!shown) warn('Upload stopped. Open Files to finish it or remove the incomplete copy.')
       render()
       // Queued TCP bytes can still land after Cancel. Only sample metadata.
@@ -1855,12 +1860,12 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     if(shown && !moved) renderSpace()
     else if(shown) render()
   }
-  function progress({id,name,bytes:b,total:t,checking}){
+  function progress({id,name,bytes:b,total:t,checking,finishing}){
     if(id!==scope || !uploading) return
     // Don't unmount a pressed button (including a neighbouring download
     // card) between pointerdown and click, or steal keyboard focus.
     const first=!transfer
-    transfer={name,bytes:b,total:t,checking,finishing:!checking && !!t && b===t}
+    transfer={name,bytes:b,total:t,checking,finishing}
     if(first) renderFoot()
     else paintProgress()
   }

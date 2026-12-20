@@ -255,14 +255,14 @@ export async function removePartial(session,ref,passwords,win) {
   }
 }
 const renameDenied=err=>err.code===ErrorCode.PermissionsClientInsufficient || err.code===ErrorCode.FileInvalidPermissions
-const renameHelp='Ask a server admin for permission to rename files in this channel.'
+const renameHelp='Finishing an upload needs permission to rename files there. Ask a server admin.'
 // Guests can’t query effective file powers. beta15 checks permission before
 // rejecting an identical old/new path (2054). This can never move a file.
 async function checkRename(client,channel,folder,opts) {
   const path=child(folder,'upload.part')
   try { await renameFile(client,channel,path,path,opts) }
   catch (err) {
-    if (renameDenied(err)) throw new FileNotice(`Can’t publish an upload here. ${renameHelp}`)
+    if (renameDenied(err)) throw Object.assign(new FileNotice(renameHelp),{needsRename:true})
     if (!missing(err) && err.code!==ErrorCode.FileIOError) throw err
   }
 }
@@ -282,6 +282,8 @@ async function upload(job, path, password, expected, folder='/', mode, record) {
     const opts={password,signal,timeoutMs:COMMAND_MS}
     await checkRename(client,channel,folder,opts)
     if (mode) {
+      const prior=mine.get(record.ref)
+      if (prior) prior.denied=false
       let verified=false
       try {
         await prove(job,record,password,file)
@@ -332,9 +334,8 @@ async function upload(job, path, password, expected, folder='/', mode, record) {
     const rows=await listFiles(client,channel,folder,opts)
     const staged=rows.find(r=>r.name===basename(remote))
     if (mine.get(record.ref)!==ticket || ticket.remote!==remote || ticket.channel!==channel ||
-        !staged || stamp(staged)!==ticket.stamp) throw new FileNotice('The incomplete copy changed. Nothing was published.')
+        !staged || stamp(staged)!==ticket.stamp) throw new FileNotice('The incomplete copy changed. The upload wasn’t finished.')
     job.check()
-    job.committing=true
     const target=rows.find(r=>r.name===name)
     const approved=target && !target.isDirectory && record.replace?.replace && stamp(target)===record.replace.stamp
     // A late arrival, including another pending claim, always keeps its name.
@@ -345,11 +346,12 @@ async function upload(job, path, password, expected, folder='/', mode, record) {
       if (!row.isDirectory && incomplete(row.name)) used.add(incomplete(row.name))
     }
     const final=used.has(name) ? nextFree(record.original || name,used) : name
+    job.finish(name,size)
     try { await renameFile(client,channel,remote,child(folder,final),opts) }
     catch (err) {
       if (!renameDenied(err)) throw err
       ticket.denied=true
-      throw new FileNotice(`The file wasn’t published. ${renameHelp}`)
+      throw new FileNotice('Upload not finished: you need permission to rename files here.')
     }
     forget(job.session,ticket)
     return {name:final,...(final!==name ? {late:name} : {}),...(from ? {resumedFrom:from} : {})}
@@ -377,7 +379,7 @@ async function download(job, entry, path, password) {
   const info=await initFileDownload(job.client,job.channel,'/'+name,{...options,password})
   job.check()
   if (info.size!==BigInt(size) || info.seekPosition!==0n) throw new FileNotice('File size changed. Refresh before saving.')
-  // Write privately next to the destination. Publish only a complete file,
+  // Write privately next to the destination. Link only a complete file,
   // with no clobber even if another program creates the target mid-transfer.
   const temp=join(dirname(path),`.soundstage-${randomUUID()}.part`)
   const file=await open(temp,'wx',0o600)
@@ -580,7 +582,7 @@ export async function openDownloadStream(session,cid,path,{password,signal,offse
 
 const TAIL=64*1024 // Compare this much overlap when continuing a download.
 // Save one server file to a local path chosen by the user: private .part
-// next to it, published by hard link without replacing anything (as the
+// next to it, hard-linked without replacing anything (as the
 // Files panel's downloads).
 export async function saveFile(session,cid,path,destination,{password,signal,size,modified,progress,previous,hold}={}) {
   // Never reopen a pathname for append. Keep the original exclusive handle
@@ -907,7 +909,7 @@ export function installChannelFiles({win,trusted}) {
       // (never a path) goes to the page with the outcome.
       const partial=err?.partial ? {partial:{...err.partial,label:to?.label}} : {}
       const outcome=job.signal.aborted ? {cancelled:true} : fileError(job.session,err)
-      return {...outcome,...partial,sent:job.sent}
+      return {...outcome,...partial,sent:job.sent,needsRename:err.needsRename}
     } finally {
       running=undefined
       if (entry && current.drop===entry && !job.keep) current.drop=undefined
@@ -971,6 +973,11 @@ export function installChannelFiles({win,trusted}) {
       check(){
         signal.throwIfAborted()
         if (scope!==current || !current.session.live || this.client.channelID!==current.channel) throw new FileNotice('Channel changed.')
+      },
+      // Sending the last byte still leaves a cancellable server check.
+      finish(name,total){
+        this.committing=true
+        if (!win.isDestroyed()) win.webContents.send('update','fileProgress',{id,name,bytes:total,total,finishing:true})
       },
       options(name,total,from=0,checking=false){
         let last=-Infinity
