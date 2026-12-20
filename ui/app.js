@@ -12,6 +12,7 @@ import {createMediaLibrary} from './media-library.js'
 import {createClipAsk} from './clip-access.js'
 import {richMessage} from './rich-message.js'
 import {createChannelTree} from './channel-tree.js'
+import {fullRoom} from './channel-facts.js'
 import {endpoint} from './endpoint.js'
 import {createBecomeAdmin,roleOf} from './become-admin.js'
 import {createIdentity} from './identity.js'
@@ -107,6 +108,7 @@ const moderation=createModeration({api,select:id=>select(id),onPoke:v=>notify.po
   // Voice and connection (Browse, Leave voice, Disconnect) and your own
   // admin tools: the menus act through the same paths as the buttons.
   inVoice:()=>inVoice,
+  roomActions:c=>tree.roomActions(c),
   joinVoice:c=>joinVoiceAt(c),
   moveOnly:c=>void join(c.id,{saved:c.locked}),
   leaveVoice:()=>void leaveVoice(),
@@ -216,7 +218,8 @@ const drafts=new Map()
 const extras=createChatExtras({api,$,warn,current:()=>({state,room,viewing:$('conversation').checkVisibility()}),rerender:()=>{if(state && room) showMessages()}})
 chimes.muted=()=>!voice || voice.deaf || !!safeMode?.mutesChimes()
 // [lane-chat] What you type and what became of it (ui/composer.js).
-const composer=createComposer({api,$,warn,avatar,voiceOn,current:()=>({state,room}),pause:reason=>pauseChat(reason),denied:text=>showDenied(text,true),
+// Only the requested DM gets its out-of-view recipient, never the voice roster.
+const composer=createComposer({api,$,warn,avatar,voiceOn,current:()=>({state:dmView(state,room),room}),pause:reason=>pauseChat(reason),denied:text=>showDenied(text,true),
   sent:id=>{ if(id==='server' && room==='server') hideDenied() },open:p=>{ threads.set('dm:'+p.id,p.name); select('dm:'+p.id) },media:()=>media})
 const singlePanel=matchMedia('(max-width: 1159px)')
 channelsOpen=!singlePanel.matches
@@ -466,7 +469,12 @@ const unreadCount=id=>reader.count(id)
 // Local nicknames (ui/user-notes.js) are display only: threads, requests and
 // copies keep the real server nickname.
 const shown=p=>p.id===state?.self?p.name:userNotes.displayName(p)
-const dmPerson=id=>state?.people.find(p=>'dm:'+p.id===id && p.name===threads.get(id))
+const peers=s=>s?.dmPeers?.length?s.people.concat(s.dmPeers):s?.people ?? []
+const dmPerson=id=>peers(state).find(p=>'dm:'+p.id===id && p.name===threads.get(id))
+function dmView(s,id){
+  const p=id?.startsWith('dm:') && dmPerson(id)
+  return p?.hidden?{...s,people:[...s.people,p]}:s
+}
 // [lane-notify] A channel you were in earlier: what you received there can be
 // read again without going back; writing needs the channel itself.
 const pastChannel=id=>!!state && /^\d+$/.test(id ?? '') && id!==state.channel
@@ -582,7 +590,7 @@ const recover=createRecover({attempt:voice=>rejoin(voice),stop:()=>servers.stopT
   // Main forgets the dropped session's password (nothing is connected here).
   forget:()=>void api.request('forgetDropped').catch(()=>null),
   show:(record,at)=>servers.dropped(record,at),leave:()=>servers.dismiss(),ask:record=>servers.ask(record,false),say:text=>warn(text,true)})
-const tree=createChannelTree({choose,renderPeer,openChat:()=>openChannelChat(),drop:dropMember,
+const tree=createChannelTree({api,choose,renderPeer,openChat:()=>openChannelChat(),drop:dropMember,say:moderation.say,quiet:id=>notify.quiet(id),
   // V1 Quiet browse: Join on a voice row's hover / focus (move there, then join).
   join:c=>{ if(view==='editor'){ leaveEditorTab(); layout() } void joinVoiceAt(c) },browsing:()=>!!state && !inVoice,
   listed:p=>inTree(p)})
@@ -790,7 +798,7 @@ const reader=createUnread({$,current:()=>({room}),searching:()=>search.busy,chan
   label:id=>/^\d+$/.test(id)?'#'+(state?.channels.find(c=>c.id===id)?.name || 'channel'):roomLabel(id) || 'this conversation',
   quiet:id=>notify.quiet(id),say:text=>moderation.say(text)})
 // [lane-notify] Sounds, alerts here, overlay toasts and desktop notifications.
-const notify=createNotify({$,api,reader,overlay,current:()=>({state,room,visible:$('conversation').checkVisibility()}),
+const notify=createNotify({$,api,reader,overlay,current:()=>({state:state?.dmPeers?.length?{...state,people:peers(state)}:state,room,visible:$('conversation').checkVisibility()}),
   label:id=>/^\d+$/.test(id)?'#'+(state?.channels.find(c=>c.id===id)?.name || 'channel'):roomLabel(id) || 'Direct message',
   say:text=>moderation.say(text),sharing:()=>!$('stopShare').hidden})
 const whisper=createWhisper({api,warn,activity:speaking,voice:()=>voice,state:()=>state,pttCode:()=>ptt.code,
@@ -931,7 +939,7 @@ async function start(record,save,send,{muted=false,browse=false,rejoin=null}={})
     chimes.attach()
     void output.check()
     // Collapsed channels saved for this server come back with its tree.
-    void tree.server(record.address)
+    void tree.server(record.address,record.identityId || identity.info?.defaultId || '')
     notify.connect(record.address)
     // The saved room's id goes with the connect request (you land there,
     // voice off); land() checks it is still that room, and that you did.
@@ -1304,6 +1312,7 @@ async function join(id,{password='',remember=false,saved=false,then=null,quiet='
     // A recording covers one channel: save it before switching.
     if(recorder.active) await recorder.finish('Recording stopped: you switched channels.')
     const reply=await api.request('join',{id,password,remember:!!password && remember,saved:!password && saved})
+    if(reply?.code===777 || reply?.code===778){ warn(fullRoom(state,id,reply)); return false }
     if(reply?.needPassword){
       if(pendingJoin===request) pendingJoin=null
       // quiet: not your click, so the password is asked for in words only.
@@ -1456,7 +1465,7 @@ function render(){
   $('title').textContent=!room?'No conversation selected':roomLabel(room) || ch?.name || 'Channel'
   $('title').title=dmPerson(room)?userNotes.title(dmPerson(room)):$('title').textContent
   $('topic').classList.toggle('private',!!room?.startsWith('dm:'))
-  $('topic').textContent=!room?'':room===state.channel?(ch?.topic==='Default Channel has no topic'?'':ch?.topic || ''):room==='server'?'Everyone on this server · usually admins only':pastChannel(room)?'You’re not in this channel now':'Private message'
+  $('topic').textContent=!room?'':room===state.channel?(ch?.topic==='Default Channel has no topic'?'':ch?.topic || ''):room==='server'?'Everyone on this server · usually admins only':pastChannel(room)?'You’re not in this channel now':!dmPerson(room) || dmPerson(room).hidden?'Not in your view':'Private message'
   $('text').placeholder=pastChannel(room)?`Join #${$('title').textContent} to write here`:room?'Message '+(room===state.channel?'#':'')+$('title').textContent:'Select a conversation to send'
   $('text').disabled=$('send').disabled=!room || pastChannel(room)
   extras.scope()
@@ -2091,7 +2100,8 @@ api.listen((kind,value)=>{
   if(kind==='state'){
     const first=!state, changed=state?.channel!==value.channel, wasChannel=room===state?.channel
     let lostRecipient=false
-    for(const p of state?.people||[]) if(!value.people.some(q=>q.id===p.id && q.ref===p.ref)) {
+    const refs=new Map(peers(value).map(p=>[p.id,p.ref]))
+    for(const p of peers(state)) if(refs.get(p.id)!==p.ref) {
       const key='dm:'+p.id
       history.delete(key);threads.delete(key);reader.forget(key);drafts.delete(key);voice.forget(p.id)
       if(room===key){ composer.left(p); lostRecipient=true }
@@ -2117,7 +2127,7 @@ api.listen((kind,value)=>{
       call.setDeaf(voice.deaf)
       pro.called(call)
     }
-    const key=JSON.stringify([state.server,state.channel,state.channels,state.people,state.fileScope])
+    const key=JSON.stringify([state.server,state.channel,state.channels,state.people,state.dmPeers,state.fileScope])
     // The dock's voice strip (and its tooltip) follow every roster.
     voicePanel()
     if(previous===key) return

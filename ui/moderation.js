@@ -190,7 +190,8 @@ export function createModeration({api,select,onPoke,user={}}){
         !mine && voice && ['Switch to this channel',()=>user.moveOnly?.(c)],
         !voice && ['Join voice here',()=>user.joinVoice?.(c)],
         !mine && !voice && ['Move here without voice',()=>user.moveOnly?.(c)],
-        ['Channel info',()=>info(c)],
+        ...(user.roomActions?.(c) ?? []),
+        ['Channel description…',()=>info(c)],
         user.invite && ['Invite to this channel…',()=>user.invite(c.id)],null,
         flyout('Manage channel',`Manage ${c.name}`,c.name,()=>{
           // Read when the flyout opens: the roster may have changed since.
@@ -656,7 +657,7 @@ export function createModeration({api,select,onPoke,user={}}){
   let origin=null
   function rowFor(t){
     if(t?.person) return $('participant'+t.person.id) ?? $('member'+t.person.id) ?? $('tile'+t.person.id)
-    if(t?.channel) return [...document.querySelectorAll('#channels .channelGroup > button.item')].find(r=>r.title===t.channel.name)
+    if(t?.channel) return [...document.querySelectorAll('#channels .channelGroup > button.item')].find(r=>r.parentElement.dataset.channel===t.channel.id)
     if(t?.server) return null
   }
   function refocus(){

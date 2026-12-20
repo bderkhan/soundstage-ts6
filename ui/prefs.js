@@ -57,6 +57,31 @@ export const prefs={
   }
 }
 
+// Local Follow list and visibility choice, keyed by a salted digest of
+// server endpoint + active identity. No addresses, room names or people.
+const followEntry='soundstage.tree.follow.v1'
+export async function roomPrefs(endpoint,identity){
+  const read=()=>{
+    try {
+      const data=JSON.parse(localStorage.getItem(followEntry))
+      if(/^[0-9a-f]{32}$/.test(data?.salt) && data.rooms && typeof data.rooms==='object' && !Array.isArray(data.rooms)) return data
+    } catch { /* unavailable or damaged */ }
+  }
+  const hex=b=>[...b].map(v=>v.toString(16).padStart(2,'0')).join('')
+  const salt=read()?.salt ?? hex(crypto.getRandomValues(new Uint8Array(16)))
+  const input=new TextEncoder().encode(JSON.stringify([salt,endpoint,identity]))
+  const key=hex(new Uint8Array(await crypto.subtle.digest('SHA-256',input)))
+  const saved=read()?.rooms[key], valid=id=>typeof id==='string' && /^\d{1,20}$/.test(id)
+  return {only:saved?.only===true,ids:new Set(Array.isArray(saved?.ids)?saved.ids.filter(valid):[]),
+    save(ids,only){
+      const data=read() ?? {salt,rooms:{}}
+      if(data.salt!==salt) return
+      if(ids.size || only) data.rooms[key]={ids:[...ids].filter(valid),only}
+      else delete data.rooms[key]
+      try { localStorage.setItem(followEntry,JSON.stringify(data)) } catch { /* this run only */ }
+    }}
+}
+
 // Pro voice & audio (soundstage.audioPro.v1), kept apart from
 // soundstage.prefs.v1 so that entry's field set never changes. Levels and
 // timings only. Nothing is written until the user changes one of them.

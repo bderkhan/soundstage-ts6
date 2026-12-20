@@ -8,8 +8,6 @@ const el=(tag,text='',cls='')=>{const n=document.createElement(tag);n.textConten
 const NS='http://www.w3.org/2000/svg'
 const shapes={
   moon:'M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z',
-  priority:'M3 10v4h3l6 5V5L6 10zM16 8a5 5 0 0 1 0 8M19 11h3M19 7l2-2M19 17l2 2',
-  commander:'M12 3l2.6 5.5 6 .8-4.4 4.2 1.1 6L12 16.6 6.7 19.5l1.1-6-4.4-4.2 6-.8z',
   record:'M12 7a5 5 0 1 1 0 10 5 5 0 1 1 0-10',
 }
 function shape(name){
@@ -92,8 +90,9 @@ export function badges(node,p){
   const box=el('span','','presence')
   const add=(name,cls,title)=>{const b=el('span','','badge '+cls);b.title=title;b.append(shape(name));box.append(b)}
   if(p.isAway) add('moon','away',p.awayMessage?`Away: ${p.awayMessage}`:'Away')
-  if(p.isPrioritySpeaker) add('priority','priority','Priority speaker')
-  if(p.isChannelCommander) add('commander','commander','Channel commander')
+  const tag=(text,cls,title)=>{const b=el('span',text,cls);b.title=title;box.append(b)}
+  if(p.isPrioritySpeaker) tag('PRIORITY','tg is-prio','Priority speaker')
+  if(p.isChannelCommander) tag('CMDR','tg','Channel commander')
   if(p.isRecording) add('record','recording','Recording')
   const name=[...node.children].find(c=>(c.tagName==='SPAN' || c.tagName==='B') && !c.classList.contains('avatar'))
   if(name) name.after(box); else node.append(box)
