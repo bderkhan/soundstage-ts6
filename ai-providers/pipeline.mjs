@@ -308,7 +308,9 @@ export async function createPipeline({stt, llm, tts, system, maxTokens, signal, 
       // Scribe has no way to forget: commit what it has and drop the text.
       if (scribe && fed) transcript(asking.signal).catch(() => {})
     },
-    commit({speaker: who, respond = true, group = false} = {}) {
+    // tag: the runtime's own turn (its floor), handed back to accept() so a
+    // late transcript is judged for the speaker who said it.
+    commit({speaker: who, respond = true, group = false, tag} = {}) {
       void (async () => {
         let text
         const asked = epoch, stop = respond ? asking.signal : life.signal
@@ -321,7 +323,7 @@ export async function createPipeline({stt, llm, tts, system, maxTokens, signal, 
         onEvent('heard', {speaker: who, text})
         // Context only: remembered for the owner's next question, not answered.
         if (!respond) { if (text) remember({role: 'user', content: who ? `${who}: ${text}` : text}); return }
-        if (!text || (accept && !accept(text, who))) { if (text) remember({role: 'user', content: who ? `${who}: ${text}` : text}); onEvent('done', {status: 'ignored'}); return }
+        if (!text || (accept && !accept(text, who, tag))) { if (text) remember({role: 'user', content: who ? `${who}: ${text}` : text}); onEvent('done', {status: 'ignored'}); return }
         reply(text, who, group)
       })()
     },
