@@ -16,8 +16,11 @@ const CHAT_PARTS = 3
 const FRAME_MS = 20
 // Voice-out clock (see queueFrame): 200 ms cushion at the start of a talk
 // spurt (or 350 ms after its first frame, whichever comes first), 60 ms after
-// a mid-reply underrun, and at most 3 frames per packet burst after a stall.
-const PRIME_FRAMES = 10, PRIME_MS = 350, REPRIME_FRAMES = 3, REPRIME_MS = 60, CATCHUP = 3
+// a mid-reply underrun, at most 3 frames of catch-up after a stall.
+// Sends are at least MIN_GAP ms apart; the queue holds up to QUEUE_MAX
+// frames (fast engines such as SpicyAPI Live 2 deliver a 5 s answer in
+// ~0.6 s, and a long answer must never lose its start).
+const PRIME_FRAMES = 10, PRIME_MS = 350, REPRIME_FRAMES = 3, REPRIME_MS = 60, CATCHUP = 3, MIN_GAP = 5, QUEUE_MAX = 9000
 
 // Plain messages for the renderer (plan §3.7).
 export function joinError(error, what = 'join') {
@@ -108,7 +111,7 @@ export class Companion {
     this.queue = []
     this.levels = []
     this.sentLevels = []
-    this.stats = {runs: 0, underruns: 0, stalls: 0, maxBurst: 0, primeWait: []}
+    this.stats = {runs: 0, underruns: 0, stalls: 0, tight: 0, overflow: 0, primeWait: []}
     this.sending = false
     this.framesSent = 0
     this.recording = false
@@ -234,22 +237,23 @@ export class Companion {
   //  - a talk spurt starts only with PRIME_FRAMES queued (or PRIME_MS after
   //    its first frame, or at once when the reply already ended), so a slow
   //    second delta never drains the listener right after the first word;
-  //  - frame n of a run goes out at start + n*20 ms: every tick sends exactly
-  //    the frames due by now (never a whole frame early), so timer lateness
-  //    (Windows' 15.6 ms timer, a busy main loop) shows up as at most one
-  //    extra frame in a packet burst and never accumulates;
+  //  - frame n of a run is due at start + n*20 ms and each timer turn sends
+  //    at most one frame, at least MIN_GAP ms after the previous one, so
+  //    timer lateness (Windows' 15.6 ms tick, a busy main loop) never makes
+  //    a back-to-back pair and never accumulates;
   //  - an underrun ends the run (no catch-up burst later): the next frames
   //    re-prime with REPRIME_FRAMES and start a fresh, re-anchored run;
   //  - a main-loop stall beyond CATCHUP frames re-anchors instead of
-  //    flooding the listener with a burst it would drop.
+  //    trying to win the time back.
   // stats: what this companion really did (Connection info / lab evidence).
   codec() { const codec = this.c?.view.channel(this.c.channelID)?.codec; return codec === 4 || codec === 5 ? codec : null }
   queueFrame(frame, rms = 0) {
     if (!this.live || !(frame instanceof Uint8Array) || !frame.length) return
     if (frame.length > MAX_VOICE_FRAME_SIZE) { this.oversize = (this.oversize ?? 0) + 1; return }
+    // ≤ 3 min buffered; beyond that the newest audio is refused (never the start of a reply).
+    if (this.queue.length >= QUEUE_MAX) { this.stats.overflow++; return }
     this.queue.push(frame)
     this.levels.push(rms)
-    if (this.queue.length > 750) { const cut = this.queue.length - 750; this.queue.splice(0, cut); this.levels.splice(0, cut) }   // ≤ 15 s buffered
     this.maxFrame = Math.max(this.maxFrame ?? 0, frame.length)
     if (this.sending) return
     // A reply that follows at once continues the talk spurt: no marker between.
@@ -280,30 +284,31 @@ export class Companion {
       if (!this.sending) return
       const now = performance.now()
       let due = Math.floor((now - this.clockStart) / FRAME_MS) + 1
-      // Stalled main loop: keep CATCHUP frames of burst, re-anchor the rest.
+      // Stalled main loop: keep CATCHUP frames to catch up, re-anchor the rest.
       if (due - this.clockFrames > CATCHUP) { this.clockStart += (due - this.clockFrames - CATCHUP) * FRAME_MS; due = this.clockFrames + CATCHUP; this.stats.stalls++ }
-      let sent = 0
-      while (this.clockFrames < due && this.queue.length) {
+      if (!this.queue.length) {
+        if (this.ending) return this.finish()
+        // Underrun mid-reply (a frame is due and none is here): end this
+        // run; the next frames re-prime and start a fresh one.
+        if (this.clockFrames < due) { this.sending = false; this.stats.underruns++; this.primeFramesNow = REPRIME_FRAMES; return }
+      } else if (this.clockFrames < due) {
+        // One frame per turn: two datagrams sent back to back can reach
+        // listeners swapped (seen on beta15 loopback), and receivers that
+        // play in arrival order lose one. A late turn catches up in
+        // MIN_GAP steps instead.
         const frame = this.queue.shift(), rms = this.levels.shift() ?? 0
         const codec = this.codec()
         try { if (codec && this.live) this.c.sendVoice(frame, codec) } catch { /* dropped while leaving */ }
-        this.clockFrames++; this.framesSent++; sent++
+        this.clockFrames++; this.framesSent++
+        if (this.lastSentAt !== undefined && now - this.lastSentAt < MIN_GAP) this.stats.tight++
+        this.lastSentAt = now
         this.sentLevels.push(now, rms)
+        if (this.sentLevels.length > 600) this.sentLevels.splice(0, this.sentLevels.length - 600)   // ~6 s of (time, level)
+        if (!this.queue.length && this.ending) return this.finish()
       }
-      if (this.sentLevels.length > 600) this.sentLevels.splice(0, this.sentLevels.length - 600)   // ~6 s of (time, level)
-      if (sent > this.stats.maxBurst) this.stats.maxBurst = sent
-      if (!this.queue.length) {
-        if (this.ending) return this.finish()
-        // Underrun mid-reply: end this run; the next frames re-prime.
-        if (this.clockFrames < due || now - this.clockStart >= this.clockFrames * FRAME_MS - 1) {
-          this.sending = false
-          this.stats.underruns++
-          this.primeFramesNow = REPRIME_FRAMES
-          return
-        }
-      }
-      // The next frame is due at clockStart + clockFrames * 20 ms.
-      this.timer = setTimeout(tick, Math.max(0, this.clockStart + this.clockFrames * FRAME_MS - performance.now()))
+      // Next turn: when the next frame is due, never sooner than MIN_GAP after this send.
+      const at = Math.max(this.clockStart + this.clockFrames * FRAME_MS, (this.lastSentAt ?? 0) + MIN_GAP)
+      this.timer = setTimeout(tick, Math.max(0, at - performance.now()))
     }
     tick()
   }

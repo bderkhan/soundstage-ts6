@@ -2653,6 +2653,8 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     function frame(value){
       const id=value?.agentId
       if(typeof id!=='string') return
+      // stop: barge-in / interrupted / pause, silent at once; end: the reply finished normally.
+      if(value.stop) return stop(id)
       if(value.end){ const p=players.get(id); if(p) p.ended=true; return }
       const v=voice(), pcm=value.pcm instanceof Float32Array && value.pcm.length ? value.pcm : null, bytes=pcm ? null : value.data
       if(!v || v.deaf || v.closed || !v.ctx || !output.ready || !(pcm || bytes?.byteLength>0)) return stop(id)

@@ -94,7 +94,7 @@ const post = (message, quiet) => { try { port?.postMessage(message) } catch { if
 function decoderFor(a, agent, key) {
   let d = a.decoders.get(key)
   if (d) return d
-  d = {last: null, res: new Resampler(RATE, a.rateIn)}
+  d = {res: new Resampler(RATE, a.rateIn), held: new Map(), timer: 0, ts: 0, at: 0}
   d.codec = new AudioDecoder({
     output: frame => {
       try {
@@ -113,7 +113,37 @@ function decoderFor(a, agent, key) {
   if (a.decoders.size > 16) { const [old] = a.decoders.keys(); dropDecoder(a, old) }
   return d
 }
-function dropDecoder(a, key) { const d = a.decoders.get(key); if (d) { a.decoders.delete(key); try { d.codec.close() } catch {} } }
+function dropDecoder(a, key) { const d = a.decoders.get(key); if (d) { a.decoders.delete(key); clearTimeout(d.timer); try { d.codec.close() } catch {} } }
+// What the agent hears is decoded in sequence order: a packet that arrives
+// before its predecessor waits up to 40 ms for it (UDP and the server can
+// swap close packets); repeats and stale packets are dropped; a lost one is
+// skipped once the wait is over. Timestamps are monotonic per decoder.
+function inOrder(a, key, d, seq, data) {
+  const now = performance.now()
+  if (d.expect === undefined || now - d.at > 500) { flushHeld(a, key, d, true); d.expect = seq }
+  d.at = now
+  const ahead = (seq - d.expect) & 0xffff
+  if (ahead > 0x7fff) return
+  if (ahead > 25) { flushHeld(a, key, d, true); d.expect = seq }
+  else if (ahead > 0) { d.held.set(seq, data); d.timer ||= setTimeout(() => { d.timer = 0; if (a.decoders.get(key) === d) flushHeld(a, key, d, true) }, 40); return }
+  decodeOne(a, key, d, data)
+  d.expect = (seq + 1) & 0xffff
+  flushHeld(a, key, d, false)
+}
+function flushHeld(a, key, d, skip) {
+  for (;;) {
+    while (d.held.has(d.expect)) { const data = d.held.get(d.expect); d.held.delete(d.expect); decodeOne(a, key, d, data); d.expect = (d.expect + 1) & 0xffff }
+    if (!d.held.size || !skip) break
+    let next = null, gap = Infinity
+    for (const s of d.held.keys()) { const g = (s - d.expect) & 0xffff; if (g < gap) { gap = g; next = s } }
+    d.expect = next
+  }
+  if (!d.held.size && d.timer) { clearTimeout(d.timer); d.timer = 0 }
+}
+function decodeOne(a, key, d, data) {
+  if (!data.length || a.decoders.get(key) !== d) return
+  try { d.codec.decode(new EncodedAudioChunk({type: 'key', timestamp: (d.ts += 20000), data})) } catch { dropDecoder(a, key) }
+}
 
 // Fullband speech: 'audio' keeps the whole band (no voip high-pass/emphasis),
 // VBR spends bits where the voice needs them. Older Chromium without the
@@ -179,11 +209,7 @@ async function onMessage({data: m}) {
     case 'dec': {
       if (!a || !(m.data instanceof Uint8Array)) break
       const d = decoderFor(a, m.agent, m.key)
-      // Late or repeated packets (signed 16-bit seq difference) are dropped.
-      if (d.last !== null && ((m.seq - d.last) << 16 >> 16) <= 0) break
-      d.last = m.seq
-      if (!m.data.length) break
-      try { d.codec.decode(new EncodedAudioChunk({type: 'key', timestamp: (m.seq & 0xffff) * 20000, data: m.data})) } catch { dropDecoder(a, m.key) }
+      inOrder(a, m.key, d, m.seq & 0xffff, m.data)
       break
     }
     case 'drop': if (a) dropDecoder(a, m.key); break
