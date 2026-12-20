@@ -126,19 +126,28 @@ const operations = {
         return {entries: out, start, more: page.length === DIRECTORY_PAGE, at: Date.now()}
       }
       const ids = UID.test(q) ? await findClientDatabaseByUID(c, q, o) : await findClientDatabase(c, `%${q.replace(/%/g, '')}%`, o)
-      for (const id of ids.slice(0, DIRECTORY_PAGE)) {
+      // A number may also be a nickname. Include its exact database record
+      // first, without losing numeric name hits or repeating it on page two.
+      const numeric = /^[1-9]\d{0,19}$/.test(q) && BigInt(q) <= 0xffffffffffffffffn
+      const matches = numeric ? [...new Set([BigInt(q), ...ids])] : ids
+      for (const id of matches.slice(start, start + DIRECTORY_PAGE)) {
         if (!session.live) break
-        const e = await getClientDatabaseInfo(c, id, o)
-        if (UID.test(e.uid ?? '')) out.push(entry(e))
+        try {
+          const e = await getClientDatabaseInfo(c, id, o)
+          if (UID.test(e.uid ?? '') && (!UID.test(q) || e.uid === q)) out.push(entry(e))
+        } catch (err) {
+          // Missing numeric ID, or a record removed since the search.
+          if (err?.code !== ErrorCode.DatabaseEmptyResult && err?.code !== ErrorCode.ClientInvalidID) throw err
+        }
       }
-      return {entries: out, start: 0, more: ids.length > DIRECTORY_PAGE, total: ids.length, at: Date.now()}
+      return {entries: out, start, more: matches.length > start + DIRECTORY_PAGE, at: Date.now()}
     } catch (err) {
       if (err?.code === ErrorCode.DatabaseEmptyResult) return {entries: out, start, more: false, at: Date.now()}
-      if (err?.code === ErrorCode.PermissionsClientInsufficient) throw new Refused('This server doesn’t let you look through everyone who has connected. You can still enter a unique ID.')
+      if (err?.code === ErrorCode.PermissionsClientInsufficient) throw new Refused('This server doesn’t let you look through everyone who has connected. You can still enter a unique ID.',{cause:err})
       throw new Refused(denied(err, 'Searching users'),{cause:err})
     } finally {
       const known = directorySeen.get(session) ?? new Map()
-      for (const e of out) known.set(e.dbid, e.uid)
+      for (const e of out) { known.delete(e.dbid); known.set(e.dbid, e.uid) }
       while (known.size > 2000) known.delete(known.keys().next().value)
       directorySeen.set(session, known)
     }
@@ -154,7 +163,9 @@ const operations = {
     if (to.uid === session.client.uid) throw new Refused('That is your own unique ID.')
     try { await sendOfflineMessage(session.client, to.uid, subject, body, options(session)) }
     catch (err) {
-      if (err?.code === ErrorCode.ClientInvalidID || err?.code === ErrorCode.DatabaseEmptyResult) throw new Refused('This server has never seen that unique ID. Offline messages can only go to people who have connected here before.')
+      if (err?.code === ErrorCode.ClientInvalidID || err?.code === ErrorCode.DatabaseEmptyResult) throw new Refused(`No one with that unique ID has joined ${session.client.view.server.name}.`,{cause:err})
+      const wait = floodWaitMs(err)
+      if (wait !== undefined) throw new Refused(`${session.client.view.server.name} says you’re sending too fast. Try again in ${Math.max(1, Math.ceil(wait/1000))} s.`,{cause:err})
       throw new Refused(denied(err, 'Sending offline messages'),{cause:err})
     }
     return {to: to.name || to.uid}
