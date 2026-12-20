@@ -649,7 +649,7 @@ export function createChannelTree({api,choose,renderPeer,openChat,drop,say,quiet
       if(mine) row.setAttribute('aria-current','true')
       if(unread.has(c.id)) row.classList.add('unread')
       row.setAttribute('aria-label',c.name+(c.locked?', protected':'')+(unread.has(c.id)?', unread':'')+(follows?', following':'')+(label?`, people: ${label}`:people.length?`, ${people.length} in voice`:''))
-      row.setAttribute('aria-keyshortcuts','Alt+Shift+ArrowUp Alt+Shift+ArrowDown')
+      row.setAttribute('aria-keyshortcuts','Alt+Shift+ArrowUp Alt+Shift+ArrowDown') // gitleaks:allow (key shortcut names, not a secret)
       row.onclick=()=>hidden?enqueue(c,true):choose(c)
       // Your voice channel also carries its text chat, one click away.
       if(mine){
