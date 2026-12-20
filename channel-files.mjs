@@ -308,9 +308,7 @@ export async function uploadInternal(session,cid,path,data,{password,signal,size
   }
 }
 
-// Soundstage's own shared lists (pins.mjs) are never an upload destination.
-const reserved=folder=>folder==='/.soundstage' || folder.startsWith('/.soundstage/')
-
+// Soundstage's own shared lists (pins.mjs) are never an upload destination (reserved() above).
 export function installChannelFiles({win,trusted}) {
   let scope, running
   function reset() {
