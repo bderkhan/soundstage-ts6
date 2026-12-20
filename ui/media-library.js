@@ -613,15 +613,11 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
   }
   // This PC can recognise a previously listed partial by its salted fact key
   // after reconnect. That is a hint only, never authority to resume or replace.
-  function partialFor(e){
-    if(e.kind==='folder') return
-    return [...stopped.values()].find(p=>p.to.channel===e.channel && p.to.folder===e.folder && p.name===e.name && e.size===p.have && (p.modified==null || p.modified===e.modified))
-  }
   function row(e){
-    const on=selected.has(e.ref), [h,t]=cut(safe(e.name)), fact=facts.get(e.ref)
+    const on=selected.has(e.ref), [h,t]=cut(safe(e.incomplete || e.name)), fact=facts.get(e.ref)
     const check=e.reserved ? el('span',{class:'ml-held','aria-hidden':'true'},ic('lock')) : el('span',{class:'oa-check'+(on?'':' is-off'),'aria-hidden':'true'},on?ic('check'):null)
     const slate=fact?.thumb ? el('span',{class:'ml-thumb'},el('img',{src:fact.thumb,alt:''})) : e.kind==='folder' ? el('span',{class:'ml-slate is-dir'},ic('folder')) : el('span',{class:'ml-slate',text:slateText(e.name)})
-    const incomplete=partialFor(e)
+    const incomplete=e.incomplete || fact?.stoppedAt>e.size
     const [mi,mt,isLocal]=incomplete ? [null,'Incomplete',false] : e.reserved ? [null,'Soundstage pins · change them in the pins menu',false] : metaFor(e)
     const meta=el('span',{class:'ml-meta'},incomplete?icon('fileWarning'):mi?ic(mi):null,el('span',{class:isLocal?'ml-local':null,text:mt}))
     if(isLocal) meta.title='Remembered by this PC only. The server doesn’t record who uploaded a file, so other PCs won’t show this.'
@@ -708,22 +704,18 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     if(!scope || uploading) return
     const id=scope, state=await api.files('partials',scope).catch(()=>null)
     if(scope!==id || uploading || !state?.partials) return
-    const prior=new Map(stopped)
     stopped.clear()
-    for(const p of state.partials){
-      const canResume=p.canResume && prior.get(p.ref)?.canResume!==false
-      stopped.set(p.ref,{...p,canResume,to:{channel:p.channel,folder:p.folder}})
-    }
+    for(const p of state.partials) stopped.set(p.ref,{...p,to:{channel:p.channel,folder:p.folder}})
     renderTransfers()
   }
   window.addEventListener('focus',()=>{ if(shown) void refreshPartials() })
   function renderTransfers(){
     const button=(text,onclick,primary=false,disabled=false)=>el('button',{type:'button',class:'oa-btn oa-btn--sm'+(primary?' oa-btn--primary':''),disabled,onclick},text)
     const card=(p,cause,help,...actions)=>{
-      const fill=el('i'), percent=Math.floor(100*p.have/p.size)
+      const fill=el('i'), percent=Math.floor(100*(p.have ?? 0)/p.size)
       fill.style.width=`${percent}%`
-      return el('div',{class:'xfer is-stop'},icon('alertCircle'),el('b',{text:safe(p.name),title:p.label || safe(p.name)}),
-        el('em',{text:`${percent} % · ${bytes(p.have)} of ${bytes(p.size)}`}),el('div',{class:'bar'},fill),
+      return el('div',{class:'xfer is-stop','data-ticket':p.ref},icon('alertCircle'),el('b',{text:safe(p.name),title:p.label || safe(p.name)}),
+        el('em',{text:p.have==null?`Total ${bytes(p.size)}`:`${percent} % · ${bytes(p.have)} of ${bytes(p.size)}`}),el('div',{class:'bar'},fill),
         cause && el('p',{class:'is-attn',text:cause}),el('p',{text:help}),el('div',{class:'act'},actions))
     }
     const rows=[]
@@ -737,11 +729,12 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     }
     if(!uploading) for(const p of [...stopped.values()].reverse()){
       const name=safe(p.name), place=destText(p.to), local=p.canResume
-      const cause=local?'Upload stopped: the file transfer was interrupted.':`Upload stopped. ${name} changed on this PC since.`
-      const help=local?`Your file hasn’t changed, so it can carry on from ${bytes(p.have)} while you stay connected. Until then others see an incomplete ${name}.`:'Uploading again replaces the incomplete copy and starts from 0.'
+      const cause=p.have===p.size?'Not published yet.':'Upload stopped. The server copy is marked incomplete.'
+      const help=local?'Resume checks the server copy against this PC first. Upload again starts from 0.':'The copies couldn’t be matched. Upload again starts from 0.'
       const here=dest()?.channel===p.to.channel && dest()?.folder===p.to.folder
       rows.push(card(p,cause,here?help:`${place} · ${help}`,
-        button(local?'Resume upload':'Upload again',()=>upload(p.ref,undefined,p.to,local?'resume':'restart'),true),
+        ...(local?[button('Resume upload',()=>upload(p.ref,undefined,p.to,'resume'),true)]:[]),
+        button('Upload again',()=>upload(p.ref,undefined,p.to,'restart'),!local),
         button('Delete incomplete file',()=>{
           const s=sheet(`Delete incomplete ${name}?`)
           s.body.append(`This removes the incomplete copy from ${place} for everyone. This can’t be undone.`)
@@ -758,25 +751,46 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     }
     if(!uploading && shown) for(const e of entries()){
       const total=facts.get(e.ref)?.stoppedAt
-      if(!(total>e.size) || partialFor(e) || e.reserved) continue
+      if(!(total>e.size) || e.reserved) continue
       const to={channel:e.channel,folder:e.folder}
-      rows.push(card({name:e.name,have:e.size,size:total},'Upload stopped before you reconnected.',
+      rows.push(card({ref:e.ref,name:e.name,have:e.size,size:total},'Upload stopped before you reconnected.',
         `An incomplete ${safe(e.name)} in ${destText(to)} can only be sent again from the start. Choose the file again.`,
         button('Upload again',()=>upload(undefined,undefined,to),true),button('Delete incomplete file',()=>confirmDelete([e])),
         button('Dismiss',()=>{ const key=keys.get(e.ref); remember(key,{stoppedAt:null}); facts.set(e.ref,local.items[key]); renderTransfers() })))
       if(rows.length>=16) break
     }
-    cards.hidden=!rows.length; cards.replaceChildren(...rows)
+    // A relist can fill in the byte count while the user presses Resume.
+    // Update the meter without taking the buttons out of the document.
+    const stable=cards.children.length===rows.length && rows.every((row,i)=>{
+      const old=cards.children[i]
+      if(row.dataset.ticket && row.dataset.ticket===old.dataset.ticket){
+        old.querySelector('em').textContent=row.querySelector('em').textContent
+        old.querySelector('.bar i').style.width=row.querySelector('.bar i').style.width
+      }
+      return row.isEqualNode(old)
+    })
+    cards.hidden=!rows.length
+    if(!stable) cards.replaceChildren(...rows)
+  }
+  const progressLabel=el('span',{class:'ml-foot__msg'}), progressBar=el('div',{class:'oa-load'},el('i')), progressBytes=el('span',{class:'ml-foot__sz'})
+  const cancelUpload=el('button',{type:'button',class:'oa-btn oa-btn--sm ml-upload-cancel',onclick:()=>{ cancelUpload.disabled=true; void api.files('cancel',scope) }},'Cancel')
+  function paintProgress(){
+    const t=transfer
+    progressLabel.textContent=`${t.checking?'Checking':t.finishing?'Finishing':'Uploading'} ${safe(t.name)}`
+    progressBar.firstChild.style.width=t.total?`${Math.floor(t.bytes/t.total*100)}%`:'0%'
+    progressBytes.textContent=bytes(t.bytes)
+    cancelUpload.disabled=t.finishing
   }
   function renderFoot(){
     renderTransfers()
     resultEl.hidden=!result
     if(result){ foot.hidden=true; return }
     if(transfer){
-      const t=transfer, load=el('div',{class:'oa-load'},el('i'))
-      load.firstChild.style.width=t.total?`${Math.floor(t.bytes/t.total*100)}%`:'0%'
-      const cancel=el('button',{type:'button',class:'oa-btn oa-btn--sm',disabled:t.finishing,onclick:()=>{ cancel.disabled=true; void api.files('cancel',scope) }},'Cancel')
-      foot.replaceChildren(el('span',{class:'ml-foot__msg',text:t.finishing?`Finishing ${safe(t.name)}`:`Uploading ${safe(t.name)}`}),load,el('span',{class:'ml-foot__sz',text:`${bytes(t.bytes)}`}),cancel)
+      if(!foot.contains(cancelUpload)){
+        cancelUpload.disabled=false
+        foot.replaceChildren(progressLabel,progressBar,progressBytes,cancelUpload)
+      }
+      paintProgress()
       foot.hidden=false; return
     }
     if(busy==='delete'){
@@ -884,13 +898,6 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     selected=new Set(r.entries.filter(e=>prevSel.has(idOf(e))).map(e=>e.ref))
     await Promise.all([decorate(),refreshPartials()])
     if(my!==scanGen || mine!==gen) return false
-    for(const e of entries()){
-      const p=partialFor(e), k=keys.get(e.ref)
-      if(p && k && !facts.get(e.ref)?.stoppedAt){
-        // Store no name, local path, password, transfer ticket or content.
-        remember(k,{stoppedAt:p.size}); facts.set(e.ref,local.items[k])
-      }
-    }
     markUploaded()
     if(viewer.open) viewer.relist()
     render()
@@ -1234,10 +1241,15 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
       clashesIn(s,s.body,to,r.clashes,'Continue',choices=>{ s.dlg.close('send'); void upload(r.ref,password,{...to,choices}) })
       render(); s.dlg.showModal(); return
     }
-    if(op!=='upload') stopped.delete(ref)
+    if(ref && !r.partial && stopped.size){
+      await refreshPartials()
+      if(scope!==id || mine!==gen) return
+    }
     if(r.partial){
       stopped.set(r.partial.ref,{...r.partial,to:{channel:to.channel,folder:to.folder}})
-      while(stopped.size>16) stopped.delete(stopped.keys().next().value)
+      if(r.error) footMsg={errors:[r],text:'',relist:true}
+      if(!shown) warn('Upload stopped. Open Files to finish it or remove the incomplete copy.')
+      render()
       await scan()
     }else if(r.error){
       footMsg={errors:[r],text:r.sent?`Uploaded ${r.sent} before stopping.`:'',relist:true}
@@ -1245,7 +1257,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     }else if(r.left) notify('Nothing was sent. The file stays on this PC.')
     else if(r.cancelled) notify(r.picker?'Cancelled. Nothing was sent.':'Upload stopped. List again to check for a partial file.',!r.picker)
     else {
-      const name=r.name, text=`Uploaded ${r.count?`${r.count} files`:safe(name)} to ${place}.`
+      const name=r.name, text=`Uploaded ${r.count?`${r.count} files`:safe(name)} to ${place}.`+(r.leftCount?` ${r.leftCount} left on this PC.`:'')
       // Show it where it went (a drop on the chat may be another channel's).
       if(viewing!==to.channel && viewing!=='all'){ viewing=to.channel; at=null; list=null }
       lateUpload={name,...to}
@@ -1485,6 +1497,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
 
   async function openFile(e){
     if(e.kind==='folder') return
+    if(e.incomplete || facts.get(e.ref)?.stoppedAt>e.size) return notify('This upload isn’t finished. List again later.',true)
     const mine=++viewer.seq
     teardownPlayer()
     if(!viewer.open){ viewer.live=liveName(); if(viewer.live || liveVideos().length) muteLive() }
@@ -1787,7 +1800,12 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
   }
   function update(id,name,isShown,srv,state){
     const cid=state?.channel ?? null
-    if(id!==scope){ clearDrop(); clearAsk(); transfer=null; uploading=false }
+    if(id!==scope){
+      clearDrop(); clearAsk(); transfer=null; uploading=false
+      if(id) void api.files('partials',id).then(r=>{
+        if(id===scope && !shown && r.partials?.length) warn('Upload stopped. Open Files to finish it or remove the incomplete copy.')
+      }).catch(()=>{})
+    }
     const moved=here && cid && here.id!==cid
     scope=id; serverName=srv || ''
     visible=!!id && isShown
@@ -1803,10 +1821,14 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     if(shown && !moved) renderSpace()
     else if(shown) render()
   }
-  function progress({id,name,bytes:b,total:t}){
+  function progress({id,name,bytes:b,total:t,checking}){
     if(id!==scope || !uploading) return
-    transfer={name,bytes:b,total:t,finishing:!!t && b===t}
-    renderFoot()
+    // Don't unmount a pressed button (including a neighbouring download
+    // card) between pointerdown and click, or steal keyboard focus.
+    const first=!transfer
+    transfer={name,bytes:b,total:t,checking,finishing:!checking && !!t && b===t}
+    if(first) renderFoot()
+    else paintProgress()
   }
   function reset(){
     gen++; scanGen++

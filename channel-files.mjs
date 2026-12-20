@@ -69,15 +69,32 @@ export async function regular(path) {
   } catch (err) { await file.close(); throw err }
 }
 const same=(a,b)=>a.dev===b.dev && a.ino===b.ino && a.size===b.size && a.mtimeNs===b.mtimeNs
-// Wave 031: uploads of yours that stopped part way (cancel, error, lost
-// link) on this connection. beta15 keeps the bytes it got as a file of that
-// size and resumes from there (BETA15-FACTS §6), but it never checks that the
-// partial matches your file. So a partial is resumed (or explicitly replaced)
-// only while the server still holds the recorded short copy and tail. Resume
-// additionally needs the same local file (device, inode, size, mtime, tail).
-const partials=new WeakMap() // session -> Map(ref -> {key, path, stat, channel, remote, name, size})
+// beta15 exposes the incoming file immediately, even on disconnect. Only
+// rename a complete upload. Keep the warning visible in other TS clients too.
+const prefix='Incomplete - '
+export const incomplete=name=>/^Incomplete - (.+) - [a-f0-9]{32}\.part$/.exec(name)?.[1]
+function stagingName(name) {
+  const suffix=` - ${randomUUID().replaceAll('-','')}.part`
+  let label=''
+  for (const ch of name) {
+    if (Buffer.byteLength(prefix+label+ch+suffix)>255) break
+    label+=ch
+  }
+  return prefix+label+suffix
+}
+// Never persist paths, credentials or tickets. Rebind only in this app run,
+// to the same endpoint, resolved host and TeamSpeak identity. Cache the key
+// while connected (the SDK clears remoteHost on disconnect).
+const partials=new Map(), owners=new WeakMap()
 const TAIL=64*1024
-function partialsOf(session) { let m=partials.get(session); if (!m) partials.set(session,m=new Map()); return m }
+function partialsOf(session) {
+  const {client}=session
+  if (!owners.has(session)) owners.set(session,JSON.stringify([client.address,client.remoteHost,client.uid]))
+  const owner=owners.get(session)
+  let mine=partials.get(owner)
+  if (!mine) partials.set(owner,mine=new Map())
+  return mine
+}
 // A folder rename or deletion also affects the recovery cards of its children.
 function updatePartials(session,cid,path,target,to) {
   const mine=partialsOf(session)
@@ -85,32 +102,18 @@ function updatePartials(session,cid,path,target,to) {
     if (p.channel!==cid || !(p.remote===path || p.remote.startsWith(path+'/'))) continue
     if (!to) { mine.delete(ref); continue }
     const remote=to+p.remote.slice(path.length), slash=remote.lastIndexOf('/')
-    Object.assign(p,{channel:target,remote,key:`${target}|${remote}`,folder:remote.slice(0,slash) || '/',name:remote.slice(slash+1)})
+    Object.assign(p,{channel:target,remote,folder:remote.slice(0,slash) || '/'})
   }
 }
-// Keep the original server tail in main, so even a restart after a local
-// edit can distinguish the known partial from someone else's new upload.
-async function partialMatches(job,remote,size,password) {
-  const row=await present(job.client,job.channel,remote,password,job.signal)
-  const have=row && !row.isDirectory ? Number(row.size) : -1
-  if (!(have>0 && have<size)) return null
-  const n=Math.min(TAIL,have), info=await initFileDownload(job.client,job.channel,remote,{password,signal:job.signal,timeoutMs:15000,seekPosition:BigInt(have-n)})
-  if (info.size!==BigInt(have) || info.seekPosition!==BigInt(have-n)) {
-    await stopFileTransfer(job.client,info.serverFileTransferID).catch(()=>{})
-    return null
-  }
-  const parts=[]
-  await downloadFileData(job.client.remoteHost,info,new WritableStream({write:chunk=>{ parts.push(chunk) }}),{signal:job.signal,timeoutMs:15000,idleTimeoutMs:15000})
-  const tail=Buffer.concat(parts)
-  return tail.length===n ? {have,tail,stamp:stamp(row),modified:row.modifiedAt?.getTime() ?? null} : null
+// A listing can settle the byte count later, even after reconnect. Neither
+// a failed listing nor a refused download should lose the recovery ticket.
+function observe(p,row) {
+  if (!row || row.isDirectory || Number(row.size)>p.size || (p.stamp && stamp(row)!==p.stamp)) return false
+  p.have=Number(row.size)
+  p.stamp=stamp(row)
+  return true
 }
-async function localMatch(file,{have,tail}) {
-  const buf=Buffer.alloc(tail.length)
-  const {bytesRead}=await file.read(buf,0,buf.length,have-buf.length)
-  return bytesRead===buf.length && buf.equals(tail)
-}
-const describePartial=(p,canResume)=>({ref:p.ref,name:p.name,have:p.have,size:p.size,modified:p.modified,canResume,channel:String(p.channel),folder:p.folder})
-// Refresh the local identity on focus or relist (without a network request).
+const describePartial=(p,local)=>({ref:p.ref,name:p.name,have:p.have,size:p.size,canResume:local && !p.mismatch && p.have!==0,channel:String(p.channel),folder:p.folder})
 async function uploadState(session) {
   const partials=[]
   for (const p of partialsOf(session).values()) {
@@ -120,11 +123,46 @@ async function uploadState(session) {
   return {partials}
 }
 async function verifyPartial(job,p,password) {
-  const current=await partialMatches(job,p.remote,p.size,password)
-  if (!current || current.stamp!==p.stamp || !current.tail.equals(p.tail)) {
-    partialsOf(job.session).delete(p.ref)
+  const read=()=>present(job.client,p.channel,p.remote,password,job.signal)
+  let row=await read()
+  if (!p.stamp) {
+    // Check that the first size we bind to has settled. A busy transfer or
+    // network failure leaves the ticket intact for another attempt.
+    for (const ms of [100,250,500]) {
+      await delay(ms,undefined,{signal:job.signal})
+      const next=await read()
+      if (stamp(row)===stamp(next)) break
+      if (ms===500) throw new FileNotice('The server is still saving this file. Try again in a moment.')
+      row=next
+    }
+  }
+  const mine=partialsOf(job.session), ticket=mine.get(p.ref)
+  if (!ticket || ticket.remote!==p.remote || ticket.channel!==p.channel) throw new FileNotice('List again to check the incomplete copy.')
+  if (Number(row?.size)<ticket.have || !observe(ticket,row)) {
+    mine.delete(p.ref)
     throw new FileNotice('The incomplete copy changed or is gone. List again. Nothing was replaced.')
   }
+  p.have=ticket.have; p.stamp=ticket.stamp
+}
+// beta15 accepts any prefix of the right length. Compare every byte on
+// explicit Resume, not just the tail (a replaced prefix can share a tail).
+async function comparePrefix(job,p,password,file) {
+  const {client,signal}=job
+  const options=job.options(p.name,p.have,0,true)
+  const info=await initFileDownload(client,p.channel,p.remote,{password,signal,timeoutMs:COMMAND_MS})
+  if (info.size!==BigInt(p.have) || info.seekPosition!==0n) throw new FileNotice('The incomplete copy changed. List again.')
+  let offset=0
+  const sink=new WritableStream({async write(chunk){
+    const buf=Buffer.allocUnsafe(chunk.length)
+    if ((await file.read(buf,0,buf.length,offset)).bytesRead!==buf.length || !buf.equals(chunk)) {
+      p.mismatch=true
+      throw new FileNotice('The copies don’t match. Upload again from the start.')
+    }
+    offset+=buf.length
+  }})
+  await downloadFileData(client.remoteHost,info,sink,options)
+  if (offset!==p.have) throw new FileNotice('Couldn’t check the whole copy. Try again.')
+  await verifyPartial(job,p,password)
 }
 export async function removePartial(session,ref,passwords) {
   const p=partialsOf(session).get(ref)
@@ -144,66 +182,81 @@ async function upload(job, path, password, expected, folder='/', mode, record) {
   const name=record?.name ?? basename(path)
   const mine=partialsOf(job.session)
   try {
-    const remote=child(folder,name)
-    if (reserved(remote)) throw new FileNotice('Soundstage keeps its shared lists here. Choose another name.')
-    if (expected && !mode && !same(stat,expected)) throw new FileNotice('The file changed. Choose it again.')
+    const {client,channel,signal}=job, dest=child(folder,name)
+    if (reserved(dest) || incomplete(name)) throw new FileNotice('Soundstage reserves that name. Choose another one.')
+    if (expected && mode!=='restart' && !same(stat,expected)) throw new FileNotice('The file changed. Choose it again.')
     job.check()
-    let from=0, info
+    let from=0
+    // A deleted path may still be locked by the closing transfer (2058).
+    const remote=mode==='resume' ? record.remote : child(folder,stagingName(name))
+    const opts={password,signal,timeoutMs:COMMAND_MS}
     if (mode) {
       await verifyPartial(job,record,password)
-      job.check()
       if (mode==='resume') {
-        if (!same(stat,expected) || !await localMatch(file,record)) {
-          const err=new FileNotice(`${name} changed on this PC. Upload it again from the start.`)
-          err.partial=describePartial(record,false)
-          throw err
-        }
-        info=await initFileUpload(job.client,job.channel,remote,BigInt(size),{password,signal:job.signal,timeoutMs:15000,overwrite:false,resume:true})
-        if (info.seekPosition!==BigInt(record.have)) { await stopFileTransfer(job.client,info.serverFileTransferID).catch(()=>{}); throw new FileNotice(`${name} changed on the server. Nothing was replaced.`) }
+        if (!record.have || record.mismatch) throw new FileNotice('Upload again from the start.')
+        await comparePrefix(job,record,password,file)
         from=record.have
+      } else {
+        await deleteFile(client,channel,record.remote,opts)
+        mine.delete(record.ref)
       }
     }
-    if (record?.replace) {
-      await deleteTarget(job.session,job.channel,remote,record.replace,password,job.signal)
-      job.removed=true
+    job.check()
+    const p={ref:record.ref,path,stat,channel,folder,remote,name,size}
+    if (from<size) {
+      const info=await initFileUpload(client,channel,remote,BigInt(size),{...opts,overwrite:false,resume:!!from})
+      if (info.seekPosition!==BigInt(from)) throw new FileNotice('The incomplete copy changed. List again.')
+      // From negotiation onwards the server can hold a partial. Register
+      // before the first byte, not after a possibly impossible network check.
+      mine.set(p.ref,p)
+      const source=file.createReadStream({autoClose:false,start:from,end:size-1})
+      try { await uploadFileData(client.remoteHost,info,source,job.options(name,size,from)) }
+      finally { source.destroy() }
     }
-    const options=job.options(name,size,from)
-    const source=file.createReadStream({autoClose:false,start:from,end:size-1})
-    try {
-      if (info) await uploadFileData(job.client.remoteHost,info,source,options)
-      else await uploadFile(job.client,job.channel,remote,source,{...options,password,size,overwrite:mode==='restart',resume:false})
-    } catch (err) {
-      const key=`${job.channel}|${remote}`
-      if (err.code===ErrorCode.FileAlreadyExists && !mode) {
-        const rec=[...mine.values()].find(p=>p.key===key && p.path===path)
-        if (rec) {
-          await verifyPartial(job,rec,password)
-          err.partial=describePartial(rec,same(rec.stat,stat) && await localMatch(file,rec))
-        }
-      } else if (job.started && job.session.live) {
-        // The cancelled signal can't list. Let beta15 settle the TCP close,
-        // then bind the handle only to a verified partial, never a refusal.
-        const signal=job.session.abort.signal
-        await delay(150,undefined,{signal})
-        const check=await partialMatches({...job,signal},remote,size,password).catch(()=>null)
-        if (check) {
-          const local=await regular(path)
-          try {
-            if (await localMatch(local.file,check)) {
-              const ref=mode ? record.ref : randomUUID()
-              const p={ref,key,path,stat,channel:job.channel,folder,remote,name,size,...check}
-              mine.set(ref,p)
-              while (mine.size>16) mine.delete(mine.keys().next().value)
-              err.partial=describePartial(p,same(local.stat,stat))
-            }
-          } finally { await local.file.close() }
-        }
-      }
-      throw err
-    } finally { source.destroy() }
-    if (record) mine.delete(record.ref)
-    for (const [ref,p] of mine) if (p.key===`${job.channel}|${remote}`) mine.delete(ref)
+    job.check()
+    const local=await lstat(path,{bigint:true})
+    if (!local.isFile() || !same(local,stat)) throw new FileNotice('The file changed during upload. Upload it again.')
+    // Do not remove a reviewed destination until the replacement is whole.
+    // As for Move, beta15 has no conditional rename. Re-list immediately
+    // before publishing and never retry a rename on a stale decision.
+    const check=async()=>{
+      const rows=await listFiles(client,channel,folder,opts)
+      const staged=rows.find(r=>r.name===basename(remote))
+      if (!staged || staged.isDirectory || Number(staged.size)!==size) throw new FileNotice('The server did not receive the whole file.')
+      if (rows.some(r=>r.name!==staged.name && incomplete(r.name)===name)) throw new FileNotice('Another upload has this name. Nothing was replaced.')
+      return rows.find(r=>r.name===name)
+    }
+    let target=await check()
+    job.check()
+    job.committing=true
+    if (record.replace) {
+      if (!target || !record.replace.replace || stamp(target)!==record.replace.stamp) throw new FileNotice('The destination changed. Nothing was replaced.')
+      // beta15 replaces an existing file on rename. Only use that behaviour
+      // for an explicitly approved, rechecked file. A rename refusal (e.g.
+      // missing rename power) then leaves the original file in place.
+      if (target.isDirectory) {
+        await deleteTarget(job.session,channel,dest,record.replace,password,signal)
+        job.removed=true
+        target=await check()
+      } else target=null
+    }
+    if (target) throw new FileNotice('The destination changed. Nothing was replaced.')
+    await renameFile(client,channel,remote,dest,opts)
+    mine.delete(record.ref)
     return {name,...(from ? {resumedFrom:from} : {})}
+  } catch (err) {
+    const p=mine.get(record.ref)
+    if (p) {
+      if (record.mismatch) p.mismatch=true
+      if (p.stat===stat) {
+        // beta15 can still drain queued TCP bytes after our socket closes.
+        // Show early listing sizes, but don’t pin a moving high-water mark.
+        p.stopped=performance.now()
+        p.stamp=undefined
+      }
+      err.partial=describePartial(p,same(stat,p.stat))
+    }
+    throw err
   } finally { await file.close() }
 }
 async function download(job, entry, path, password) {
@@ -243,7 +296,7 @@ async function list(job, scope, password) {
   let skipped=0
   for (const row of rows) {
     const name=row.name, size=Number(row.size)
-    if (row.isDirectory || !validName(name) || /\.asar$/i.test(name) || !Number.isSafeInteger(size) || size<0 || files.length>=1000) {skipped++;continue}
+    if (row.isDirectory || incomplete(name) || !validName(name) || /\.asar$/i.test(name) || !Number.isSafeInteger(size) || size<0 || files.length>=1000) {skipped++;continue}
     const ref=randomUUID()
     scope.entries.set(ref,{name,size})
     files.push({ref,name,size,modified:row.modifiedAt?.getTime()})
@@ -298,6 +351,14 @@ export async function listTree(session,cid,password,{maxDepth=4,max=5000,signal}
     let rows
     try { rows=await paced(()=>listFiles(session.client,cid,dir,{password,signal:sig,timeoutMs:COMMAND_MS}),sig) }
     catch (err) { if (dir==='/' || !missing(err)) throw err; continue }
+    for (const p of partialsOf(session).values()) {
+      if (p.channel!==cid || p.folder!==dir || p.stamp || !p.stopped) continue
+      const row=rows.find(r=>r.name===basename(p.remote))
+      if (row && !row.isDirectory && Number(row.size)<=p.size && Number(row.size)>=(p.have ?? 0)) {
+        if (performance.now()-p.stopped>1000 && p.have===Number(row.size)) p.stamp=stamp(row)
+        p.have=Number(row.size)
+      }
+    }
     for (const row of rows) {
       const size=Number(row.size)
       let path
@@ -467,7 +528,7 @@ export async function saveFile(session,cid,path,destination,{password,signal,siz
   }
 }
 
-// ---- Wave 031 folder operations (beta15: work/builder/wave031/BETA15-FACTS.md §6).
+// ---- Folder operations on beta15.
 // ftcreatedir needs its parent to exist (2052 otherwise): create one level
 // at a time. A folder already there is reported, never an error for parents.
 export async function createFolder(session,cid,path,{password,signal}={}) {
@@ -504,6 +565,15 @@ export async function planClashes(session,cid,folder,items,password,signal) {
   const sig=stopped(session,signal)
   const rows=await paced(()=>listFiles(session.client,cid,folder,{password,signal:sig,timeoutMs:COMMAND_MS}),sig)
   const taken=new Map(rows.map(r=>[r.name,r])), used=new Set([...taken.keys(),...items.map(i=>i.name)])
+  // Other pending uploads reserve their final names too. A recovery can
+  // finish its own, but can never replace another pending transfer.
+  const pending=new Set()
+  for (const row of rows) {
+    const label=!row.isDirectory && incomplete(row.name)
+    if (!label || items.some(i=>i.remote===child(folder,row.name))) continue
+    pending.add(label); used.add(label)
+    if (!taken.has(label)) taken.set(label,null)
+  }
   const clashes=[]
   for (const {ref,name,isFolder} of items) {
     const row=taken.get(name), path=child(folder,name)
@@ -520,7 +590,7 @@ export async function planClashes(session,cid,folder,items,password,signal) {
       }
       used.add(alt)
       // A recursive delete must never include any source of this move.
-      const replace=!!row && !items.some(i=>i.cid===cid && (i.path===path || i.path.startsWith(path+'/')))
+      const replace=!!row && !pending.has(name) && !items.some(i=>i.cid===cid && (i.path===path || i.path.startsWith(path+'/')))
       clashes.push({ref,name,alt,replace,folder:!!row?.isDirectory,stamp:stamp(row)})
     }
     taken.set(name,null)
@@ -666,7 +736,15 @@ export function installChannelFiles({win,trusted}) {
           current.drop={items,clashes:found,to,ref}
           return {ref,clashes:found}
         }
-        if (!clashes && items.length>1) {
+        if (!clashes) {
+          if (items.length===1 && !entry?.mode) {
+            const [item]=items
+            for (const p of partialsOf(job.session).values()) {
+              if (p.channel===to.channel && p.folder===to.folder && p.path===item.path && p.name===item.name) {
+                return {error:'This upload is unfinished. Choose how to continue.',partial:describePartial(p,same(item.stat,p.stat))}
+              }
+            }
+          }
           const ask=await askClashes()
           if (ask) return ask
         }
@@ -677,15 +755,11 @@ export function installChannelFiles({win,trusted}) {
             const clash=clashes?.find(c=>c.ref===item.ref), choice=job.choices?.[item.ref]
             if (clash && choice!=='keep' && choice!=='replace') continue
             const record=clash ? {...item,name:choice==='keep'?clash.alt:item.name,replace:choice==='replace'?clash:null} : item
-            job.started=false; job.removed=false
+            job.committing=false; job.removed=false
             uploaded=await upload(job,item.path,password,item.stat,to.folder,item.mode,record)
             count++
           }
         } catch (err) {
-          if (items.length===1 && !clashes && !entry?.mode && err.code===ErrorCode.FileAlreadyExists && !err.partial) {
-            const ask=await askClashes()
-            if (ask) return ask
-          }
           err.removed=job.removed
           job.sent=count
           throw err
@@ -693,7 +767,8 @@ export function installChannelFiles({win,trusted}) {
         // Every clash was answered "Leave it on this PC": nothing was sent.
         // Its own key: list() below also returns a `skipped` count.
         if (!uploaded) return {left:true}
-        if (items.length>1) uploaded.count=count
+        if (count>1) uploaded.count=count
+        if (count<items.length) uploaded.leftCount=items.length-count
         job.check()
         job.committing=true
         // The scope's own list is the top of the channel you are in.
@@ -777,15 +852,14 @@ export function installChannelFiles({win,trusted}) {
         signal.throwIfAborted()
         if (scope!==current || !current.session.live || this.client.channelID!==current.channel) throw new FileNotice('Channel changed.')
       },
-      options(name,total,from=0){
+      options(name,total,from=0,checking=false){
         let last=-Infinity
         function progress({bytes}) {
-          if (bytes) job.started=true
           bytes+=from
           if (current!==scope || signal.aborted || win.isDestroyed() || running!==job) return
           if (bytes && bytes!==total && performance.now()-last<100) return
           if (bytes) last=performance.now()
-          win.webContents.send('update','fileProgress',{id,name,bytes,total})
+          win.webContents.send('update','fileProgress',{id,name,bytes,total,checking})
         }
         progress({bytes:0})
         return {signal,timeoutMs:15000,idleTimeoutMs:15000,trace:{progress}}

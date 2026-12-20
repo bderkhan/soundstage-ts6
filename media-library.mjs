@@ -21,7 +21,7 @@ import {mkdir, open, rm} from 'node:fs/promises'
 import {extname, join} from 'node:path'
 import {ErrorCode} from '@honeybbq/teamspeak'
 import {getServerVariables} from '@honeybbq/teamspeak/client'
-import {listTree, deletePaths, openDownloadStream, saveFile, message, fileError, removePartial, FileNotice, reserved, createFolder, movePaths, planClashes, serverPath, validName} from './channel-files.mjs'
+import {incomplete, listTree, deletePaths, openDownloadStream, saveFile, message, fileError, removePartial, FileNotice, reserved, createFolder, movePaths, planClashes, serverPath, validName} from './channel-files.mjs'
 
 export const MEDIA_SCHEME='ssmedia'
 // Passed to protocol.registerSchemesAsPrivileged before app ready (main.mjs).
@@ -197,7 +197,7 @@ export function installMediaLibrary({win,trusted,session,userData}) {
         // A folder's size is what it holds (what deleting it frees, F6).
         refs.set(ref,{cid:ch.id,path:e.path,size:e.isDirectory?f.bytes:e.size,name:e.name,isFolder:e.isDirectory,modified:e.modified})
         entries.push({ref,name:e.name,size:e.isDirectory?f.bytes:e.size,modified:e.modified,channel:id,channelName:row.name,folder,
-          kind:e.isDirectory?'folder':kindOf(e.name),...(e.isDirectory?{files:f.files,partial:f.partial}:{}),...(reserved(e.path)?{reserved:true}:{})})
+          incomplete:!e.isDirectory && incomplete(e.name),kind:e.isDirectory?'folder':kindOf(e.name),...(e.isDirectory?{files:f.files,partial:f.partial}:{}),...(reserved(e.path)?{reserved:true}:{})})
       }
     }
     if (sc.scan!==controller) throw new FileNotice('Scan replaced by a newer one.')
@@ -237,6 +237,7 @@ export function installMediaLibrary({win,trusted,session,userData}) {
   async function preview(sc,ref) {
     const e=entryOf(sc,ref)
     if (e.isFolder) throw new FileNotice('Folders have no preview.')
+    if (incomplete(e.name)) throw new FileNotice('This upload isn’t finished.')
     if (!e.size) throw new FileNotice('This file is empty.')
     const open_=sc.previews.get(ref)
     if (open_) return describe(open_)
@@ -364,6 +365,7 @@ export function installMediaLibrary({win,trusted,session,userData}) {
     if (prev && arg?.resume!==prev.ref) throw new FileNotice('Continue or dismiss the interrupted download first.')
     const e=prev?.entry ?? entryOf(sc,arg)
     if (e.isFolder) throw new FileNotice('Save files one at a time.')
+    if (incomplete(e.name)) throw new FileNotice('This upload isn’t finished.')
     const ctrl=sc.saving=new AbortController()
     try {
       let destination=prev?.destination
@@ -452,6 +454,7 @@ export function installMediaLibrary({win,trusted,session,userData}) {
         case 'move': {
           if (!Array.isArray(arg?.refs) || !arg.refs.length || arg.refs.length>200) throw new FileNotice('Choose what to move.')
           const items=arg.refs.map(ref=>entryOf(sc,ref)), cid=items[0].cid
+          if (items.some(e=>!e.isFolder && incomplete(e.name))) throw new FileNotice('An unfinished upload can’t be moved.')
           if (items.some(i=>i.cid!==cid)) throw new FileNotice('Move files from one channel at a time.')
           const target=channel(sc,arg.to?.channel ?? String(cid))
           const folder=arg.to?.folder ?? '/', targetPassword=sc.passwords.get(String(target.id))
