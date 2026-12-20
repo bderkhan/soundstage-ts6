@@ -1,21 +1,19 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'none'; font-src 'self'; base-uri 'none'; form-action 'none'">
-<title>Updating Soundstage</title>
+<title>Soundstage</title>
 <script src="appearance.js"></script>
-<link rel="stylesheet" href="onair-tokens.css"><link rel="stylesheet" href="server-home.css"><link rel="stylesheet" href="update-splash.css">
-<script type="module" src="update-splash.js"></script></head>
+<link rel="stylesheet" href="onair-tokens.css"><link rel="stylesheet" href="onair.css"><link rel="stylesheet" href="update-splash.css">
+<script src="update-splash.js" defer></script></head>
 <body>
-<!-- wave028-ux u-splash: design's .sh-splash card (server-home.css) fills
-     this 480x270 frameless window for about 1.5 s; then the installer's own
-     progress-only window takes over. No progress bar, no buttons. -->
-<main class="sh-splash"><div class="sh-card" role="status" aria-live="polite" aria-labelledby="usTitle">
-  <div class="sh-brand"><i aria-hidden="true"><b></b><b></b><b></b></i>Soundstage</div>
-  <div><h1 id="usTitle">Updating</h1><p class="sh-ver" id="usVersion"></p></div>
-  <ul class="sh-steps" id="usSteps">
-    <li class="done" data-icon="circle-check">Downloaded last time you used Soundstage</li>
-    <li class="done" data-icon="circle-check">Checksum matches the release (SHA-256)</li>
-    <li class="now" data-icon="hard-drive-download">The installer takes over, then reopens Soundstage</li>
-  </ul>
-</div></main>
+<!-- The slate (wave030-expanded 2.2 B): what Soundstage does before it opens
+     while updates are automatic, and while any update installs (updater.mjs).
+     480x270, frameless, no preload. Main calls showStage(); #open is the only
+     thing it says back. -->
+<main class="us" id="us">
+  <div class="us__brand"><span class="us__mark" aria-hidden="true"><i></i><i></i><i></i></span>Soundstage<span class="us__ver" id="usVer"></span></div>
+  <a class="us__later" id="usOpen" href="#open" draggable="false" hidden>Open now, update next time</a>
+  <div class="us__body" role="status" aria-live="polite"><h1 class="us__title" id="usTitle"></h1><p class="us__sub" id="usLine"></p></div>
+  <div class="us__run" id="usRun" aria-hidden="true"><div><i><em></em></i><span>Check</span></div><div><i><em></em></i><span>Download</span></div><div><i><em></em></i><span>Install</span></div><div><i><em></em></i><span>Start</span></div></div>
+</main>
 </body></html>

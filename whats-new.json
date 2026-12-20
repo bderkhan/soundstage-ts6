@@ -1,0 +1,38 @@
+{
+  "v": 1,
+  "releases": [
+    {
+      "version": "0.1.2-alpha.8",
+      "date": null,
+      "title": "Pins, and updates that install themselves",
+      "highlights": [
+        {"title": "Updates install themselves", "body": "Soundstage updates when it starts, with a progress bar and no installer window. Prefer to choose? Switch to Download, then ask, or Manual.", "action": {"label": "Update settings", "target": "behavior"}},
+        {"title": "Pins for the whole channel or server", "body": "Pin a message or a link above the chat with an emoji or a small picture. Everyone in the channel sees the same pins."},
+        {"title": "Ready when you sign in", "body": "Installed copies now open when you sign in to your computer. Soundstage still never joins a server by itself.", "action": {"label": "Startup settings", "target": "behavior"}}
+      ],
+      "fixes": []
+    },
+    {
+      "version": "0.1.2-alpha.7",
+      "date": "2026-12-16",
+      "title": "Clearer voice, and chat that remembers where you were",
+      "highlights": [
+        {"title": "Browsing is not being in voice", "body": "When you leave voice you also leave the voice channel list, and the dock says Not in voice. Join voice is one click away."},
+        {"title": "Ask to speak in moderated channels", "body": "A channel that needs talk power says Listen only and offers Request to speak. Moderators see a hand next to your name."},
+        {"title": "Catch up from where you stopped", "body": "Chats mark new messages and offer First unread and Latest. Ctrl+F filters by person, links or messages that mention you."},
+        {"title": "Know a channel before you join", "body": "Hover over a channel to see its topic, people limit and required talk power."}
+      ],
+      "fixes": []
+    },
+    {
+      "version": "0.1.2-alpha.6",
+      "date": "2026-12-15",
+      "title": "A new Home, with your servers always on the left",
+      "highlights": [
+        {"title": "Your servers stay in view", "body": "Saved servers sit on the left at every window size. One click joins, and Soundstage asks first when that would end a call."},
+        {"title": "Saved passwords", "body": "Server passwords are kept encrypted on this computer once the server accepts them, so you type them only once."}
+      ],
+      "fixes": []
+    }
+  ]
+}
