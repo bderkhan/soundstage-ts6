@@ -67,7 +67,7 @@ function snapshot(op,png,streamer) {
 // Choosing, resetting and resetting all need a live user gesture; a file the
 // page could not decode right after it was chosen may be withdrawn without one.
 function sounds(op,event,options) {
-  if (!['list','pick','load','clear','clear-all'].includes(op)) return Promise.resolve({error:'Unavailable'})
+  if (!['list','pick','load','clear','clear-all','builtin'].includes(op)) return Promise.resolve({error:'Unavailable'})
   const rejected=op==='clear' && options?.rejected===true
   if ((op==='pick' || op==='clear-all' || (op==='clear' && !rejected)) && !navigator.userActivation.isActive) return Promise.resolve({error:'Select the button again to continue.'})
   return ipcRenderer.invoke('sounds',op,typeof event==='string' ? event : undefined,rejected ? {rejected:true} : undefined)

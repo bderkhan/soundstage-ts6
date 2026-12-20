@@ -10,6 +10,8 @@ import {audioPro,qolPrefs,soundThemes} from './prefs.js'
 // same speakers, deafen, Quiet mode and volume rules and falls back to the
 // theme's tone whenever it cannot play.
 const STORAGE_ENTRY='soundstage.chimes.v1'
+// Spoken join announcement (off by default): '1' on, else off.
+const ANNOUNCE_ENTRY='soundstage.joinAnnounce.v1'
 // [frequency Hz, start s, length s]
 const soundstageTones={
   dm:[[659.25,0,.11],[880,.09,.18]],
@@ -78,11 +80,18 @@ const THEMES={
 export const themeNames=soundThemes
 const theme=()=>THEMES[qolPrefs.get().soundTheme] ?? THEMES.soundstage
 // Events a custom file can replace (the same list main accepts, sounds.mjs).
-export const customEvents=Object.freeze(['dm','mention','server','poke','join','leave','mute','unmute','deafen','undeafen','pttOn','pttOff','recordStart','recordStop'])
+export const customEvents=Object.freeze(['dm','mention','server','poke','join','leave','mute','unmute','deafen','undeafen','pttOn','pttOff','recordStart','recordStop','announce'])
 // A custom sound plays at most 5 s; push-to-talk clicks only their first 0.5 s.
 export const MAX_SECONDS=5, CLICK_SECONDS=.5
+// The join announcement may speak for up to 10 s.
+export const ANNOUNCE_SECONDS=10
+const limitOf=kind=>kind==='announce'?ANNOUNCE_SECONDS:MAX_SECONDS
 const CLICKS=new Set(['pttOn','pttOff'])
 const custom=new Map()
+// Built-in sounds that are files (the announcement voice), decoded once.
+const builtIn=new Map()
+let announceOn=false, announceEnd=0
+try { announceOn=localStorage.getItem(ANNOUNCE_ENTRY)==='1' } catch { /* memory only */ }
 // Local feedback: confirms what you just did, so it also sounds when you
 // deafen and never waits behind a notification chime.
 const FEEDBACK=new Set(['mute','unmute','deafen','undeafen'])
@@ -101,7 +110,11 @@ function stop(){
 }
 // Master gain for a tone kind at the current notification volume (custom
 // sounds use the same level; theme scaling applies to built-in tones only).
-const level=kind=>FULL*audioPro.get('notifyVolume')/100*(FEEDBACK.has(kind)?FEEDBACK_LEVEL:1)
+// The spoken announcement sits about 14 dB above the tones (a recorded
+// voice at the tones' gain measured -44 LUFS, under voice chat at about
+// -20): the built-in clip lands near -30 LUFS at the default 70%.
+const ANNOUNCE_BOOST=5
+const level=kind=>FULL*audioPro.get('notifyVolume')/100*(FEEDBACK.has(kind)?FEEDBACK_LEVEL:kind==='announce'?ANNOUNCE_BOOST:1)
 audioPro.watch(v=>{ if(v.quietMode || !v.notifyVolume) stop() })
 // The page's view of the context clock lags the render position by up to
 // about one callback buffer (baseLatency) plus scheduling jitter: notes get
@@ -167,11 +180,13 @@ function schedule(sound,target,{level:gain,lead,attack,tail,after=0,hold=2500,cu
 // A notification or feedback sound: the custom file when one is loaded and
 // plays, otherwise the theme's tones.
 function playKind(kind,target,gain,lead,after=0,hold){
-  const own=custom.get(kind), th=theme()
+  const own=custom.get(kind) ?? builtIn.get(kind), th=theme()
   if(own){
-    const r=schedule({buffer:own.buffer,limit:MAX_SECONDS},target,{level:gain,lead,attack:0,tail:0,after,hold})
+    const r=schedule({buffer:own.buffer,limit:limitOf(kind)},target,{level:gain,lead,attack:0,tail:0,after,hold})
     if(r) return r
   }
+  // A file-only sound (the announcement) has no tones to fall back to.
+  if(!th.tones[kind]) return false
   return schedule({notes:th.tones[kind],wave:th.wave},target,{level:gain*th.scale,lead,attack:th.attack,tail:th.tail,after,hold})
 }
 // A mic click: custom (first 0.5 s, cut by the next click) or the theme's.
@@ -185,12 +200,13 @@ function playCue(kind,target,lead,after,hold){
   return schedule({notes:th.cues[kind],wave:th.clickWave},target,{level:CLICK*th.clickScale,lead,attack:.002,tail:0,after,hold,cut:true})
 }
 // Decodes a custom file without opening any audio device. Rejects files
-// that do not decode, are silent-length or play longer than 5 s.
-export async function decodeSound(bytes){
+// that do not decode, are silent-length or play longer than 5 s (10 s for
+// the join announcement).
+export async function decodeSound(bytes,kind){
   const data=bytes instanceof Uint8Array ? bytes.slice().buffer : bytes
   const buffer=await new OfflineAudioContext(1,1,48000).decodeAudioData(data)
   if(!buffer || !(buffer.duration>0)) throw Error('empty')
-  if(buffer.duration>MAX_SECONDS+.005) throw Error('long')
+  if(buffer.duration>limitOf(kind)+.005) throw Error('long')
   return buffer
 }
 export const chimes={
@@ -227,6 +243,17 @@ export const chimes={
     else custom.delete(kind)
   },
   hasCustom:kind=>custom.has(kind),
+  // The bundled announcement voice, decoded by ui/soundpack.js.
+  setBuiltIn(kind,buffer){ if(buffer) builtIn.set(kind,{buffer,label:'Built-in voice'}); else builtIn.delete(kind) },
+  hasBuiltIn:kind=>builtIn.has(kind),
+  // Spoken join announcement (off by default): when on, someone joining
+  // your channel is announced (your clip, else the built-in voice) instead
+  // of the join chime.
+  get announce(){return announceOn},
+  set announce(on){
+    announceOn=!!on
+    try { localStorage.setItem(ANNOUNCE_ENTRY,announceOn?'1':'0') } catch { /* memory only */ }
+  },
   // Quiet mode / do not disturb: notification chimes and every message alert
   // (ui/notify.js) are held back while it is on.
   get quiet(){return audioPro.get('quietMode')},
@@ -244,6 +271,12 @@ export const chimes={
     }else{
       if(chimes.muted() || now-last<350) return false
       last=now
+    }
+    if(kind==='join' && announceOn && (custom.has('announce') || builtIn.has('announce'))){
+      // One announcement at a time: joins while it speaks are not stacked.
+      if(now<announceEnd) return false
+      const r=playKind('announce',sink,level('announce'),.03)
+      if(r!==false){ announceEnd=now+(r.end-r.start)*1000+250; return true }
     }
     return playKind(kind,sink,gain,.03)!==false
   },
@@ -293,7 +326,8 @@ export const chimes={
         return ''
       }
       if(CLICKS.has(kind)) return playCue(kind,target,.02,0)===false ? 'Could not play on these speakers.' : ''
-      if(!soundstageTones[kind]) return 'Unavailable'
+      if(kind==='announce' && !custom.has(kind) && !builtIn.has(kind)) return 'The announcement voice is still loading. Try again in a moment.'
+      if(!soundstageTones[kind] && kind!=='announce') return 'Unavailable'
       return playKind(kind,target,level(kind),.02)===false ? 'Could not play on these speakers.' : ''
     } finally { if(saved) for(const [k,v] of saved) custom.set(k,v) }
   }

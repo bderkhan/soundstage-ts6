@@ -237,6 +237,7 @@ export const ENTRIES = [
   {id: 'notifyVolume', tab: 'chat', sec: '', t: 'Notification volume', d: 'How loud notification sounds play.', a: ['chime volume', 'alert volume'], v: 'range', at: 'notifyVolume'},
   {id: 'soundTheme', tab: 'chat', sec: 'Sound Pack & Custom Sounds', t: 'Sound theme', d: 'Soundstage, Classic or Minimal.', o: ['Soundstage', 'Classic', 'Minimal'], a: ['sound pack', 'notification theme', 'sound style'], v: 'choice', at: 'soundThemeLabel'},
   {id: 'customSounds', tab: 'chat', sec: 'Sound Pack & Custom Sounds', t: 'Custom sounds', d: 'A short WAV, OGG or MP3 (up to 512 KB and 5 s) for any notification.', a: ['custom notification', 'own sound', 'replace sound', 'ping sound'], at: 'soundPack'},
+  {id: 'joinAnnounce', tab: 'chat', sec: 'Sound Pack & Custom Sounds', t: 'Join announcement', d: 'Says “Someone has joined the voice channel” when someone joins your channel, or plays your own clip. Off by default.', a: ['announce joins', 'voice announcement', 'someone joined', 'join voice', 'tts join', 'join clip'], v: 'check', at: 'joinAnnounce'},
 
   // ---------------------------------------------------------- Overlay
   {id: 'p-overlay', tab: 'overlay', k: 'page', t: 'Overlay', d: 'Who is talking, on top of games and apps while you are connected.', a: ['game overlay', 'discord overlay', 'who is talking'], p: 2},
