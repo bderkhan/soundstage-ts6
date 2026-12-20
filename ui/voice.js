@@ -12,6 +12,8 @@ const PRE_ROLL=5
 const CUSHION=0.06, CUSHION_MAX=0.2
 // How long (ms) a packet that came before its predecessor waits for it.
 const REORDER_MS=40
+// Samples (60 ms at 48 kHz) eased in after a lost frame.
+const SETTLE=2880
 // Member gains: 0 = muted locally, 1 = as sent, up to 2 (200%).
 export const MAX_GAIN=2
 const clampGain=value=>Number.isFinite(value) ? Math.min(MAX_GAIN,Math.max(0,value)) : 1
@@ -659,7 +661,10 @@ export class Voice {
           for (let i=0;i<buf.numberOfChannels;i++) frame.copyTo(buf.getChannelData(i),{planeIndex:i,format:'f32-planar'})
           const now=ctx.currentTime
           // A lost frame keeps its time: silence, then this frame fades in.
-          if (hole && p.next>now) { p.next+=hole*0.02; for (let i=0;i<buf.numberOfChannels;i++) { const d=buf.getChannelData(i); for (let k=0;k<192 && k<d.length;k++) d[k]*=k/192 } }
+          if (hole && p.next>now) { p.next+=hole*0.02; p.settle=SETTLE; for (let i=0;i<buf.numberOfChannels;i++) { const d=buf.getChannelData(i); for (let k=0;k<192 && k<d.length;k++) d[k]*=k/192 } }
+          // The decoder overshoots for a few frames after a gap in its input
+          // (up to +2 dB, enough to clip a loud voice): ease them in from -3 dB.
+          if (p.settle>0) { const n=buf.length, done=SETTLE-p.settle; for (let i=0;i<buf.numberOfChannels;i++) { const d=buf.getChannelData(i); for (let k=0;k<n;k++) d[k]*=0.7+0.3*(done+k)/SETTLE } p.settle=Math.max(0,p.settle-n) }
           // Adaptive jitter cushion per speaker: a talk spurt starts `target`
           // ahead of the clock; running dry mid-speech (late packets: Wi-Fi,
           // a coarse sender timer, an AI voice's bursty provider) widens it by

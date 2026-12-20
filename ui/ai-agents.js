@@ -2696,5 +2696,6 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     update()
   }
   mountStudio()
-  return {peer,tile,update,reset,open:(from,id)=>popover.open(from,id),refresh,leave}
+  // silence(): deafened, so every Local Assistant voice stops with the channel at once.
+  return {peer,tile,update,reset,open:(from,id)=>popover.open(from,id),refresh,leave,silence:()=>player.stopAll()}
 }

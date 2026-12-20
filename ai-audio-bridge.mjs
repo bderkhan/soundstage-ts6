@@ -38,7 +38,7 @@ export function createAudioBridge({onCrash, owner}) {
     if (m?.k === 'cfgd') { ready.get(m.agent)?.(); return }
     const a = agents.get(m?.agent)
     if (!a) return
-    if (m.k === 'pcm' && m.pcm instanceof Int16Array) a.onPcm(m.key, m.pcm, m.rms)
+    if (m.k === 'pcm' && m.pcm instanceof Int16Array) a.onPcm(m.key, m.pcm, m.rms, m.seq)
     else if (m.k === 'opus' && m.frame instanceof Uint8Array && m.gen === a.gen) a.onOpus(m.frame, Number(m.rms) || 0)
     else if (m.k === 'pcm48' && m.pcm instanceof Float32Array && m.gen === a.gen) a.onLocal?.(m.pcm, Number(m.rms) || 0)
     else if (m.k === 'ended' && m.gen === a.gen) a.onEnded()

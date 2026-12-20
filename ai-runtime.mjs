@@ -719,7 +719,7 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
   // goes to the provider (its own turn detection would hear the agent's echo
   // and answer or cut itself): audio is held, and released only when a
   // person is really talking (ai-turns.mjs).
-  function onPcm(inst, key, pcm, rms = 0) {
+  function onPcm(inst, key, pcm, rms = 0, seq) {
     const sp = inst.speakers?.get(key)
     if (!sp || inst.paused || inst.left || (sp.hold && !inst.hold)) return
     // Push-to-Ask hears the owner's own frames; their copy from the server waits.
@@ -729,7 +729,7 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
     const now = performance.now(), hold = inst.hold && sp.owner
     // Local Assistant: the others never hear it, so they neither echo nor interrupt it.
     const context = inst.mode === 'local' && !sp.owner
-    const heard = sp.ear.hear(now, rms, context ? null : agentCurve(inst))
+    const heard = sp.ear.hear(now, rms, context ? null : agentCurve(inst), seq)
     if (f && heard.voiced && !heard.echo) f.voicedAt = now
     sp.held.push({k: heard.k, pcm, rms})
     const speaking = !context && speakingNow(inst), busy = speaking || (!context && busyNow(inst))
@@ -992,7 +992,7 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
     else {
       inst.audio?.detach()
       inst.audio = await audioBridge().attach(a.id, {rateIn: adapter.rateIn, rateOut: adapter.rateOut, local: inst.mode === 'local',
-        onPcm: (key, pcm, rms) => onPcm(inst, key, pcm, rms), onOpus: (frame, rms) => agentOpus(inst, frame, rms), onLocal: (pcm, rms) => agentLocal(inst, pcm, rms), onEnded: () => agentEnded(inst),
+        onPcm: (key, pcm, rms, seq) => onPcm(inst, key, pcm, rms, seq), onOpus: (frame, rms) => agentOpus(inst, frame, rms), onLocal: (pcm, rms) => agentLocal(inst, pcm, rms), onEnded: () => agentEnded(inst),
         onError: what => { inst.engineErrors = (inst.engineErrors ?? 0) + 1; if (inst.engineErrors <= 3) status(inst, inst.state, {message: `AI audio engine problem (${String(what).slice(0, 48)}).`}) }})
     }
     inst.rateOut = adapter.rateOut

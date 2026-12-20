@@ -23,6 +23,7 @@ const CLEAN = 50, R_CLEAN = 0.93        // 1 s of the agent's speech that never 
 const LEARNED = 10                     // confident frames before the remembered echo counts
 const EXPLAINED = 2                    // up to 6 dB over the expected echo is still echo
 const RUN_GAP = 30                     // 600 ms of nothing sent starts a new talk spurt
+const RESYNC = 8, DRIFT = 0.002        // place(): 160 ms off the packet grid re-anchors; follow clock drift up to 1 slot per 500 frames
 export const BARGE = {need: 13, of: 25, learned: 10}   // 260 ms of speech inside 500 ms (200 ms over a known echo)
 export const TAIL = {need: 8, of: 25}                  // just after a reply: 160 ms
 export const ONSET = {need: 3, of: 8}                  // nobody else talking: 60 ms
@@ -35,6 +36,10 @@ const PREROLL = 6                      // 120 ms before the first voiced frame
 
 // Levels on a 20 ms grid. Times are arrival/send times: frames that belong
 // together keep consecutive slots although packets arrive or leave in bursts.
+// Heard frames with a packet number are placed by it (place()): Wi-Fi holds
+// packets back and lets them go in a burst, and arrival times would bend the
+// curve by up to 100 ms against the agent's own (QA alpha.10 H1: its echo
+// then looked like a person talking over it).
 export class Curve {
   constructor() { this.levels = new Float32Array(SIZE); this.slots = new Int32Array(SIZE).fill(-1); this.last = -1; this.start = -1; this.drift = 0 }
   push(t, rms) {
@@ -47,11 +52,27 @@ export class Curve {
       this.drift += 0.05 * (off - this.drift)
       if (this.drift > 1) { k++; this.drift -= 1 } else if (this.drift < -1) { k--; this.drift += 1 }
     }
+    return this.#set(k, rms)
+  }
+  // A frame by its sender's packet number: slot = packet count + the least
+  // network delay seen (a late packet keeps its own slot). Arriving RESYNC
+  // slots later than that starts a new talk spurt (packet numbers do not
+  // advance while a client is silent) or follows a lasting change of path.
+  place(t, seq, rms) {
+    this.n = this.seq === undefined ? 0 : this.n + ((((seq - this.seq) & 0xffff) ^ 0x8000) - 0x8000)
+    this.seq = seq
+    const c = t / SLOT - this.n
+    if (this.off === undefined || Math.abs(c - this.off) > RESYNC) this.off = c
+    else if (c < this.off) this.off = c
+    else this.off += Math.min(c - this.off, DRIFT)
+    return this.#set(Math.round(this.n + this.off), rms)
+  }
+  #set(k, rms) {
     if (k - this.last > RUN_GAP || this.last < 0) this.start = k
     const i = ((k % SIZE) + SIZE) % SIZE
     this.levels[i] = this.slots[i] === k ? Math.max(this.levels[i], rms) : rms
     this.slots[i] = k
-    this.last = k
+    this.last = Math.max(this.last, k)
     return k
   }
   at(k) { const i = ((k % SIZE) + SIZE) % SIZE; return k >= 0 && this.slots[i] === k ? this.levels[i] : 0 }
@@ -76,9 +97,10 @@ export class Ear {
   get tail() { return this.knowsEcho ? this.echo.lag * SLOT + 300 : this.clean >= CLEAN ? 0 : LAG_MAX * SLOT }
   get knowsEcho() { return this.echo.sure >= LEARNED }
   // One decoded frame. `out`: Curve of what the agent sent, or null when
-  // nothing it said can be in this frame. Returns {k, voiced, echo}.
-  hear(t, rms, out = null) {
-    const k = this.heard.push(t, rms)
+  // nothing it said can be in this frame. `seq`: its packet number, when
+  // known (places it on the sender's own 20 ms grid). Returns {k, voiced, echo}.
+  hear(t, rms, out = null, seq) {
+    const k = Number.isInteger(seq) ? this.heard.place(t, seq, rms) : this.heard.push(t, rms)
     this.#noise(rms)
     const voiced = rms > Math.max(ABS, this.floor * OVER)
     this.k = k

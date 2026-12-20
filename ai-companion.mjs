@@ -283,7 +283,9 @@ export class Companion {
     const tick = () => {
       if (!this.sending) return
       const now = performance.now()
-      let due = Math.floor((now - this.clockStart) / FRAME_MS) + 1
+      // (+1e-6: a turn that lands exactly on a frame's time, give or take a
+      // float rounding, sends it rather than waiting another timer tick.)
+      let due = Math.floor((now - this.clockStart) / FRAME_MS + 1e-6) + 1
       // Stalled main loop: keep CATCHUP frames to catch up, re-anchor the rest.
       if (due - this.clockFrames > CATCHUP) { this.clockStart += (due - this.clockFrames - CATCHUP) * FRAME_MS; due = this.clockFrames + CATCHUP; this.stats.stalls++ }
       if (!this.queue.length) {

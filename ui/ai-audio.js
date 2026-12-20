@@ -94,16 +94,19 @@ const post = (message, quiet) => { try { port?.postMessage(message) } catch { if
 function decoderFor(a, agent, key) {
   let d = a.decoders.get(key)
   if (d) return d
-  d = {res: new Resampler(RATE, a.rateIn), held: new Map(), timer: 0, ts: 0, at: 0}
+  // seqs: decode timestamp -> packet number, so each frame keeps its place in time.
+  d = {res: new Resampler(RATE, a.rateIn), held: new Map(), timer: 0, ts: 0, at: 0, seqs: new Map()}
   d.codec = new AudioDecoder({
     output: frame => {
       try {
+        const seq = d.seqs.get(frame.timestamp)
+        d.seqs.delete(frame.timestamp)
         const f = new Float32Array(frame.numberOfFrames)
         frame.copyTo(f, {planeIndex: 0, format: 'f32-planar'})
         const pcm = toInt16(d.res.process(f))
         let sum = 0
         for (let i = 0; i < f.length; i++) sum += f[i] * f[i]
-        if (pcm.length) post({k: 'pcm', agent, key, pcm, rms: Math.sqrt(sum / Math.max(1, f.length))}, true)
+        if (pcm.length) post({k: 'pcm', agent, key, pcm, rms: Math.sqrt(sum / Math.max(1, f.length)), seq}, true)
       } finally { frame.close() }
     },
     error: e => { if (a.decoders.get(key) === d) a.decoders.delete(key); post({k: 'error', agent, what: `decode ${String(e?.name ?? '').slice(0, 40)}`}, true) },
@@ -126,13 +129,13 @@ function inOrder(a, key, d, seq, data) {
   if (ahead > 0x7fff) return
   if (ahead > 25) { flushHeld(a, key, d, true); d.expect = seq }
   else if (ahead > 0) { d.held.set(seq, data); d.timer ||= setTimeout(() => { d.timer = 0; if (a.decoders.get(key) === d) flushHeld(a, key, d, true) }, 40); return }
-  decodeOne(a, key, d, data)
+  decodeOne(a, key, d, data, seq)
   d.expect = (seq + 1) & 0xffff
   flushHeld(a, key, d, false)
 }
 function flushHeld(a, key, d, skip) {
   for (;;) {
-    while (d.held.has(d.expect)) { const data = d.held.get(d.expect); d.held.delete(d.expect); decodeOne(a, key, d, data); d.expect = (d.expect + 1) & 0xffff }
+    while (d.held.has(d.expect)) { const data = d.held.get(d.expect); d.held.delete(d.expect); decodeOne(a, key, d, data, d.expect); d.expect = (d.expect + 1) & 0xffff }
     if (!d.held.size || !skip) break
     let next = null, gap = Infinity
     for (const s of d.held.keys()) { const g = (s - d.expect) & 0xffff; if (g < gap) { gap = g; next = s } }
@@ -140,9 +143,11 @@ function flushHeld(a, key, d, skip) {
   }
   if (!d.held.size && d.timer) { clearTimeout(d.timer); d.timer = 0 }
 }
-function decodeOne(a, key, d, data) {
+function decodeOne(a, key, d, data, seq) {
   if (!data.length || a.decoders.get(key) !== d) return
-  try { d.codec.decode(new EncodedAudioChunk({type: 'key', timestamp: (d.ts += 20000), data})) } catch { dropDecoder(a, key) }
+  d.seqs.set(d.ts += 20000, seq)
+  if (d.seqs.size > 64) d.seqs.delete(d.seqs.keys().next().value)
+  try { d.codec.decode(new EncodedAudioChunk({type: 'key', timestamp: d.ts, data})) } catch { dropDecoder(a, key) }
 }
 
 // Fullband speech: 'audio' keeps the whole band (no voip high-pass/emphasis),
