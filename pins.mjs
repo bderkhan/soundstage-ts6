@@ -225,7 +225,7 @@ async function paced(task, signal) {
 const missing = err => err?.code === ErrorCode.FileNotFound || err?.code === ErrorCode.FileInvalidPath
 
 // clipboard: Electron's (main.mjs passes it), for Paste image only.
-export function installPins({win, session, clipboard}) {
+export function installPins({win, session, clipboard, nativeImage}) {
   // One write at a time per connection; reads may run beside it.
   const queues = new WeakMap()
   // Icons already checked this connection: channel/id -> data URL (bounded).
@@ -390,8 +390,19 @@ export function installPins({win, session, clipboard}) {
   }
   async function handle(e, op, arg) {
     // Paste image: the clipboard's picture only (never its text), on a click.
+    // Electron 45: the clipboard is async (read() → ClipboardItem); readImage is gone.
     if (op === 'clipboard-image') {
-      const image = clipboard?.readImage?.()
+      let raw = null
+      try {
+        for (const item of await clipboard?.read?.() ?? []) {
+          if (!item.types.includes('image/png')) continue
+          const blob = await item.getType('image/png')
+          if (blob.size > 32 * 1024 * 1024) return {error: 'large'}
+          raw = Buffer.from(await blob.arrayBuffer())
+          break
+        }
+      } catch { return {error: 'empty'} }
+      const image = raw && nativeImage?.createFromBuffer(raw)
       if (!image || image.isEmpty()) return {error: 'empty'}
       const size = image.getSize()
       if (size.width > 2048 || size.height > 2048) return {error: 'large'}

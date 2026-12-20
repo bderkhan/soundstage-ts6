@@ -454,7 +454,7 @@ async function openWindow() {
   files=installChannelFiles({win,trusted})
   // [lane-pins] Shared pins: channel and server lists in channel Files, read and
   // changed only on the page's request; notices from other clients reload it.
-  pins=installPins({win,session:()=>active,clipboard})
+  pins=installPins({win,session:()=>active,clipboard,nativeImage})
   provide('pins',pins.handle)
   // [lane-chat] A picture pasted into the composer: read here on that paste only.
   paste=installPaste({session:()=>active,clipboard,nativeImage})
