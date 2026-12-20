@@ -1930,18 +1930,59 @@ $('input').onchange=()=>{
   pickInput(option.value,option.text); headset.manual('input')
 }
 // Explicit choices only: the lists, or the headset choice (ui/headset.js).
+// The note under Microphone after a pick while in voice (SPEC w031 §6):
+// .ms.is-live "Still using …" (2 s) or .ms.is-held "Switched … muted" with
+// the new mic's level and Unmute, until you unmute, leave or pick again.
+let micNote
+function showMicNote(kind,name){
+  micNote?.stop()
+  const where=$('title')?.textContent?.trim() || 'your channel'
+  const note=document.createElement('div'), text=document.createElement('span'), b=document.createElement('b')
+  note.className=`ms is-${kind}`; note.setAttribute('role','status')
+  if(kind==='live'){
+    b.textContent=`Still using ${name}.`
+    text.append(b,` You stay as you were (${voice && !voice.muted ? 'live' : 'muted'}).`)
+    note.append(icon('mic'),text)
+  }else{
+    b.textContent=`Switched to ${name}. You’re muted for now`
+    text.append(b,`, so nothing from it reaches ${where} before you’ve checked it.`)
+    const unmute=document.createElement('button'), meter=document.createElement('div'), fill=document.createElement('i')
+    unmute.type='button'; unmute.className='oa-btn oa-btn--primary'; unmute.append(icon('mic'),'Unmute')
+    unmute.onclick=()=>{ if(voice?.muted && !busy) void audio(false,voice.deaf,undefined,true) }
+    meter.className='oa-meter'; meter.setAttribute('aria-hidden','true'); meter.append(fill)
+    note.append(icon('mute'),text,unmute,meter)
+    // The mute lands asynchronously: the note goes once you are seen muted
+    // and then live again (you unmuted), or when voice ends.
+    let seenMuted=false
+    let frame=requestAnimationFrame(function tick(){
+      // Same -60..0 dBFS scale as the private check (ui/mic-test.js).
+      const rms=voice?.micLevel ?? 0
+      fill.style.width=`${Math.round(Math.min(1,Math.max(0,(20*Math.log10(Math.max(rms,1e-6))+60)/60))*100)}%`
+      if(voice?.muted) seenMuted=true
+      if(!voice || (seenMuted && !voice.muted)) return stop()
+      frame=requestAnimationFrame(tick)
+    })
+    note.stopMeter=()=>cancelAnimationFrame(frame)
+  }
+  const timer=kind==='live' ? setTimeout(()=>stop(),2000) : 0
+  function stop(){ clearTimeout(timer); note.stopMeter?.(); note.remove(); if(micNote===handle) micNote=undefined }
+  const handle={stop}
+  micNote=handle
+  $('inputState').after(note)
+}
 function pickInput(id,label){
+  // The same ready microphone again changes nothing: no mute, no prefs write.
+  if(id===input.chosen.id && input.ready){ if(voice) showMicNote('live',label || 'System default'); return }
   input.choose(id,label); microphones()
   prefs.set({input:id?{id,label}:null})
   micTest.changed()
-  // Switching microphones mutes you and cancels a pending unmute, so a new
-  // device never goes out unheard by you first. Said plainly (QA O1, alpha.9):
-  // silence after a switch must never look like a fault.
+  // A different microphone while live mutes you and cancels a pending
+  // unmute: a new device is an unknown open mic. Said where you picked it,
+  // with its level and Unmute (QA O1, alpha.9: silence must not look broken).
   if(!voice) return
-  const said=`Microphone switched to ${label || 'System default'}. You’re muted so nothing goes out on it until you unmute.`
-  if(busy){ cancelUnmute(); voice.cancelled=true; warn(said) }
-  else if(!voice.muted){ void audio(true,voice.deaf); warn(said) }
-  else controls()
+  if(busy){ cancelUnmute(); voice.cancelled=true; showMicNote('held',label || 'System default') }
+  else if(!voice.muted){ void audio(true,voice.deaf); showMicNote('held',label || 'System default') }
+  else { micNote?.stop(); controls() }
 }
 $('output').onchange=()=>{
   const option=$('output').selectedOptions[0]

@@ -495,8 +495,10 @@ export class Voice {
     if (node!==this.capture?.node) return
     const mic=data instanceof Float32Array ? data : data?.mic, bus=data instanceof Float32Array ? null : data?.board
     if (!(mic instanceof Float32Array)) return
+    // micLevel: this frame's RMS, also while muted (the mic-switch note shows
+    // the new microphone's level before you unmute it). Read only by meters.
+    const rms=this.micLevel=Math.sqrt(mic.reduce((total,x)=>total+x*x,0)/mic.length)
     if (this.muted || this.deaf || this.closed || !encoder) { tx.pre=null; this.#txGates(false,false); return this.send(false) }
-    const rms=Math.sqrt(mic.reduce((total,x)=>total+x*x,0)/mic.length)
     if (rms>Number($('threshold').value)/1000) tx.hang=14
     const vad=$('mode').value!=='ptt'
     const userOpen=!!(vad ? tx.hang>0 : this.pttOpen)
