@@ -87,6 +87,7 @@
       "server-clips-admin.mjs",
       "pins.mjs",
       "notifications.mjs",
+      "chat.mjs",
       "ai-providers/**/*",
       "ui/**/*",
       "!**/*.md",

@@ -4,6 +4,16 @@ import { createHash, randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createStreamAdapter } from './streams.mjs'
 import { watchModeration } from './moderation.mjs'
+// How many bytes a text message is over the limit (0 or less: it fits),
+// channel, private and broadcast alike. Two limits, measured on beta15: 8192
+// UTF-8 bytes (8193 answers 1541), and a command line of about 9200 bytes as
+// sent, where space / \ | and line breaks take two. A longer line gets no
+// answer at all. 9100 leaves room for the rest of the line. The page counts
+// the same way (ui/composer.js overBy).
+export function chatOver(text) {
+  const bytes = Buffer.byteLength(text), twice = text.match(/[\\/ |\x07\b\f\n\r\t\v]/g)?.length ?? 0
+  return Math.max(bytes - 8192, bytes + twice - 9100)
+}
 
 const CONNECT_BUDGET = 18000
 const FLOOD_MARGIN = 250
@@ -290,11 +300,12 @@ export class Session {
       }
       return
     }
-    if (kind === 'chat' && typeof arg.text === 'string' && arg.text.trim() && Buffer.byteLength(arg.text)<=1024) {
-      if (arg.room === String(c.channelID)) return sendChannelMessage(c,arg.text)
-      if (arg.room === 'server') return sendServerMessage(c,arg.text)
+    if (kind === 'chat' && typeof arg.text === 'string' && arg.text.trim() && chatOver(arg.text)<=0) {
+      const {onSent} = arg // chat.mjs: told when the line was written
+      if (arg.room === String(c.channelID)) return sendChannelMessage(c,arg.text,{onSent})
+      if (arg.room === 'server') return sendServerMessage(c,arg.text,{onSent})
       const id = this.bound(arg)
-      if (id !== undefined) { this.composed?.delete(id); return sendPrivateMessage(c,id,arg.text) }
+      if (id !== undefined) { this.composed?.delete(id); return sendPrivateMessage(c,id,arg.text,{onSent}) }
     }
     // Typing notice to a live DM recipient; at most one per 3 s each.
     if (kind === 'composing') {

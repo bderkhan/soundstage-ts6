@@ -56,6 +56,7 @@ import {mountCallHeader} from './call-header.js'
 import {mountSettingsSearch} from './settings-search.js' // [lane-settings-search]
 import {createPins} from './pins.js' // [lane-pins] emoji pins above the chat (Wave 030)
 import {createHeadset} from './headset.js' // [lane-audio] paired microphone and speakers
+import {createComposer} from './composer.js' // [lane-chat] byte budget, unsent copies, @ names, pasted pictures (Wave 030)
 const $=id=>document.getElementById(id), api=window.stage
 // Theme, density, font scale, clock and channel list width (classic script in <head>).
 const appearance=window.soundstageAppearance
@@ -200,13 +201,16 @@ media=createMediaLibrary({api,warn,
     regate:()=>call?.setDeaf(voice?.deaf ?? false)},
   server:()=>servers.current?.address || state?.server || '',
   people:()=>state?state.people.filter(p=>p.channel===state.channel).length:0,
-  channels:()=>state?.channels ?? []})
+  channels:()=>state?.channels ?? [],room:()=>room})
 // Per-user volume by UID, input gain, PTT release delay, stream ducking,
 // notification volume and quiet mode (ui/user-audio.js).
 const pro=createUserAudio({$,voice:()=>voice,state:()=>state,call:()=>call,serverUnmute:p=>moderation.serverUnmute(p),serverMute:(p,m)=>moderation.serverMute(p,m),warn})
 const drafts=new Map()
 const extras=createChatExtras({api,$,warn,current:()=>({state,room,viewing:$('conversation').checkVisibility()}),rerender:()=>{if(state && room) showMessages()}})
 chimes.muted=()=>!voice || voice.deaf || !!safeMode?.mutesChimes()
+// [lane-chat] What you type and what became of it (ui/composer.js).
+const composer=createComposer({api,$,warn,avatar,voiceOn,current:()=>({state,room}),pause:reason=>pauseChat(reason),denied:text=>showDenied(text,true),
+  sent:id=>{ if(id==='server' && room==='server') hideDenied() },open:p=>{ threads.set('dm:'+p.id,p.name); select('dm:'+p.id) },media:()=>media})
 const singlePanel=matchMedia('(max-width: 1159px)')
 channelsOpen=!singlePanel.matches
 // One tooltip for the dock, voice strip, call strip, header rack and rail
@@ -485,7 +489,7 @@ function reset(){
   userPop.reset(); search.reset(); autoJoin=null
   whisper.reset()
   idle.reset()
-  extras.reset(); chimes.detach(); pro.reset(); pins?.reset(); notify.reset()
+  extras.reset(); composer.reset(); chimes.detach(); pro.reset(); pins?.reset(); notify.reset()
   media.reset(); clipAsk.reset()
   tree.reset()
   call?.destroy();call=null
@@ -1078,6 +1082,7 @@ function select(id,{keepView=false}={}){
   // Only inactive conversations have a cached draft. The composer owns this one.
   drafts.delete(id)
   $('text').disabled=$('send').disabled=!id
+  composer.update()
   render(); showMessages(); restoreScroll()
   reader.check()
 }
@@ -1111,6 +1116,7 @@ function switchToChannel(){
   if(moving){
     const kept=$('text').value
     $('text').value=kept?kept+(kept.endsWith('\n')?'':'\n')+moving:moving
+    composer.update()
   }
   $('textChat').scrollIntoView({block:'nearest'})
   $('text').focus()
@@ -1347,6 +1353,7 @@ function render(){
   $('text').disabled=$('send').disabled=!room || pastChannel(room)
   extras.scope()
   fitPlaceholder()
+  composer.refresh()
   $('people').replaceChildren(); $('stage').replaceChildren()
   peopleHead.small.textContent=`${state.people.length} online`
   chatHead.small.textContent=room===state.channel?`#${ch?.name || 'channel'}`:roomLabel(room) || ''
@@ -1486,26 +1493,7 @@ $('text').onkeydown=e=>{
   e.preventDefault()
   if(!e.repeat) $('composer').requestSubmit()
 }
-$('composer').onsubmit=async e=>{
-  e.preventDefault()
-  const text=$('text').value, target=room, turn=selection
-  if(!text.trim() || !target || !state || $('text').disabled) return
-  const ref=target.startsWith('dm:') ? state.people.find(p=>'dm:'+p.id===target)?.ref : undefined
-  if(target!==state.channel && target!=='server' && !ref) return pauseChat('Recipient unavailable.')
-  if(new TextEncoder().encode(text).length>1024) return warn('Message exceeds 1,024 bytes.')
-  $('text').value=''
-  const error=await api.request('chat',{text,room:target,ref})
-  if(error){
-    const here=turn===selection && target===room, restored=here && !$('text').value
-    if(restored) $('text').value=text
-    // 2568: broadcasting is admin-only on most servers; channel chat is not.
-    if(target==='server' && error==='Permission denied.'){
-      if(here) return showDenied(text,restored)
-      return warn('Only server admins can broadcast to the whole server. Your message was not sent.')
-    }
-    warn(error)
-  }else if(target==='server' && room==='server') hideDenied()
-}
+$('composer').onsubmit=e=>{ e.preventDefault(); void composer.send() }
 // Home's Clip editor in voice keeps the on-air rack in its bar (Wave 029
 // SPEC 2.3): Home's voice dock moves #tally into #homeBar, which the editor
 // covers, so it rides in the top bar while the editor shows, then goes back.
@@ -1948,7 +1936,7 @@ api.listen((kind,value)=>{
     for(const p of state?.people||[]) if(!value.people.some(q=>q.id===p.id && q.ref===p.ref)) {
       const key='dm:'+p.id
       history.delete(key);threads.delete(key);reader.forget(key);drafts.delete(key);voice.forget(p.id)
-      if(room===key) lostRecipient=true
+      if(room===key){ composer.left(p); lostRecipient=true }
     }
     extras.roster(state,value)
     state=value
@@ -1995,6 +1983,7 @@ api.listen((kind,value)=>{
     if(id.startsWith('dm:') && !value.own) threads.set(id,value.author)
     // Who wrote it (UID), for their local nickname; own messages keep yours.
     if(!value.own) value.uid=state?.people.find(p=>p.id===value.from && p.name===value.author)?.uid ?? ''
+    if(value.own) composer.echoed(value)
     extras.received(value)
     // [lane-notify] One decision: sound, alert, overlay toast, desktop notification.
     notify.message(value)
