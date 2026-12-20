@@ -5,6 +5,7 @@ import {link, lstat, open, unlink} from 'node:fs/promises'
 import pathApi, {basename, dirname, join, win32} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 import {ErrorCode, floodWaitMs} from '@honeybbq/teamspeak'
+import {explainDenied, refusalDetail} from './moderation.mjs'
 import {listFiles, uploadFile, initFileDownload, downloadFileData, deleteFile, createDirectory, renameFile, initFileUpload, uploadFileData, stopFileTransfer} from '@honeybbq/teamspeak/file/classic'
 
 // A server entry is one portable leaf, never a path. Reject device names,
@@ -36,6 +37,15 @@ export function message(err) {
     default: return 'File request failed. Check the connection and server file permissions.'
   }
 }
+export function fileError(session,err) {
+  // ftinitupload sometimes puts the missing name in extra_msg, not msg.
+  const named=`${err.extraMessage ?? ''} ${err.message ?? ''}`.match(/failed on (\w+)/)?.[1]
+  const raw=named && !err.failedPermissionID ? {code:err.code,failedPermission:named} : err
+  const detail=err.name==='AbortError' ? undefined : refusalDetail(session,raw)
+  const reason=err.code===ErrorCode.PermissionsClientInsufficient ? explainDenied(session,raw).text :
+    err.code===ErrorCode.ChannelInvalidPassword ? 'Enter this channel’s password.' : message(err)
+  return {error:(err.level ? `Couldn’t create “${err.level}”. ` : '')+(err.removed ? 'The old copy was deleted. ' : '')+reason,detail}
+}
 export function checkPath(path, paths=pathApi) {
   // On Windows require a local drive. UNC/device namespaces and alternate
   // streams aren't normal local file destinations, even with a safe leaf.
@@ -63,65 +73,131 @@ const same=(a,b)=>a.dev===b.dev && a.ino===b.ino && a.size===b.size && a.mtimeNs
 // link) on this connection. beta15 keeps the bytes it got as a file of that
 // size and resumes from there (BETA15-FACTS §6), but it never checks that the
 // partial matches your file. So a partial is resumed (or explicitly replaced)
-// only when: it is one of yours from this connection, your local file is
-// unchanged (device, inode, size, mtime), the server copy is shorter, and its
-// last bytes equal yours at the same place. Otherwise nothing is touched.
+// only while the server still holds the recorded short copy and tail. Resume
+// additionally needs the same local file (device, inode, size, mtime, tail).
 const partials=new WeakMap() // session -> Map(ref -> {key, path, stat, channel, remote, name, size})
 const TAIL=64*1024
 function partialsOf(session) { let m=partials.get(session); if (!m) partials.set(session,m=new Map()); return m }
-// The server copy still looks like our partial: its size and its tail.
-async function partialMatches(job,file,remote,size,password) {
-  const rows=await listFiles(job.client,job.channel,remote.slice(0,remote.lastIndexOf('/')) || '/',{password,signal:job.signal,timeoutMs:15000})
-  const row=rows.find(r=>r.name===remote.slice(remote.lastIndexOf('/')+1) && !r.isDirectory)
-  const have=row ? Number(row.size) : -1
-  if (!(have>0 && have<size)) return {have,ok:false}
+// A folder rename or deletion also affects the recovery cards of its children.
+function updatePartials(session,cid,path,target,to) {
+  const mine=partialsOf(session)
+  for (const [ref,p] of mine) {
+    if (p.channel!==cid || !(p.remote===path || p.remote.startsWith(path+'/'))) continue
+    if (!to) { mine.delete(ref); continue }
+    const remote=to+p.remote.slice(path.length), slash=remote.lastIndexOf('/')
+    Object.assign(p,{channel:target,remote,key:`${target}|${remote}`,folder:remote.slice(0,slash) || '/',name:remote.slice(slash+1)})
+  }
+}
+// Keep the original server tail in main, so even a restart after a local
+// edit can distinguish the known partial from someone else's new upload.
+async function partialMatches(job,remote,size,password) {
+  const row=await present(job.client,job.channel,remote,password,job.signal)
+  const have=row && !row.isDirectory ? Number(row.size) : -1
+  if (!(have>0 && have<size)) return null
   const n=Math.min(TAIL,have), info=await initFileDownload(job.client,job.channel,remote,{password,signal:job.signal,timeoutMs:15000,seekPosition:BigInt(have-n)})
-  if (info.size!==BigInt(have)) return {have,ok:false}
+  if (info.size!==BigInt(have) || info.seekPosition!==BigInt(have-n)) {
+    await stopFileTransfer(job.client,info.serverFileTransferID).catch(()=>{})
+    return null
+  }
   const parts=[]
   await downloadFileData(job.client.remoteHost,info,new WritableStream({write:chunk=>{ parts.push(chunk) }}),{signal:job.signal,timeoutMs:15000,idleTimeoutMs:15000})
-  const theirs=Buffer.concat(parts.map(p=>Buffer.from(p.buffer,p.byteOffset,p.byteLength))), mine=Buffer.alloc(n)
-  await file.read(mine,0,n,have-n)
-  return {have,ok:theirs.length===n && theirs.equals(mine)}
+  const tail=Buffer.concat(parts)
+  return tail.length===n ? {have,tail,stamp:stamp(row),modified:row.modifiedAt?.getTime() ?? null} : null
+}
+async function localMatch(file,{have,tail}) {
+  const buf=Buffer.alloc(tail.length)
+  const {bytesRead}=await file.read(buf,0,buf.length,have-buf.length)
+  return bytesRead===buf.length && buf.equals(tail)
+}
+const describePartial=(p,canResume)=>({ref:p.ref,name:p.name,have:p.have,size:p.size,modified:p.modified,canResume,channel:String(p.channel),folder:p.folder})
+// Refresh the local identity on focus or relist (without a network request).
+async function uploadState(session) {
+  const partials=[]
+  for (const p of partialsOf(session).values()) {
+    const stat=await lstat(p.path,{bigint:true}).catch(()=>null)
+    partials.push(describePartial(p,!!stat?.isFile() && same(stat,p.stat)))
+  }
+  return {partials}
+}
+async function verifyPartial(job,p,password) {
+  const current=await partialMatches(job,p.remote,p.size,password)
+  if (!current || current.stamp!==p.stamp || !current.tail.equals(p.tail)) {
+    partialsOf(job.session).delete(p.ref)
+    throw new FileNotice('The incomplete copy changed or is gone. List again. Nothing was replaced.')
+  }
+}
+export async function removePartial(session,ref,passwords) {
+  const p=partialsOf(session).get(ref)
+  if (!p) throw new FileNotice('List again and select the file to delete.')
+  const password=passwords.get(String(p.channel))
+  const {client,abort:{signal}}=session
+  await verifyPartial({client,session,channel:p.channel,signal},p,password)
+  await deleteFile(client,p.channel,p.remote,{password,signal,timeoutMs:COMMAND_MS})
+  partialsOf(session).delete(ref)
+  return {deleted:1}
 }
 // folder: '/' or a checked folder of job.channel ('/clips').
 // mode: undefined (new upload, never replaces), 'resume' or 'restart' (a
 // recorded partial of yours, see `partials`).
 async function upload(job, path, password, expected, folder='/', mode, record) {
   const {file,stat,size}=await regular(path)
-  const name=basename(path), remote=(folder==='/'?'':folder)+'/'+name
+  const name=record?.name ?? basename(path)
   const mine=partialsOf(job.session)
   try {
-    // A dropped file was confirmed by name and size: send exactly that file.
-    if (expected && !same(stat,expected)) throw new FileNotice(mode ? 'Your file changed since the upload stopped. Upload it again under a new name.' : 'The dropped file changed. Drop it again.')
+    const remote=child(folder,name)
+    if (reserved(remote)) throw new FileNotice('Soundstage keeps its shared lists here. Choose another name.')
+    if (expected && !mode && !same(stat,expected)) throw new FileNotice('The file changed. Choose it again.')
     job.check()
     let from=0, info
     if (mode) {
-      const check=await partialMatches(job,file,remote,size,password)
+      await verifyPartial(job,record,password)
       job.check()
-      if (!check.ok) { mine.delete(record.ref); throw new FileNotice(check.have<0 ? `${name} is no longer on the server. Upload it again.` : check.have>=size ? `${name} on the server is complete or larger now. Nothing was replaced.` : `A different ${name} is on the server now. Nothing was replaced.`) }
       if (mode==='resume') {
+        if (!same(stat,expected) || !await localMatch(file,record)) {
+          const err=new FileNotice(`${name} changed on this PC. Upload it again from the start.`)
+          err.partial=describePartial(record,false)
+          throw err
+        }
         info=await initFileUpload(job.client,job.channel,remote,BigInt(size),{password,signal:job.signal,timeoutMs:15000,overwrite:false,resume:true})
-        // Exactly the partial we checked, or nothing.
-        if (info.seekPosition!==BigInt(check.have)) { await stopFileTransfer(job.client,info.serverFileTransferID).catch(()=>{}); throw new FileNotice(`${name} changed on the server. Nothing was replaced.`) }
-        from=check.have
+        if (info.seekPosition!==BigInt(record.have)) { await stopFileTransfer(job.client,info.serverFileTransferID).catch(()=>{}); throw new FileNotice(`${name} changed on the server. Nothing was replaced.`) }
+        from=record.have
       }
     }
-    const options=job.options(name,size)
+    if (record?.replace) {
+      await deleteTarget(job.session,job.channel,remote,record.replace,password,job.signal)
+      job.removed=true
+    }
+    const options=job.options(name,size,from)
     const source=file.createReadStream({autoClose:false,start:from,end:size-1})
     try {
       if (info) await uploadFileData(job.client.remoteHost,info,source,options)
       else await uploadFile(job.client,job.channel,remote,source,{...options,password,size,overwrite:mode==='restart',resume:false})
     } catch (err) {
-      // Stopped part way: remember it (bounded), so the page can offer Resume.
-      if (err?.code!==ErrorCode.FileAlreadyExists && !(err instanceof FileNotice)) {
-        const ref=record?.ref ?? randomUUID()
-        mine.set(ref,{ref,key:`${job.channel}|${remote}`,path,stat,channel:job.channel,folder,remote,name,size})
-        while (mine.size>16) mine.delete(mine.keys().next().value)
-        err.partial={ref,name}
-      } else if (err?.code===ErrorCode.FileAlreadyExists && !mode) {
-        // The name is taken by the partial of this very file you sent earlier.
-        const rec=[...mine.values()].find(p=>p.key===`${job.channel}|${remote}` && same(p.stat,stat))
-        if (rec) err.partial={ref:rec.ref,name}
+      const key=`${job.channel}|${remote}`
+      if (err.code===ErrorCode.FileAlreadyExists && !mode) {
+        const rec=[...mine.values()].find(p=>p.key===key && p.path===path)
+        if (rec) {
+          await verifyPartial(job,rec,password)
+          err.partial=describePartial(rec,same(rec.stat,stat) && await localMatch(file,rec))
+        }
+      } else if (job.started && job.session.live) {
+        // The cancelled signal can't list. Let beta15 settle the TCP close,
+        // then bind the handle only to a verified partial, never a refusal.
+        const signal=job.session.abort.signal
+        await delay(150,undefined,{signal})
+        const check=await partialMatches({...job,signal},remote,size,password).catch(()=>null)
+        if (check) {
+          const local=await regular(path)
+          try {
+            if (await localMatch(local.file,check)) {
+              const ref=mode ? record.ref : randomUUID()
+              const p={ref,key,path,stat,channel:job.channel,folder,remote,name,size,...check}
+              mine.set(ref,p)
+              while (mine.size>16) mine.delete(mine.keys().next().value)
+              err.partial=describePartial(p,same(local.stat,stat))
+            }
+          } finally { await local.file.close() }
+        }
       }
       throw err
     } finally { source.destroy() }
@@ -288,15 +364,17 @@ export async function deletePaths(session,cid,paths,password,{signal}={}) {
       // Anything else (2568, 781, 524 twice, a network error): what is gone
       // went with this request, the rest stays with the reason.
       const reason=error.code===ErrorCode.ChannelInvalidPassword ? 'Enter this channel’s password.' : floodWaitMs(error)!==undefined ? 'TeamSpeak is limiting requests. Try again in a moment.' : message(error)
-      for (const p of batch) (now.has(p) ? out.failed.push({path:p,error:reason,code:typeof error.code==='number'?error.code:null}) : out.deleted.push(p))
+      const detail=fileError(session,error).detail
+      for (const p of batch) (now.has(p) ? out.failed.push({path:p,error:reason,detail,code:typeof error.code==='number'?error.code:null}) : out.deleted.push(p))
       break
     }
   }
   for (const [p,up] of parentOf) {
     const fate=out.deleted.includes(up) ? 'deleted' : out.gone.includes(up) ? 'gone' : 'failed'
-    if (fate==='failed') out.failed.push({path:p,error:out.failed.find(f=>f.path===up)?.error ?? 'Not deleted.',code:out.failed.find(f=>f.path===up)?.code ?? null})
+    if (fate==='failed') out.failed.push({error:'Not deleted.',code:null,...out.failed.find(f=>f.path===up),path:p})
     else out[fate].push(p)
   }
+  for (const path of [...out.deleted,...out.gone]) updatePartials(session,cid,path)
   return out
 }
 
@@ -309,6 +387,10 @@ export async function openDownloadStream(session,cid,path,{password,signal,offse
   if (!Number.isSafeInteger(offset) || offset<0) throw new FileNotice('Invalid offset.')
   counters.downloads++
   const info=await paced(()=>initFileDownload(c,cid,p,{password,signal:sig,timeoutMs:COMMAND_MS,seekPosition:BigInt(offset)}),sig)
+  if (info.seekPosition!==BigInt(offset)) {
+    await stopFileTransfer(c,info.serverFileTransferID).catch(()=>{})
+    throw new FileNotice('The server didn’t start at the requested position. Save a fresh copy.')
+  }
   const size=Number(info.size)
   const {readable,writable}=new TransformStream({},new CountQueuingStrategy({highWaterMark:8}),new CountQueuingStrategy({highWaterMark:8}))
   // The SDK never closes its sink: end the stream here, either way.
@@ -321,24 +403,68 @@ export async function openDownloadStream(session,cid,path,{password,signal,offse
 // Save one server file to a local path chosen by the user: private .part
 // next to it, published by hard link without replacing anything (as the
 // Files panel's downloads).
-export async function saveFile(session,cid,path,destination,{password,signal,size,progress}={}) {
-  live(session)
-  checkPath(destination)
-  try { await lstat(destination); throw new FileNotice('Choose a new file name. Existing files are never replaced.') } catch (err) { if (err.code!=='ENOENT') throw err }
-  const {stream,size:total,done}=await openDownloadStream(session,cid,path,{password,signal})
-  if (size!==undefined && total!==size) { await stream.cancel().catch(()=>{}); throw new FileNotice('File size changed. Refresh before saving.') }
-  const temp=join(dirname(destination),`.soundstage-${randomUUID()}.part`)
-  const file=await open(temp,'wx',0o600)
+export async function saveFile(session,cid,path,destination,{password,signal,size,modified,progress,previous,hold}={}) {
+  // Never reopen a pathname for append. Keep the original exclusive handle
+  // and check that the private directory entry still identifies it.
+  const temp=previous?.temp ?? join(dirname(destination),`.soundstage-${randomUUID()}.part`)
+  let file=previous?.file, bytes=previous?.have ?? 0, kept=false, stream
+  const sig=stopped(session,signal)
+  async function intact() {
+    const stat=await file.stat({bigint:true}), named=await lstat(temp,{bigint:true})
+    if (!named.isFile() || named.nlink!==1n || !same(stat,named) || stat.size!==BigInt(bytes)) throw new FileNotice('The temporary download changed. Save a fresh copy.')
+    return stat
+  }
+  async function discard() {
+    if (!file) return
+    const ours=await intact().catch(()=>null)
+    await file.close().catch(()=>{})
+    if (ours) await unlink(temp).catch(()=>{})
+  }
   try {
+    live(session)
+    checkPath(destination)
+    try { await lstat(destination); throw new FileNotice('Choose a new file name. Existing files are never replaced.') } catch (err) { if (err.code!=='ENOENT') throw err }
+    const overlap=Buffer.alloc(Math.min(bytes,TAIL)), offset=bytes-overlap.length
+    if (previous) {
+      const row=await present(session.client,cid,path,password,sig)
+      if (!row || row.isDirectory || Number(row.size)!==size || (modified!=null && row.modifiedAt?.getTime()!==modified)) throw new FileNotice('The server file changed. Save a fresh copy.')
+      if (!same(previous.stat,await intact()) || (await file.read(overlap,0,overlap.length,offset)).bytesRead!==overlap.length) throw new FileNotice('The temporary download changed. Save a fresh copy.')
+    } else file=await open(temp,'wx+',0o600)
+    const opened=await openDownloadStream(session,cid,path,{password,signal,offset})
+    stream=opened.stream
+    const total=opened.size
+    if (size!==undefined && total!==size) throw new FileNotice('File size changed. Refresh before saving.')
+    let checked=0
     try {
-      let bytes=0
-      for await (const chunk of stream) { await file.write(chunk); bytes+=chunk.byteLength; progress?.(bytes,total) }
-      await done
-      if ((await file.stat()).size!==total) throw new FileNotice('Incomplete download. Try again.')
-    } finally { await file.close() }
+      for await (const chunk of stream) {
+        const n=Math.min(overlap.length-checked,chunk.length)
+        if (n && !overlap.subarray(checked,checked+n).equals(chunk.subarray(0,n))) throw new FileNotice('The server file changed. Save a fresh copy.')
+        checked+=n
+        if (n===chunk.length) continue
+        const {bytesWritten}=await file.write(chunk,n,chunk.length-n,bytes)
+        bytes+=bytesWritten
+        if (bytesWritten!==chunk.length-n) throw new FileNotice('Could not write the complete file.')
+        progress?.(bytes,total)
+      }
+      await opened.done
+      if (bytes!==total) throw new Error('Incomplete download')
+    } catch (err) {
+      if (hold && !(err instanceof FileNotice) && bytes>0 && bytes<total && !session.abort.signal.aborted) {
+        kept=hold({file,temp,have:bytes,stat:await intact(),discard})
+      }
+      throw err
+    }
+    await intact()
+    sig.throwIfAborted()
     await link(temp,destination)
+    await file.close().catch(()=>{})
+    file=null
+    await unlink(temp).catch(()=>{})
     return {name:basename(destination),size:total}
-  } finally { await unlink(temp).catch(()=>{}) }
+  } finally {
+    if (stream && !stream.locked) await stream.cancel().catch(()=>{})
+    if (!kept) await discard()
+  }
 }
 
 // ---- Wave 031 folder operations (beta15: work/builder/wave031/BETA15-FACTS.md §6).
@@ -355,8 +481,8 @@ export async function createFolder(session,cid,path,{password,signal}={}) {
     counters.mkdirs++
     try { await paced(()=>createDirectory(c,cid,dir,{password,signal:sig,timeoutMs:COMMAND_MS}),sig); created=k===parts.length || created }
     catch (err) {
-      if (err.code!==ErrorCode.FileAlreadyExists) throw err
-      if (k===parts.length) throw new FileNotice('A file or folder with this name is already there.')
+      err.level=parts[k-1]
+      if (err.code!==ErrorCode.FileAlreadyExists || k===parts.length || !(await present(c,cid,dir,password,sig))?.isDirectory) throw err
     }
   }
   return {path:p,created}
@@ -368,11 +494,49 @@ async function present(c,cid,path,password,sig) {
   try { return (await paced(()=>listFiles(c,cid,parent,{password,signal:sig,timeoutMs:COMMAND_MS}),sig)).find(e=>e.name===name) ?? null }
   catch (err) { if (missing(err)) return null; throw err }
 }
-// Move files or folders into a folder, in this channel or another one
-// (ftrenamefile tcid). beta15 replaces an existing file at the destination
-// without a word, so every target is checked first and a name in use is
-// refused (nothing is ever replaced). Per item: moved / skipped (+ reason).
-export async function movePaths(session,cid,paths,to,{password,targetPassword,signal}={}) {
+const child=(folder,name)=>serverPath((folder==='/'?'':folder)+'/'+name)
+const stamp=row=>row && `${row.isDirectory?'d':'f'}:${row.size}:${row.modifiedAt?.getTime()}`
+// Plan against a fresh listing, not the (possibly clipped) media scan. Reserve
+// original and suggested names within this batch as well as on the server.
+export async function planClashes(session,cid,folder,items,password,signal) {
+  live(session)
+  if (folder!=='/') serverPath(folder)
+  const sig=stopped(session,signal)
+  const rows=await paced(()=>listFiles(session.client,cid,folder,{password,signal:sig,timeoutMs:COMMAND_MS}),sig)
+  const taken=new Map(rows.map(r=>[r.name,r])), used=new Set([...taken.keys(),...items.map(i=>i.name)])
+  const clashes=[]
+  for (const {ref,name,isFolder} of items) {
+    const row=taken.get(name), path=child(folder,name)
+    if (reserved(path)) throw new FileNotice('Soundstage keeps its shared lists here. Choose another name.')
+    if (taken.has(name)) {
+      const dot=isFolder ? -1 : name.lastIndexOf('.'), ext=dot>0 ? name.slice(dot) : ''
+      let stem=ext ? name.slice(0,dot) : name, alt
+      for (let n=2; ;n++) {
+        const suffix=` (${n})${ext}`
+        while (stem && Buffer.byteLength(stem+suffix)>255) stem=Array.from(stem).slice(0,-1).join('')
+        if (!stem) throw new FileNotice('Shorten the name to keep both copies.')
+        alt=stem+suffix
+        if (!used.has(alt)) break
+      }
+      used.add(alt)
+      // A recursive delete must never include any source of this move.
+      const replace=!!row && !items.some(i=>i.cid===cid && (i.path===path || i.path.startsWith(path+'/')))
+      clashes.push({ref,name,alt,replace,folder:!!row?.isDirectory,stamp:stamp(row)})
+    }
+    taken.set(name,null)
+  }
+  return clashes
+}
+async function deleteTarget(session,cid,path,clash,password,signal) {
+  const row=await present(session.client,cid,path,password,signal)
+  if (reserved(path) || !clash.replace || !row || stamp(row)!==clash.stamp) throw new FileNotice('The destination changed. Nothing was replaced.')
+  await deleteFile(session.client,cid,path,{password,signal,timeoutMs:COMMAND_MS})
+  updatePartials(session,cid,path)
+  counters.deletes++
+}
+// beta15 has no conditional rename. Don't automatically replay one after a
+// flood wait: check the destination immediately before each rename instead.
+export async function movePaths(session,cid,paths,to,{password,targetPassword,signal,choices=new Map()}={}) {
   live(session)
   if (!Array.isArray(paths) || !paths.length || paths.length>200) throw new FileNotice('Choose what to move.')
   const sig=stopped(session,signal), c=session.client
@@ -380,17 +544,28 @@ export async function movePaths(session,cid,paths,to,{password,targetPassword,si
   if (reserved(folder)) throw new FileNotice('Soundstage keeps its shared lists in this folder. Choose another one.')
   const out={moved:[],skipped:[]}
   for (const raw of paths) {
-    const from=serverPath(raw), name=from.slice(from.lastIndexOf('/')+1), dest=(folder==='/'?'':folder)+'/'+name
-    if (reserved(from)) { out.skipped.push({path:from,reason:'Soundstage pins stay where they are.'}); continue }
-    if (tcid===cid && (dest===from)) { out.skipped.push({path:from,reason:'Already in that folder.'}); continue }
-    if (tcid===cid && (folder===from || folder.startsWith(from+'/'))) { out.skipped.push({path:from,reason:'A folder can’t go inside itself.'}); continue }
+    const from=serverPath(raw), {choice,clash}=choices.get(from) ?? {}, pw=tcid===cid?password:targetPassword
+    const name=choice==='keep' ? clash.alt : from.slice(from.lastIndexOf('/')+1)
+    let removed=false
     try {
-      if (await present(c,tcid,dest,tcid===cid?password:targetPassword,sig)) { out.skipped.push({path:from,reason:`${name} is already in that folder. Nothing was replaced.`}); continue }
-      await paced(()=>renameFile(c,cid,from,dest,{password,signal:sig,timeoutMs:COMMAND_MS,...(tcid!==cid && {targetChannelID:tcid,targetChannelPassword:targetPassword})}),sig)
+      const dest=child(folder,name)
+      if (reserved(from) || reserved(dest)) throw new FileNotice('Soundstage pins stay where they are.')
+      if (tcid===cid && dest===from) throw new FileNotice('Already in that folder.')
+      if (tcid===cid && (folder===from || folder.startsWith(from+'/'))) throw new FileNotice('A folder can’t go inside itself.')
+      if (clash && !['keep','replace'].includes(choice)) { out.skipped.push({path:from,reason:'Left in place.',left:true}); continue }
+      if (choice==='replace') {
+        if (!await present(c,cid,from,password,sig)) throw new FileNotice('The original is no longer there.')
+        await deleteTarget(session,tcid,dest,clash,pw,sig)
+        removed=true
+      }
+      if (await present(c,tcid,dest,pw,sig)) throw new FileNotice(`${name} is already in that folder.`)
+      await renameFile(c,cid,from,dest,{password,signal:sig,timeoutMs:COMMAND_MS,...(tcid!==cid && {targetChannelID:tcid,targetChannelPassword:targetPassword})})
+      updatePartials(session,cid,from,tcid,dest)
       out.moved.push({path:from,to:dest})
     } catch (err) {
       if (sig.aborted) throw err
-      out.skipped.push({path:from,reason:missing(err) ? 'It is no longer there, or the folder is gone.' : err.code===ErrorCode.ChannelInvalidPassword ? 'Enter the channel password.' : message(err),code:typeof err.code==='number'?err.code:null})
+      const {error,detail}=fileError(session,err)
+      out.skipped.push({path:from,reason:(removed?'The old copy was deleted. ':'')+error,detail})
       if (err.code===ErrorCode.PermissionsClientInsufficient || floodWaitMs(err)!==undefined) { for (const rest of paths.slice(paths.indexOf(raw)+1)) out.skipped.push({path:rest,reason:'Not tried.'}); break }
     }
   }
@@ -468,15 +643,55 @@ export function installChannelFiles({win,trusted}) {
       if (op==='list') return await list(job,current,password)
       const channelName=job.client.view.channel(job.channel)?.name || 'current channel'
       if (op==='upload') {
-        let path=entry?.path
+        let items=entry?.items ?? [entry], clashes=entry?.clashes
         if (!entry) {
           current.drop=undefined
-          const result=await dialog.showOpenDialog(win,{title:`Upload to ${to.label}`,buttonLabel:'Upload',properties:['openFile','dontAddToRecent']})
+          const result=await dialog.showOpenDialog(win,{title:`Upload to ${to.label}`,buttonLabel:'Upload',properties:['openFile','multiSelections','dontAddToRecent']})
           job.check()
-          if (result.canceled || result.filePaths.length!==1) return {cancelled:true,picker:true}
-          path=result.filePaths[0]
+          if (result.canceled || !result.filePaths.length) return {cancelled:true,picker:true}
+          items=[]
+          for (const path of result.filePaths) {
+            const {file,stat}=await regular(path)
+            await file.close()
+            items.push({path,stat,name:basename(path),ref:randomUUID()})
+          }
         }
-        const uploaded=await upload(job,path,password,entry?.stat,to.folder,entry?.mode,entry?.mode ? entry : undefined)
+        // A collision keeps only a main-owned, same-scope picker ticket. The
+        // page may choose among the reviewed outcomes, never supply a path.
+        const askClashes=async()=>{
+          const found=await planClashes(job.session,to.channel,to.folder,items,password,job.signal)
+          if (!found.length) return null
+          job.check()
+          const ref=randomUUID()
+          current.drop={items,clashes:found,to,ref}
+          return {ref,clashes:found}
+        }
+        if (!clashes && items.length>1) {
+          const ask=await askClashes()
+          if (ask) return ask
+        }
+        let uploaded, count=0
+        try {
+          for (const item of items) {
+            job.check()
+            const clash=clashes?.find(c=>c.ref===item.ref), choice=job.choices?.[item.ref]
+            if (clash && choice!=='keep' && choice!=='replace') continue
+            const record=clash ? {...item,name:choice==='keep'?clash.alt:item.name,replace:choice==='replace'?clash:null} : item
+            job.started=false; job.removed=false
+            uploaded=await upload(job,item.path,password,item.stat,to.folder,item.mode,record)
+            count++
+          }
+        } catch (err) {
+          if (items.length===1 && !clashes && !entry?.mode && err.code===ErrorCode.FileAlreadyExists && !err.partial) {
+            const ask=await askClashes()
+            if (ask) return ask
+          }
+          err.removed=job.removed
+          job.sent=count
+          throw err
+        }
+        if (!uploaded) return {skipped:true}
+        if (items.length>1) uploaded.count=count
         job.check()
         job.committing=true
         // The scope's own list is the top of the channel you are in.
@@ -490,12 +705,13 @@ export function installChannelFiles({win,trusted}) {
       return await download(job,entry,result.filePath,password)
     } catch (err) {
       // A confirmed drop stays staged only while its channel password is asked.
-      if (err.code===ErrorCode.ChannelInvalidPassword) {job.keep=true;return {needsPassword:true}}
-      if (op==='upload' && missing(err)) return {error:`${to.label} no longer exists. List the files again.`}
+      if (err.code===ErrorCode.ChannelInvalidPassword) {job.keep=true;return {needsPassword:true,detail:refusalDetail(job.session,err)}}
+      if (op==='upload' && missing(err)) return {error:`${to.label} no longer exists. List the files again.`,detail:refusalDetail(job.session,err)}
       // [w031] An upload that stopped part way can be resumed: its handle
       // (never a path) goes to the page with the outcome.
-      const partial=err?.partial ? {partial:{ref:err.partial.ref,name:err.partial.name,label:to?.label}} : {}
-      return job.signal.aborted ? {cancelled:true,...partial} : {error:message(err),...partial}
+      const partial=err?.partial ? {partial:{...err.partial,label:to?.label}} : {}
+      const outcome=job.signal.aborted ? {cancelled:true} : fileError(job.session,err)
+      return {...outcome,...partial,sent:job.sent}
     } finally {
       running=undefined
       if (entry && current.drop===entry && !job.keep) current.drop=undefined
@@ -512,7 +728,7 @@ export function installChannelFiles({win,trusted}) {
       await file.close()
       if (scope!==current || !current.session.live || current.session.client.channelID!==current.channel) return {error:'Channel changed. Reopen Files.'}
       const ref=randomUUID()
-      current.drop={ref,path,stat,to}
+      current.drop={ref,path,stat,to,name:basename(path)}
       return {ref,name:basename(path),size,channel:to.name,label:to.label,locked:to.locked}
     } catch (err) { return {error:message(err)} }
   }
@@ -521,6 +737,7 @@ export function installChannelFiles({win,trusted}) {
     if (!trusted(e) || !current || current.id!==id || !current.session.live || !current.channel ||
         current.channel!==current.session.client.channelID) return {error:'Channel changed. Reopen Files.'}
     if (password!==undefined && (typeof password!=='string' || password.length>256)) return {error:'Invalid channel password.'}
+    if (op==='partials') return uploadState(current.session)
     if (op==='cancel') {
       if (!running?.committing) running?.controller.abort()
       return {}
@@ -533,31 +750,35 @@ export function installChannelFiles({win,trusted}) {
     if (op==='drop') return password===undefined ? stage(current,ref,dest) : {error:'Drop the file again.'}
     // [w031] Resume (or explicitly replace) a stopped upload of yours by its
     // handle: it goes back to the same channel and folder it was sent to.
+    let recovery
+    const choices=dest?.choices
     if (op==='resume' || op==='restart') {
       const rec=typeof ref==='string' && partialsOf(current.session).get(ref)
       if (!rec) return {error:'That upload can’t be continued any more. Upload the file again.'}
       const ch=current.session.client.view.channel(rec.channel)
       if (!ch) return {error:'That channel no longer exists.'}
-      ref={...rec,mode:op}
+      recovery={...rec,mode:op}
       dest={channel:String(rec.channel),folder:rec.folder}
       op='upload'
     }
-    // Uploads take no path: the native picker, or this scope's staged drop.
-    const entry=op!=='upload' ? current.entries.get(ref) : ref===undefined ? undefined : ref?.mode ? ref : current.drop?.ref===ref ? current.drop : null
+    // Only a main-created ticket may carry a path, stat or mode.
+    const entry=op!=='upload' ? current.entries.get(ref) : recovery ?? (ref===undefined ? undefined : current.drop?.ref===ref ? current.drop : null)
     if (entry===null) return {error:'Drop the file again.'}
     if (op!=='list' && op!=='upload' && !(op==='download' && entry)) return {error:'Refresh the list and select a file.'}
     // A dropped file goes where its card said, whatever is browsed by now.
     let to
     if (op==='upload') try { to=entry?.to ?? destination(current,dest) } catch (err) { return {error:message(err)} }
     const controller=new AbortController(), {signal}=controller
-    const job=running={session:current.session,client:current.session.client,channel:to?.channel ?? current.channel,signal,controller,
+    const job=running={session:current.session,client:current.session.client,channel:to?.channel ?? current.channel,signal,controller,choices,
       check(){
         signal.throwIfAborted()
         if (scope!==current || !current.session.live || this.client.channelID!==current.channel) throw new FileNotice('Channel changed.')
       },
-      options(name,total){
+      options(name,total,from=0){
         let last=-Infinity
         function progress({bytes}) {
+          if (bytes) job.started=true
+          bytes+=from
           if (current!==scope || signal.aborted || win.isDestroyed() || running!==job) return
           if (bytes && bytes!==total && performance.now()-last<100) return
           if (bytes) last=performance.now()
