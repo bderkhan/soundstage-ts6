@@ -577,6 +577,14 @@ export class Voice {
     this.cushion.delete(id)
     if (this.heardFrom===id) this.heardFrom=null
   }
+  // A speaker whose voice may wait (an AI agent's reply): its jitter cushion
+  // never goes below `seconds` (still up to CUSHION_MAX + its own growth).
+  cushionFloor(id,seconds) {
+    const s=Math.min(CUSHION_MAX,Math.max(CUSHION,+seconds||0))
+    let c=this.cushion.get(id)
+    if (!c) this.cushion.set(id,c={target:s,dryAt:0,floor:s})
+    else if (c.floor!==s) { c.floor=s; c.target=Math.max(c.target,s) }
+  }
   // Packets are played in sequence order, not arrival order: UDP (and the
   // server) can swap two packets sent close together. One that comes early
   // waits up to REORDER_MS (inside the jitter cushion) for the one before
@@ -663,7 +671,7 @@ export class Voice {
           src.buffer=buf; src.connect(gain)
           if (p.next<now+0.003) {
             if (!p.fresh) { this.#count(id,'dry'); c.target=Math.min(CUSHION_MAX,c.target+0.03); c.dryAt=now }
-            else if (c.target>CUSHION && now-c.dryAt>60) c.target=Math.max(CUSHION,c.target-0.02)
+            else if (c.target>(c.floor??CUSHION) && now-c.dryAt>60) c.target=Math.max(c.floor??CUSHION,c.target-0.02)
             p.next=now+c.target
             // Fade in over 4 ms: a stream restarting mid-word never clicks.
             for (let i=0;i<buf.numberOfChannels;i++) { const d=buf.getChannelData(i); for (let k=0;k<192 && k<d.length;k++) d[k]*=k/192 }
