@@ -1,0 +1,12 @@
+/* Voice settings: the headset choice, the devices really in use and the test
+   sound (ui/headset.js). The three answers are Behavior's answer cards. */
+.hs{margin:0 0 16px;min-width:0}
+#settings #headsetPick{margin:12px 0 0}
+#settings #headsetNote{margin:6px 0 0;text-wrap:pretty}
+#headsetBack{align-items:center;margin-top:10px}
+#headsetBack>span{flex:1;min-width:0}
+#headsetBack>button{flex:none}
+#settings .hs-active{margin:6px 0 0;font-size:12.5px;line-height:1.4;color:var(--oa-ink3);overflow-wrap:anywhere}
+.hs-test{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;margin:12px 0 0}
+.hs-test>button{flex:none}
+#settings .hs-test>p{flex:1 1 220px;margin:0;font-size:12.5px;line-height:1.4;color:var(--oa-ink3);overflow-wrap:anywhere}

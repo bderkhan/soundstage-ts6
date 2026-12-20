@@ -20,6 +20,8 @@ let mic={id:'',label:'System default'}, micLost=false, polling=false, tick=0
 export const input={
   onlost:()=>{},
   capturing:false,
+  // A microphone test holds its own capture (ui/mic-test.js).
+  testing:false,
   watchers:0,
   get chosen(){return mic},
   get ready(){return !micLost},
@@ -47,7 +49,7 @@ navigator.mediaDevices?.addEventListener('devicechange',()=>void input.check())
 // 100 ms while capturing (500 ms otherwise) to bound that.
 setInterval(async()=>{
   tick++
-  if(polling || micLost || !mic.id || !input.watchers || (!input.capturing && tick%5)) return
+  if(polling || micLost || !mic.id || !input.watchers || (!input.capturing && !input.testing && tick%5)) return
   polling=true
   try { await input.check() } finally { polling=false }
 },100)
@@ -95,6 +97,38 @@ export class Voice {
   // is replaced.
   volumes = new Map()
   routed = false
+  // Playback counters for this connection (Connection info). They only count
+  // what happened on this computer; they change nothing and are not packet
+  // loss: a gap can start at the speaker, the server, the network or here.
+  //   late     packets discarded: older than one already played
+  //   missing  sequence numbers skipped while someone was talking
+  //   skipped  decoded 20 ms frames dropped because playback was far behind
+  //   dry      playback ran out mid-speech and started again
+  //   renewed  the audio context was replaced (lost or stalled device)
+  //   outputs / inputs  changes of the applied speakers / opened microphone
+  heard = new Map()
+  counts = {late:0,missing:0,skipped:0,dry:0,renewed:0,outputs:0,inputs:0}
+  #tally(id) {
+    let h=this.heard.get(id)
+    if (!h) this.heard.set(id,h={at:undefined,late:0,missing:0,skipped:0,dry:0})
+    return h
+  }
+  #count(id,what,n=1) { this.#tally(id)[what]+=n; this.counts[what]+=n }
+  // kind: 'outputs' | 'inputs'. Also called when the system default this app
+  // follows became another device (ui/headset.js).
+  routeChanged(kind) { this.counts[kind]++; this.routeAt=performance.now() }
+  #opened(track) {
+    const s=track?.getSettings() ?? {}, key=JSON.stringify([s.deviceId,s.groupId,track?.label])
+    if (this.sourceKey!==undefined && this.sourceKey!==key) this.routeChanged('inputs')
+    this.sourceKey=key
+  }
+  // {paused, deaf, ago (ms since audio was last really scheduled to play, or
+  // null), by, routeAgo, ...counts, speakers:[{id, ago, late, ...}]}
+  playback() {
+    const now=performance.now(), ago=at=>at===undefined ? null : Math.max(0,now-at)
+    const speakers=[...this.heard].map(([id,h])=>({id,...h,ago:ago(h.at)})).sort((a,b)=>(a.ago??Infinity)-(b.ago??Infinity))
+    return {paused:!this.routed,deaf:this.deaf,ago:ago(this.heardAt),by:this.heardFrom ?? null,routeAgo:ago(this.routeAt),...this.counts,speakers}
+  }
   // Called after the context, the capture graph or its processing changed
   // (Voice settings status, microphone test).
   onchain = () => {}
@@ -156,6 +190,8 @@ export class Voice {
           // Leaving a device for no device means it was lost.
           const lost=id===null ? this.sink : null
           this.sink=id
+          if (this.sinkSeen!==undefined && this.sinkSeen!==id) this.routeChanged('outputs')
+          this.sinkSeen=id
           if (id!==null) this.pinned=true
           else if (this.pinned!==false) {
             // Also when starting lost: an earlier connection may have left it.
@@ -185,6 +221,7 @@ export class Voice {
   async renew() {
     const old=this.ctx
     this.stale=false
+    this.counts.renewed++
     this.releaseAll()
     this.open()
     if (this.capture) {
@@ -232,6 +269,7 @@ export class Voice {
       throw new Stale()
     }
     this.stream=stream; this.applied=applied; input.capturing=true
+    this.#opened(track)
     try {
       this.tx={hang:0,talking:false,time:0,inFlight:0,eosPending:false}
       await this.wire(()=>{ if (this.closed || this.cancelled || choice!==input.chosen || !input.ready || !this.live) throw new Stale() })
@@ -277,6 +315,7 @@ export class Voice {
       return
     }
     this.stream=stream; this.applied=applied
+    this.#opened(track)
     track.onended=()=>{ if(this.stream===stream) input.fail() }
     // The graph may have moved to a new context meanwhile (renew).
     const now=this.capture
@@ -521,8 +560,12 @@ export class Voice {
   forget(id) {
     this.release(id)
     this.volumes.delete(id)
+    this.heard.delete(id)
+    if (this.heardFrom===id) this.heardFrom=null
   }
   receive({clientID:id,data,seq}) {
+    // End of speech: the next packet starts a new stretch, not a gap.
+    if (!data.length) { const p=this.peers.get(id); if (p) p.open=false }
     if (!data.length || this.deaf || this.closed) return
     this.activity(id)
     if (!this.routed) return
@@ -538,19 +581,27 @@ export class Voice {
           if (this.closed || this.deaf || !this.routed || this.peers.get(id)!==p) return
           const buf=ctx.createBuffer(frame.numberOfChannels,frame.numberOfFrames,frame.sampleRate)
           for (let i=0;i<buf.numberOfChannels;i++) frame.copyTo(buf.getChannelData(i),{planeIndex:i,format:'f32-planar'})
-          if (p.next-ctx.currentTime>0.22) return
+          if (p.next-ctx.currentTime>0.22) return this.#count(id,'skipped')
           const src=ctx.createBufferSource()
           src.buffer=buf; src.connect(gain)
-          if (p.next<ctx.currentTime) p.next=ctx.currentTime+0.055
+          if (p.next<ctx.currentTime) {
+            if (!p.fresh) this.#count(id,'dry')
+            p.next=ctx.currentTime+0.055
+          }
+          p.fresh=false
           src.start(p.next); p.next+=buf.duration
+          this.#tally(id).at=this.heardAt=performance.now(); this.heardFrom=id
         } finally { frame.close() }
       },error:()=>{ if (this.peers.get(id)===p) this.release(id) }})
       p.decoder.configure({codec:'opus',numberOfChannels:2,sampleRate:48000})
       this.peers.set(id,p)
     }
     const p=this.peers.get(id)
-    if (p.seq!==undefined && performance.now()-p.last<500 && ((seq-p.seq-1)&65535)>32767) return
-    p.seq=seq; p.last=performance.now()
+    const recent=p.seq!==undefined && performance.now()-p.last<500
+    if (recent && ((seq-p.seq-1)&65535)>32767) return this.#count(id,'late')
+    if (recent && p.open) { const gap=(seq-p.seq-1)&65535; if (gap) this.#count(id,'missing',gap) }
+    else p.fresh=true
+    p.open=true; p.seq=seq; p.last=performance.now()
     p.decoder.decode(new EncodedAudioChunk({type:'key',timestamp:Math.round(p.last*1000),data}))
   }
   close() {

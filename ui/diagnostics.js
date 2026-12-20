@@ -119,11 +119,16 @@ const codecs={0:'Speex Narrowband',1:'Speex Wideband',2:'Speex Ultra-Wideband',3
 const bytes=n=>n<1024?`${n} B`:n<1048576?`${(n/1024).toFixed(1)} KiB`:`${(n/1048576).toFixed(2)} MiB`
 const rate=n=>n<1024?`${Math.round(n)} B/s`:`${(n/1024).toFixed(1)} KiB/s`
 const pct=f=>Number.isFinite(f)?`${(f*100).toFixed(f>0 && f<0.001?2:1)}%`:'—'
+const plural=(n,one,many=one+'s')=>`${n.toLocaleString()} ${n===1?one:many}`
+const since=ms=>ms===null?'':ms<1500?'just now':ms<60000?`${Math.round(ms/1000)} s ago`:`${span(ms).replace(/ \d+ s$/,'')} ago`
 const span=ms=>{const s=Math.floor(ms/1000),h=Math.floor(s/3600),m=Math.floor(s/60)%60;return (h?h+' h ':'')+(h||m?m+' min ':'')+(s%60)+' s'}
 
 // closeOthers: closes the bottom-left user card (ui/user-pop.js), so only one
 // dock popover is open at a time.
-export function createDiagnostics({request,state,whisperKey,closeOthers}){
+// playback(): this computer's own playback counters (ui/voice.js playback()),
+// name(id): a speaker's shown name. They are kept apart from the server's
+// figures: a gap heard here is not called packet loss.
+export function createDiagnostics({request,state,whisperKey,closeOthers,playback=()=>null,name=()=>''}){
   if(typeof whisperKey==='function') whisperCode=whisperKey
   // ---------- Connection Info ----------
   const info=popover('connectionPanel','Connection info')
@@ -137,7 +142,33 @@ export function createDiagnostics({request,state,whisperKey,closeOthers}){
   }
   const note=el('p','Traffic, loss (from you to the server) and connected time are the server’s figures; ping is measured by this client. Updates every 2 s while open.','ssNote')
   const status=el('p','','ssStatus'); status.setAttribute('role','status')
-  info.append(heading,grid,note,status)
+  const here=el('section','','ssHere'), hereTitle=el('h4','Playback on this computer'), hereGrid=el('dl','','ssStats'), hereFields={}
+  hereTitle.id='connPlayback'; here.setAttribute('aria-labelledby','connPlayback')
+  for(const [key,label] of [['last','Last good audio'],['late','Late, discarded'],['missing','Missing in order'],['resets','Playback resets'],['routes','Device changes']]){
+    const dt=el('dt',label), dd=el('dd','…'); dd.id='play-'+key; hereFields[key]=dd; hereGrid.append(dt,dd)
+  }
+  const speakers=el('ul','','ssHeard'); speakers.id='playSpeakers'; speakers.setAttribute('aria-label','Last good audio by person')
+  const hereNote=el('p','Counted here since you connected. A gap can start at the speaker, on the way or on this computer, so this is not packet loss.','ssNote')
+  here.append(hereTitle,hereGrid,speakers,hereNote)
+  function paintHere(){
+    const p=playback()
+    here.hidden=!p
+    if(!p) return
+    const off=p.deaf?'Deafened':p.paused?'Speakers paused':''
+    const last=p.ago===null?'Nothing played yet':[p.by===null?'':name(p.by),since(p.ago)].filter(Boolean).join(' · ')
+    hereFields.last.textContent=[last,off].filter(Boolean).join(' · ')
+    hereFields.late.textContent=plural(p.late,'packet')
+    hereFields.missing.textContent=plural(p.missing,'packet')
+    hereFields.resets.textContent=[p.skipped && `${plural(p.skipped,'frame')} skipped to catch up`,p.dry && `${p.dry.toLocaleString()} ran dry mid-speech`,p.renewed && `${p.renewed.toLocaleString()} audio restart${p.renewed===1?'':'s'}`].filter(Boolean).join(' · ') || 'None'
+    hereFields.routes.textContent=p.outputs || p.inputs ? [p.outputs && `Speakers ${p.outputs}`,p.inputs && `Microphone ${p.inputs}`,since(p.routeAgo)].filter(Boolean).join(' · ') : 'None'
+    speakers.replaceChildren(...p.speakers.slice(0,5).map(s=>{
+      const li=el('li'), who=document.createElement('bdi'); who.textContent=name(s.id)
+      const bits=[s.ago===null?'nothing played yet':since(s.ago),s.late && `${s.late.toLocaleString()} late`,s.missing && `${s.missing.toLocaleString()} missing`,(s.skipped || s.dry) && plural(s.skipped+s.dry,'reset')]
+      li.append(who,el('span',bits.filter(Boolean).join(' · '))); return li
+    }))
+    speakers.hidden=p.speakers.length<2
+  }
+  info.append(heading,grid,note,status,here)
   let timer=null, inflight=false, ticks=0
   const trigger=$('connectionInfo')
   if(trigger){
@@ -148,7 +179,9 @@ export function createDiagnostics({request,state,whisperKey,closeOthers}){
   }
   close.onclick=()=>closeInfo(true)
   async function poll(){
-    if(!timer || inflight) return
+    if(!timer) return
+    paintHere()
+    if(inflight) return
     inflight=true; ticks++
     try{
       const error=await request('connectionInfo')
@@ -161,6 +194,7 @@ export function createDiagnostics({request,state,whisperKey,closeOthers}){
     closeOthers?.()
     for(const dd of Object.values(fields)) dd.textContent='…'
     status.textContent='Measuring…'
+    paintHere()
     info.showPopover(); place(info,$('connection')||trigger)
     trigger?.setAttribute('aria-expanded','true'); trigger?.classList.add('active')
     timer=setInterval(poll,2000); void poll()

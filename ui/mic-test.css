@@ -8,7 +8,9 @@
 #micMeter:not(.testing) #micLevel{transform:scaleX(0)}
 #micTestRow{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 #micTestRow button{padding:8px 12px;font-size:13px}
-/* Test running: the pressed plate (not red: nothing is sent). */
+/* Push to talk: no threshold to show. */
+#micMeter.noGate #micMark{display:none}
+/* Test or monitor running: the pressed plate. */
 #micTestRow button[aria-pressed="true"]{background:var(--oa-plate);color:var(--oa-plate-ink)}
 #micTestRow button[aria-pressed="true"]:hover{background:color-mix(in srgb,var(--oa-plate) 86%,var(--oa-s4))}
 #micTestRow label{display:flex;align-items:center;gap:8px;margin:0;font-weight:500;cursor:pointer}
