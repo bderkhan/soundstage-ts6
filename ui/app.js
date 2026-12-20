@@ -1310,7 +1310,7 @@ async function join(id,{password='',remember=false,saved=false,then=null,quiet='
       if(quiet) warn(quiet); else askChannelPassword(id,reply.refused,then)
       return false
     }
-    if(reply){ warn(typeof reply==='string'?reply:'Could not join that channel.'); return false }
+    if(reply){ warn(typeof reply==='string'?reply:typeof reply.error==='string'?reply.error:'Could not join that channel.'); return false }
     if(pendingJoin===request && selection===request.selection){
       // The move acknowledgement can arrive before the roster notification.
       if(state?.channel===id) select(id)
