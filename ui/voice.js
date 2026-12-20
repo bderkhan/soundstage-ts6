@@ -8,6 +8,12 @@ const $ = id => document.getElementById(id)
 const inputGain=()=>audioPro.get('inputGain')/100
 // Voice activity sends this many 20 ms frames from before its gate opened (100 ms).
 const PRE_ROLL=5
+// Playback jitter cushion per speaker (seconds): start, and the most it grows to.
+const CUSHION=0.06, CUSHION_MAX=0.2
+// How long (ms) a packet that came before its predecessor waits for it.
+const REORDER_MS=40
+// Samples (60 ms at 48 kHz) eased in after a lost frame.
+const SETTLE=2880
 // Member gains: 0 = muted locally, 1 = as sent, up to 2 (200%).
 export const MAX_GAIN=2
 const clampGain=value=>Number.isFinite(value) ? Math.min(MAX_GAIN,Math.max(0,value)) : 1
@@ -107,6 +113,8 @@ export class Voice {
   //   renewed  the audio context was replaced (lost or stalled device)
   //   outputs / inputs  changes of the applied speakers / opened microphone
   heard = new Map()
+  // Learned jitter cushion per speaker: {target (s), dryAt (context time)}.
+  cushion = new Map()
   counts = {late:0,missing:0,skipped:0,dry:0,renewed:0,outputs:0,inputs:0}
   #tally(id) {
     let h=this.heard.get(id)
@@ -557,6 +565,7 @@ export class Voice {
   release(id) {
     const p=this.peers.get(id)
     if (!p) return
+    clearTimeout(p.holdTimer); p.hold.clear()
     p.gain.disconnect()
     if (p.decoder.state!=='closed') p.decoder.close()
     this.peers.delete(id)
@@ -567,32 +576,110 @@ export class Voice {
     this.release(id)
     this.volumes.delete(id)
     this.heard.delete(id)
+    this.cushion.delete(id)
     if (this.heardFrom===id) this.heardFrom=null
   }
+  // A speaker whose voice may wait (an AI agent's reply): its jitter cushion
+  // never goes below `seconds` (still up to CUSHION_MAX + its own growth).
+  cushionFloor(id,seconds) {
+    const s=Math.min(CUSHION_MAX,Math.max(CUSHION,+seconds||0))
+    let c=this.cushion.get(id)
+    if (!c) this.cushion.set(id,c={target:s,dryAt:0,floor:s})
+    else if (c.floor!==s) { c.floor=s; c.target=Math.max(c.target,s) }
+  }
+  // Packets are played in sequence order, not arrival order: UDP (and the
+  // server) can swap two packets sent close together. One that comes early
+  // waits up to REORDER_MS (inside the jitter cushion) for the one before
+  // it; a packet that never comes leaves a 20 ms hole per lost frame (up to
+  // 3, faded back in) so the voice keeps its timing.
   receive({clientID:id,data,seq}) {
-    // End of speech: the next packet starts a new stretch, not a gap.
-    if (!data.length) { const p=this.peers.get(id); if (p) p.open=false }
-    if (!data.length || this.deaf || this.closed) return
+    // End of speech: the next packet starts a new stretch, not a gap (in order).
+    if (!data.length) { const p=this.peers.get(id); if (p) this.#order(p,id,seq,data); return }
+    if (this.deaf || this.closed) return
     this.activity(id)
     if (!this.routed) return
     output.playing()
+    if (!this.peers.has(id)) this.#peer(id)
+    this.#order(this.peers.get(id),id,seq,data)
+  }
+  #order(p,id,seq,data) {
+    const now=performance.now()
+    // A new stretch (nothing for 500 ms): whatever still waits goes first.
+    if (p.expect===undefined || now-p.last>500) { this.#drain(p,id,true); p.expect=seq; p.open=false }
+    p.last=now
+    const d=(seq-p.expect)&65535
+    if (d>32767) return data.length ? this.#count(id,'late') : undefined
+    // A far jump is a restarted sender, not loss: start over from it.
+    if (d>25) { this.#drain(p,id,true); p.expect=seq; p.open=false; return this.#order(p,id,seq,data) }
+    if (d>0) {
+      p.hold.set(seq,data)
+      p.holdTimer||=setTimeout(()=>{ p.holdTimer=0; if (this.peers.get(id)===p) this.#drain(p,id,false) },REORDER_MS)
+      return
+    }
+    this.#play(p,id,data)
+    p.expect=(seq+1)&65535
+    this.#drain(p,id,false,true)
+  }
+  // Plays what is next in order. all: also skip every hole (new stretch);
+  // ready: only what is consecutive now (no skipping, keep waiting).
+  #drain(p,id,all,ready=false) {
+    for (;;) {
+      while (p.hold.has(p.expect)) { const data=p.hold.get(p.expect); p.hold.delete(p.expect); this.#play(p,id,data); p.expect=(p.expect+1)&65535 }
+      if (!p.hold.size || ready) break
+      // The wait is over: count what never came and conceal it.
+      let next=null, gap=Infinity
+      for (const s of p.hold.keys()) { const g=(s-p.expect)&65535; if (g<gap) { gap=g; next=s } }
+      if (p.open && !all) { this.#count(id,'missing',gap); p.holes.set(p.queued,Math.min(3,gap)) }
+      p.expect=next
+    }
+    if (p.hold.size && !p.holdTimer) p.holdTimer=setTimeout(()=>{ p.holdTimer=0; if (this.peers.get(id)===p) this.#drain(p,id,false) },REORDER_MS)
+    if (!p.hold.size && p.holdTimer) { clearTimeout(p.holdTimer); p.holdTimer=0 }
+  }
+  #play(p,id,data) {
+    if (!data.length) { p.open=false; return }
+    if (!p.open) p.fresh=true
+    p.open=true
+    if (p.decoder.state!=='configured') return
+    p.queued++
+    p.decoder.decode(new EncodedAudioChunk({type:'key',timestamp:(p.ts+=20000),data}))
+  }
+  #peer(id) {
     const ctx=this.ctx
-    if (!this.peers.has(id)) {
+    {
       const gain=ctx.createGain()
       gain.gain.value=this.volumes.get(id)??1
       gain.connect(this.mix)
-      const p={next:0,gain}
+      // queued/played: decodes asked/returned; holes: played index -> lost frames before it.
+      const p={next:0,gain,hold:new Map(),holdTimer:0,holes:new Map(),queued:0,played:0,ts:0}
       p.decoder=new AudioDecoder({output:frame=>{
         try {
+          const hole=p.holes.get(p.played)
+          if (hole) p.holes.delete(p.played)
+          p.played++
           if (this.closed || this.deaf || !this.routed || this.peers.get(id)!==p) return
           const buf=ctx.createBuffer(frame.numberOfChannels,frame.numberOfFrames,frame.sampleRate)
           for (let i=0;i<buf.numberOfChannels;i++) frame.copyTo(buf.getChannelData(i),{planeIndex:i,format:'f32-planar'})
-          if (p.next-ctx.currentTime>0.22) return this.#count(id,'skipped')
+          const now=ctx.currentTime
+          // A lost frame keeps its time: silence, then this frame fades in.
+          if (hole && p.next>now) { p.next+=hole*0.02; p.settle=SETTLE; for (let i=0;i<buf.numberOfChannels;i++) { const d=buf.getChannelData(i); for (let k=0;k<192 && k<d.length;k++) d[k]*=k/192 } }
+          // The decoder overshoots for a few frames after a gap in its input
+          // (up to +2 dB, enough to clip a loud voice): ease them in from -3 dB.
+          if (p.settle>0) { const n=buf.length, done=SETTLE-p.settle; for (let i=0;i<buf.numberOfChannels;i++) { const d=buf.getChannelData(i); for (let k=0;k<n;k++) d[k]*=0.7+0.3*(done+k)/SETTLE } p.settle=Math.max(0,p.settle-n) }
+          // Adaptive jitter cushion per speaker: a talk spurt starts `target`
+          // ahead of the clock; running dry mid-speech (late packets: Wi-Fi,
+          // a coarse sender timer, an AI voice's bursty provider) widens it by
+          // 30 ms up to 200 ms; a calm minute narrows it back toward 60 ms.
+          let c=this.cushion.get(id)
+          if (!c) this.cushion.set(id,c={target:CUSHION,dryAt:0})
+          if (p.next-now>Math.max(0.22,c.target+0.16)) return this.#count(id,'skipped')
           const src=ctx.createBufferSource()
           src.buffer=buf; src.connect(gain)
-          if (p.next<ctx.currentTime) {
-            if (!p.fresh) this.#count(id,'dry')
-            p.next=ctx.currentTime+0.055
+          if (p.next<now+0.003) {
+            if (!p.fresh) { this.#count(id,'dry'); c.target=Math.min(CUSHION_MAX,c.target+0.03); c.dryAt=now }
+            else if (c.target>(c.floor??CUSHION) && now-c.dryAt>60) c.target=Math.max(c.floor??CUSHION,c.target-0.02)
+            p.next=now+c.target
+            // Fade in over 4 ms: a stream restarting mid-word never clicks.
+            for (let i=0;i<buf.numberOfChannels;i++) { const d=buf.getChannelData(i); for (let k=0;k<192 && k<d.length;k++) d[k]*=k/192 }
           }
           p.fresh=false
           src.start(p.next); p.next+=buf.duration
@@ -602,13 +689,6 @@ export class Voice {
       p.decoder.configure({codec:'opus',numberOfChannels:2,sampleRate:48000})
       this.peers.set(id,p)
     }
-    const p=this.peers.get(id)
-    const recent=p.seq!==undefined && performance.now()-p.last<500
-    if (recent && ((seq-p.seq-1)&65535)>32767) return this.#count(id,'late')
-    if (recent && p.open) { const gap=(seq-p.seq-1)&65535; if (gap) this.#count(id,'missing',gap) }
-    else p.fresh=true
-    p.open=true; p.seq=seq; p.last=performance.now()
-    p.decoder.decode(new EncodedAudioChunk({type:'key',timestamp:Math.round(p.last*1000),data}))
   }
   close() {
     this.closed=true; this.routed=false; this.unroute(); this.stop(); input.watchers--

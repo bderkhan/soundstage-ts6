@@ -1706,7 +1706,7 @@ async function audio(muted,deaf,failure='Microphone unavailable. Check permissio
     else v.muted=muted
     call?.setDeaf(deaf)
     // Deafen stops playback only; member gains (including 0) stay.
-    if(deaf) v.releaseAll()
+    if(deaf) { v.releaseAll(); aiAgents.silence() }
     if(tone && !resync) chimes.play(deaf!==wasDeaf ? (deaf?'deafen':'undeafen') : v.muted?'mute':'unmute')
   }catch{
     v.stop()

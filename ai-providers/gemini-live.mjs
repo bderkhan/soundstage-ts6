@@ -19,7 +19,7 @@
 // "interrupts any current model generation" (API reference); its audio
 // already in flight is dropped locally.
 import {ProviderError, socket} from './endpoints.mjs'
-import {pcmFrom64} from './realtime.mjs'
+import {frames, rateOf} from './pcm.mjs'
 
 const b64 = int16 => Buffer.from(int16.buffer, int16.byteOffset, int16.byteLength).toString('base64')
 const PATH = '/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent'
@@ -66,10 +66,11 @@ export async function createGeminiLive({t, key, url, headers, model, voice, inst
       outputAudioTranscription: {},
       ...(proactive ? {proactivity: {proactiveAudio: true}} : {}),
     }
-    let closed = false, ready = false, responding = false, audio = false, inActivity = false, dropping = false, goingAway = false
-    let said = '', heard = '', rateOut = 24000, latestHandle = handle, pendingNote = null
+    let closed = false, ready = false, responding = false, inActivity = false, dropping = false, goingAway = false
+    let said = '', heard = '', rateOut = 24000, latestHandle = handle, pendingNote = null, cancelledAt = 0, thinking
+    const carry = frames()
     const send = m => { if (!closed && ws.readyState === 1) ws.send(JSON.stringify(m)) }
-    const close = () => { if (closed) return; closed = true; try { ws.close(1000) } catch {} }
+    const close = () => { if (closed) return; closed = true; clearTimeout(thinking); try { ws.close(1000) } catch {} }
     let settle
     const setupDone = new Promise((resolve, reject) => {
       const timer = setTimeout(() => settle(new ProviderError(t.provider, 'down')), SETUP_MS)
@@ -84,11 +85,16 @@ export async function createGeminiLive({t, key, url, headers, model, voice, inst
       // reconnects once with the resumption handle; a clean 1000 is the end.
       onEvent('closed', goingAway ? 'down' : event.code === 1000 || event.code === 1005 ? null : failKind(event.code, event.reason) === 'auth' ? 'refused' : 'down')
     })
+    // A finished question holds the floor until it is answered, or until the
+    // model has clearly chosen not to (proactive audio may say nothing at all).
+    const think = () => { clearTimeout(thinking); thinking = setTimeout(() => { thinking = null }, 6000) }
+    const answered = () => { clearTimeout(thinking); thinking = null }
     const finishTurn = status => {
+      answered()
       if (heard) { onEvent('heard', {text: heard.slice(0, 4000)}); heard = '' }
       if (said) { onText(said, true); said = '' }
       const was = responding
-      responding = false; audio = false; dropping = false
+      responding = false; dropping = false; carry.reset()
       onEvent('done', {status: was ? status : 'ignored'})
       if (pendingNote && !responding) { const note = pendingNote; pendingNote = null; note() }
     }
@@ -113,15 +119,20 @@ export async function createGeminiLive({t, key, url, headers, model, voice, inst
       for (const part of c.modelTurn?.parts ?? []) {
         const inline = part?.inlineData
         if (!inline || typeof inline.data !== 'string' || !/^audio\/pcm/i.test(String(inline.mimeType))) continue
-        const rate = Number(/rate=(\d{4,5})/.exec(inline.mimeType)?.[1]) || 24000
-        if (rate !== rateOut) rateOut = rate
         if (dropping) continue
-        responding = true; audio = true
-        onAudio(pcmFrom64(inline.data), rateOut)
+        // Each part names its own rate; one that doesn't keeps the last.
+        const rate = rateOf(/rate=(\d+)/i.exec(inline.mimeType)?.[1]) ?? rateOut
+        if (rate !== rateOut) { rateOut = rate; carry.reset() }
+        responding = true; answered()
+        const pcm = carry.base64(inline.data)
+        if (pcm.length) onAudio(pcm, rate)
       }
-      if (c.interrupted) { if (responding) onEvent('interrupted', {}); responding = false; dropping = true }
+      if (c.interrupted) { if (responding) onEvent('interrupted', {}); responding = false; dropping = true; carry.reset() }
       if (c.turnComplete) finishTurn(dropping ? 'cancelled' : 'completed')
     })
+    // The stopped answer ends with its own turnComplete; if that never comes,
+    // the next question must not be dropped with it.
+    const newTurn = () => { if (dropping && Date.now() - cancelledAt > 2000) dropping = false }
     send({setup})
     await setupDone
     return {
@@ -135,10 +146,10 @@ export async function createGeminiLive({t, key, url, headers, model, voice, inst
       contextAudio: false,
       get resume() { return latestHandle ? {kind: 'gemini', id: latestHandle} : null },
       get speaking() { return responding },
-      get busy() { return responding },
+      get busy() { return responding || !!thinking },
       append(int16) {
         if (!int16.length || closed) return
-        if (!inActivity) { inActivity = true; heard = ''; send({realtimeInput: {activityStart: {}}}) }
+        if (!inActivity) { inActivity = true; heard = ''; newTurn(); send({realtimeInput: {activityStart: {}}}) }
         send({realtimeInput: {audio: {data: b64(int16), mimeType: 'audio/pcm;rate=16000'}}})
       },
       commit({speaker} = {}) {
@@ -146,14 +157,17 @@ export async function createGeminiLive({t, key, url, headers, model, voice, inst
         inActivity = false
         if (speaker) send({clientContent: {turns: [{role: 'user', parts: [{text: `[Speaker: ${speaker}]`}]}], turnComplete: false}})
         send({realtimeInput: {activityEnd: {}}})
+        think()
       },
       respond() {},
-      discard() { if (inActivity) { inActivity = false; send({realtimeInput: {activityEnd: {}}}) } },
-      ask(text, {speaker} = {}) { send({clientContent: {turns: [{role: 'user', parts: [{text: speaker ? `${speaker}: ${text}` : text}]}], turnComplete: true}}) },
+      // An activity can only be ended, and ending it asks for an answer: drop that.
+      discard() { if (inActivity) { inActivity = false; send({realtimeInput: {activityEnd: {}}}); if (!responding) { dropping = true; cancelledAt = Date.now() } } },
+      ask(text, {speaker} = {}) { newTurn(); send({clientContent: {turns: [{role: 'user', parts: [{text: speaker ? `${speaker}: ${text}` : text}]}], turnComplete: true}}); think() },
       cancel() {
-        const was = responding
+        const was = responding || !!thinking
         if (!was) return false
-        responding = false; dropping = true
+        answered()
+        responding = false; dropping = true; cancelledAt = Date.now(); carry.reset()
         send({clientContent: {turns: [{role: 'user', parts: [{text: '[Stop talking now. Do not continue that answer.]'}]}], turnComplete: false}})
         return true
       },

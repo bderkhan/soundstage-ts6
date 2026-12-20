@@ -10,17 +10,21 @@
 // `response_format: 'pcm'` (24 kHz s16le mono, no header). Without stream
 // (Spicy Voice 1*) the answer is JSON with a CDN `url` to a WAV clip: the
 // URL must be https://cdn.spicyapi.com/..., is fetched without the key and
-// decoded to 24 kHz mono PCM. A JSON body, a WAV header or MP3 bytes are
-// never played as PCM.
+// decoded to mono PCM at its own rate. A JSON body, a WAV header or MP3 bytes
+// are never played as PCM (pcm.mjs).
 //
 // Live calls: 16 kHz PCM16 mono in (input_audio_buffer.append), 24 kHz out
 // (response.audio.delta). The persona and voice are fixed by the session.
-// spicy-live-1 takes `turn_detection: null` (push-to-talk: TeamSpeak's own
-// talk edges commit and ask for each reply, like every other engine here);
+// spicy-live-1 is push-to-talk (TeamSpeak's own talk edges commit and ask for
+// each reply, like every other engine here). It ignores `turn_detection: null`
+// when the session is created and takes it only over the socket (live check
+// 2026-12-20); with its own detection left on, every commit after the first
+// turn finds an empty buffer and the previous question is answered again;
 // spicy-live-2 takes turns by itself (commit/clear/response.* are ignored),
 // so each turn ends with a short silence tail and barge-in stops playback
 // locally. Billed charges arrive as `spicy.usage` events (exact USD).
-import {bodyChunks, clipURL, fail, json, readAll, request} from './endpoints.mjs'
+import {clipURL, fail, json, readAll, request} from './endpoints.mjs'
+import {pcmBody} from './pcm.mjs'
 import {auth, chat, listed, transcribe as openaiTranscribe} from './openai.mjs'
 
 export const TEXT = 'spicy-companion-1'
@@ -65,7 +69,10 @@ export async function voices({t, key, signal}) {
   const seen = new Map()
   const add = (id, name, models) => {
     id = cleanVoice(id)
-    if (!id || !VOICE_NAME.test(id) || seen.has(id.toLowerCase()) || seen.size >= 300) return
+    const known = seen.get(id.toLowerCase())
+    // One voice listed twice works with the models of both lists.
+    if (known) { if (known.models && models?.length) known.models = [...new Set([...known.models, ...models.filter(x => typeof x === 'string')])].slice(0, 16); return }
+    if (!id || !VOICE_NAME.test(id) || seen.size >= 300) return
     seen.set(id.toLowerCase(), {id, name: cleanVoice(name) || id, ...(models?.length ? {models: models.filter(x => typeof x === 'string').slice(0, 16)} : {})})
   }
   const [listedVoices, live] = await Promise.allSettled([
@@ -98,87 +105,15 @@ export const text = opts => chat({...opts, usageOption: false})
 export const transcribe = opts => openaiTranscribe({...opts, model: opts.model || STT})
 
 // ---------- speech ----------
-// Linear resampler that keeps its phase across chunks (mono s16). `t` is the
-// next output position in the current chunk's index space; -1 <= t < 0 sits
-// between the previous chunk's last sample and this chunk's first.
-export function resampler(from, to) {
-  if (from === to) return pcm => pcm
-  const step = from / to
-  let t = 0, prev = 0
-  return pcm => {
-    if (!pcm.length) return new Int16Array(0)
-    const out = new Int16Array(Math.max(0, Math.ceil((pcm.length - t) / step)) + 1)
-    let k = 0
-    while (t < pcm.length - 1) {
-      const i = Math.floor(t), f = t - i
-      const a = i < 0 ? prev : pcm[i], b = pcm[i + 1]
-      out[k++] = Math.round(a + (b - a) * f)
-      t += step
-    }
-    t -= pcm.length
-    prev = pcm[pcm.length - 1]
-    return out.subarray(0, k)
-  }
-}
-// WAV header: {format, channels, rate, bits, dataAt, dataSize} once the
-// 'data' chunk header is in `buf`; null while incomplete; throws on non-WAV.
-export function wavHeader(buf) {
-  if (buf.length < 12) return null
-  if (buf.toString('latin1', 0, 4) !== 'RIFF' || buf.toString('latin1', 8, 12) !== 'WAVE') throw new Error('not wav')
-  let at = 12, fmt = null
-  while (at + 8 <= buf.length) {
-    const id = buf.toString('latin1', at, at + 4), size = buf.readUInt32LE(at + 4)
-    if (id === 'data') {
-      if (!fmt) throw new Error('no fmt')
-      return {...fmt, dataAt: at + 8, dataSize: size}
-    }
-    if (at + 8 + size > buf.length) return null
-    if (id === 'fmt ') {
-      if (size < 16) throw new Error('fmt')
-      let format = buf.readUInt16LE(at + 8)
-      if (format === 0xfffe && size >= 26) format = buf.readUInt16LE(at + 8 + 24)
-      fmt = {format, channels: buf.readUInt16LE(at + 10), rate: buf.readUInt32LE(at + 12), bits: buf.readUInt16LE(at + 22)}
-    }
-    at += 8 + size + (size & 1)
-    if (at > 1024 * 1024) throw new Error('header')
-  }
-  return null
-}
-// Interleaved WAV sample bytes -> mono s16 (16-bit PCM or 32-bit float).
-function toMono(bytes, {format, channels, bits}) {
-  const width = bits / 8, frame = width * channels, n = Math.floor(bytes.length / frame)
-  const out = new Int16Array(n)
-  for (let i = 0; i < n; i++) {
-    let sum = 0
-    for (let c = 0; c < channels; c++) {
-      const o = i * frame + c * width
-      sum += format === 3 ? Math.max(-1, Math.min(1, bytes.readFloatLE(o))) * 32767 : bytes.readInt16LE(o)
-    }
-    out[i] = Math.round(sum / channels)
-  }
-  return {pcm: out, used: n * frame}
-}
-const playable = h => h && h.channels >= 1 && h.channels <= 8 && h.rate >= 8000 && h.rate <= 192000 && ((h.format === 1 && h.bits === 16) || (h.format === 3 && h.bits === 32))
-const toInt16 = buf => new Int16Array(Uint8Array.from(buf).buffer)
-
-// A WAV clip from the SpicyAPI CDN (JSON `url` answer), as 24 kHz mono.
+// A WAV clip from the SpicyAPI CDN (JSON `url` answer), played as it downloads.
 export async function clip(t, raw, {signal, onPcm}) {
   const c = clipURL(t.provider, raw)
-  const response = await request(c, c.url, {signal, timeoutMs: 30000})
-  let bytes
-  try { bytes = await readAll(c, response, MAX_CLIP, signal) } finally { response.release() }
-  let head
-  try { head = wavHeader(bytes) } catch { fail(t.provider, 'bad') }
-  if (!playable(head)) fail(t.provider, 'bad')
-  const end = head.dataSize && head.dataSize !== 0xffffffff ? Math.min(bytes.length, head.dataAt + head.dataSize) : bytes.length
-  const {pcm} = toMono(bytes.subarray(head.dataAt, end), head)
-  const out = resampler(head.rate, RATE_OUT)(pcm)
-  // In 100 ms pieces, like a stream (the bridge paces playback).
-  for (let i = 0; i < out.length && !signal?.aborted; i += RATE_OUT / 10) onPcm(out.subarray(i, i + RATE_OUT / 10), RATE_OUT)
+  await pcmBody(c, await request(c, c.url, {signal, timeoutMs: 30000}), {signal, onPcm, wavOnly: true, max: MAX_CLIP})
 }
 
 export const streams = model => !/^spicy-voice-1/i.test(model ?? '')
-// POST /v1/audio/speech. Streaming models: raw 24 kHz PCM as it is made.
+// POST /v1/audio/speech. Streaming models: raw PCM as it is made, at the
+// rate the answer names (24 kHz).
 // Inline tags ([excited], [giggles], [whispers]) are sent untouched.
 export async function speech({t, key, model, voice, input, signal, onPcm}) {
   model ||= TTS
@@ -194,35 +129,7 @@ export async function speech({t, key, model, voice, input, signal, onPcm}) {
     return clip(t, answer.url, {signal, onPcm})
   }
   if (type.includes('mpeg') || type.includes('mp3') || type.includes('ogg')) { response.release(); await response.body?.cancel().catch(() => {}); fail(t.provider, 'bad') }
-  const header = Number(response.headers.get('x-spicyapi-sample-rate'))
-  let rate = Number.isFinite(header) && header >= 8000 && header <= 192000 ? header : RATE_OUT
-  const rateParam = /rate=(\d{4,6})/.exec(type)
-  if (rateParam) rate = Number(rateParam[1])
-  // WAV on the stream: strip the header (sniffed, not trusted from the type).
-  let pending = Buffer.alloc(0), head = null, sniffed = false, convert = resampler(rate, RATE_OUT), fmt = {format: 1, channels: 1, bits: 16}
-  try {
-    for await (const chunk of bodyChunks(t, response, signal)) {
-      pending = pending.length ? Buffer.concat([pending, chunk]) : Buffer.from(chunk)
-      if (!sniffed) {
-        if (pending.length < 12) continue
-        sniffed = true
-        const tag = pending.toString('latin1', 0, 4)
-        if (tag === 'RIFF') head = 'wav'
-        else if (pending[0] === 0x7b || pending[0] === 0x5b) fail(t.provider, 'bad')                 // JSON
-        else if (tag.startsWith('ID3') || (pending[0] === 0xff && (pending[1] & 0xe0) === 0xe0)) fail(t.provider, 'bad') // MP3
-      }
-      if (head === 'wav') {
-        let h
-        try { h = wavHeader(pending) } catch { fail(t.provider, 'bad') }
-        if (!h) { if (pending.length > 65536) fail(t.provider, 'bad'); continue }
-        if (!playable(h)) fail(t.provider, 'bad')
-        fmt = h; convert = resampler(h.rate, RATE_OUT); pending = pending.subarray(h.dataAt); head = 'data'
-      }
-      const {pcm, used} = fmt.format === 1 && fmt.channels === 1 ? {pcm: toInt16(pending.subarray(0, pending.length & ~1)), used: pending.length & ~1} : toMono(pending, fmt)
-      pending = pending.subarray(used)
-      if (pcm.length) { const out = convert(pcm); if (out.length) onPcm(out, RATE_OUT) }
-    }
-  } finally { response.release() }
+  await pcmBody(t, response, {signal, rate: RATE_OUT, onPcm})
 }
 
 // ---------- live calls ----------
@@ -246,7 +153,7 @@ export async function realtime({t, key, model, voice, instructions, signal}) {
     url: `${t.ws}/v1/realtime?session=${encodeURIComponent(ticket)}`,
     headers: {}, model,
     rateIn: RATE_IN, rateOut: RATE_OUT,
-    session: null, update: null, maxOutput: false, truncate: false,
+    session: null, ...(live2 ? {} : {manual: {type: 'session.update', session: {turn_detection: null}}}), update: null, maxOutput: false, truncate: false,
     // spicy-live-1: manual turns + its own input transcripts (provider gate).
     // spicy-live-2: turns by itself; the runtime gates by name on this PC.
     transcribe: !live2, autoTurns: live2,
