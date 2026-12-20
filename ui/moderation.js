@@ -553,17 +553,27 @@ export function createModeration({api,select,onPoke,user={}}){
   // ---- Channel quick settings
   // Server-wide pins live in the default channel's Files (pins.mjs), so a new
   // default changes which pins everyone sees: say so with both names first.
-  function makeDefault(c){
-    const old=state?.channels.find(x=>x.isDefault)?.name
+  async function makeDefault(c){
+    const oldCh=state?.channels.find(x=>x.isDefault), old=oldCh?.name
+    // How many server pins each room's file holds (null: couldn't read it).
+    const count=async cid=>{ const r=await api.pins?.('read',{scope:{kind:'server',cid:String(cid)}}).catch(()=>null); return r && !r.error ? r.pins.length : null }
+    const [had,has]=oldCh ? await Promise.all([count(oldCh.id),count(c.id)]) : [null,null]
+    const n=k=>`${k} server ${k===1?'pin':'pins'}`
+    const facts=had===null || has===null ? `The server pins people see will come from ${c.name}’s files instead of ${old}’s.`
+      : had && !has ? `${old} has ${n(had)}. ${c.name} has none. After this change everyone sees ${c.name}’s list, which is empty.`
+      : `${old} has ${had?n(had):'no server pins'}. ${c.name} has ${has?n(has):'none'}. After this change everyone sees ${c.name}’s list.`
+    const copy=el('input',{type:'checkbox',id:'modCopyPins'})
     open({title:`Make ${c.name} the default channel?`,
       lead:old?`New people will join ${c.name} instead of ${old}.`:`New people will join ${c.name}.`,
       submit:'Make default',target:{channel:c},
-      fields:[el('p',{class:'modPinsNote',text:old
-        ?`Server pins are kept in the default channel’s Files. The server pins saved in ${old} stay there but stop showing; ${c.name}’s own server pins, if any, show instead. Nothing is copied or deleted.`
-        :'Server pins are kept in the default channel’s Files, so the server pins people see will come from this channel. Nothing is copied or deleted.'})],
+      fields:[old && el('p',{class:'modPinsNote',text:`Server-wide pins are stored in the default channel’s files. ${facts}`}),
+        had>0 && !has && el('label',{class:'modCheck'},copy,el('span',{text:`Copy the ${n(had)} to ${c.name}. Anyone who can open ${c.name}’s files can see them.`}))].filter(Boolean),
       run:async()=>{
         const r=await request({op:'makeDefault',channel:c.id,name:c.name})
-        return r.error?r:{done:`${r.value.name} is now the default channel.`}
+        if(r.error) return r
+        if(!copy.checked) return {done:`${r.value.name} is now the default channel.`}
+        const p=await api.pins('copy-server',{scope:{kind:'server'},from:String(oldCh.id),to:String(c.id)}).catch(()=>({error:'Server pins unavailable.'}))
+        return {done:p.error?`${r.value.name} is now the default channel. Server pins weren’t copied: ${p.error}`:`${r.value.name} is now the default channel. Copied ${n(p.copied)}.`}
       }})
   }
   async function talkPower(c){

@@ -482,7 +482,8 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
   function visibleEntries(){
     const out=entries().filter(e=>under(e) && matches(e) && named(e))
     const by={size:(a,b)=>b.size-a.size || a.name.localeCompare(b.name),new:(a,b)=>(b.modified||0)-(a.modified||0) || a.name.localeCompare(b.name),name:(a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}) || a.channel.localeCompare(b.channel)}[sort]
-    return out.sort(by)
+    // Soundstage pins (/.soundstage) always last, whatever the sort.
+    return out.sort((a,b)=>(!!a.reserved-!!b.reserved) || by(a,b))
   }
   const idOf=e=>`${e.channel}|${pathOf(e)}|${e.size}|${e.modified ?? ''}`
   const byRef=ref=>entries().find(e=>e.ref===ref)

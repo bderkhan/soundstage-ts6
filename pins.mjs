@@ -143,6 +143,13 @@ export function applyChange(pins, change, me) {
     list.push(pin)
     return {pins: list, id: pin.id}
   }
+  // Copying another room's server pins in: only into an empty list.
+  if (change?.type === 'import') {
+    if (list.length) return {error: 'not-empty'}
+    const seen = new Set(), pins = []
+    for (const p of (Array.isArray(change.pins) ? change.pins : []).slice(0, MAX_PINS)) { const c = cleanPin(p); if (c && !seen.has(c.id)) { seen.add(c.id); pins.push(c) } }
+    return {pins}
+  }
   if (at < 0) return {error: 'gone'}
   if (change.type === 'remove') { list.splice(at, 1); return {pins: list} }
   if (change.type === 'move') {
@@ -167,6 +174,7 @@ export function applyChange(pins, change, me) {
 export function landed(pins, change, next) {
   const has = id => pins.some(p => p.id === id)
   if (change.type === 'add') return has(next.id)
+  if (change.type === 'import') return next.pins.every(p => has(p.id))
   if (change.type === 'remove') return !has(change.id)
   if (change.type === 'edit') {
     const want = next.pins.find(p => p.id === change.id), got = pins.find(p => p.id === change.id)
@@ -185,6 +193,7 @@ function words(err, where) {
   if (err?.stage === 'rename' && (err.code === ErrorCode.PermissionsClientInsufficient || err.code === ErrorCode.FileInvalidPermissions))
     return `You can upload files ${where.server ? 'in the default channel ' + where.room : 'in ' + where.room} but not rename them, and ${where.server ? 'server' : 'channel'} pins need both. Ask a server admin.`
   switch (err?.message) {
+    case 'not-empty': return `${where.room} already has its own server pins, so nothing was copied.`
     case 'conflict': return 'Someone else changed these pins at the same moment, so your change wasn’t saved. Try again.'
     case 'too-large': return 'Too large. Shorten this entry.'
     case 'icon': return 'Can’t use this image. Choose a PNG or JPEG, not a URL or SVG.'
@@ -226,7 +235,13 @@ export function installPins({win, session, clipboard}) {
     if (!s?.live) throw fail('offline')
     const server = scope?.kind === 'server'
     let ch
-    if (server) {
+    if (server && scope.cid !== undefined) {
+      // Another room's server-pins file (read only: the default-channel
+      // change dialog counts them, and Copy reads them).
+      const id = typeof scope.cid === 'string' && /^\d{1,20}$/.test(scope.cid) ? BigInt(scope.cid) : null
+      ch = id === null ? null : s.client.view.channel(id)
+      if (!ch) throw fail('no-channel')
+    } else if (server) {
       ch = [...s.client.view.channels.values()].find(c => c.isDefault)
       if (!ch) throw fail('no-default')
     } else {
@@ -309,7 +324,7 @@ export function installPins({win, session, clipboard}) {
         // upload permission fixes or removes it).
         const current = await load(ctx)
         if (change.type === 'add' && current.pins.length >= MAX_PINS) throw fail('full')
-        if (change.type === 'add' && !image && attempt === 1) await mkdirs(c, cid, options)
+        if ((change.type === 'add' || change.type === 'import') && !image && attempt === 1) await mkdirs(c, cid, options)
         const next = applyChange(current.pins, change, who)
         if (next.error) throw fail(next.error)
         const bytes = encodePins(next.pins)
@@ -387,9 +402,33 @@ export function installPins({win, session, clipboard}) {
       ctx = context(arg?.scope)
       if (op === 'read') return await load(ctx)
       if (op === 'icon') return await icon(ctx, arg?.id)
+      // After Make default: copy the old default room's server pins (and
+      // their images) into the new default room, only if it has none yet.
+      if (op === 'copy-server') {
+        const to = typeof arg?.to === 'string' && /^\d{1,20}$/.test(arg.to) ? arg.to : null
+        if (!to || arg?.scope?.kind !== 'server' || arg.scope.cid !== undefined) return {error: 'Invalid request'}
+        // The server's channel edit reaches the view a moment later.
+        for (let i = 0; i < 30 && String([...ctx.c.view.channels.values()].find(c => c.isDefault)?.id) !== to; i++) await delay(100)
+        ctx = context({kind: 'server'})
+        if (String(ctx.cid) !== to) return {error: 'The default channel changed again, so nothing was copied.'}
+        const from = context({kind: 'server', cid: arg?.from})
+        const old = await load(from)
+        if (!old.pins.length) return {pins: [], copied: 0}
+        let pins = old.pins
+        for (const id of new Set(pins.filter(p => p.icon?.type === 'image').map(p => p.icon.value))) {
+          let bytes = null
+          try { bytes = checkIcon(await paced(() => downloadFile(from.c, from.cid, `${ICONS_DIR}/${id}.png`, {...from.options, idleTimeoutMs: COMMAND_MS}), from.options.signal)) } catch { /* copied without it */ }
+          if (bytes && iconId(bytes) === id) { await mkdirs(ctx.c, ctx.cid, ctx.options); await putIcon(ctx, bytes) }
+          else pins = pins.map(p => p.icon?.type === 'image' && p.icon.value === id ? {...p, icon: null} : p)
+        }
+        const r = await write(ctx, {type: 'import', pins})
+        return {...r, copied: pins.length}
+      }
       if (op === 'write') {
         const change = arg?.change
         if (!change || typeof change !== 'object' || !['add', 'edit', 'remove', 'move'].includes(change.type)) return {error: 'Invalid request'}
+        // Another room's server pins are read only (they are not the server's list).
+        if (arg.scope?.kind === 'server' && arg.scope.cid !== undefined) return {error: 'Invalid request'}
         const image = arg.image instanceof Uint8Array ? arg.image : undefined
         if (image && !['add', 'edit'].includes(change.type)) return {error: 'Invalid request'}
         return await write(ctx, change, image)
