@@ -8,6 +8,8 @@
 // is open here, the one its button names; a file dropped on the chat goes to
 // the top of that channel's Files. Names and every server string are rendered as text nodes.
 import {output} from './output.js'
+import {icon} from './icons.js'
+import {denial} from './denial.js'
 
 const GESTURE='Select the button again to continue.'
 const MEMORY_MAX=64*1024*1024, CHUNK=4*1024*1024
@@ -322,7 +324,8 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
   // The button says where the file goes; who can read it stands under it.
   const upLabel=el('span',{class:'ml-updest__lbl'}), upWho=el('span',{class:'oa-hint ml-updest__who'})
   uploadBtn.className='oa-btn oa-btn--sm'; uploadBtn.removeAttribute('title'); uploadBtn.append(upLabel)
-  const upRow=el('div',{class:'ml-updest'},uploadBtn,upWho)
+  const newBtn=el('button',{type:'button',class:'oa-btn oa-btn--sm',id:'mlNew',onclick:()=>newFolder(dest())},icon('folderPlus'),'New folder')
+  const upRow=el('div',{class:'ml-updest'},el('div',{class:'fx-actions'},uploadBtn,newBtn),upWho)
   column.setAttribute('aria-labelledby','mlTitle')
   column.classList.add('chat','ml')
   const closeBtn=el('button',{type:'button',class:'oa-icbtn sideClose',id:'mlClose','aria-label':'Close files',title:'Close files (Esc)'},ic('x','icon'))
@@ -380,7 +383,9 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
   const stateEl=el('div',{class:'ml-state',hidden:true})
   const foot=el('div',{class:'ml-foot',id:'mlFoot',hidden:true})
   const resultEl=el('div',{class:'ml-result',id:'mlResult',hidden:true})
-  column.replaceChildren(head,dropCard,askCard,upRow,space,note,filter,listEl,stateEl,foot,resultEl,say)
+  const stopped=new Map(), cards=el('div',{class:'fx-transfers',hidden:true,'aria-label':'Transfers'})
+  let saving=null, interrupted=null
+  column.replaceChildren(head,dropCard,askCard,upRow,space,note,filter,listEl,stateEl,foot,resultEl,cards,say)
 
 
   // ---- menus (popover, positioned under their button)
@@ -550,8 +555,8 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     else if(list) asof.textContent=`${relisted?`As of ${clock(list.at)}, listed again after your delete.`:`As of ${clock(list.at)}.`}${stale?' Press List again to check the server.':''} Counts files you can see; TeamSpeak doesn’t report disk use.${quota}`
     else asof.textContent=''
     refresh.title=refresh.ariaLabel=list?`Listed at ${clock(list.at)}. List again`:'List files'
-    refresh.disabled=busy==='scan' || busy==='delete'
-    whereBtn.disabled=busy==='delete'
+    refresh.disabled=!!busy
+    whereBtn.disabled=busy==='delete' || busy==='move'
     paintUpload()
   }
   // ---- where an upload goes: the folder open here, or the top of the
@@ -567,11 +572,14 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
   const destText=to=>to ? `#${roomName(to)}${to.folder==='/'?'':' / '+to.folder.slice(1).split('/').map(safe).join(' / ')}` : 'a channel'
   const audience=to=>`Anyone who can read #${roomName(to)}’s files`
   const reserved=to=>to?.folder===RESERVED || !!to?.folder.startsWith(RESERVED+'/')
+  const leaf=to=>to?.folder && to.folder!=='/' ? safe(to.folder.split('/').pop()) : roomName(to)
   function paintUpload(){
-    const to=dest(), own=reserved(to), text=own?'Can’t upload here':`Upload to ${destText(to)}`
+    const to=dest(), own=reserved(to), text=own?'Can’t upload here':`Upload to ${leaf(to)}`
+    newBtn.disabled=!scope || !to || own || !!busy || status==='locked'
+    newBtn.title=`New folder in ${destText(to)}`
     if(upLabel.textContent!==text) upLabel.textContent=text
-    uploadBtn.title=text; uploadBtn.setAttribute('aria-label',text)
-    upWho.textContent=own?'Soundstage keeps its shared lists in this folder.':to?`${audience(to)} can open it.`:''
+    uploadBtn.title=own?text:`Upload to ${destText(to)}`; uploadBtn.setAttribute('aria-label',uploadBtn.title)
+    upWho.textContent=own?'Soundstage keeps its shared lists in this folder.':to?`Visible to anyone who can read #${roomName(to)}’s files.`:''
     uploadBtn.disabled=!scope || !to || own || !!transfer || !!drop || uploading
   }
   function renderFilter(){
@@ -603,12 +611,19 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     if(e.kind==='folder') return [null,`Folder, ${e.partial?'contents not listed':`${e.files} file${e.files===1?'':'s'}${deeper(e)?' or more':''}`}${folder}${where_}`,false]
     return [null,`${KIND_WORD[cat(e)]}${e.modified?`, ${day(e.modified)}`:''}${folder}${where_}`,false]
   }
+  // This PC can recognise a previously listed partial by its salted fact key
+  // after reconnect. That is a hint only, never authority to resume or replace.
+  function partialFor(e){
+    if(e.kind==='folder') return
+    return [...stopped.values()].find(p=>p.to.channel===e.channel && p.to.folder===e.folder && p.name===e.name && e.size===p.have && (p.modified==null || p.modified===e.modified))
+  }
   function row(e){
     const on=selected.has(e.ref), [h,t]=cut(safe(e.name)), fact=facts.get(e.ref)
     const check=e.reserved ? el('span',{class:'ml-held','aria-hidden':'true'},ic('lock')) : el('span',{class:'oa-check'+(on?'':' is-off'),'aria-hidden':'true'},on?ic('check'):null)
     const slate=fact?.thumb ? el('span',{class:'ml-thumb'},el('img',{src:fact.thumb,alt:''})) : e.kind==='folder' ? el('span',{class:'ml-slate is-dir'},ic('folder')) : el('span',{class:'ml-slate',text:slateText(e.name)})
-    const [mi,mt,isLocal]=e.reserved ? [null,'Soundstage pins · change them in the pins menu',false] : metaFor(e)
-    const meta=el('span',{class:'ml-meta'},mi?ic(mi):null,el('span',{class:isLocal?'ml-local':null,text:mt}))
+    const incomplete=partialFor(e)
+    const [mi,mt,isLocal]=incomplete ? [null,'Incomplete',false] : e.reserved ? [null,'Soundstage pins · change them in the pins menu',false] : metaFor(e)
+    const meta=el('span',{class:'ml-meta'},incomplete?icon('fileWarning'):mi?ic(mi):null,el('span',{class:isLocal?'ml-local':null,text:mt}))
     if(isLocal) meta.title='Remembered by this PC only. The server doesn’t record who uploaded a file, so other PCs won’t show this.'
     const n=el('div',{class:'ml-row',role:'option',id:'mlRow-'+e.ref,'data-ref':e.ref,'aria-selected':String(on),tabIndex:-1,
       'aria-label':`${safe(e.name)}, ${e.partial && !e.size?'size not listed':bytes(e.size)}, ${mt}`},
@@ -628,13 +643,13 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     if(status==='locked'){
       const input=el('input',{type:'password',maxLength:256,autocomplete:'off',spellcheck:false,'aria-label':`Password for ${name}`,placeholder:'Channel password'})
       const form=el('form',{class:'ml-pw',autocomplete:'off'},el('span',{class:'oa-input'},input),el('button',{class:'oa-btn oa-btn--primary',type:'submit'},'List files'))
-      const err=el('p',{class:'oa-err',role:'alert'},wrong?[ic('circle-alert'),'That password didn’t work. Try again.']:[])
+      const err=wrong && failure({error:'That password didn’t work. Try again.',detail:scanError?.detail})
       form.onsubmit=e=>{ e.preventDefault(); const pw=input.value; input.value=''; if(pw) void unlock(viewing,pw) }
       queueMicrotask(()=>{ if(shown && input.isConnected) input.focus() })
       return el('div',{class:'oa-empty'},el('h3',{text:`${name}’s files need the channel password`}),form,err,el('p',{class:'oa-hint',text:'Kept in memory until you leave the server and used only for files. Soundstage never saves it.'}))
     }
-    if(status==='hidden') return el('div',{class:'oa-empty'},el('h3',{text:`You can’t see files in ${name}`}),el('p',{text:'The server doesn’t let your group browse files in this channel. A server admin can change that.'}))
-    if(status==='error') return el('div',{class:'oa-empty'},el('h3',{text:'The list didn’t load'}),el('p',{class:'oa-err'},ic('circle-alert'),scanError || 'File request failed. Try again.'),el('button',{type:'button',class:'oa-btn',onclick:()=>scan()},ic('refresh'),'List again'))
+    if(status==='hidden') return failure({error:`You can’t see files in ${name}.`,detail:scanError?.detail})
+    if(status==='error') return el('div',{class:'oa-empty'},el('h3',{text:'The list didn’t load'}),failure(scanError),el('button',{type:'button',class:'oa-btn',onclick:()=>scan()},ic('refresh'),'List again'))
     if(status==='empty'){
       const others=viewing==='all' ? notListed() : []
       return el('div',{class:'oa-empty'},el('h3',{text:viewing==='all'?(others.length?'No files in the channels you can list':'No files on this server yet'):`No files in ${name} yet`}),
@@ -656,8 +671,9 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     const keep=document.activeElement?.closest?.('.ml-row')?.dataset.ref
     listEl.replaceChildren(...items.map(row))
     if(lockedOthers.length && !at) listEl.prepend(el('div',{class:'oa-hint ml-locked',role:'note',text:`${lockedOthers.map(c=>c.name).join(', ')} need${lockedOthers.length===1?'s':''} a password. Choose ${lockedOthers.length===1?'it':'one'} in the channel menu to list it.`}))
-    const hiddenOthers=viewing==='all' && !at && list?.channels?.filter(c=>c.status==='hidden') || []
-    if(hiddenOthers.length) listEl.prepend(el('div',{class:'oa-hint ml-locked',role:'note',text:`You can’t see files in ${hiddenOthers.map(c=>c.name).join(', ')} (server permissions).`}))
+    if(viewing==='all' && !at && list) for(const ch of list.channels){
+      if(ch.status==='hidden' || ch.status==='error') (empty || listEl).prepend(failure({error:ch.error || 'You can’t see files in this room.',detail:ch.detail},ch.name))
+    }
     if(!items.find(e=>e.ref===focusKey)) focusKey=items[0]?.ref ?? null
     const f=focusKey && $('mlRow-'+focusKey)
     if(f){ f.tabIndex=0; listEl.tabIndex=-1 } else listEl.tabIndex=0
@@ -688,7 +704,72 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
       limits.length>0 && el('p',{class:'oa-hint',text:(q?'Only what was listed is searched. ':'')+limits.join(' ')}),
       (clearBtn || upTo) && el('div',{class:'ml-none__acts'},clearBtn,upTo)]
   }
+  async function refreshPartials(){
+    if(!scope || uploading) return
+    const id=scope, state=await api.files('partials',scope).catch(()=>null)
+    if(scope!==id || uploading || !state?.partials) return
+    const prior=new Map(stopped)
+    stopped.clear()
+    for(const p of state.partials){
+      const canResume=p.canResume && prior.get(p.ref)?.canResume!==false
+      stopped.set(p.ref,{...p,canResume,to:{channel:p.channel,folder:p.folder}})
+    }
+    renderTransfers()
+  }
+  window.addEventListener('focus',()=>{ if(shown) void refreshPartials() })
+  function renderTransfers(){
+    const button=(text,onclick,primary=false,disabled=false)=>el('button',{type:'button',class:'oa-btn oa-btn--sm'+(primary?' oa-btn--primary':''),disabled,onclick},text)
+    const card=(p,cause,help,...actions)=>{
+      const fill=el('i'), percent=Math.floor(100*p.have/p.size)
+      fill.style.width=`${percent}%`
+      return el('div',{class:'xfer is-stop'},icon('alertCircle'),el('b',{text:safe(p.name),title:p.label || safe(p.name)}),
+        el('em',{text:`${percent} % · ${bytes(p.have)} of ${bytes(p.size)}`}),el('div',{class:'bar'},fill),
+        cause && el('p',{class:'is-attn',text:cause}),el('p',{text:help}),el('div',{class:'act'},actions))
+    }
+    const rows=[]
+    if(saving) rows.push(el('div',{class:'xfer'},ic('download'),el('b',{text:`Saving ${safe(saving.name)}`}),button('Cancel',()=>ask('cancel',{download:true}))))
+    if(interrupted && !saving){
+      const p=interrupted
+      rows.push(card(p,null,'Nothing was saved to your Downloads yet.',button('Continue download',()=>save(p),true),button('Dismiss',async()=>{
+        const r=await ask('save',{dismiss:p.ref})
+        if(r.dismissed && interrupted===p){ interrupted=null; renderFoot() }
+      })))
+    }
+    if(!uploading) for(const p of [...stopped.values()].reverse()){
+      const name=safe(p.name), place=destText(p.to), local=p.canResume
+      const cause=local?'Upload stopped: the file transfer was interrupted.':`Upload stopped. ${name} changed on this PC since.`
+      const help=local?`Your file hasn’t changed, so it can carry on from ${bytes(p.have)} while you stay connected. Until then others see an incomplete ${name}.`:'Starting again replaces the incomplete copy and starts from 0.'
+      const here=dest()?.channel===p.to.channel && dest()?.folder===p.to.folder
+      rows.push(card(p,cause,here?help:`${place} · ${help}`,
+        button(local?'Continue upload':'Start again',()=>upload(p.ref,undefined,p.to,local?'resume':'restart'),true),
+        button('Delete incomplete file',()=>{
+          const s=sheet(`Delete incomplete ${name}?`)
+          s.body.append(`This removes the incomplete copy from ${place} for everyone. This can’t be undone.`)
+          s.go.textContent='Delete'
+          s.go.onclick=async()=>{
+            s.go.disabled=true
+            const r=await ask('remove',{partial:p.ref,channel:p.to.channel})
+            if(!s.dlg.open) return
+            if(r.error){ s.err.replaceChildren(failure(r)); s.go.disabled=false; return }
+            s.dlg.close(); stopped.delete(p.ref);renderFoot();await scan()
+          }
+          s.dlg.showModal()
+        })))
+    }
+    if(!uploading && shown) for(const e of entries()){
+      const total=facts.get(e.ref)?.stoppedAt
+      if(!(total>e.size) || partialFor(e) || e.reserved) continue
+      const to={channel:e.channel,folder:e.folder}
+      rows.push(card({name:e.name,have:e.size,size:total},'Upload stopped before you reconnected.',
+        `An incomplete ${safe(e.name)} in ${destText(to)} can only be sent again from the start. Choose the file again.`,
+        button('Start again',()=>upload(undefined,undefined,to),true),button('Delete incomplete file',()=>confirmDelete([e])),
+        button('Dismiss',()=>{ const key=keys.get(e.ref); remember(key,{stoppedAt:null}); facts.set(e.ref,local.items[key]); renderTransfers() })))
+      if(rows.length>=16) break
+    }
+    cards.hidden=!rows.length; cards.replaceChildren(...rows)
+  }
   function renderFoot(){
+    renderTransfers()
     resultEl.hidden=!result
     if(result){ foot.hidden=true; return }
     if(transfer){
@@ -702,17 +783,19 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
       foot.replaceChildren(el('span',{class:'ml-foot__msg',text:`Deleting ${deleting.size} ${deleting.size===1?'item':'items'}`}),el('div',{class:'oa-load is-busy'},el('i')))
       foot.hidden=false; return
     }
+    if(footMsg && busy!=='move' && selected.size && !footMsg.relist && !footMsg.errors?.length) footMsg=null
     if(footMsg){
-      foot.replaceChildren(el('span',{class:'ml-foot__msg',text:footMsg.text,title:footMsg.text}),el('div',{class:'ml-foot__acts'},
+      foot.replaceChildren(...(footMsg.errors ?? []).map(r=>failure(r)),el('span',{class:'ml-foot__msg',text:footMsg.text,title:footMsg.text}),el('div',{class:'ml-foot__acts'},
         footMsg.relist && el('button',{type:'button',class:'oa-btn oa-btn--sm',onclick:()=>{ footMsg=null; void scan() }},ic('refresh'),'List again'),
         el('button',{type:'button',class:'oa-btn oa-btn--quiet oa-btn--sm',onclick:()=>{ footMsg=null; renderFoot() }},'Dismiss')))
       foot.hidden=false; return
     }
     const items=deletion([...selected])
     if(!selected.size){ foot.hidden=true; return }
-    const del=el('button',{type:'button',class:'oa-btn',id:'mlDelete',onclick:()=>confirmDelete(items)},ic('trash'),`Delete ${items.length}…`)
+    const move=el('button',{type:'button',class:'oa-btn oa-btn--sm',id:'mlMove',onclick:()=>moveItems(items)},icon('folderOpen'),'Move…')
+    const del=el('button',{type:'button',class:'oa-btn oa-btn--sm',id:'mlDelete',onclick:()=>confirmDelete(items)},ic('trash'),`Delete ${items.length}…`)
     foot.replaceChildren(el('span',{class:'ml-foot__n',text:`${selected.size} selected`}),el('span',{class:'ml-foot__sz',text:bytes(sizeOf(items))}),
-      el('div',{class:'ml-foot__acts'},el('button',{type:'button',class:'oa-btn oa-btn--quiet ml-clear',onclick:()=>clear()},'Clear'),del))
+      el('div',{class:'ml-foot__acts'},el('button',{type:'button',class:'oa-btn oa-btn--quiet ml-clear',onclick:()=>clear()},'Clear'),move,del))
     foot.hidden=false
   }
 
@@ -777,7 +860,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
 
   // ---- scanning (listing only)
   async function scan({keep=false}={}){
-    if(!scope || !viewing || busy==='delete') return false
+    if(!scope || !viewing || busy==='delete' || busy==='move') return false
     const my=++scanGen, mine=gen
     busy='scan'; status='listing'; stale=false
     if(!keep){ result=null; refused.clear() }
@@ -787,7 +870,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     busy=null; relisted=false
     if(r.error){
       if(r.error===GESTURE){ stale=!!list; status=list?(list.entries.length?'ok':'empty'):'idle' }
-      else { status='error'; scanError=r.error }
+      else { status='error'; scanError=r }
       render(); return false
     }
     if(r.cancelled){ status=list?'ok':'idle'; render(); return false }
@@ -796,12 +879,19 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     const ch=r.channels[0]
     if(viewing!=='all' && ch){
       status=ch.status==='locked'?'locked':ch.status==='hidden'?'hidden':ch.status==='error'?'error':r.entries.length?'ok':'empty'
-      wrong=!!ch.wrongPassword; scanError=ch.error || ''
+      wrong=!!ch.wrongPassword; scanError=ch
     }else status=r.entries.length?'ok':'empty'
     selected=new Set(r.entries.filter(e=>prevSel.has(idOf(e))).map(e=>e.ref))
-    await decorate()
-    markUploaded()
+    await Promise.all([decorate(),refreshPartials()])
     if(my!==scanGen || mine!==gen) return false
+    for(const e of entries()){
+      const p=partialFor(e), k=keys.get(e.ref)
+      if(p && k && !facts.get(e.ref)?.stoppedAt){
+        // Store no name, local path, password, transfer ticket or content.
+        remember(k,{stoppedAt:p.size}); facts.set(e.ref,local.items[k])
+      }
+    }
+    markUploaded()
     if(viewer.open) viewer.relist()
     render()
     say.textContent=status==='ok'?`${fileEntries().length} files, ${bytes(sizeOf(fileEntries()))} in ${placeName()}.`:''
@@ -819,10 +909,159 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
   }
   async function unlock(cid,password){
     const r=await ask('password',{channel:cid,password})
-    if(r.error){ status='error'; scanError=r.error; render(); return }
+    if(r.error){ status='error'; scanError=r; render(); return }
     await scan()
   }
 
+  // ---- folder and clash sheets. Native dialogs own tab containment and Esc.
+  const failure=(r,what)=>denial({title:what?`${what}: ${r.error}`:r.error,detail:r.detail,
+    text:[2568,2570].includes(r.detail?.code)?`${serverName || 'This server'} decides who may do this. Ask an admin.`:undefined})
+  function sheet(title,wide=false){
+    const heading=el('h2',{text:title}), body=el('div',{class:'fx-body'}), err=el('div',{class:'fx-error'})
+    const cancel=el('button',{type:'button',class:'oa-btn',onclick:()=>dlg.close()},'Cancel')
+    const go=el('button',{type:'button',class:'oa-btn oa-btn--primary'})
+    const dlg=el('dialog',{class:`ml-dlg fx-sheet${wide?' fx-wide':''}`,'aria-label':title},heading,body,err,el('div',{class:'ml-dlg__acts'},cancel,go))
+    dlg.addEventListener('close',()=>dlg.remove())
+    document.body.append(dlg)
+    return {heading,body,err,cancel,go,dlg}
+  }
+  function newFolder(to){
+    const {body,go,dlg,err}=sheet('New folder')
+    const input=el('input',{type:'text',autocomplete:'off',spellcheck:false,required:true}), hint=el('p',{class:'oa-hint'})
+    const path=el('div',{class:'fx-path'},'In ',roomName(to))
+    for(const p of to.folder.split('/').filter(Boolean)) path.append(icon('chevronRight'),el('span',{text:safe(p)}))
+    const form=el('form',{},el('label',{class:'oa-field'},'Name',el('span',{class:'oa-input'},input)))
+    body.append(path,form,hint)
+    go.textContent='Create'; go.onclick=()=>form.requestSubmit()
+    input.oninput=()=>{
+      const parts=input.value.trim().split('/')
+      hint.textContent=parts.length>1 && parts.every(Boolean)?`Makes ${parts.join(', then ')} inside it.`:'Use / between names to make folders inside folders.'
+      go.disabled=!input.value.trim()
+    }
+    form.onsubmit=async ev=>{
+      ev.preventDefault(); if(go.disabled) return
+      go.disabled=input.disabled=true
+      const r=await ask('mkdir',{...to,name:input.value})
+      if(!dlg.open) return
+      if(r.error){ err.replaceChildren(failure(r)); go.disabled=input.disabled=false; input.focus(); return }
+      dlg.close(); await scan()
+    }
+    input.oninput(); dlg.showModal(); input.focus()
+  }
+  function clashesIn(s,host,to,clashes,label,submit){
+    const choices={}, uploading=host===s.body
+    function show(i){
+      const c=clashes[i], rest=clashes.slice(i+1), where=leaf(to)
+      if(!c){ s.go.textContent=label; s.go.onclick=()=>submit(choices); return }
+      const title=`“${safe(c.name)}” is already in ${where}`
+      if(uploading) s.heading.textContent=title
+      const box=el('div',{class:'fx-options',role:'radiogroup','aria-label':title})
+      const all=el('input',{type:'checkbox'}), group=crypto.randomUUID()
+      let chosen='keep'
+      function update(){
+        all.disabled=chosen==='replace' && rest.some(x=>!x.replace || x.folder!==c.folder)
+        if(all.disabled) all.checked=false
+        s.go.textContent=rest.length && !all.checked?'Next':label
+      }
+      function option(key,text,sub){
+        const r=el('input',{type:'radio',name:group,value:key,checked:key===chosen})
+        r.onchange=()=>{ chosen=key; update() }
+        box.append(el('label',{},r,el('span',{},el('b',{text}),sub && el('small',{text:sub}))))
+      }
+      option('keep','Keep both',`${uploading?'Uploads':'Moves'} as “${safe(c.alt)}”.`)
+      if(c.replace) option('replace',`Replace the one in ${where}`,c.folder?'That folder and everything in it will be deleted. This can’t be undone.':'Its old copy is deleted. This can’t be undone.')
+      option('leave',uploading?'Leave it on this PC':'Leave it where it is',uploading?'Skip this file.':null)
+      host.replaceChildren()
+      if(!uploading) host.append(denial({title,text:'Moving it there would replace that copy on the server for everyone.'}))
+      host.append(box)
+      if(rest.length) host.append(el('label',{class:'fx-all'},all,`Do this for the other ${rest.length} ${rest.length===1?'clash':'clashes'}`))
+      all.onchange=update; update()
+      s.go.onclick=()=>{
+        choices[c.ref]=chosen
+        if(all.checked) for(const x of rest) choices[x.ref]=chosen
+        if(rest.length && !all.checked) show(i+1)
+        else submit(choices)
+      }
+      if(i) box.querySelector('input').focus()
+    }
+    show(0)
+  }
+  function moveItems(items){
+    if(!items.length || busy) return
+    const source=items[0].channel, refs=items.map(i=>i.ref)
+    if(items.some(i=>i.channel!==source)) return notify('Move items from one room at a time.')
+    const s=sheet(`Move ${noun(items)}`,true), {body,go,dlg,err}=s
+    const tree=el('div',{class:'fx-tree',role:'listbox','aria-label':'Move to'}), review=el('div',{class:'fx-review'})
+    body.append(tree,review); go.textContent='Move'; go.disabled=true
+    const folders=new Map(), rooms=[source,...channels().map(c=>c.id).filter(id=>id!==source)]
+    for(const e of entries()) if(e.kind==='folder' && !e.reserved){
+      if(!folders.has(e.channel)) folders.set(e.channel,[])
+      folders.get(e.channel).push(pathOf(e))
+    }
+    let chosen, checking=0
+    function draw(){
+      const prev=tree.scrollTop
+      tree.replaceChildren()
+      for(const channel of rooms){
+        const paths=folders.get(channel) ?? []
+        for(const folder of ['/',...paths.sort()]){
+          const to={channel,folder}, current=channel===source
+          const same=current && items.every(i=>i.folder===folder)
+          const self=current && items.some(i=>i.kind==='folder' && (folder===pathOf(i) || folder.startsWith(pathOf(i)+'/')))
+          const note=same?'these files are here':self?'inside itself':folder==='/'?(current?'this room':'another room'):''
+          const active=chosen?.channel===channel && chosen.folder===folder
+          const b=el('button',{type:'button',role:'option',disabled:same||self,'aria-selected':String(active),title:destText(to),'data-folder':folder,
+            onclick:()=>choose(to)},icon(folder==='/' && paths.length?'folderOpen':'folder'),el('span',{text:leaf(to)}),note && el('small',{text:note}))
+          b.style.paddingInlineStart=`${8+Math.min(6,folder==='/'?0:folder.split('/').length-1)*20}px`
+          tree.append(b)
+        }
+      }
+      tree.scrollTop=prev
+      const active=tree.querySelector('[aria-selected=true]')
+      active?.focus({preventScroll:true}); active?.scrollIntoView({block:'nearest'})
+    }
+    tree.onkeydown=e=>{
+      const rows=[...tree.querySelectorAll('button:enabled')], i=rows.indexOf(e.target)
+      const n={ArrowDown:i+1,ArrowUp:i-1,Home:0,End:rows.length-1}[e.key]
+      if(n!==undefined){ e.preventDefault(); rows[n]?.focus() }
+    }
+    async function choose(to){
+      chosen=to; const turn=++checking
+      review.replaceChildren(); err.replaceChildren(); go.disabled=true; go.textContent='Checking…'; draw()
+      if(!folders.has(to.channel)){
+        const r=await ask('scan',{foldersFor:to.channel})
+        if(!dlg.open || turn!==checking) return
+        if(r.error){
+          go.textContent='Move'; err.append(failure(r))
+          if(r.detail?.code===781){
+            const pw=el('input',{type:'password',autocomplete:'off',placeholder:'Channel password','aria-label':'Channel password'})
+            const form=el('form',{class:'ml-pw'},el('span',{class:'oa-input'},pw),el('button',{type:'submit',class:'oa-btn'},'List files'))
+            form.onsubmit=async ev=>{ ev.preventDefault();const result=await ask('password',{channel:to.channel,password:pw.value});pw.value='';if(turn!==checking || !dlg.open) return;if(result.error) err.prepend(failure(result));else void choose(to) }
+            err.append(form);pw.focus()
+          }
+          return
+        }
+        folders.set(to.channel,r.folders); draw()
+      }
+      const plan=await ask('move',{refs,to,check:true})
+      if(!dlg.open || turn!==checking) return
+      if(plan.error){ go.textContent='Move';err.append(failure(plan));return }
+      go.disabled=false
+      clashesIn(s,review,to,plan.clashes,`Move to ${leaf(to)}`,async choices=>{
+        dlg.close(); const mine=gen
+        busy='move'; footMsg={text:'Moving…'}; render()
+        const r=await ask('move',{refs,to,plan:plan.plan,choices})
+        if(mine!==gen) return
+        busy=null; selected.clear(); const refreshed=await scan()
+        if(mine!==gen) return
+        const failed=r.skipped?.filter(x=>!x.left) ?? []
+        const text=r.error?'':`Moved ${r.moved} of ${items.length} to ${destText(to)}.`
+        footMsg={text,relist:!refreshed,errors:r.error?[r]:failed.map(x=>({error:`${safe(x.name)}: ${x.reason}`,detail:x.detail}))}
+        render(); say.textContent=text
+      })
+    }
+    draw(); dlg.showModal()
+  }
   // ---- delete: confirm, send, reconcile, re-list
   const confirmDlg=el('dialog',{class:'ml-dlg',id:'mlConfirm',role:'alertdialog','aria-labelledby':'mlConfirmTitle','aria-describedby':'mlConfirmBody'})
   document.body.append(confirmDlg)
@@ -879,21 +1118,19 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     if(mine!==gen) return
     deleting.clear(); busy=null
     if(r.error){
-      result={error:r.error,retry:items.map(idOf),place:items[0]?.channelName}
+      result={error:r.error,detail:r.detail,retry:items.map(idOf),place:items[0]?.channelName}
       render(); renderResult(); return
     }
     const gone=[], failed=[]
     for(const c of r.channels){
       for(const ref of c.gone) gone.push(before.get(ref))
-      for(const f of c.failed) failed.push({e:before.get(f.ref),error:f.error})
+      for(const f of c.failed) failed.push({e:before.get(f.ref),error:f.error,detail:f.detail})
     }
     const deletedRefs=new Set(r.channels.flatMap(c=>c.deleted))
-    const perm=failed.filter(f=>/permission/i.test(f.error))
     for(const f of failed) if(f.e) refused.set(idOf(f.e),/permission/i.test(f.error)?'Not deleted: no permission here':`Not deleted: ${f.error}`)
-    result={deleted:r.deleted,gone,failed,perm,freed:r.freed,asked:items.length,place:[...new Set(items.map(e=>e.channelName))].join(', '),
+    result={deleted:r.deleted,gone,failed,freed:r.freed,asked:items.length,
       retry:failed.filter(f=>!/permission/i.test(f.error)).map(f=>idOf(f.e)),
       flood:failed.some(f=>/limiting requests/i.test(f.error))}
-    if(perm.length) for(const c of r.channels) if(c.failed.some(f=>/permission/i.test(f.error))) result.denied=c.channelName
     // The re-list is what the server holds now; without a fresh gesture the
     // rows the server confirmed gone are dropped from this list instead.
     selected=new Set([...selected].filter(ref=>!deletedRefs.has(ref) && !gone.some(g=>g?.ref===ref)))
@@ -932,21 +1169,20 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
       return b
     }
     if(r.error){
-      kids.push(el('div',{class:'ml-result__big'},el('b',{text:'Nothing deleted'})),el('p',{class:'oa-err'},ic('circle-alert'),r.error))
+      kids.push(el('div',{class:'ml-result__big'},el('b',{text:'Nothing deleted'})),failure(r))
       if(r.retry?.length) acts.append(retry(`Retry ${r.retry.length}`,r.retry))
     }else{
       const big=r.deleted?el('div',{class:'ml-result__big'},el('b',{text:`Freed ${bytes(r.freed)}`}),el('span',{text:`Deleted ${r.deleted} of ${r.asked} ${r.asked===1?'item':'items'}`}))
         :el('div',{class:'ml-result__big'},el('b',{text:'Nothing deleted'}),el('span',{text:r.gone.length?`${r.gone.length} already gone`:''}))
       kids.push(big)
       for(const g of r.gone) if(g) kids.push(el('p',{},el('b',{text:safe(g.name)}),' was already gone. Someone else deleted or renamed it before your delete reached the server.'))
-      if(r.perm.length) kids.push(el('p',{class:'oa-err'},ic('circle-alert'),r.perm.length===r.asked
-        ?`The server didn’t let you delete files in ${r.denied} (permission). ${r.asked===1?'The file is':`All ${r.asked} items are`} still there.`
-        :`The server didn’t let you delete ${r.perm.length} ${r.perm.length===1?'item':'items'} in ${r.denied} (permission). ${r.perm.length===1?'It is':'They are'} still there.`))
-      const other=r.failed.filter(f=>!/permission/i.test(f.error))
-      if(other.length){
-        if(r.flood) kids.push(el('p',{class:'oa-err'},ic('circle-alert'),`The server asked Soundstage to slow down. ${other.map(f=>safe(f.e?.name ?? '')).join(', ')} ${other.length===1?'wasn’t':'weren’t'} deleted.`))
-        else if(other.some(f=>/connect/i.test(f.error))) kids.push(el('p',{class:'oa-err'},ic('circle-alert'),`The connection dropped before the other ${other.length}. They’re still on the server.`))
-        else for(const f of other) kids.push(el('p',{class:'oa-err'},ic('circle-alert'),`${safe(f.e?.name ?? 'A file')}: ${f.error}`))
+      const seen=new Set()
+      for(const f of r.failed){
+        const key=JSON.stringify([f.error,f.detail])
+        if(!seen.has(key)) kids.push(failure(f))
+        seen.add(key)
+      }
+      if(r.retry.length){
         acts.append(r.flood?retry('Try again',r.retry,2600):retry(`Retry ${r.retry.length}`,r.retry))
       }
     }
@@ -961,37 +1197,52 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
   function clearDrop(){ if(drop?.ref) discard(drop.ref); drop=null; dropCard.hidden=true; renderSpace() }
   function clearAsk(){ if(pending?.op==='upload' && pending.ref) discard(pending.ref); pending=null; askCard.hidden=true }
   function notify(text,relist=false){ if(!shown) return warn(text); footMsg={text,relist}; renderFoot() }
-  function promptPassword(ref,failed,to){
+  function promptPassword(ref,failed,to,op){
     clearAsk()
-    pending={op:'upload',ref,to}
+    pending={op,ref,to}
     const input=el('input',{type:'password',maxLength:256,autocomplete:'off',required:true,'aria-label':'Channel password'})
     askCard.replaceChildren(el('h3',{text:`Uploading to ${destText(to)} needs the channel password`}),
       el('div',{class:'ml-pw'},el('span',{class:'oa-input'},input),el('button',{class:'oa-btn oa-btn--primary',type:'submit'},ref?'Upload':'Choose file…')),
-      failed?el('p',{class:'oa-err',role:'alert'},ic('circle-alert'),'Incorrect channel password. Try again.'):'',
+      failed?failure({error:'Incorrect channel password. Try again.',detail:failed}):'',
       el('p',{text:'Used for this upload only. Soundstage doesn’t save it.'}),
       el('div',{class:'acts'},el('button',{type:'button',class:'oa-btn oa-btn--quiet oa-btn--sm',onclick:()=>{ clearAsk(); notify('Cancelled. Nothing was sent.') }},'Cancel')))
-    askCard.onsubmit=e=>{ e.preventDefault(); const p=pending, pw=input.value; input.value=''; if(!p) return; pending=null; askCard.hidden=true; void upload(p.ref,pw,p.to) }
+    askCard.onsubmit=e=>{ e.preventDefault(); const p=pending, pw=input.value; input.value=''; if(!p) return; pending=null; askCard.hidden=true; void upload(p.ref,pw,p.to,p.op) }
     askCard.hidden=false
     input.focus()
   }
   let lateUpload=null   // a name uploaded while the list could not be re-read
-  async function upload(ref,password,to=dest()){
+  async function upload(ref,password,to=dest(),op='upload'){
     if(!scope || uploading || transfer || !to || reserved(to)) return
     // The picker opens first, in this press; the column follows.
     const id=scope, mine=gen
-    uploading=true; footMsg=null
-    const answer=api.files('upload',id,ref,password,to), place=destText(to)
+    uploading=true; footMsg=null; result=null
+    const answer=api.files(op,id,ref,password,to), place=destText(to)
     if(!shown) layout.show(true)
     renderSpace(); renderFoot()
     let r
     try { r=await answer } catch { r={error:'File request failed. Try again.'} }
     if(scope!==id || mine!==gen) return
     uploading=false; transfer=null
-    if(r.needsPassword){ render(); return promptPassword(ref,password!==undefined,to) }
-    if(r.error) notify(r.error)
-    else if(r.cancelled) notify(r.picker?'Cancelled. Nothing was sent.':'Upload cancelled. List again to check for a partial file. Ask a channel admin to remove it before retrying.',!r.picker)
+    if(r.needsPassword){ render(); return promptPassword(ref,password!==undefined && (r.detail || true),to,op) }
+    if(r.clashes){
+      const s=sheet('Upload files')
+      s.cancel.textContent='Cancel upload'
+      s.dlg.onclose=()=>{ if(s.dlg.returnValue!=='send') discard(r.ref) }
+      clashesIn(s,s.body,to,r.clashes,'Continue',choices=>{ s.dlg.close('send'); void upload(r.ref,password,{...to,choices}) })
+      render(); s.dlg.showModal(); return
+    }
+    if(op!=='upload') stopped.delete(ref)
+    if(r.partial){
+      stopped.set(r.partial.ref,{...r.partial,to:{channel:to.channel,folder:to.folder}})
+      while(stopped.size>16) stopped.delete(stopped.keys().next().value)
+      await scan()
+    }else if(r.error){
+      footMsg={errors:[r],text:r.sent?`Uploaded ${r.sent} before stopping.`:'',relist:true}
+      if(!shown) warn(r.error)
+    }else if(r.skipped) notify('Upload skipped.')
+    else if(r.cancelled) notify(r.picker?'Cancelled. Nothing was sent.':'Upload stopped. List again to check for a partial file.',!r.picker)
     else {
-      const name=r.name, text=`Uploaded ${safe(name)} to ${place}.`
+      const name=r.name, text=`Uploaded ${r.count?`${r.count} files`:safe(name)} to ${place}.`
       // Show it where it went (a drop on the chat may be another channel's).
       if(viewing!==to.channel && viewing!=='all'){ viewing=to.channel; at=null; list=null }
       lateUpload={name,...to}
@@ -1139,8 +1390,8 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     const who=(v.closest('.ss-tile')?.querySelector('.ss-name')?.textContent || '').split(' · ')[0].trim()
     return who || 'The live stream'
   }
-  function stageMessage({icon:name,plain=true,title,text,acts=[],load}){
-    const box=el('div',{class:'oa-tilemsg'+(plain?' ml-plain':'')},name?ic(name):null,el('b',{text:title}),text?el('p',{text}):null,load??null,acts.length?el('div',{class:'acts'},acts):null)
+  function stageMessage({icon:name,plain=true,title,text,detail,acts=[],load}){
+    const box=el('div',{class:'oa-tilemsg'+(plain?' ml-plain':'')},name?ic(name):null,el('b',{text:title}),detail?failure({error:text,detail}):text?el('p',{text}):null,load??null,acts.length?el('div',{class:'acts'},acts):null)
     msg.replaceChildren(box)
     msg.hidden=false
     return box
@@ -1208,7 +1459,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     for(let at=start;at<end;){
       const stop=Math.min(end,at+CHUNK)
       const r=await ask('read',{ref,start:at,end:stop})
-      if(r.error) throw new Error(r.error)
+      if(r.error) throw Object.assign(new Error(r.error),{detail:r.detail})
       out.set(r.bytes,at-start); at=stop
     }
     return out
@@ -1271,7 +1522,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     progress(0)
     const p=await ask('preview',e.ref)
     if(mine!==viewer.seq) return
-    if(p.error){ return stageMessage({icon:'circle-alert',plain:false,title:'This file didn’t open',text:p.error,acts:[wallBtn(viewer.live?'Back to live stream':'Close file',()=>closeViewer())]}) }
+    if(p.error){ return stageMessage({icon:'circle-alert',plain:false,title:'This file didn’t open',text:p.error,detail:p.detail,acts:[wallBtn(viewer.live?'Back to live stream':'Close file',()=>closeViewer())]}) }
     if(p.mode==='none'){ return stageMessage({icon:'file',title:'This file can’t be shown here',text:p.reason,acts:[wallBtn('Save to this PC',()=>save())]}) }
     viewer.preview=p
     try {
@@ -1300,7 +1551,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
       return await showMedia({url:p.url,type,mine,e})
     } catch (err) {
       if(mine!==viewer.seq) return
-      stageMessage({icon:'circle-alert',plain:false,title:'This file didn’t open',text:String(err?.message || err).slice(0,200),acts:[wallBtn('Save to this PC',()=>save()),wallBtn(viewer.live?'Back to live stream':'Close file',()=>closeViewer(),false)]})
+      stageMessage({icon:'circle-alert',plain:false,title:'This file didn’t open',text:String(err?.message || err).slice(0,200),detail:err?.detail,acts:[wallBtn('Save to this PC',()=>save()),wallBtn(viewer.live?'Back to live stream':'Close file',()=>closeViewer(),false)]})
     }
   }
   async function showImage(blob,mine){
@@ -1455,15 +1706,28 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
       getSize:()=>e.size})
   }
   function currentRef(){ return entries().find(x=>idOf(x)===viewer.id)?.ref ?? null }
-  async function save(){
-    const ref=currentRef()
+  async function save(part){
+    if(saving) return
+    const entry=part?.entry ?? viewer.entry, ref=part?{resume:part.ref}:currentRef()
     if(!ref){ vhint.textContent='List again, then save.'; return }
-    const r=await ask('save',ref)
-    if(r.cancelled) return
-    if(r.error){ vhint.textContent=r.error; return }
-    noteLocal(viewer.entry,{on:'saved'})
-    vhint.textContent=`Saved ${safe(r.name)} on this PC, ${bytes(r.size)}`
-    renderList()
+    if(interrupted && !part){ layout.show(true); cards.querySelector('button')?.focus();return }
+    saving=entry; footMsg=null; result=null; renderFoot()
+    const mine=gen, r=await ask('save',ref)
+    if(mine!==gen) return
+    saving=null; interrupted=r.partial?{...r.partial,entry}:null
+    if(r.error || interrupted){
+      if(!shown) layout.show(true)
+      if(r.error && (!interrupted || r.detail)) footMsg={text:'',errors:[r]}
+      if(viewer.entry===entry) vhint.textContent=r.error || 'Download stopped.'
+    }else if(!r.cancelled){
+      const current=entries().find(e=>idOf(e)===idOf(entry))
+      if(current && keys.has(current.ref)) noteLocal(current,{on:'saved'})
+      const text=`Saved ${safe(r.name)} on this PC, ${bytes(r.size)}`
+      if(viewer.entry===entry) vhint.textContent=text
+      else notify(text)
+      renderList()
+    }
+    renderFoot()
   }
   saveBtn.onclick=()=>save()
   delBtn.onclick=()=>{
@@ -1513,7 +1777,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
       if(!viewing) viewing=here?.id ?? null
       // Opening Files is the user's press: list now (listing only).
       if(!list && busy!=='scan' && viewing) void scan()
-      else render()
+      else { render(); void refreshPartials() }
       if(!column.contains(document.activeElement)) listEl.focus({preventScroll:true})
     }
     if(!shown && was){ menuEl?.hidePopover?.() }
@@ -1547,6 +1811,8 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     clearDrop(); clearAsk(); mark()
     menuEl?.hidePopover?.()
     if(confirmDlg.open) confirmDlg.close()
+    for(const dlg of document.querySelectorAll('dialog.fx-sheet[open]')) dlg.close()
+    stopped.clear(); interrupted=saving=null; scanError=null
     scope=null; here=null; viewing=null; list=null; status='idle'; selected.clear(); result=null; refused.clear(); noted.clear(); deleting.clear()
     busy=null; transfer=null; uploading=false; footMsg=null; lateUpload=null; facts.clear(); keys.clear(); note.hidden=true; kind='all'; sort='size'
     at=null; query=''; findInput.value=''
