@@ -69,9 +69,9 @@ export function createMicTest({voice,hold=async()=>null,context=()=>({connected:
     if(!on){ meter.style.setProperty('--level',0); meter.classList.remove('open','sending'); meter.setAttribute('aria-valuenow','-60'); meter.setAttribute('aria-valuetext','Not testing') }
   }
   function explain(node,[before,strong,tail]){
-    const key=before+strong+tail
-    if(node.dataset.said===key) return
-    node.dataset.said=key
+    const words=before+strong+tail
+    if(node.dataset.said===words) return
+    node.dataset.said=words
     node.querySelector('small').replaceChildren(before,Object.assign(document.createElement('strong'),{textContent:strong}),tail)
   }
   function choose(kind){
