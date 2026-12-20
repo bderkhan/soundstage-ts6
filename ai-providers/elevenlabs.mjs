@@ -7,7 +7,8 @@
 // The key goes in the xi-api-key header only; the conversation socket uses
 // the documented signed URL, accepted only on this credential's own host.
 import {ProviderError, closeKind, fail, json, request} from './endpoints.mjs'
-import {openWithProbe, pcmFrom64} from './realtime.mjs'
+import {frames, rateOf} from './pcm.mjs'
+import {openWithProbe} from './realtime.mjs'
 import {gaSession, gaUpdate} from './openai.mjs'
 
 const auth = key => ({'xi-api-key': key})
@@ -90,10 +91,11 @@ export async function createConvai({t, key, agentId, signal, onAudio, onText, on
   if (!t.origins.has(u.origin) || u.username || u.password) fail(t.provider, 'redirect')
   const ws = await openWithProbe(t, u.href, {signal}, () => models({t, key}))
   let closed = false, rateOut = RATE, lastEvent = -1, dropUpTo = -1, speaking = false, quiet, started = performance.now(), inSamples = 0
+  const carry = frames()
   const send = m => { if (!closed && ws.readyState === 1) ws.send(JSON.stringify(m)) }
   const close = () => { if (closed) return; closed = true; clearTimeout(quiet); try { ws.close(1000) } catch {} }
   signal?.addEventListener('abort', close, {once: true})
-  const finish = () => { if (!speaking) return; speaking = false; onEvent('done', {status: 'completed'}) }
+  const finish = () => { if (!speaking) return; speaking = false; carry.reset(); onEvent('done', {status: 'completed'}) }
   ws.addEventListener('close', event => { closed = true; clearTimeout(quiet); onEvent('usage', {minutes: (performance.now() - started) / 60000, audioIn: inSamples / RATE}); onEvent('closed', closeKind(event.code)) })
   ws.addEventListener('message', ({data}) => {
     let m
@@ -101,7 +103,7 @@ export async function createConvai({t, key, agentId, signal, onAudio, onText, on
     switch (m?.type) {
       case 'conversation_initiation_metadata': {
         const format = String(m.conversation_initiation_metadata_event?.agent_output_audio_format ?? FORMAT)
-        rateOut = Number(/^pcm_(\d{4,5})$/.exec(format)?.[1]) || RATE
+        rateOut = rateOf(/^pcm_(\d+)$/.exec(format)?.[1]) ?? RATE
         break
       }
       case 'ping': send({type: 'pong', event_id: m.ping_event?.event_id}); break
@@ -110,7 +112,8 @@ export async function createConvai({t, key, agentId, signal, onAudio, onText, on
         if (Number.isFinite(id)) { lastEvent = Math.max(lastEvent, id); if (id <= dropUpTo) break }
         if (typeof m.audio_event?.audio_base_64 !== 'string') break
         speaking = true
-        onAudio(pcmFrom64(m.audio_event.audio_base_64), rateOut)
+        const pcm = carry.base64(m.audio_event.audio_base_64)
+        if (pcm.length) onAudio(pcm, rateOut)
         clearTimeout(quiet); quiet = setTimeout(finish, 700)
         break
       }
@@ -119,7 +122,7 @@ export async function createConvai({t, key, agentId, signal, onAudio, onText, on
       case 'interruption': {
         const id = Number(m.interruption_event?.event_id)
         if (Number.isFinite(id)) dropUpTo = Math.max(dropUpTo, id)
-        clearTimeout(quiet)
+        clearTimeout(quiet); carry.reset()
         if (speaking) { speaking = false; onEvent('interrupted', {eventId: id}) }
         break
       }
@@ -143,7 +146,7 @@ export async function createConvai({t, key, agentId, signal, onAudio, onText, on
       const was = speaking
       dropUpTo = Math.max(dropUpTo, lastEvent)
       speaking = false
-      clearTimeout(quiet)
+      clearTimeout(quiet); carry.reset()
       send({type: 'user_activity'})
       return was
     },
@@ -176,12 +179,15 @@ export async function openScribe({t, key, model = STT_LIVE, signal, onTranscript
 }
 
 // Multi-context TTS: one socket, one context per reply; barge-in closes the
-// context and its late audio is dropped.
+// context and its late audio is dropped. auto_mode: whole sentences are sent,
+// so none waits for the server's 120-character buffer. inactivity_timeout:
+// the longest allowed, so a pause in the talk does not cost a reconnect.
 export async function openTts({t, key, voiceId, model = TTS, signal, onAudio, onEvent}) {
-  const url = `${t.ws}/v1/text-to-speech/${encodeURIComponent(voiceId)}/multi-stream-input?model_id=${encodeURIComponent(model)}&output_format=${FORMAT}`
+  const url = `${t.ws}/v1/text-to-speech/${encodeURIComponent(voiceId)}/multi-stream-input?model_id=${encodeURIComponent(model)}&output_format=${FORMAT}&auto_mode=true&inactivity_timeout=180`
   const ws = await openWithProbe(t, url, {headers: auth(key), signal}, () => models({t, key}))
   let closed = false, chars = 0
-  const live = new Set(), dead = new Set()
+  // Open contexts, each with its own byte carry.
+  const live = new Map()
   const send = m => { if (!closed && ws.readyState === 1) ws.send(JSON.stringify(m)) }
   signal?.addEventListener('abort', () => { closed = true; try { ws.close(1000) } catch {} }, {once: true})
   ws.addEventListener('close', event => { closed = true; onEvent?.('closed', closeKind(event.code)) })
@@ -189,22 +195,22 @@ export async function openTts({t, key, voiceId, model = TTS, signal, onAudio, on
     let m
     try { m = JSON.parse(String(data)) } catch { return }
     const id = m?.contextId ?? m?.context_id
-    if (dead.has(id)) return
-    if (typeof m?.audio === 'string' && m.audio) onAudio(pcmFrom64(m.audio), RATE, id)
+    if (!live.has(id)) return
+    if (typeof m?.audio === 'string' && m.audio) { const pcm = live.get(id).base64(m.audio); if (pcm.length) onAudio(pcm, RATE, id) }
     if (m?.isFinal || m?.is_final) { live.delete(id); onEvent?.('contextDone', id) }
   })
   return {
     rate: RATE,
     get chars() { return chars },
     speak(id, text) {
-      if (!live.has(id)) { live.add(id); send({text: ' ', context_id: id}) }
+      if (!live.has(id)) { live.set(id, frames()); send({text: ' ', context_id: id}) }
       chars += text.length
       send({text: text.endsWith(' ') ? text : text + ' ', context_id: id})
     },
     flush(id) { send({context_id: id, flush: true}) },
     // Frees a finished context (late audio for it is ignored).
-    end(id) { if (live.delete(id)) { dead.add(id); send({context_id: id, close_context: true}) } },
-    cancel(id) { if (live.delete(id)) { dead.add(id); send({context_id: id, close_context: true}) } },
+    end(id) { if (live.delete(id)) { send({context_id: id, close_context: true}) } },
+    cancel(id) { if (live.delete(id)) { send({context_id: id, close_context: true}) } },
     close() { if (!closed) { send({close_socket: true}); closed = true; try { ws.close(1000) } catch {} } },
     get closed() { return closed },
   }

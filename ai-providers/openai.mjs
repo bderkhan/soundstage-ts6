@@ -4,8 +4,9 @@
 // speak": pipeline text-to-speech through a Realtime session, which replaces
 // /v1/audio/speech's gpt-4o-mini-tts / tts-1* (shut down 2027-01-06).
 // Bodies never carry `user`, `metadata` or `safety_identifier` fields.
-import {bodyChunks, closeKind, fail, json, request, sse} from './endpoints.mjs'
-import {openWithProbe, pcmFrom64} from './realtime.mjs'
+import {ProviderError, closeKind, fail, json, request, sse} from './endpoints.mjs'
+import {frames, pcmBody} from './pcm.mjs'
+import {errorKind, openWithProbe, sessionRate} from './realtime.mjs'
 
 export const auth = key => ({Authorization: `Bearer ${key}`})
 
@@ -115,18 +116,12 @@ export async function transcribe({t, key, model, pcm, rate, signal, path = '/v1/
   const body = await json(t, `${t.http}${path}`, {method: 'POST', headers, body: form, signal, timeoutMs: 30000})
   return typeof body?.text === 'string' ? body.text.slice(0, 4000) : fail(t.provider, 'bad')
 }
-// POST /v1/audio/speech response_format pcm → 24 kHz s16le mono chunks
-// (OpenAI-compatible servers, and OpenAI's legacy TTS models until retired).
+// POST /v1/audio/speech response_format pcm → s16le mono chunks, 24 kHz
+// unless the server says otherwise or answers with a WAV (OpenAI-compatible
+// servers, and OpenAI's legacy TTS models until retired).
 export async function speech({t, key, model, voice, input, signal, onPcm, path = '/v1/audio/speech', headers = key ? auth(key) : {}}) {
   const response = await request(t, `${t.http}${path}`, {method: 'POST', headers: {...headers, 'Content-Type': 'application/json'}, body: JSON.stringify({model, voice, input, response_format: 'pcm'}), signal})
-  let odd = null
-  try {
-    for await (let chunk of bodyChunks(t, response, signal)) {
-      if (odd) { chunk = Buffer.concat([odd, chunk]); odd = null }
-      if (chunk.length & 1) { odd = Buffer.from(chunk.subarray(chunk.length - 1)); chunk = chunk.subarray(0, chunk.length - 1) }
-      if (chunk.length) onPcm(new Int16Array(Uint8Array.from(chunk).buffer), 24000)
-    }
-  } finally { response.release() }
+  await pcmBody(t, response, {signal, onPcm})
 }
 
 // Realtime GA: 24 kHz PCM both ways, manual turns (turn_detection null),
@@ -152,42 +147,102 @@ export function realtime({t, key, model, voice, instructions, transcribeModel = 
 
 // "Realtime-mini speak": one Realtime session per pipeline, text in, audio
 // out. Each piece is an out-of-band response (conversation "none"), so
-// nothing accumulates in a server-side conversation. Billed per response.
+// nothing accumulates in a server-side conversation and several may be made at
+// once (response.create docs); the pipeline puts them in order. A server that
+// refuses a second running response gets them one by one. Billed per response.
+const SPEAK_PARALLEL = 3
+// A piece without a single event for this long will not come.
+const SPEAK_STALL_MS = 20000
 export async function realtimeSpeaker({t, key, model, voice, signal, onEvent, url, headers}) {
   const ws = await openWithProbe(t, url ?? `${t.ws}/v1/realtime?model=${encodeURIComponent(model)}`, {headers: headers ?? auth(key), signal}, () => models({t, key}), model)
-  let closed = false, current = null, chars = 0
+  let closed = false, closedByUs = false, chars = 0, parallel = SPEAK_PARALLEL, rate = 24000, ids = 0
+  // Pieces: waiting to be sent, sent (response.created comes back in order),
+  // and running by response id.
+  const queue = [], sent = [], running = new Map()
   const send = m => { if (!closed && ws.readyState === 1) ws.send(JSON.stringify(m)) }
-  const close = () => { if (closed) return; closed = true; try { ws.close(1000) } catch {} }
+  const every = () => [...queue, ...sent, ...running.values()]
+  const drop = error => { const list = every(); queue.length = sent.length = 0; running.clear(); for (const p of list) p.done(error) }
+  const close = () => { if (closed) return; closed = closedByUs = true; try { ws.close(1000) } catch {} drop() }
   signal?.addEventListener('abort', close, {once: true})
-  ws.addEventListener('close', event => { closed = true; current?.done(); onEvent?.('closed', closeKind(event.code)) })
+  const pump = () => {
+    while (!closed && queue.length && sent.length + running.size < parallel) {
+      const p = queue.shift()
+      sent.push(p)
+      p.alive()
+      send({type: 'response.create', event_id: p.id, response: {conversation: 'none', output_modalities: ['audio'], input: [{type: 'message', role: 'user', content: [{type: 'input_text', text: p.text}]}]}})
+    }
+  }
+  const only = () => running.size === 1 ? running.values().next().value : null
+  ws.addEventListener('close', event => { closed = true; if (!closedByUs) drop(new ProviderError(t.provider, 'down')); onEvent?.('closed', closeKind(event.code)) })
   ws.addEventListener('message', ({data}) => {
     let e
     try { e = JSON.parse(String(data)) } catch { return }
-    if (!current) return
-    if ((e.type === 'response.output_audio.delta' || e.type === 'response.audio.delta') && typeof e.delta === 'string') current.onPcm(pcmFrom64(e.delta), 24000)
-    else if (e.type === 'response.done' || (e.type === 'error' && !/cancel/i.test(String(e.error?.code ?? '')))) current.done()
+    switch (e?.type) {
+      case 'session.updated': rate = sessionRate(e.session) ?? rate; break
+      case 'response.created': {
+        const p = sent.shift()
+        if (!p) break
+        p.response = e.response?.id; p.alive()
+        running.set(p.response, p)
+        if (p.over) send({type: 'response.cancel', response_id: p.response})
+        break
+      }
+      case 'response.output_audio.delta': case 'response.audio.delta': {
+        const p = running.get(e.response_id) ?? only()
+        if (!p || p.over || typeof e.delta !== 'string') break
+        p.alive()
+        const pcm = p.carry.base64(e.delta)
+        if (pcm.length) p.onPcm(pcm, rate)
+        break
+      }
+      case 'response.done': {
+        const p = running.get(e.response?.id) ?? only()
+        if (!p) break
+        running.delete(p.response)
+        const why = e.response?.status_details?.error
+        p.done(e.response?.status === 'failed' ? new ProviderError(t.provider, errorKind(String(why?.code ?? why?.type ?? ''))) : null)
+        pump()
+        break
+      }
+      case 'error': {
+        const code = String(e.error?.code ?? e.error?.type ?? '')
+        if (/cancel/i.test(code)) break
+        // A refused response.create names our event; without a name it is the oldest one.
+        const at = e.error?.event_id ? sent.findIndex(p => p.id === e.error.event_id) : 0
+        const p = sent[at]
+        if (!p) break
+        sent.splice(at, 1)
+        if (/already_has_active_response/i.test(code) && running.size + sent.length) { parallel = 1; queue.unshift(p); break }
+        p.done(new ProviderError(t.provider, errorKind(code)))
+        pump()
+      }
+    }
   })
   send({type: 'session.update', session: {type: 'realtime', instructions: 'You are a text-to-speech voice. Read the user text aloud exactly as written, with natural prosody. Never add, answer or comment.', output_modalities: ['audio'],
     audio: {output: {format: {type: 'audio/pcm', rate: 24000}, ...(voice ? {voice} : {})}}}})
-  // Pieces are spoken one at a time, in order.
-  let chain = Promise.resolve()
   return {
-    rate: 24000,
+    get rate() { return rate },
     get chars() { return chars },
+    // Resolves when the piece is complete (or aborted); pieces may overlap.
     speak(text, onPcm, pieceSignal) {
-      const run = () => new Promise(resolve => {
-        if (closed || pieceSignal?.aborted) return resolve()
+      return new Promise((resolve, reject) => {
+        if (pieceSignal?.aborted || closedByUs) return resolve()
+        if (closed) return reject(new ProviderError(t.provider, 'down'))
         chars += text.length
-        const piece = {onPcm, done: () => { if (current === piece) current = null; pieceSignal?.removeEventListener('abort', stop); resolve() }}
-        const stop = () => { if (current === piece) send({type: 'response.cancel'}); piece.done() }
-        current = piece
+        const stop = error => {
+          const at = queue.indexOf(p)
+          if (at >= 0) queue.splice(at, 1)
+          else if (running.has(p.response)) send({type: 'response.cancel', response_id: p.response})
+          p.done(error instanceof ProviderError ? error : null)
+        }
+        const p = {id: `say_${++ids}`, text, onPcm, carry: frames(), over: false, timer: null,
+          alive() { clearTimeout(p.timer); if (!p.over) p.timer = setTimeout(() => stop(new ProviderError(t.provider, 'down')), SPEAK_STALL_MS) },
+          done(error) { if (p.over) return; p.over = true; clearTimeout(p.timer); pieceSignal?.removeEventListener('abort', stop); if (error) reject(error); else resolve() }}
         pieceSignal?.addEventListener('abort', stop, {once: true})
-        send({type: 'response.create', response: {conversation: 'none', output_modalities: ['audio'], input: [{type: 'message', role: 'user', content: [{type: 'input_text', text}]}]}})
+        queue.push(p)
+        pump()
       })
-      chain = chain.then(run)
-      return chain
     },
-    cancel() { if (current) { send({type: 'response.cancel'}); current.done() } },
     close,
     get closed() { return closed },
   }
