@@ -65,6 +65,13 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
   let closed = false, responding = false, pending = false, itemId = null, inSamples = 0, outSamples = 0, transcript = '', configured = false
   let conversationId = null, resumeChecked = false, seeded = false, expired = false
   const tags = [], items = new Map()
+  // spicy-live-2 sends a reply's audio BEFORE its response.created, and with
+  // a response_id one behind the reply's own (live: audio resp_1, then
+  // created/done resp_2), so audio may start a reply by itself and ids can't
+  // tell replies apart. A cancelled reply is muted until the user's next turn
+  // (speech, a committed turn, a reply we ask for), never by id.
+  let muted = false
+  const begin = () => { if (!responding) { responding = true; pending = false; transcript = '' } }
   const send = message => { if (!closed && ws.readyState === 1) ws.send(JSON.stringify(message)) }
   // Native resume asked for but not confirmed: carry the conversation as text.
   const seedNow = () => { if (!seeded && desc.seedInstructions && desc.update) { seeded = true; send(desc.update(desc.seedInstructions)) } }
@@ -114,15 +121,21 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
         }
         break
       }
-      case 'response.created': responding = true; pending = false; transcript = ''; break
-      case 'response.output_item.added': if (typeof event.item?.id === 'string') itemId = event.item.id; break
+      case 'response.created': if (!muted) begin(); break
+      case 'input_audio_buffer.speech_started': muted = false; break
+      case 'response.output_item.added': if (typeof event.item?.id === 'string' && !muted) itemId = event.item.id; break
       case 'response.output_audio.delta': case 'response.audio.delta':
-        if (responding && typeof event.delta === 'string') { const pcm = pcmFrom64(event.delta); outSamples += pcm.length; onAudio(pcm, desc.rateOut) }
+        if (!muted && typeof event.delta === 'string') { begin(); const pcm = pcmFrom64(event.delta); outSamples += pcm.length; onAudio(pcm, desc.rateOut) }
         break
       case 'response.output_audio_transcript.delta': case 'response.audio_transcript.delta': case 'response.output_text.delta':
-        if (typeof event.delta === 'string') { transcript += event.delta; onText(event.delta, false) }
+        if (!muted && typeof event.delta === 'string') { transcript += event.delta; onText(event.delta, false) }
+        break
+      // spicy-live-2 sends the whole transcript once, with no deltas before it.
+      case 'response.output_audio_transcript.done': case 'response.audio_transcript.done':
+        if (!muted && !transcript && typeof event.transcript === 'string') { transcript = event.transcript.slice(0, 8000); onText(transcript, false) }
         break
       case 'input_audio_buffer.committed':
+        muted = false
         // Which committed turn became which item (for its transcript below).
         if (typeof event.item_id === 'string' && tags.length) items.set(event.item_id, tags.shift())
         break
@@ -130,6 +143,10 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
         // What the provider heard (its own transcription of the committed
         // turn), with the caller's tag for that turn.
         if (typeof event.transcript !== 'string') break
+        // Engines that take turns themselves: a new user turn ends the mute
+        // (spicy-live-2 doesn't always say speech_started first). Elsewhere a
+        // late transcript of the earlier turn must not unmute a cancelled reply.
+        if (desc.autoTurns) muted = false
         const known = items.has(event.item_id)
         const tag = known ? items.get(event.item_id) : tags.shift()
         items.delete(event.item_id)
@@ -137,6 +154,8 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
         break
       }
       case 'response.done': {
+        // The end of a cancelled reply: finished on our side already.
+        if (muted) { transcript = ''; break }
         const wasResponding = responding
         responding = false; pending = false
         const u = event.response?.usage
@@ -170,7 +189,7 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
   })
   if (desc.session) send(desc.session); else settle()
   const reply = group => {
-    pending = true
+    pending = true; muted = false
     send(group && desc.maxOutput ? {type: 'response.create', response: {max_output_tokens: GROUP_MAX_OUTPUT}} : {type: 'response.create'})
   }
   await ready
@@ -219,8 +238,9 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
     },
     cancel({playedMs = 0} = {}) {
       const wasResponding = responding || pending
-      // Deltas of the stopped reply are dropped here until the next one
-      // (responding stays false), also where the server ignores the cancel.
+      // Everything of the stopped reply is dropped until the user's next turn
+      // (see muted), also where the server ignores the cancel.
+      if (wasResponding) muted = true
       responding = false; pending = false
       if (!desc.autoTurns) send({type: 'response.cancel'})
       if (itemId && desc.truncate !== false) send({type: 'conversation.item.truncate', item_id: itemId, content_index: 0, audio_end_ms: Math.max(0, Math.round(playedMs))})
