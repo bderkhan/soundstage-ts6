@@ -1,6 +1,8 @@
 import {createStreamEngine} from './streams.js'
 import {createTheater} from './theater.js'
 import {chooseSource} from './share.js'
+import {openYourStreams,closeYourStreams,addable,CAP} from './your-streams.js'
+import {tally} from './tally.js'
 import {createDetached} from './detached.js'
 import {createBrowserPopout} from './browser-popout.js'
 import './popout-toast.js'
@@ -66,11 +68,13 @@ export function createCall(warn,refreshRoster){
   const browser=createBrowserPopout(detached,warn)
   // Your own publications (Wave 031: beta15 lets one person publish several
   // streams, each watched and stopped on its own; BETA15-FACTS §7). At most a
-  // camera and one screen or window. id -> {source, viewers:Set}
-  const mine=new Map(), DISPLAY=['window','screen']
+  // camera and one screen/window, or two screens/windows (ui/your-streams.js
+  // CAP). id -> {source, name, preview, viewers:Set}
+  const mine=new Map()
   let engine, picking=false, rosterSignature
   const ownSource=new Map() // publication id -> source kind, known at publish
-  const display=source=>DISPLAY.includes(source) || source==='portal'
+  // Your streams › Stream sound… (the live sound popover, stream-audio lane).
+  let streamSound=null
   const actions=new Map()
   // Stream audio follows the same confirmed speakers as voice.
   const theater=createTheater($('theater'),{
@@ -162,8 +166,6 @@ export function createCall(warn,refreshRoster){
     const live=engine?.list() ?? [], sharing=mine.size>0
     const list=$('catalog'), share=$('share')
     const watchers=[...mine.values()].reduce((n,m)=>n+m.viewers.size,0)
-    const hasCamera=[...mine.values()].some(m=>m.source==='camera'), hasDisplay=[...mine.values()].some(m=>display(m.source))
-    const full=hasCamera && hasDisplay
     list.replaceChildren()
     actions.clear()
     for(const entry of live){
@@ -201,14 +203,19 @@ export function createCall(warn,refreshRoster){
       b.textContent=own.length>1 ? `Stop ${what} · ${m.viewers.size} watching` : `Stop sharing · ${m.viewers.size} watching`
       b.onclick=()=>stop(id)
     })
-    share.disabled=!engine?.supported || picking || full
+    // While live, Share opens Your streams (each stream, its Stop, adding a
+    // second one); with nothing live it opens the picker as before.
+    share.disabled=!engine?.supported || picking
     share.classList.toggle('live',sharing)
-    const add=hasCamera ? 'a screen or window' : hasDisplay ? 'your camera' : ''
-    tip(share,full ? {name:'Sharing camera and screen',what:`${watchers} watching. Stop one to share something else.`}
-      : sharing ? {name:`Also share ${add}`,what:`Your ${hasCamera?'camera':'screen'} keeps streaming. Each stream is watched and stopped on its own.`}
+    share.setAttribute('aria-haspopup',sharing ? 'menu' : 'dialog')
+    const what=[...mine.values()].map(m=>m.source==='camera' ? 'camera' : m.source==='window' ? 'window' : 'screen')
+    tip(share,sharing ? {name:'Your streams',what:`${what.join(' and ').replace(/^./,c=>c.toUpperCase())} ${what.length>1?'are':'is'} live · ${watchers} watching. Add another, or stop one.`}
       : engine?.supported ? {name:'Share your screen',what:`Pick a screen, window or camera. ${document.getElementById('title')?.textContent?.trim() || 'Your channel'} can watch.`}
       : {name:'Share your screen',what:'Streaming isn’t available here.'})
-    glyph(share,'share',full?'Sharing camera and screen':sharing?`Also share ${add}`:picking?'Choosing source…':engine?.supported?'Share screen, window or camera':'Streaming unavailable')
+    glyph(share,'share',sharing?'Your streams':picking?'Choosing source…':engine?.supported?'Share screen, window or camera':'Streaming unavailable')
+    // Header rack: red while you broadcast (D2); Live / Live 2.
+    tally.set('share',sharing ? {tone:'rec',text:mine.size>1 ? `Live ${mine.size}` : 'Live',short:'Live',icon:'share',
+      label:`Your streams: ${mine.size} live, ${watchers} watching`,title:'Your streams',action:e=>menu(e.currentTarget)} : null)
     const signature=JSON.stringify([...actions.values()].map(({entry,action})=>[entry.id,entry.clientId,action,entry.name]))
     if(engine && signature!==rosterSignature){rosterSignature=signature;refreshRoster()}
   }
@@ -219,7 +226,7 @@ export function createCall(warn,refreshRoster){
     if(type==='feed'){
       const entry=engine.list().find(item=>item.id===id)
       pending.delete(id);unhold(id)
-      if(local) mine.set(id,{source:ownSource.get(id) ?? entry?.source,viewers:mine.get(id)?.viewers ?? new Set()})
+      if(local) mine.set(id,{source:ownSource.get(id) ?? entry?.source,name:entry?.name,preview:media,viewers:mine.get(id)?.viewers ?? new Set()})
       else watching.add(id)
       // A local preview must never play captured audio back to the device.
       const stream=local?new MediaStream(media.getVideoTracks()):media
@@ -244,13 +251,28 @@ export function createCall(warn,refreshRoster){
     render()
     if(type==='feed' || type==='removed') sync()
   }
-  async function share(){
+  function menu(anchor=$('share')){
+    if(!mine.size) return
+    openYourStreams({anchor,
+      streams:[...mine.entries()].map(([id,m])=>{
+        const s=m.preview?.getVideoTracks()[0]?.getSettings?.() ?? {}
+        return {id,source:m.source,name:m.name && m.name!==m.source ? m.name : '',preview:m.preview,watching:m.viewers.size,
+          quality:s.height ? `${s.height}p${s.frameRate ? Math.round(s.frameRate) : ''}` : ''}
+      }),
+      onStop:id=>stop(id),
+      onStopAll:()=>{ for(const id of [...mine.keys()]) stop(id) },
+      onAdd:kinds=>share(kinds),
+      onSound:streamSound ? ()=>streamSound() : undefined})
+  }
+  async function share(only){
     if(picking || !engine?.supported) return
-    // Next to a live publication: the other kind only (camera + screen/window).
-    const kinds=[...mine.values()].map(m=>m.source)
-    const hasCamera=kinds.includes('camera'), hasDisplay=kinds.some(display)
-    if(hasCamera && hasDisplay) return
-    const only=hasCamera ? DISPLAY : hasDisplay ? ['camera'] : undefined
+    // Live already: the button opens Your streams; adding comes from there
+    // with the kinds that may go next to what is live (cap CAP).
+    if(!Array.isArray(only) && mine.size) return menu()
+    const allowed=addable([...mine.values()].map(m=>m.source))
+    if(Array.isArray(allowed) && !allowed.length) return warn(`You’re already streaming ${CAP} things. Stop one to add another.`)
+    if(Array.isArray(only) && allowed) only=only.filter(k=>allowed.includes(k))
+    else only=allowed
     picking=true;render()
     let selection
     try {
@@ -269,7 +291,7 @@ export function createCall(warn,refreshRoster){
       if(error.name!=='AbortError') report(error)
     }finally{picking=false;render()}
   }
-  $('share').onclick=share
+  $('share').onclick=()=>share()
   render()
   createStreamEngine(bridge,{onEvent,approveViewer}).then(value=>{
     if(signal.aborted) return value.dispose()
@@ -296,7 +318,7 @@ export function createCall(warn,refreshRoster){
     if(theater.selection().spotlightId===null) return false
     theater.setSpotlight(null);return true
   }
-  return {shortcuts,streamsOf,unpin,setDeaf:theater.setDeaf,duck:theater.duck,spotlightTrack:theater.spotlightTrack,onSpotlightChange:theater.onSpotlightChange,destroy(){
+  return {shortcuts,streamsOf,unpin,setStreamSound:fn=>{ streamSound=typeof fn==="function" ? fn : null },setDeaf:theater.setDeaf,duck:theater.duck,spotlightTrack:theater.spotlightTrack,onSpotlightChange:theater.onSpotlightChange,destroy(){
     life.abort()
     for(const id of [...held.keys()]) unhold(id)
     browser.reset()
@@ -306,5 +328,6 @@ export function createCall(warn,refreshRoster){
     $('catalog').replaceChildren()
     $('stopShare').hidden=$('liveCount').hidden=true
     for(const b of document.querySelectorAll('.stopShareMore')) b.remove()
+    closeYourStreams(); tally.set('share',null)
   }}
 }
