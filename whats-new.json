@@ -3,7 +3,7 @@
   "releases": [
     {
       "version": "0.1.2-alpha.9",
-      "date": null,
+      "date": "2026-12-19",
       "title": "Updates that install themselves, and buttons that say what they do",
       "highlights": [
         {"title": "Updates install themselves", "body": "Soundstage updates when it starts, with a progress bar and no installer window. Prefer to choose? Switch to Download, then ask, or Manual.", "action": {"label": "Update settings", "target": "behavior"}},
