@@ -1,6 +1,7 @@
 soundstage-loopback.exe (resources/native/soundstage-loopback.exe, Windows x64 only)
 
-Soundstage's own per-process audio capture helper. Source:
+Soundstage's own per-process audio capture helper (it also lists the apps
+that are playing sound, by product or file name). Source:
 native/win-loopback/soundstage-loopback.c in the Soundstage repository,
 built with MinGW-w64 by scripts/build-native.mjs. It uses the documented
 Windows process-loopback API (ActivateAudioInterfaceAsync with
