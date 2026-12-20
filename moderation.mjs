@@ -465,7 +465,12 @@ export async function moderate(session,arg) {
 // server's; the renderer shows them as text.
 export function watchModeration(session) {
   const c=session.client, name=id=>c.view.channel(id)?.name ?? 'another channel'
-  c.on('poked',e=>session.emit('moderation',{type:'poke',from:e.invokerName,text:e.message}))
+  // Who poked, exactly: client id + UID + this roster entry's ref, so Reply
+  // never goes by nickname (a client id can be reused, a name copied).
+  c.on('poked',e=>{
+    const entry=session.recipients?.get(e.invokerID), uid=String(e.invokerUID ?? '')
+    session.emit('moderation',{type:'poke',from:e.invokerName,text:e.message,id:Number(e.invokerID) || 0,uid,ref:uid && entry?.uid===uid ? entry.ref : ''})
+  })
   // A forced delete reports everyone inside as kicked, including the deleter.
   c.on('kicked',e=>e.invokerID!==c.clientID && session.emit('moderation',{type:e.reason===Reason.KickChannel?'kickChannel':e.reason===Reason.KickServerBan?'ban':'kickServer',
     by:e.invokerName,reason:e.reasonMessage,seconds:e.banDurationMs===undefined?undefined:Math.round(e.banDurationMs/1000)}))

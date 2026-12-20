@@ -419,12 +419,15 @@ export function createIdentityStore() {
   }
 
   return {
-    // The identity a new connection uses: the requested one when it still
-    // exists, otherwise the default.
+    // The identity a new connection uses: the requested one, or the default
+    // when none is named. A named one that was deleted is refused: joining as
+    // somebody else is never a fallback.
     async get(requestedId) {
       await ready()
       if (locked || !entries.length) throw Error('Identity locked')
-      const e = find(requestedId) ?? find(defaultId) ?? entries[0]
+      const named = typeof requestedId === 'string' && requestedId !== ''
+      const e = named ? find(requestedId) : find(defaultId) ?? entries[0]
+      if (!e) throw Error('Identity missing')
       claimed = e.id
       return e.key
     },

@@ -31,3 +31,17 @@
 #talkChip[data-state=pending] .icon{color:var(--oa-ink2)}
 #talkChip:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
 @container snbar (max-width:560px){#talkChip>span{display:none}#talkChip{padding:0 7px}}
+
+/* People: Everyone | Requests (sorted by name, not a queue). */
+#talkFilter{flex:none;padding:10px 16px 6px}
+:is(#talkFilter,#talkRequests,.tqHint)[hidden],#people.tqOnly{display:none}
+#talkFilter .oa-seg>button{background:transparent}
+#talkFilter .oa-seg>button:hover{background:var(--oa-s3)}
+#talkFilter .oa-seg>[aria-checked=true],#talkFilter .oa-seg>[aria-checked=true]:hover{background:var(--oa-plate);color:var(--oa-plate-ink)}
+#talkFilter .oa-seg>button:focus-visible,#talkRequests .oa-btn:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+#talkRequests{flex:0 1 auto;min-height:0;overflow:auto;padding:0 8px}
+#talkRequests .tqRow{display:flex;align-items:center;gap:8px;min-height:40px;height:auto;padding:4px 8px;font-size:13.5px;color:var(--oa-ink2);cursor:default}
+#talkRequests .tqRow .lbl{flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere;line-height:1.35}
+#talkRequests .tqRow .lbl small{display:block;font-size:12px;color:var(--oa-ink3)}
+#talkRequests .tqRow .tail{flex:none;margin-inline-start:auto}
+.tqHint{flex:none;margin:0;padding:8px 16px}

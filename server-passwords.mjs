@@ -159,13 +159,6 @@ export function createServerPasswords({userData} = {}) {
     if (typeof cid !== 'string' || !CHANNEL_ID.test(cid)) return ''
     return (await lookup(address))?.channels.get(cid)?.password ?? ''
   }
-  // A saved channel password for a bookmark's default channel, by name.
-  async function defaultChannelPassword(address, name) {
-    const wanted = cleanName(name).toLocaleLowerCase()
-    if (!wanted) return ''
-    for (const c of (await lookup(address))?.channels.values() ?? []) if (c.name.toLocaleLowerCase() === wanted) return c.password
-    return ''
-  }
   function remember(address, password) {
     return serial(async () => {
       await ready()
@@ -236,6 +229,8 @@ export function createServerPasswords({userData} = {}) {
       locked: !!locked, lockNote: locked ? locks[locked] : null,
       // One boolean per address asked about, in order: a saved server password.
       saved: list.map(a => { const e = typeof a === 'string' && entries.get(endpoint(a)); return !!e?.password }),
+      // The same for rooms on one server ({address, rooms: [id]}): Which room?
+      ...(Array.isArray(arg?.rooms) && typeof arg.address === 'string' ? {rooms: arg.rooms.slice(0, MAX_CHANNELS).map(id => !!entries.get(endpoint(arg.address))?.channels.has(id))} : {}),
       // Encrypted by Windows / your system keyring, for the Remember copy.
       by: mode === 'encrypted' ? (process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'keychain' : 'keyring') : 'session',
     }
@@ -272,5 +267,5 @@ export function createServerPasswords({userData} = {}) {
       }
     })
   }
-  return {install, lookup, channelPassword, defaultChannelPassword, remember, rememberChannel, forgetChannel, remove, forgetAll, state}
+  return {install, lookup, channelPassword, remember, rememberChannel, forgetChannel, remove, forgetAll, state}
 }

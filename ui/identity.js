@@ -19,7 +19,7 @@ const short=uid=>uid.slice(0,12)+'…'
 const plain=text=>{ const n=[...text].length; return n>0 && n<=LABEL_MAX && !/[\p{Cc}\p{Bidi_Control}\u2028\u2029]/u.test(text) }
 
 export function createIdentity({api,openers}) {
-  let info=null, selected=null, shown=null, upgrading=null, ticker, confirmState=null, returnFocus=null, loading, acting=false
+  let info=null, selected=null, shown=null, upgrading=null, ticker, confirmState=null, returnFocus=null, loading, acting=false, bookmarks=null
   const listeners=new Set()
   const $=id=>panel.querySelector('#'+id)
   const panel=make('dialog',{id:'identityPanel','aria-labelledby':'identityTitle','aria-describedby':'identityStatus'},
@@ -70,6 +70,11 @@ export function createIdentity({api,openers}) {
         make('legend',{},'Import as'),
         make('label',{},make('input',{type:'radio',name:'identityImportMode',id:'identityModeNew',value:'new',checked:true}),'A new identity (keeps all current ones)'),
         make('label',{},make('input',{type:'radio',name:'identityImportMode',id:'identityModeReplace',value:'replace'}),make('span',{id:'identityModeReplaceText'}))),
+      // Delete: the saved servers that join with it, and what they use next.
+      make('div',{id:'identityUses',className:'idUses',hidden:true},
+        make('p',{id:'identityUsesLead'},'Used by ',make('span',{id:'identityUsesList'})),
+        make('label',{htmlFor:'identityUsesNext'},'Move to'),make('select',{id:'identityUsesNext'}),
+        make('small',{className:'idSub'},'Saved passwords stay with their server. They never move with an identity.')),
       make('div',{},make('button',{type:'button',id:'identityConfirmCancel'},'Cancel'),make('button',{id:'identityConfirmGo'}))))
   document.body.append(panel)
 
@@ -192,7 +197,8 @@ export function createIdentity({api,openers}) {
   }
 
   // In-panel confirmation: everything else is inert until the user chooses.
-  function confirm({title,text,detail='',go,danger=false,run,cancel,from,name,replace}){
+  function confirm({title,text,detail='',go,danger=false,run,cancel,from,name,replace,uses=null}){
+    $('identityUses').hidden=!uses
     confirmState={run,cancel,from,go,replace,name}
     $('identityConfirmTitle').textContent=title
     $('identityConfirmText').textContent=text
@@ -389,18 +395,33 @@ export function createIdentity({api,openers}) {
   $('identityDelete').onclick=()=>{
     const i=current()
     if(!i || $('identityDelete').disabled) return
+    // Never a silent switch to another identity: each server that joins with
+    // this one (by name, or because it is the default) is listed first.
+    const uses=bookmarks?.using?.(i.id,i.isDefault) ?? [], others=(info?.identities ?? []).filter(x=>x.id!==i.id)
+    if(uses.length){
+      const last=uses.length-1
+      $('identityUsesList').replaceChildren(...uses.flatMap((u,n)=>[n?n===last?' and ':', ':'',make('bdi',{},u.name)]),'.')
+      $('identityUsesNext').replaceChildren(...others.map(x=>make('option',{value:x.id},`${x.label}${x.isDefault?' (default)':''} · Lv ${x.level}`)))
+      $('identityUsesNext').value=(others.find(x=>x.isDefault) ?? others[0])?.id ?? ''
+    }
     confirm({
+      uses:uses.length>0,
       from:$('identityDelete'),
       title:`Delete “${i.label}”?`,
-      text:`Its private key is removed from this computer. Servers will treat it as gone: permissions and groups tied to it can’t be used again unless you exported it.${i.isDefault?' Another identity becomes your default.':''} Saved servers that used it connect with your default identity.`,
+      text:`Its private key is removed from this computer. Servers will treat it as gone: permissions and groups tied to it can’t be used again unless you exported it.${i.isDefault?' Another identity becomes your default.':''}`,
       detail:`TeamSpeak 6 ID ${i.uid}`,
       go:'Delete identity',
       danger:true,
       run:async()=>{
         const r=await api.identity('delete',{id:i.id,confirm:true})
         if(!r?.deleted) return r
+        // Saved right after the delete; until then a join is refused, never
+        // made as somebody else (identity-store.mjs get).
+        const next=$('identityUsesNext').value
+        const moved=!uses.length || bookmarks.reassign(uses.map(u=>u.key),next)
+        if(!moved) return {...r,select:r.info?.defaultId,error:`Deleted “${i.label}”, but its saved servers could not be changed. Choose their identity in Edit server.`}
         const promoted=r.info?.identities?.find(x=>x.id===r.promoted)
-        return {...r,select:r.info?.defaultId,done:`Deleted “${i.label}”.${promoted?` “${promoted.label}” is now your default identity.`:''}`}
+        return {...r,select:r.info?.defaultId,done:`Deleted “${i.label}”.${promoted?` “${promoted.label}” is now your default identity.`:''}${uses.length?` ${uses.length===1?'Its saved server joins':'Its saved servers join'} as “${others.find(x=>x.id===next)?.label ?? ''}”.`:''}`}
       },
     })
   }
@@ -495,5 +516,8 @@ export function createIdentity({api,openers}) {
   return {open,refresh,close:()=>{ if(panel.open) panel.close() },
     // Safe metadata for the per-server identity picker.
     get info(){ return info },
+    // Saved servers by identity (ui/servers.js, created later):
+    // {using(id,isDefault) -> [{key,name}], reassign(keys,id) -> saved?}
+    set bookmarks(hook){ bookmarks=hook },
     onchange(fn){ listeners.add(fn); if(info) fn(info); return ()=>listeners.delete(fn) }}
 }

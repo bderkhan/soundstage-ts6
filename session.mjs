@@ -1,5 +1,5 @@
 import { Client, subscribeAllChannels, MAX_VOICE_FRAME_SIZE } from '@honeybbq/teamspeak/client'
-import { floodWaitMs, getClientConnectionInfo, getClientProperties, moveClient, sendChannelMessage, sendChatComposing, sendPrivateMessage, sendServerMessage, updateClient } from '@honeybbq/teamspeak'
+import { ErrorCode, Reason, floodWaitMs, getClientConnectionInfo, getClientProperties, moveClient, sendChannelMessage, sendChatComposing, sendPrivateMessage, sendServerMessage, updateClient } from '@honeybbq/teamspeak'
 import { createHash, randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createStreamAdapter } from './streams.mjs'
@@ -44,6 +44,37 @@ export class HostMessageQuit extends Error {
     this.name = 'HostMessageQuit'
     this.text = clean(text, 1024)
   }
+}
+// Why a live session ended, as one word the page's reconnect table knows
+// (ui/recover.js). beta.33 types every case it can name (lane join probe on
+// beta15): only a silent or broken link is 'timeout' / 'stalled'; whatever is
+// not recognised stays 'unknown', which is never retried.
+export function dropCause(error) {
+  if (error === undefined) return {cause:'left'}
+  if (error?.name === 'ConnectionTimeoutError') return {cause:'timeout'}
+  if (error?.name === 'ConnectionStalledError') return {cause:'stalled'}
+  if (error?.name !== 'RemovedError') return {cause:'unknown'}
+  const cause = {[Reason.KickServer]:'kick', [Reason.KickServerBan]:'ban', [Reason.ServerStop]:'stopped', [Reason.ServerShutdown]:'stopped'}[error.reason]
+  return {cause:cause ?? 'unknown'}
+}
+// Why a connection attempt failed, for the same table. Only failures that
+// mean "no answer" count as 'network'.
+const NO_ANSWER = new Set(['ENETUNREACH','EHOSTUNREACH','ENETDOWN','EHOSTDOWN','ECONNREFUSED','ETIMEDOUT','EADDRNOTAVAIL','ENOTFOUND','EAI_AGAIN','ENODATA','ESERVFAIL'])
+export function connectCause(err) {
+  const wait = floodWaitMs(err)
+  if (wait !== undefined) return {cause:'limited', wait:Math.ceil(wait / 1000)}
+  const named = {Busy:'busy', Cancelled:'cancelled', 'Identity locked':'identity', 'Identity missing':'identity'}[err?.message]
+  if (named) return {cause:named}
+  if (err instanceof HostMessageQuit) return {cause:'quit'}
+  if (err?.name === 'InvalidAddressError') return {cause:'address'}
+  if (typeof err?.code === 'number' && err.name === 'ServerError') {
+    if (err.code === ErrorCode.ConnectFailedBanned) return {cause:/flood/i.test(String(err.extraMessage ?? '')) ? 'flood' : 'banned'}
+    return {cause:{521:'closing', 1028:'password', 513:'nickname', 519:'identity'}[err.code] ?? 'refused'}
+  }
+  if (['ConnectionTimeoutError','ConnectionStalledError','CommandTimeoutError','TimeoutError'].includes(err?.name)) return {cause:'network'}
+  if (NO_ANSWER.has(err?.code) || NO_ANSWER.has(err?.cause?.code)) return {cause:'network'}
+  if (err?.name === 'AbortError') return {cause:'cancelled'}
+  return {cause:'unknown'}
 }
 // Server-supplied text for the renderer: a string, capped, NUL-free.
 function clean(value, max) { return typeof value === 'string' ? value.replace(/\0/g, '').slice(0, max) : '' }
@@ -140,8 +171,9 @@ export class Session {
         }
       }
     }
-    c.on('disconnected', () => {
-      if (this.live) this.emit('ended')
+    c.on('disconnected', ({error} = {}) => {
+      // The reason travels with the end (ui/recover.js decides on it).
+      if (this.live) this.emit('ended', dropCause(error))
       this.live = false
       clearInterval(this.refresh)
     })

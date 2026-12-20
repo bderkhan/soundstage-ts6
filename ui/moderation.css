@@ -124,14 +124,23 @@ input.umSlider{--fill:50%;-webkit-appearance:none;appearance:none;display:block;
 #modInfo .modDescription{white-space:pre-wrap;overflow-wrap:anywhere;max-height:min(40vh,320px);overflow:auto;background:var(--oa-s2);border-radius:var(--oa-r-ctl);padding:10px 12px;font-size:14px;line-height:1.5}
 :root[data-theme=onyx] #modInfo .modDescription{box-shadow:inset 0 0 0 1px var(--oa-rule)}
 
-/* Poke: needs you, so the amber bar stays. */
+/* Kicked from a channel: needs you, so the amber bar stays. */
 #modAlert{width:min(400px,calc(100vw - 24px));border-top:4px solid var(--oa-attn)}
-#modAlert .modPoke{font-size:16px;color:var(--oa-ink);white-space:pre-wrap}
-#modAlert .modOlder{font-size:13px;color:var(--oa-ink2)}
-#modAlert time{color:var(--oa-ink2);font-size:12px;font-variant-numeric:tabular-nums}
 
 /* Status line: a toast-like box (s1 + edge ring), no elevation. */
 #modStatus{position:fixed;top:62px;left:50%;transform:translateX(-50%);z-index:40;max-width:min(560px,85vw);padding:10px 18px;border-radius:var(--oa-r-ctl);background:var(--oa-s1);color:var(--oa-ink);box-shadow:0 0 0 1px var(--oa-edge);overflow-wrap:anywhere}
 #channelInfo{width:32px;height:32px;padding:6px;display:grid;place-items:center;background:transparent;color:var(--oa-ink2)}
 #channelInfo:hover{background:var(--oa-s3);color:var(--oa-ink)}
 #channelInfo .icon{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+/* Pokes (design wave030-expanded B.12): .oa-toast under the top bar, above any
+   dialog, until you answer or dismiss. */
+.modPokes{position:fixed;inset:64px 16px auto auto;margin:0;padding:0;border:0;background:transparent;width:min(380px,calc(100vw - 32px));max-height:calc(100vh - 140px);overflow:auto;gap:8px}
+.modPokes:popover-open{display:grid}
+.modPokes .oa-toast__hd>span{min-width:0;overflow-wrap:anywhere}
+.modPokes .oa-toast__hd time{flex:none;font-size:12px;font-weight:400;color:var(--oa-ink3);font-variant-numeric:tabular-nums}
+.modPokes .icon{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.modPokes .oa-icbtn.x{width:24px;height:24px;padding:0}
+.modPokes .act .icon{width:14px;height:14px}
+.modPokes .quote{font-size:13px;color:var(--oa-ink);background:var(--oa-s2);border-radius:var(--oa-r-bug);padding:6px 9px;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.modPokes [hidden]{display:none}
+.modPokes button:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:-2px}

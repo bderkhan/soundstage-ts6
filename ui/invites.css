@@ -69,3 +69,6 @@ dialog.invDialog{width:min(520px,calc(100vw - 48px));padding:20px 24px 22px}
 .invJoinForm .oa-err .icon{width:14px;height:14px;flex:none}
 .invButtons{display:flex;justify-content:flex-end;gap:8px;margin-top:2px}
 .invDialog small{text-align:start}
+.invJoinForm .ol__o small{font-size:12.5px}
+.invJoinForm .invLand{margin:0;font-size:13px;line-height:1.45;color:var(--oa-ink2);overflow-wrap:anywhere}
+.invLand b{color:var(--oa-ink);font-weight:600}
