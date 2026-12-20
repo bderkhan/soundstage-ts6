@@ -29,6 +29,8 @@ const MAX=25, LABEL=40, TEXT=500, URL_MAX=2048, KEYS=5, KEY_W=32, ICON_PX=40, IC
 const STALE_MS=60000
 
 function el(tag,cls='',text=''){ const n=document.createElement(tag); if(cls) n.className=cls; if(text) n.textContent=text; return n }
+// A box holding one element (el()'s text argument is text only).
+function wrap(cls,child){ const n=el('div',cls); n.append(child); return n }
 function button(cls,text='',label=''){ const b=el('button',cls,text); b.type='button'; if(label){ b.title=label; b.setAttribute('aria-label',label) } return b }
 const chars=s=>[...s].length
 const oneLine=s=>String(s ?? '').replace(/[\p{Cc}\p{Bidi_Control}\u2028\u2029]+/gu,' ').replace(/\s+/g,' ').trim()
@@ -338,7 +340,11 @@ export function createPins({api,$,warn,current,history,select,askLink}){
     const first=!rightsSig
     rightsSig=sig
     if(first) return
-    for(const [key,l] of lists) if(l.refused) lists.set(key,{...l,refused:false,loaded:0})
+    // A refused write and a failed read (e.g. "You need file upload
+    // permission…") both may be stale now: read the shown lists again.
+    const again=new Set()
+    for(const [key,l] of lists) if(l.refused || l.error){ lists.set(key,{...l,refused:false,loaded:0}); again.add(key) }
+    for(const s of where()?.scopes ?? []) if(again.has(s.key)) void load(s,true)
   }
   function paint(){
     rightsChanged()
@@ -370,7 +376,9 @@ export function createPins({api,$,warn,current,history,select,askLink}){
     pendingOpen=null
     draftKey=w?.key ?? ''
     render()
-    if(w) for(const s of w.scopes) void load(s)
+    // Opening is a fresh look: a list that failed is read again (a good one
+    // keeps its short cache).
+    if(w) for(const s of w.scopes) void load(s,!!listOf(s)?.error)
   })
   dropdown.addEventListener('toggle',e=>{
     const open=e.newState==='open'
@@ -484,7 +492,7 @@ export function createPins({api,$,warn,current,history,select,askLink}){
     const body=dropdown.querySelector('.pn-body'), scroll=body?.scrollTop ?? 0
     const focusRow=keep ? document.activeElement?.dataset?.row : null
     const w=where()
-    if(!w){ dropdown.replaceChildren(head('Pins',{root:true}),el('div','pn-edit',note('Open a channel to see its pins.'))); return }
+    if(!w){ dropdown.replaceChildren(head('Pins',{root:true}),wrap('pn-edit',note('Open a channel to see its pins.'))); return }
     const fn={list:renderList,add:renderAdd,link:renderForm,message:renderForm,choose:renderChoose,icon:renderIcon,menu:renderMenu,unpin:renderUnpin,saved:renderSaved}[view.name] ?? renderList
     fn(w)
     if(keep){
@@ -525,11 +533,11 @@ export function createPins({api,$,warn,current,history,select,askLink}){
     }
     const loading=groups.some(g=>!g.l?.loaded)
     if(!total && !groups.some(g=>g.l?.error)){
-      if(loading){ body.append(el('div','pn-state',note('Loading pins…'))) }
+      if(loading){ body.append(wrap('pn-state',note('Loading pins…'))) }
       else if(w.scopes.some(editor)){
         const box=el('div','pn-state'); box.append(el('strong','','No pins yet'),note(w.server ? 'Pin a message or link for this server.' : 'Pin a message or link for this channel.'))
         body.append(box,...addCommands(w))
-      } else body.append(el('div','pn-state',note('No pins yet. People with file upload permission can add pins.')))
+      } else body.append(wrap('pn-state',note('No pins yet. People with file upload permission can add pins.')))
     }
     // Nothing could be read: no Add (Retry is the action).
     const down=groups.every(g=>g.l?.error && !g.l.pins?.length)
@@ -591,7 +599,7 @@ export function createPins({api,$,warn,current,history,select,askLink}){
   function renderChoose(w){
     const list=(history(w.room) ?? []).filter(m=>typeof m.text==='string' && m.text.trim()).slice(-60).reverse()
     const body=el('div','pn-body')
-    if(!list.length) body.append(el('div','pn-state',note('No messages in this session yet. Only messages received while connected can be pinned.')))
+    if(!list.length) body.append(wrap('pn-state',note('No messages in this session yet. Only messages received while connected can be pinned.')))
     for(const m of list){
       const b=button('pn-item pn-msg'); b.dataset.row='m'+m.seq
       const t=el('span','pn-txt'); t.append(el('b','',`${oneLine(m.author)} · ${when(m.at)}`),el('small','',oneLine(m.text)))

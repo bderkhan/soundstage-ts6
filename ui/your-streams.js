@@ -1,7 +1,7 @@
 // Your streams (Wave 031 SPEC §3, plate cam-dual): what you're streaming
 // right now, each with its own Stop, plus adding the second one. beta15 lets
 // one person publish several streams that are watched and stopped on their
-// own (BETA15-FACTS §7). Our cap is 2 (a screen or window plus a camera, or
+// own (measured on beta15). Our cap is 2 (a screen or window plus a camera, or
 // two screens/windows) to keep upload sane, and it is said when hit.
 // Built from DOM nodes only; styles: .ys in ui/call.css.
 import {icon} from './icons.js'

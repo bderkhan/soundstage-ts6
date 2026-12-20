@@ -77,7 +77,7 @@ export function connectCause(err) {
   return {cause:'unknown'}
 }
 // Group radio (sendGroupWhisper): who and where, as the page names them.
-// Measured on beta15 (work/builder/wave031/BETA15-FACTS.md §1): every
+// Measured on TeamSpeak 6.0.0-beta15: every
 // type and scope here routes exactly as named and bystanders hear nothing.
 // Hidden DM peers kept at most (oldest out first).
 const HIDDEN_PEERS = 64

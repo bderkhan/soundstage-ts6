@@ -1,4 +1,4 @@
-/* On Air shared components (reference implementation for ts6-builder).
+/* On Air shared components (reference implementation).
    Ship as ui/onair.css after ui/onair-tokens.css. Every value is a token.
    Class prefix .oa-*. States use ARIA/attributes first, classes second. */
 

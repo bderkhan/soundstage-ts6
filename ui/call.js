@@ -68,7 +68,7 @@ export function createCall(warn,refreshRoster){
   const held=new Map()
   const browser=createBrowserPopout(detached,warn)
   // Your own publications (Wave 031: beta15 lets one person publish several
-  // streams, each watched and stopped on its own; BETA15-FACTS §7). At most a
+  // streams, each watched and stopped on its own; measured on beta15). At most a
   // camera and one screen/window, or two screens/windows (ui/your-streams.js
   // CAP). id -> {source, name, preview, viewers:Set}
   const mine=new Map()

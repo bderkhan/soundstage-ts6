@@ -406,7 +406,7 @@ const operations={
     for (const [k,r] of session.complaintsSeen) if (all===true ? r.target===row.target : k===key) session.complaintsSeen.delete(k)
     return {name:row.name,all:all===true}
   },
-  // ---- Wave 031 (beta15 facts: work/builder/wave031/BETA15-FACTS.md)
+  // ---- Wave 031 (behaviour measured on TeamSpeak 6.0.0-beta15)
   // Priority speaker: b_client_is_priority_speaker by database ID, server-wide
   // (client permission) or only while they are in one room (channel-client
   // permission). The server shows the flag to everyone and attenuates nobody.
@@ -639,12 +639,15 @@ export function watchModeration(session) {
 const SERVER_RIGHT=/^b_virtualserver_modify_|^b_virtualserver_servergroup_(create|delete)$|^b_virtualserver_token_add$|^i_permission_modify_power$/
 function watchRights(session) {
   const c=session.client, values=new Map()
-  let names=null, asked=false, timer=null
+  // rev: bumped whenever a pushed value changes, so the page can re-check
+  // things the summary below does not carry (e.g. file rights for pins).
+  let names=null, asked=false, timer=null, rev=0
   const changed=()=>{ if (!timer) timer=setTimeout(()=>{ timer=null; if (session.live) session.snapshot() },60) }
   c.on('notification',({name,params})=>{
     if (name!=='notifyclientneededpermissions') return
     const id=params?.permid, value=Number(params?.permvalue)
     if (typeof id!=='string' || !/^\d{1,6}$/.test(id) || !Number.isFinite(value)) return
+    if (values.get(id)!==value) rev++
     if (values.size<4096 || values.has(id)) values.set(id,value)
     if (names) changed()
   })
@@ -670,7 +673,7 @@ function watchRights(session) {
     // b_client_use_channel_commander and clientupdate then answers 2568), so
     // absent from a known set = not granted.
     const pushed=name=>{ for (const [id,value] of values) if (names.get(id)===name) return value>0; return false }
-    const extra={commander:pushed('b_client_use_channel_commander')}
+    const extra={commander:pushed('b_client_use_channel_commander'),rev}
     for (const [id,value] of values) if (value>0 && SERVER_RIGHT.test(names.get(id) ?? '')) return {known:true,admin:true,...extra}
     return {known:true,admin:false,...extra}
   }

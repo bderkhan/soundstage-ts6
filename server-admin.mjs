@@ -264,11 +264,13 @@ const operations={
     let list
     try { list=await listServerGroupClients(session.client,g.id,{...options(session),names:true}) }
     catch (err) { if (err?.code===ErrorCode.DatabaseEmptyResult) list=[]; else throw new Refused(denied(err,'Listing group members','b_virtualserver_servergroup_client_list'),{cause:err}) }
-    const members=list.map(m=>({dbid:String(m.databaseID),name:text(m.nickname ?? '',64),uid:text(m.uid ?? '',64)}))
+    // beta15 answers an empty group with one row {databaseID 0, no name, no
+    // uid} instead of an empty list: database ID 0 is never a member.
+    const members=list.filter(m=>String(m.databaseID)!=='0').map(m=>({dbid:String(m.databaseID),name:text(m.nickname ?? '',64),uid:text(m.uid ?? '',64)}))
     const known=directorySeen.get(session) ?? new Map()
     for (const m of members) if (m.uid) known.set(m.dbid,m.uid)
     directorySeen.set(session,known)
-    return {group:String(g.id),name:text(g.name,64),members,total:list.length}
+    return {group:String(g.id),name:text(g.name,64),members,total:members.length}
   },
   async copyGroup(session,{from,name}) {
     const source=await regularServerGroup(session,from)
