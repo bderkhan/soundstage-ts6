@@ -125,7 +125,7 @@ const operations={
     try { await usePrivilegeKey(c,token.trim(),options(session)) }
     catch (err) {
       if (err?.code===ErrorCode.PrivilegeKeyInvalid || err?.code===ErrorCode.ParameterInvalid || err?.code===ErrorCode.DatabaseEmptyResult) throw new Refused('The server did not accept this privilege key. It may be mistyped, expired or already used.')
-      if (err?.code===ErrorCode.PermissionsClientInsufficient) throw new Refused('Permission denied by the server. Using a privilege key needs b_virtualserver_token_use.')
+      if (err?.code===ErrorCode.PermissionsClientInsufficient) throw new Refused(denied(err,'Using a privilege key'),{cause:err})
       if (typeof err?.code==='number' && floodWaitMs(err)===undefined) throw new Refused(`The server did not accept this privilege key (error ${err.code}).`)
       throw new Refused(explain(err))
     }
@@ -249,27 +249,37 @@ const operations={
   // empty new group would strip them), rename, delete (a group with members
   // needs force: 2567 otherwise), list members, add or remove someone by the
   // database ID of a directory row (offline people too).
+  // One selected person, not one member-list scan per group. Include the
+  // regular choices for Add; the session's join-time list can be stale.
+  async personGroups(session,{dbid,uid}) {
+    checkPerson(session,dbid,uid)
+    const c=session.client, o=options(session)
+    const row=g=>({id:String(g.id),name:text(g.name,64)})
+    const groups=(await getServerGroupsByClient(c,BigInt(dbid),o)).map(row)
+    const available=(await listServerGroups(c,o)).filter(g=>g.type===GroupType.Regular).map(row)
+    return {groups,available}
+  },
   async groupMembers(session,{group}) {
-    const g=regularServerGroup(session,group)
+    const g=await regularServerGroup(session,group)
     let list
     try { list=await listServerGroupClients(session.client,g.id,{...options(session),names:true}) }
     catch (err) { if (err?.code===ErrorCode.DatabaseEmptyResult) list=[]; else throw new Refused(denied(err,'Listing group members','b_virtualserver_servergroup_client_list'),{cause:err}) }
-    const members=list.slice(0,500).map(m=>({dbid:String(m.databaseID),name:text(m.nickname ?? '',64),uid:text(m.uid ?? '',64)}))
+    const members=list.map(m=>({dbid:String(m.databaseID),name:text(m.nickname ?? '',64),uid:text(m.uid ?? '',64)}))
     const known=directorySeen.get(session) ?? new Map()
     for (const m of members) if (m.uid) known.set(m.dbid,m.uid)
     directorySeen.set(session,known)
     return {group:String(g.id),name:text(g.name,64),members,total:list.length}
   },
   async copyGroup(session,{from,name}) {
-    const source=regularServerGroup(session,from)
+    const source=await regularServerGroup(session,from)
     if (typeof name!=='string' || !name.trim() || [...name.trim()].length>30) throw new Refused('Enter a group name (up to 30 characters).')
-    if ([...session.client.view.serverGroups.values()].some(g=>g.type===GroupType.Regular && g.name===name.trim())) throw new Refused('A group with this name already exists.')
+    if (source.name===name.trim()) throw new Refused('A group with this name already exists.')
     try { await copyServerGroup(session.client,source.id,0n,name.trim(),GroupType.Regular,options(session)) }
     catch (err) { throw new Refused(denied(err,'Creating a group','b_virtualserver_servergroup_create'),{cause:err}) }
     return {name:name.trim(),from:text(source.name,64)}
   },
   async renameGroup(session,{group,name}) {
-    const g=regularServerGroup(session,group)
+    const g=await regularServerGroup(session,group)
     if (typeof name!=='string' || !name.trim() || [...name.trim()].length>30) throw new Refused('Enter a group name (up to 30 characters).')
     if (name.trim()===g.name) throw new Refused('Nothing changed.')
     try { await renameServerGroup(session.client,g.id,name.trim(),options(session)) }
@@ -277,18 +287,19 @@ const operations={
     return {name:name.trim()}
   },
   async deleteGroup(session,{group,name,force}) {
-    const g=regularServerGroup(session,group)
+    const g=await regularServerGroup(session,group)
     if (name!==g.name) throw new Refused('This group changed since you opened it. Review it and try again.')
     try { await deleteServerGroup(session.client,g.id,{...options(session),force:force===true}) }
     catch (err) {
-      if (err?.code===2567) throw new Refused(`${text(g.name,64)} still has members. Delete it anyway to remove them from it.`)
+      if (err?.code===2567) throw new Refused(`${text(g.name,64)} still has members. Delete it anyway to remove them from it.`,{cause:err})
       throw new Refused(denied(err,'Deleting a group','b_virtualserver_servergroup_delete'),{cause:err})
     }
     return {name:text(g.name,64)}
   },
   async groupMember(session,{group,dbid,uid,member}) {
-    const g=regularServerGroup(session,group)
-    if (typeof member!=='boolean' || !idText(dbid) || directorySeen.get(session)?.get(dbid)!==uid) throw new Refused('Choose someone from the list again.')
+    checkPerson(session,dbid,uid)
+    if (typeof member!=='boolean') throw new Refused('Invalid request.')
+    const g=await regularServerGroup(session,group)
     try { await (member ? addClientToServerGroup : removeClientFromServerGroup)(session.client,g.id,BigInt(dbid),options(session)) }
     catch (err) {
       if (member && err?.code===ErrorCode.PermissionDuplicateEntry) throw new Refused('They are already in this group.')
@@ -348,10 +359,13 @@ const operations={
   },
 }
 
-// A regular server group the page named by id (from the view's group list).
-function regularServerGroup(session,id) {
+function checkPerson(session,dbid,uid) {
+  if (!idText(dbid) || typeof uid!=='string' || !UID.test(uid) || directorySeen.get(session)?.get(dbid)!==uid) throw new Refused('Choose someone from the list again.')
+}
+// Check the current list: a copied/renamed group may not be in the join view.
+async function regularServerGroup(session,id) {
   if (!idText(id)) throw new Refused('Invalid group.')
-  const g=session.client.view.serverGroups.get(BigInt(id))
+  const g=(await listServerGroups(session.client,options(session))).find(group=>String(group.id)===id)
   if (!g) throw new Refused('This group no longer exists.')
   if (g.type!==GroupType.Regular) throw new Refused('Only regular groups can be changed here.')
   return g
