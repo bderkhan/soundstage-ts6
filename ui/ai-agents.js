@@ -2601,45 +2601,66 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
   addEventListener('keyup',e=>{ for(const [id,code] of Object.entries(askKeys())) if(code===e.code && held.has(id)) hold(id,false) })
   addEventListener('blur',()=>holdOff())
 
-  // Local Assistant voice: Opus frames from main, decoded here (WebCodecs,
-  // 48 kHz mono) and played on the voice context's chosen speakers. Never
-  // into the microphone path or the recorder mix; silent while deafened or
-  // while speakers are unavailable.
+  // Local Assistant voice: 48 kHz PCM frames from main (the provider's audio
+  // resampled and limited, never Opus-coded: nothing to lose on this PC), or
+  // Opus frames from an older engine, played on the voice context's chosen
+  // speakers. Never into the microphone path or the recorder mix; silent
+  // while deafened or while speakers are unavailable.
+  // Frames arrive in bursts as the provider streams. Each talk spurt starts
+  // `target` ahead of the audio clock (a jitter cushion); a frame that comes
+  // too late (the queue ran dry mid-reply) restarts the stream with a 4 ms
+  // fade-in and widens the cushion by 40 ms (up to 300 ms) for this agent.
   const player=(()=>{
-    const players=new Map()
+    // learned: each agent's cushion, kept across stops (barge-in) this run.
+    const players=new Map(), learned=new Map(), START=0.12, STEP=0.04, MAX=0.3, FADE=192
     let watch=0
     function make(id,ctx){
-      const p={ctx,next:0,ts:0,sources:new Set(),gain:ctx.createGain()}
+      const p={ctx,next:0,ts:0,sources:new Set(),gain:ctx.createGain(),target:learned.get(id)??START,dry:0,ended:true}
       p.gain.connect(ctx.destination)
-      p.dec=new AudioDecoder({output:frame=>{
+      p.dec=typeof AudioDecoder==='function' ? new AudioDecoder({output:frame=>{
         try {
-          const v=voice()
-          if(!v || v.deaf || v.closed || v.ctx!==ctx || !output.ready || players.get(id)!==p) return
-          const buf=ctx.createBuffer(1,frame.numberOfFrames,frame.sampleRate)
-          frame.copyTo(buf.getChannelData(0),{planeIndex:0,format:'f32-planar'})
-          if(p.next<ctx.currentTime) p.next=ctx.currentTime+0.06
-          if(p.next-ctx.currentTime>90) return
-          const src=ctx.createBufferSource()
-          src.buffer=buf; src.connect(p.gain); src.start(p.next)
-          p.next+=buf.duration
-          p.sources.add(src); src.onended=()=>p.sources.delete(src)
-          if(!watch) watch=setInterval(check,200)
+          if(players.get(id)!==p) return
+          const f=new Float32Array(frame.numberOfFrames)
+          frame.copyTo(f,{planeIndex:0,format:'f32-planar'})
+          play(id,p,f,frame.sampleRate)
         } finally { frame.close() }
-      },error:()=>stop(id)})
-      p.dec.configure({codec:'opus',sampleRate:48000,numberOfChannels:1})
+      },error:()=>stop(id)}) : null
+      p.dec?.configure({codec:'opus',sampleRate:48000,numberOfChannels:1})
       players.set(id,p)
       return p
+    }
+    function play(id,p,f,rate){
+      const v=voice(), ctx=p.ctx
+      if(!v || v.deaf || v.closed || v.ctx!==ctx || !output.ready) return stop(id)
+      const now=ctx.currentTime
+      let fade=false
+      if(p.next<now+0.003){
+        // A new spurt starts with the cushion; running dry mid-reply widens it.
+        if(!p.ended){ p.dry++; p.target=Math.min(MAX,p.target+STEP); learned.set(id,p.target) }
+        p.next=now+p.target; fade=true
+      }
+      p.ended=false
+      if(p.next-now>90) return
+      if(fade) for(let i=0;i<Math.min(FADE,f.length);i++) f[i]*=i/FADE
+      const buf=ctx.createBuffer(1,f.length,rate)
+      buf.copyToChannel(f,0)
+      const src=ctx.createBufferSource()
+      src.buffer=buf; src.connect(p.gain); src.start(p.next)
+      p.next+=buf.duration
+      p.sources.add(src); src.onended=()=>p.sources.delete(src)
+      if(!watch) watch=setInterval(check,200)
     }
     function frame(value){
       const id=value?.agentId
       if(typeof id!=='string') return
-      if(value.end) return
-      const v=voice(), bytes=value.data
-      if(!v || v.deaf || v.closed || !v.ctx || !output.ready || !(bytes?.byteLength>0) || typeof AudioDecoder!=='function') return stop(id)
+      if(value.end){ const p=players.get(id); if(p) p.ended=true; return }
+      const v=voice(), pcm=value.pcm instanceof Float32Array && value.pcm.length ? value.pcm : null, bytes=pcm ? null : value.data
+      if(!v || v.deaf || v.closed || !v.ctx || !output.ready || !(pcm || bytes?.byteLength>0)) return stop(id)
       let p=players.get(id)
       if(p && p.ctx!==v.ctx){ stop(id); p=null }
       p??=make(id,v.ctx)
-      if(p.dec.state!=='configured') return
+      if(pcm) return play(id,p,pcm,48000)
+      if(p.dec?.state!=='configured') return
       p.dec.decode(new EncodedAudioChunk({type:'key',timestamp:p.ts,data:bytes}))
       p.ts+=20000
     }

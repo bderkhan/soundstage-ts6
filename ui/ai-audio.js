@@ -4,17 +4,53 @@
 // no network, no keys, no node access. WebCodecs (Chromium's libopus, the
 // same codec ui/voice.js uses) decodes the speakers an agent may hear into
 // s16 PCM at the provider's input rate, and encodes the agent's speech into
-// 20 ms CBR Opus frames (48 kbps = 120 bytes, far under TeamSpeak's 484).
+// 20 ms Opus frames (64 kbps VBR, fullband: about 160 bytes, far under
+// TeamSpeak's 484). Local Assistant speech skips Opus entirely: the same
+// resampled, limited 48 kHz frames go to the page as PCM (no transcode).
 'use strict'
 const {ipcRenderer} = require('electron')
 
-const RATE = 48000, FRAME = 960, BITRATE = 48000
+const RATE = 48000, FRAME = 960, BITRATE = 64000
 const gcd = (a, b) => b ? gcd(b, a % b) : a
 
+// Speech peak limiter, 48 kHz mono, streaming: 2 ms look-ahead (96 samples
+// of delay), instant attack spread over the look-ahead, ~60 ms release, so a
+// hot provider voice (0 dBFS TTS + resampler/Opus overshoot) never clips at
+// the listener. Ceiling -1 dBFS; quiet speech passes untouched (gain 1).
+const CEIL = 0.891, LOOK = 96, RELEASE = Math.exp(-1 / (0.06 * RATE))
+class Limiter {
+  constructor() { this.delay = new Float32Array(LOOK); this.at = 0; this.gain = 1; this.target = 1; this.hold = 0 }
+  process(x) {
+    const out = new Float32Array(x.length)
+    for (let i = 0; i < x.length; i++) {
+      // Gain wanted for the sample entering the look-ahead window; any peak
+      // still inside the window keeps the lowest gain held.
+      const v = Math.abs(x[i])
+      const want = v > CEIL ? CEIL / v : 1
+      if (want < this.target) { this.target = want; this.hold = LOOK }
+      else if (want < 1) this.hold = LOOK
+      else if (this.hold > 0) this.hold--
+      else this.target = 1
+      // Attack: reach the wanted gain within the look-ahead (linear); release: exponential.
+      if (this.target < this.gain) this.gain = Math.max(this.target, this.gain - (1 - this.target) / LOOK)
+      else this.gain = 1 - (1 - this.gain) * RELEASE
+      const d = this.delay[this.at]
+      this.delay[this.at] = x[i]
+      this.at = (this.at + 1) % LOOK
+      const y = d * this.gain
+      out[i] = y > CEIL ? CEIL : y < -CEIL ? -CEIL : y
+    }
+    return out
+  }
+  // The samples still inside the look-ahead (end of a reply).
+  tail() { const t = new Float32Array(LOOK); for (let i = 0; i < LOOK; i++) { const y = this.delay[(this.at + i) % LOOK] * this.gain; t[i] = y > CEIL ? CEIL : y < -CEIL ? -CEIL : y } this.delay.fill(0); return t }
+}
+
 // Streaming rational resampler (polyphase windowed-sinc FIR, Blackman).
-// Passband to 0.9 x the lower Nyquist; 32 taps per phase.
+// Passband to 0.9 x the lower Nyquist; 48 taps per phase (Blackman, about
+// -74 dB sidelobes: no audible imaging in the 12-24 kHz octave at 24 -> 48).
 class Resampler {
-  constructor(from, to, taps = 32) {
+  constructor(from, to, taps = 48) {
     const g = gcd(from, to)
     this.L = to / g; this.M = from / g; this.T = taps
     this.pass = from === to
@@ -79,25 +115,48 @@ function decoderFor(a, agent, key) {
 }
 function dropDecoder(a, key) { const d = a.decoders.get(key); if (d) { a.decoders.delete(key); try { d.codec.close() } catch {} } }
 
+// Fullband speech: 'audio' keeps the whole band (no voip high-pass/emphasis),
+// VBR spends bits where the voice needs them. Older Chromium without the
+// extra Opus fields falls back to the plain config.
+const OPUS = {frameDuration: 20000, complexity: 10, application: 'audio', signal: 'voice', usedtx: false}
 function makeEncoder(a, agent) {
   const gen = a.gen
+  // The speech's own level per frame, in encode order (echo checks in main).
+  const levels = a.levels = []
+  a.res = new Resampler(a.rateOut, RATE); a.resRate = a.rateOut; a.lim = new Limiter(); a.partial = new Float32Array(0); a.ts = 0
+  if (a.local) { a.enc = null; return }
   const enc = new AudioEncoder({
-    output: chunk => { const frame = new Uint8Array(chunk.byteLength); chunk.copyTo(frame); post({k: 'opus', agent, frame, gen}, true) },
+    output: chunk => { const frame = new Uint8Array(chunk.byteLength); chunk.copyTo(frame); post({k: 'opus', agent, frame, gen, rms: levels.shift() ?? 0}, true) },
     error: e => post({k: 'error', agent, what: `encode ${String(e?.name ?? '').slice(0, 40)}`}, true),
   })
-  enc.configure({codec: 'opus', sampleRate: RATE, numberOfChannels: 1, bitrate: BITRATE, bitrateMode: 'constant', opus: {frameDuration: 20000, complexity: 9}})
-  a.enc = enc; a.res = new Resampler(a.rateOut, RATE); a.partial = new Float32Array(0); a.ts = 0
+  const base = {codec: 'opus', sampleRate: RATE, numberOfChannels: 1, bitrate: BITRATE, bitrateMode: 'variable'}
+  try { enc.configure({...base, opus: OPUS}) } catch { enc.configure({...base, opus: {frameDuration: 20000, complexity: 10}}) }
+  a.enc = enc
 }
-function encodeFrames(a, f48) {
-  const all = new Float32Array(a.partial.length + f48.length)
-  all.set(a.partial); all.set(f48, a.partial.length)
+const rmsOf = f => { let s = 0; for (let i = 0; i < f.length; i++) s += f[i] * f[i]; return Math.sqrt(s / Math.max(1, f.length)) }
+// 48 kHz float speech -> limiter -> whole 20 ms frames: Opus for the
+// companion, PCM for the Local Assistant page.
+function encodeFrames(a, agent, f48, gen) {
+  const lim = a.lim.process(f48)
+  const all = new Float32Array(a.partial.length + lim.length)
+  all.set(a.partial); all.set(lim, a.partial.length)
   let off = 0
   for (; off + FRAME <= all.length; off += FRAME) {
-    const data = new AudioData({format: 'f32', sampleRate: RATE, numberOfFrames: FRAME, numberOfChannels: 1, timestamp: a.ts, data: all.slice(off, off + FRAME)})
+    const pcm = all.slice(off, off + FRAME)
+    if (!a.enc) { post({k: 'pcm48', agent, pcm, gen, rms: rmsOf(pcm)}, true); continue }
+    a.levels.push(rmsOf(pcm))
+    const data = new AudioData({format: 'f32', sampleRate: RATE, numberOfFrames: FRAME, numberOfChannels: 1, timestamp: a.ts, data: pcm})
     a.ts += 20000
     a.enc.encode(data); data.close()
   }
   a.partial = all.slice(off)
+}
+// Provider PCM of any rate: a rate change (Gemini, ElevenLabs, WAV clips)
+// gets its own resampler at once, never the previous chunk's rate.
+function speak(a, agent, pcm, rate, gen) {
+  const r = Number.isInteger(rate) && rate >= 8000 && rate <= 192000 ? rate : a.rateOut
+  if (r !== a.resRate) { a.res = new Resampler(r, RATE); a.resRate = r }
+  encodeFrames(a, agent, a.res.process(toFloat(pcm)), gen)
 }
 
 async function onMessage({data: m}) {
@@ -106,13 +165,17 @@ async function onMessage({data: m}) {
     case 'cfg': {
       const old = agents.get(m.agent)
       if (old) close(m.agent)
-      const n = {rateIn: m.rateIn, rateOut: m.rateOut, decoders: new Map(), gen: 0}
+      const n = {rateIn: m.rateIn, rateOut: m.rateOut, local: !!m.local, decoders: new Map(), gen: 0}
       agents.set(m.agent, n)
       makeEncoder(n, m.agent)
       post({k: 'cfgd', agent: m.agent})
       break
     }
-    case 'rates': if (a) { a.rateIn = m.rateIn; for (const key of [...a.decoders.keys()]) dropDecoder(a, key); if (m.rateOut !== a.rateOut) { a.rateOut = m.rateOut; a.res = new Resampler(a.rateOut, RATE) } } break
+    // Input rate changes drop the decoders (their resamplers); the output
+    // rate is only the default now: every chunk carries its own rate.
+    case 'rates': if (a) { if (m.rateIn !== a.rateIn) { a.rateIn = m.rateIn; for (const key of [...a.decoders.keys()]) dropDecoder(a, key) } a.rateOut = m.rateOut } break
+    // Companion <-> Local Assistant: Opus or page PCM from the next reply on.
+    case 'local': if (a && a.local !== !!m.local) { a.local = !!m.local; try { a.enc?.close() } catch {} makeEncoder(a, m.agent) } break
     case 'dec': {
       if (!a || !(m.data instanceof Uint8Array)) break
       const d = decoderFor(a, m.agent, m.key)
@@ -124,13 +187,29 @@ async function onMessage({data: m}) {
       break
     }
     case 'drop': if (a) dropDecoder(a, m.key); break
-    case 'enc': if (a && m.pcm instanceof Int16Array && m.gen === a.gen) encodeFrames(a, a.res.process(toFloat(m.pcm))); break
+    case 'enc': if (a && m.pcm instanceof Int16Array && m.gen === a.gen && m.pcm.length) speak(a, m.agent, m.pcm, m.rate, a.gen); break
     case 'end': {
       if (!a || m.gen !== a.gen) break
-      if (a.partial.length) encodeFrames(a, new Float32Array(FRAME - a.partial.length))
       const gen = a.gen
-      try { await a.enc.flush() } catch {}
-      post({k: 'ended', agent: m.agent, gen}, true)
+      // The limiter's look-ahead, then silence to the frame edge (and the
+      // resampler's own delay is part of that pad).
+      const t = a.lim.tail(), pad = FRAME - ((a.partial.length + t.length) % FRAME)
+      const rest = new Float32Array(a.partial.length + t.length + (pad === FRAME ? 0 : pad))
+      rest.set(a.partial); rest.set(t, a.partial.length)
+      a.partial = new Float32Array(0)
+      // A new reply's resampler starts clean (no ringing from this one);
+      // reset now, before the await, so a reply queued meanwhile keeps it.
+      a.res = new Resampler(a.resRate, RATE)
+      for (let off = 0; off + FRAME <= rest.length; off += FRAME) {
+        const pcm = rest.slice(off, off + FRAME)
+        if (!a.enc) { post({k: 'pcm48', agent: m.agent, pcm, gen, rms: rmsOf(pcm)}, true); continue }
+        a.levels.push(rmsOf(pcm))
+        const data = new AudioData({format: 'f32', sampleRate: RATE, numberOfFrames: FRAME, numberOfChannels: 1, timestamp: a.ts, data: pcm})
+        a.ts += 20000
+        a.enc.encode(data); data.close()
+      }
+      if (a.enc) try { await a.enc.flush() } catch {}
+      if (gen === a.gen) post({k: 'ended', agent: m.agent, gen}, true)
       break
     }
     case 'flush': {

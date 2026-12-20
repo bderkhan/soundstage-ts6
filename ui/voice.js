@@ -8,6 +8,8 @@ const $ = id => document.getElementById(id)
 const inputGain=()=>audioPro.get('inputGain')/100
 // Voice activity sends this many 20 ms frames from before its gate opened (100 ms).
 const PRE_ROLL=5
+// Playback jitter cushion per speaker (seconds): start, and the most it grows to.
+const CUSHION=0.06, CUSHION_MAX=0.2
 // Member gains: 0 = muted locally, 1 = as sent, up to 2 (200%).
 export const MAX_GAIN=2
 const clampGain=value=>Number.isFinite(value) ? Math.min(MAX_GAIN,Math.max(0,value)) : 1
@@ -107,6 +109,8 @@ export class Voice {
   //   renewed  the audio context was replaced (lost or stalled device)
   //   outputs / inputs  changes of the applied speakers / opened microphone
   heard = new Map()
+  // Learned jitter cushion per speaker: {target (s), dryAt (context time)}.
+  cushion = new Map()
   counts = {late:0,missing:0,skipped:0,dry:0,renewed:0,outputs:0,inputs:0}
   #tally(id) {
     let h=this.heard.get(id)
@@ -567,6 +571,7 @@ export class Voice {
     this.release(id)
     this.volumes.delete(id)
     this.heard.delete(id)
+    this.cushion.delete(id)
     if (this.heardFrom===id) this.heardFrom=null
   }
   receive({clientID:id,data,seq}) {
@@ -587,12 +592,22 @@ export class Voice {
           if (this.closed || this.deaf || !this.routed || this.peers.get(id)!==p) return
           const buf=ctx.createBuffer(frame.numberOfChannels,frame.numberOfFrames,frame.sampleRate)
           for (let i=0;i<buf.numberOfChannels;i++) frame.copyTo(buf.getChannelData(i),{planeIndex:i,format:'f32-planar'})
-          if (p.next-ctx.currentTime>0.22) return this.#count(id,'skipped')
+          const now=ctx.currentTime
+          // Adaptive jitter cushion per speaker: a talk spurt starts `target`
+          // ahead of the clock; running dry mid-speech (late packets: Wi-Fi,
+          // a coarse sender timer, an AI voice's bursty provider) widens it by
+          // 30 ms up to 200 ms; a calm minute narrows it back toward 60 ms.
+          let c=this.cushion.get(id)
+          if (!c) this.cushion.set(id,c={target:CUSHION,dryAt:0})
+          if (p.next-now>Math.max(0.22,c.target+0.16)) return this.#count(id,'skipped')
           const src=ctx.createBufferSource()
           src.buffer=buf; src.connect(gain)
-          if (p.next<ctx.currentTime) {
-            if (!p.fresh) this.#count(id,'dry')
-            p.next=ctx.currentTime+0.055
+          if (p.next<now+0.003) {
+            if (!p.fresh) { this.#count(id,'dry'); c.target=Math.min(CUSHION_MAX,c.target+0.03); c.dryAt=now }
+            else if (c.target>CUSHION && now-c.dryAt>60) c.target=Math.max(CUSHION,c.target-0.02)
+            p.next=now+c.target
+            // Fade in over 4 ms: a stream restarting mid-word never clicks.
+            for (let i=0;i<buf.numberOfChannels;i++) { const d=buf.getChannelData(i); for (let k=0;k<192 && k<d.length;k++) d[k]*=k/192 }
           }
           p.fresh=false
           src.start(p.next); p.next+=buf.duration

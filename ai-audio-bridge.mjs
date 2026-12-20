@@ -39,7 +39,8 @@ export function createAudioBridge({onCrash, owner}) {
     const a = agents.get(m?.agent)
     if (!a) return
     if (m.k === 'pcm' && m.pcm instanceof Int16Array) a.onPcm(m.key, m.pcm, m.rms)
-    else if (m.k === 'opus' && m.frame instanceof Uint8Array && m.gen === a.gen) a.onOpus(m.frame)
+    else if (m.k === 'opus' && m.frame instanceof Uint8Array && m.gen === a.gen) a.onOpus(m.frame, Number(m.rms) || 0)
+    else if (m.k === 'pcm48' && m.pcm instanceof Float32Array && m.gen === a.gen) a.onLocal?.(m.pcm, Number(m.rms) || 0)
     else if (m.k === 'ended' && m.gen === a.gen) a.onEnded()
     else if (m.k === 'error') a.onError?.(m.what)
   }
@@ -110,19 +111,24 @@ export function createAudioBridge({onCrash, owner}) {
     get open() { return !!win && !win.isDestroyed() },
     get webContentsId() { return win && !win.isDestroyed() ? win.webContents.id : null },
     // An agent's audio path: rateIn = what the provider wants from speakers,
-    // rateOut = what it sends back.
-    async attach(agentId, {rateIn, rateOut, onPcm, onOpus, onEnded, onError}) {
+    // rateOut = its usual output rate (each speak() chunk may carry its own).
+    // local: the agent speaks on this PC only, so its speech comes back as
+    // 48 kHz PCM frames (onLocal) instead of Opus (onOpus): no transcode.
+    async attach(agentId, {rateIn, rateOut, local = false, onPcm, onOpus, onLocal, onEnded, onError}) {
       await open()
-      const a = {onPcm, onOpus, onEnded, onError, gen: 0}
+      const a = {onPcm, onOpus, onLocal, onEnded, onError, gen: 0}
       agents.set(agentId, a)
       const done = new Promise(resolve => ready.set(agentId, resolve))
-      send({k: 'cfg', agent: agentId, rateIn, rateOut})
+      send({k: 'cfg', agent: agentId, rateIn, rateOut, local: !!local})
       await Promise.race([done, new Promise(r => setTimeout(r, 3000))])
       ready.delete(agentId)
       return {
         feed: (key, seq, data) => send({k: 'dec', agent: agentId, key, seq, data}),
         forget: key => send({k: 'drop', agent: agentId, key}),
-        speak: pcm => send({k: 'enc', agent: agentId, pcm, gen: a.gen}),
+        // A view into a bigger buffer (a clip's subarray) is copied tight:
+        // structured clone would otherwise send the whole buffer each time.
+        speak: (pcm, rate) => send({k: 'enc', agent: agentId, pcm: pcm.byteOffset || pcm.byteLength !== pcm.buffer.byteLength ? pcm.slice() : pcm, rate, gen: a.gen}),
+        local: on => send({k: 'local', agent: agentId, local: !!on}),
         finish: () => send({k: 'end', agent: agentId, gen: a.gen}),
         flush: () => { a.gen++; send({k: 'flush', agent: agentId, gen: a.gen}) },
         rates: (rIn, rOut) => send({k: 'rates', agent: agentId, rateIn: rIn, rateOut: rOut}),

@@ -701,8 +701,9 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
     if (byStopWord) inst.followUp = null
     return cancelled
   }
-  // Agent speech: provider PCM -> bridge (Opus) -> companion clock or local page.
-  function agentAudio(inst, pcm) {
+  // Agent speech: provider PCM (at the chunk's own rate) -> bridge -> Opus on
+  // the companion clock, or 48 kHz PCM frames to the local page (no Opus).
+  function agentAudio(inst, pcm, rate) {
     if (!inst.audio || inst.paused) return
     if (!inst.outActive) {
       inst.outActive = true
@@ -710,11 +711,16 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
       clearTimeout(inst.sleepTimer)
       status(inst, 'speaking')
     }
-    inst.audio.speak(pcm)
+    inst.audio.speak(pcm, rate)
   }
-  function agentOpus(inst, frame) {
+  function agentOpus(inst, frame, rms) {
     if (inst.mode === 'local') { inst.localFrames = (inst.localFrames ?? 0) + 1; emit('voice', {agentId: inst.agent.id, data: frame}); return }
-    inst.companion?.queueFrame(frame)
+    inst.companion?.queueFrame(frame, rms)
+  }
+  function agentLocal(inst, pcm) {
+    if (inst.mode !== 'local') return
+    inst.localFrames = (inst.localFrames ?? 0) + 1
+    emit('voice', {agentId: inst.agent.id, pcm})
   }
   function agentEnded(inst) {
     inst.outActive = false
@@ -778,7 +784,7 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
         if (ok) { inst.gate.passed++; inst.lastAsker = f; countReply(inst, f?.isAi ?? false); transcript(inst, speaker ?? 'someone', text, true) }
         return ok
       },
-      onAudio: pcm => { if (adapter && inst.adapter === adapter) agentAudio(inst, pcm) },
+      onAudio: (pcm, rate) => { if (adapter && inst.adapter === adapter) agentAudio(inst, pcm, rate) },
       onText: (text, final) => { if (adapter && inst.adapter === adapter) transcript(inst, OWN, text, final) },
       onEvent: (k, v) => { if (adapter) voiceEvent(inst, adapter, k, v); else if (k === 'resume' && early.length < 8) early.push(v) },
     })
@@ -792,8 +798,8 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
     if (keepAudio && inst.audio) inst.audio.rates(adapter.rateIn, adapter.rateOut)
     else {
       inst.audio?.detach()
-      inst.audio = await audioBridge().attach(a.id, {rateIn: adapter.rateIn, rateOut: adapter.rateOut,
-        onPcm: (key, pcm) => onPcm(inst, key, pcm), onOpus: frame => agentOpus(inst, frame), onEnded: () => agentEnded(inst),
+      inst.audio = await audioBridge().attach(a.id, {rateIn: adapter.rateIn, rateOut: adapter.rateOut, local: inst.mode === 'local',
+        onPcm: (key, pcm, rms) => onPcm(inst, key, pcm, rms), onOpus: (frame, rms) => agentOpus(inst, frame, rms), onLocal: pcm => agentLocal(inst, pcm), onEnded: () => agentEnded(inst),
         onError: what => { inst.engineErrors = (inst.engineErrors ?? 0) + 1; if (inst.engineErrors <= 3) status(inst, inst.state, {message: `AI audio engine problem (${String(what).slice(0, 48)}).`}) }})
     }
     inst.rateOut = adapter.rateOut

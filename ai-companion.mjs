@@ -14,6 +14,10 @@ const FLOOD_MARGIN = 250
 const CHAT_BYTES = 1024
 const CHAT_PARTS = 3
 const FRAME_MS = 20
+// Voice-out clock (see queueFrame): 200 ms cushion at the start of a talk
+// spurt (or 350 ms after its first frame, whichever comes first), 60 ms after
+// a mid-reply underrun, and at most 3 frames per packet burst after a stall.
+const PRIME_FRAMES = 10, PRIME_MS = 350, REPRIME_FRAMES = 3, REPRIME_MS = 60, CATCHUP = 3
 
 // Plain messages for the renderer (plan §3.7).
 export function joinError(error, what = 'join') {
@@ -102,6 +106,9 @@ export class Companion {
     this.providerName = providerName
     this.abort = new AbortController()
     this.queue = []
+    this.levels = []
+    this.sentLevels = []
+    this.stats = {runs: 0, underruns: 0, stalls: 0, maxBurst: 0, primeWait: []}
     this.sending = false
     this.framesSent = 0
     this.recording = false
@@ -220,53 +227,99 @@ export class Companion {
   async moveTo(channelID, password) {
     await this.paced(() => moveClient(this.c, this.c.clientID, channelID, {password: password || undefined}))
   }
-  // ---- voice out: FIFO of Opus frames, one every 20 ms (drift-corrected) ----
+  // ---- voice out: FIFO of Opus frames on a steady 20 ms clock ----
+  // Provider audio arrives in bursts and gaps (network, server-side
+  // synthesis); listeners' jitter buffers are small (Soundstage starts at
+  // ~60 ms, TeamSpeak's own is similar). So:
+  //  - a talk spurt starts only with PRIME_FRAMES queued (or PRIME_MS after
+  //    its first frame, or at once when the reply already ended), so a slow
+  //    second delta never drains the listener right after the first word;
+  //  - frame n of a run goes out at start + n*20 ms: every tick sends exactly
+  //    the frames due by now (never a whole frame early), so timer lateness
+  //    (Windows' 15.6 ms timer, a busy main loop) shows up as at most one
+  //    extra frame in a packet burst and never accumulates;
+  //  - an underrun ends the run (no catch-up burst later): the next frames
+  //    re-prime with REPRIME_FRAMES and start a fresh, re-anchored run;
+  //  - a main-loop stall beyond CATCHUP frames re-anchors instead of
+  //    flooding the listener with a burst it would drop.
+  // stats: what this companion really did (Connection info / lab evidence).
   codec() { const codec = this.c?.view.channel(this.c.channelID)?.codec; return codec === 4 || codec === 5 ? codec : null }
-  queueFrame(frame) {
+  queueFrame(frame, rms = 0) {
     if (!this.live || !(frame instanceof Uint8Array) || !frame.length) return
     if (frame.length > MAX_VOICE_FRAME_SIZE) { this.oversize = (this.oversize ?? 0) + 1; return }
     this.queue.push(frame)
-    if (this.queue.length > 750) this.queue.splice(0, this.queue.length - 750)   // ≤ 15 s buffered
+    this.levels.push(rms)
+    if (this.queue.length > 750) { const cut = this.queue.length - 750; this.queue.splice(0, cut); this.levels.splice(0, cut) }   // ≤ 15 s buffered
     this.maxFrame = Math.max(this.maxFrame ?? 0, frame.length)
-    if (!this.sending) this.startClock()
+    if (this.sending) return
+    // A reply that follows at once continues the talk spurt: no marker between.
+    if (this.markerPending) { clearTimeout(this.timer); this.markerPending = false }
+    if (this.primeAt === undefined) { this.primeAt = performance.now(); clearTimeout(this.primeTimer); this.primeTimer = setTimeout(() => this.startClock(), this.primeMs) }
+    if (this.queue.length >= this.primeFrames) this.startClock()
   }
   // The reply's last frame is queued: send the end-of-speech marker after it.
-  endSpeech() { this.ending = true; if (!this.sending) this.finish() }
+  endSpeech() {
+    this.ending = true
+    if (this.sending) return
+    if (this.queue.length) this.startClock()
+    else this.finish()
+  }
   startClock() {
-    // A reply that follows at once continues the talk spurt: no marker between.
+    clearTimeout(this.primeTimer)
+    if (this.sending || !this.queue.length) return
+    this.stats.primeWait.push(Math.round(performance.now() - (this.primeAt ?? performance.now())))
+    if (this.stats.primeWait.length > 64) this.stats.primeWait.shift()
+    this.primeAt = undefined
     clearTimeout(this.timer)
     this.markerPending = false
     this.sending = true
+    this.stats.runs++
     this.clockStart = performance.now()
     this.clockFrames = 0
     const tick = () => {
       if (!this.sending) return
-      const due = Math.floor((performance.now() - this.clockStart) / FRAME_MS) + 1
+      const now = performance.now()
+      let due = Math.floor((now - this.clockStart) / FRAME_MS) + 1
+      // Stalled main loop: keep CATCHUP frames of burst, re-anchor the rest.
+      if (due - this.clockFrames > CATCHUP) { this.clockStart += (due - this.clockFrames - CATCHUP) * FRAME_MS; due = this.clockFrames + CATCHUP; this.stats.stalls++ }
       let sent = 0
-      // Catch up at most two frames per tick; drop anything further behind.
-      if (due - this.clockFrames > 3) this.clockFrames = due - 3
-      while (this.clockFrames < due && this.queue.length && sent < 3) {
-        const frame = this.queue.shift()
+      while (this.clockFrames < due && this.queue.length) {
+        const frame = this.queue.shift(), rms = this.levels.shift() ?? 0
         const codec = this.codec()
         try { if (codec && this.live) this.c.sendVoice(frame, codec) } catch { /* dropped while leaving */ }
         this.clockFrames++; this.framesSent++; sent++
+        this.sentLevels.push(now, rms)
       }
+      if (this.sentLevels.length > 600) this.sentLevels.splice(0, this.sentLevels.length - 600)   // ~6 s of (time, level)
+      if (sent > this.stats.maxBurst) this.stats.maxBurst = sent
       if (!this.queue.length) {
         if (this.ending) return this.finish()
-        // Underrun: keep the clock alive briefly for more frames.
-        if (performance.now() - (this.lastFrameAt ?? 0) > 400 && this.clockFrames >= due) { this.idleClock() ; return }
-      } else this.lastFrameAt = performance.now()
-      this.timer = setTimeout(tick, Math.max(1, this.clockStart + (this.clockFrames + 1) * FRAME_MS - performance.now()))
+        // Underrun mid-reply: end this run; the next frames re-prime.
+        if (this.clockFrames < due || now - this.clockStart >= this.clockFrames * FRAME_MS - 1) {
+          this.sending = false
+          this.stats.underruns++
+          this.primeFramesNow = REPRIME_FRAMES
+          return
+        }
+      }
+      // The next frame is due at clockStart + clockFrames * 20 ms.
+      this.timer = setTimeout(tick, Math.max(0, this.clockStart + this.clockFrames * FRAME_MS - performance.now()))
     }
-    this.lastFrameAt = performance.now()
-    this.timer = setTimeout(tick, 0)
+    tick()
   }
-  idleClock() { this.sending = false; clearTimeout(this.timer) }
+  get primeFrames() { return this.primeFramesNow ?? PRIME_FRAMES }
+  get primeMs() { return this.primeFramesNow ? REPRIME_MS : PRIME_MS }
+  // The agent's own recent output level: [time, rms, time, rms, ...] (ms,
+  // performance.now()) of frames actually sent (echo/bleed checks).
+  sentSince(t) { const out = []; for (let i = 0; i < this.sentLevels.length; i += 2) if (this.sentLevels[i] >= t) out.push(this.sentLevels[i], this.sentLevels[i + 1]); return out }
   // The end-of-speech marker goes out in the next 20 ms slot, after the last
   // frame, so listeners do not receive it ahead of that frame.
   finish() {
     this.sending = false
     this.ending = false
+    this.primeFramesNow = undefined
+    this.primeAt = undefined
+    clearTimeout(this.primeTimer)
     clearTimeout(this.timer)
     this.markerPending = true
     this.timer = setTimeout(() => {
@@ -278,10 +331,14 @@ export class Companion {
   }
   // Barge-in / stop: nothing queued goes out, the listener hears the end now.
   stopVoice() {
-    const had = this.sending || this.queue.length > 0 || this.markerPending
+    const had = this.sending || this.queue.length > 0 || this.markerPending || this.primeAt !== undefined
     this.markerPending = false
     this.queue = []
+    this.levels = []
     this.ending = false
+    this.primeFramesNow = undefined
+    this.primeAt = undefined
+    clearTimeout(this.primeTimer)
     clearTimeout(this.timer)
     if (this.sending || had) { this.sending = false; try { const codec = this.codec(); if (codec && this.live) this.c.sendVoice(new Uint8Array(), codec) } catch {} }
     return had
