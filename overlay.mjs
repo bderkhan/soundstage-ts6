@@ -71,13 +71,21 @@ export function cleanRoster(value) {
     })),
   }
 }
-export function cleanToast(value, hideText) {
-  // 'clip': a Clip That line (hands-free save, posting countdown, stopped).
-  const kind = value?.kind === 'dm' ? 'dm' : value?.kind === 'clip' ? 'clip' : 'channel'
+// Conversations and pokes; 'private' is one whose sender and words stay out
+// of this window (Streamer Mode); 'clip' is a Clip That line (hands-free
+// save, posting countdown, stopped).
+const KINDS = ['dm', 'channel', 'server', 'poke', 'private', 'privatePoke', 'clip']
+export function cleanToast(value, hideText, armed = false) {
+  const kind = KINDS.includes(value?.kind) ? value.kind : 'channel'
+  // While Streamer Mode is on a toast never has a name or words: ui/notify.js
+  // already sends none, and none would pass here either (Linux has no other
+  // protection; Windows window exclusion does not replace this).
+  if (kind === 'private' || kind === 'privatePoke') return {kind, author: '', text: ''}
+  if (armed && kind !== 'clip') return {kind: kind === 'dm' ? 'private' : kind === 'poke' ? 'privatePoke' : kind, author: '', text: ''}
   return {kind, author: text(value?.author, 32) || (kind === 'clip' ? 'Clip That' : 'Someone'), text: hideText ? '' : text(value?.text, 140)}
 }
 
-export function installOverlay({win, trusted, isLive, hotkeyChanged}) {
+export function installOverlay({win, trusted, isLive, hotkeyChanged, streaming = () => true}) {
   let config = cleanConfig({}), roster = cleanRoster({}), overlay = null, editing = false
   let shortcut = null, hotkeyError = '', wanted = false, hideTimer, drag = null
   const genuine = e => !!overlay && !overlay.isDestroyed() && e.sender === overlay.webContents &&
@@ -265,7 +273,7 @@ export function installOverlay({win, trusted, isLive, hotkeyChanged}) {
     if (kind === 'roster') {
       roster = cleanRoster(value)
       push('roster', roster)
-    } else if (kind === 'toast' && overlay && config.toasts) push('toast', cleanToast(value, config.hideText))
+    } else if (kind === 'toast' && overlay && config.toasts) push('toast', cleanToast(value, config.hideText, streaming()))
   })
   ipcMain.on('overlay-ui', (e, op, value) => {
     if (!genuine(e)) return
@@ -289,5 +297,7 @@ export function installOverlay({win, trusted, isLive, hotkeyChanged}) {
   })
   win.once('closed', close)
   app.once('will-quit', close)
-  return {sync, close, hotkey: () => config.hotkey}
+  return {sync, close, hotkey: () => config.hotkey,
+    // Streamer Mode came on: message previews already showing go at once.
+    clearToasts: () => push('clear')}
 }

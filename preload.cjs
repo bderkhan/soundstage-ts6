@@ -155,6 +155,9 @@ const serverPasswords = gated('server-passwords', ['state','flush','save','remov
 // Shared pins (pins.mjs): reading lists and icons is free; a change and Paste
 // image (reads the clipboard's picture in main) need a live gesture.
 const pins = gated('pins', ['read','write','icon','clipboard-image'], ['write','clipboard-image'])
+// Desktop notifications (notifications.mjs): the page names a conversation by
+// an opaque token; showing needs no gesture (a message arrived), the sample does.
+const notify = gated('notify', ['state','show','clear','test'], ['test'])
 // Main -> page events for these namespaces (trusted page only, sent by main).
 const events = (channel, fn) => { if (typeof fn==='function') ipcRenderer.on(channel,(_,...values) => fn(...values)) }
 function confirmedLink(href) {
@@ -241,6 +244,8 @@ if (main) contextBridge.exposeInMainWorld('stage', {
   ai: (op,arg) => ai(op,arg),
   pins: (op,arg) => pins(op,arg),
   pinsEvents: fn => events('pins-event',fn),
+  notify: (op,arg) => notify(op,arg),
+  notifyEvents: fn => events('notify-event',fn),
   aiEvents: fn => events('ai-event',fn),
   subscribe: fn => {
     const listener=(_,kind,value)=>{if(kind==='stream') fn(value)}
