@@ -793,17 +793,37 @@ export class Voice {
           const buf=ctx.createBuffer(frame.numberOfChannels,frame.numberOfFrames,frame.sampleRate)
           // Opus predictor state can be wrong after a lost packet or a sender
           // restart (seen >6x full scale). The mix limiter alone would let a
-          // quiet member blast through their volume setting. Scale only those
-          // frames, both channels together, before the fades and member gain.
-          let peak=1
+          // quiet member blast through their volume setting. Use the already
+          // decoded packet to find a linked ramp that reaches every overload
+          // in time. Carry the release across packets, with no extra buffering.
+          const previous=p.scale??1, release=1/192 // 4 ms at 48 kHz
+          let start=previous, target=1, attack=0, last=-1
           for (let i=0;i<buf.numberOfChannels;i++) {
             const d=buf.getChannelData(i)
             frame.copyTo(d,{planeIndex:i,format:'f32-planar'})
-            for (let k=0;k<d.length;k++) peak=Math.max(peak,Math.abs(d[k]))
+            for (let k=0;k<d.length;k++) {
+              if (!Number.isFinite(d[k])) d[k]=0
+              const v=Math.abs(d[k])
+              if (v<=1) continue
+              const bound=1/v
+              target=Math.min(target,bound)
+              if (k===0) start=Math.min(start,bound)
+              else attack=Math.max(attack,(previous-bound)/k)
+              last=Math.max(last,k)
+            }
           }
-          if (peak>1) for (let i=0;i<buf.numberOfChannels;i++) {
-            const d=buf.getChannelData(i)
-            for (let k=0;k<d.length;k++) d[k]/=peak
+          if (target<1 || start<1) {
+            for (let i=0;i<buf.numberOfChannels;i++) {
+              const d=buf.getChannelData(i)
+              let scale=start
+              for (let k=0;k<d.length;k++) {
+                if (k>last) scale=Math.min(1,scale+release)
+                else if (start<=target) scale=Math.min(target,scale+release)
+                else scale=Math.max(target,start-attack*k)
+                d[k]*=scale
+              }
+              p.scale=scale
+            }
           }
           const now=ctx.currentTime
           // A lost frame keeps its time: silence, then this frame fades in.
