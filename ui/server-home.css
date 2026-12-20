@@ -180,7 +180,7 @@
 .wn{display:grid;align-content:start;gap:0;max-width:760px;padding:28px 40px 32px;min-width:0}
 .wn__eyebrow{font-size:12.5px;color:var(--oa-ink3);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .wn__eyebrow .num{color:var(--oa-ink2);font-weight:600;font-variant-numeric:tabular-nums}
-.wn__title{font-stretch:var(--oa-w-cnd);font-weight:700;font-size:var(--oa-t-30);line-height:1.05;margin:6px 0 18px}
+.wn__title{font-stretch:var(--oa-w-cnd);font-weight:700;font-size:var(--oa-t-30);line-height:1.05;margin:6px 0 18px;text-wrap:balance}
 .wn__list{list-style:none;display:grid;margin:0;padding:0}
 .wn__item{display:grid;grid-template-columns:40px minmax(0,1fr);gap:2px 8px;padding:14px 0;border-top:1px solid var(--oa-rule)}
 .wn__item:first-child{border-top:0;padding-top:4px}
@@ -191,8 +191,9 @@
 .wn__fix{margin-top:14px;padding-top:14px;border-top:1px solid var(--oa-rule)}
 .wn__fix h4{font-stretch:var(--oa-w-cnd);font-weight:700;font-size:var(--oa-t-17);margin:0 0 6px}
 .wn__fix ul{list-style:none;margin:0;padding:0;display:grid;gap:4px}
-.wn__fix li{font-size:13px;color:var(--oa-ink2);padding-left:14px;position:relative;line-height:1.45}
-.wn__fix li::before{content:"";position:absolute;left:2px;top:.66em;width:6px;height:1.5px;background:var(--oa-ink3)}
+.wn__fix li{font-size:13px;color:var(--oa-ink2);padding-left:14px;position:relative;line-height:19px}
+/* Whole-pixel line boxes and dash: every dash lands on the same sub-pixel offset and renders the same. */
+.wn__fix li::before{content:"";position:absolute;left:2px;top:round(.62em,1px);width:6px;height:2px;background:var(--oa-ink3)}
 .wn__foot{display:flex;gap:8px;align-items:center;margin-top:18px;flex-wrap:wrap}
 .wn__older{margin-top:22px;display:grid;gap:0}
 .wn__older>div{border-top:1px solid var(--oa-rule)}
