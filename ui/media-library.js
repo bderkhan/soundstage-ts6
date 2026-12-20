@@ -1256,7 +1256,10 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
       if(r.error) footMsg={errors:[r],text:'',relist:true}
       if(!shown) warn('Upload stopped. Open Files to finish it or remove the incomplete copy.')
       render()
-      if(!await scan() && scope===id && mine===gen) await refreshPartials()
+      // Queued TCP bytes can land after Cancel. List after the tail check so
+      // the folder, selection and recovery card all use the settled count.
+      await refreshPartials()
+      if(scope===id && mine===gen && !uploading) await scan()
     }else if(r.error){
       footMsg={errors:[r],text:r.sent?`Uploaded ${r.sent} before stopping.`:'',relist:true}
       if(!shown) warn(r.error)
@@ -1509,6 +1512,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
       footMsg=null
       toggle1(e.ref)
       const p=ownPartial(e)
+      $('mlRow-'+e.ref)?.scrollIntoView({block:'nearest'})
       if(p) cards.querySelector(`[data-ticket="${p.ref}"]`)?.scrollIntoView({block:'nearest'})
       return
     }
