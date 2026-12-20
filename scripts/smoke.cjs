@@ -204,7 +204,7 @@ const probes = {
     const checked = id => $(id).querySelector('[role=radio][aria-checked=true]')?.dataset.value
     const sw = id => $(id).getAttribute('aria-checked')
     return {
-      startup: checked('bhStartup'), connectRow: !!$('bhConnect') || !!$('bhConnectRow'), updateAuto: sw('updateAuto'),
+      startup: checked('bhStartup'), connectRow: !!$('bhConnect') || !!$('bhConnectRow'), updates: checked('updateAuto'), whatsNew: !$('newsPane').hidden,
       close: checked('bhClose'), tray: sw('dkTray'), trayLocked: $('dkTray').getAttribute('aria-disabled') === 'true', ask: sw('bhAskQuit'),
       awayAfter: checked('awayAfter'), awayOnLock: sw('awayOnLock'), awayMute: sw('awayMute'), awayMuteDisabled: $('awayMute').getAttribute('aria-disabled') === 'true',
       startupNote: $('bhStartupNote').hidden ? '' : $('bhStartupNote').textContent, startupState: $('bhStartupState').hidden ? '' : $('bhStartupState').textContent,
@@ -543,16 +543,16 @@ function check({r, seen}, secrets) {
   expect.deepEqual(s.appTabs, ['Appearance', 'Behavior', 'Notifications and chat', 'Overlay', 'Account'], 'Settings App group: Appearance, Behavior, Notifications and chat, Overlay, Account')
   const {startupNote, version, ...behavior} = r.behavior ?? {}
   const {startupState, ...rest} = behavior
-  expect.deepEqual(rest, {startup: startupExpected, connectRow: false, updateAuto: 'true', close: 'quit', tray: 'false', trayLocked: false, ask: 'true',
+  expect.deepEqual(rest, {startup: startupExpected, connectRow: false, updates: /Windows portable app|Debian package/.test(version ?? '') ? 'ask' : 'auto', whatsNew: false, close: 'quit', tray: 'false', trayLocked: false, ask: 'true',
     awayAfter: '0', awayOnLock: 'false', awayMute: 'false', awayMuteDisabled: true, protocol: true, stored: {desktop: null, updater: null, qol: null}},
-  `Behavior on a fresh profile: start at sign-in ${startupExpected === 'open' ? 'Open (installed default)' : 'Stay closed (not installed)'}, updates on, Quit on close, no tray, ask before quitting, Auto-Away off; nothing stored`)
+  `Behavior on a fresh profile: start at sign-in ${startupExpected === 'open' ? 'Open (installed default)' : 'Stay closed (not installed)'}, updates Automatic (portable, .deb: Download, then ask), no What's New on a fresh profile, Quit on close, no tray, ask before quitting, Auto-Away off; nothing stored`)
   expect.ok(startupExpected === 'open' ? /^On\. /.test(startupState ?? '') : startupState === '', `start at sign-in status line (${startupState})`)
   // Source runs and the portable build say why startup is unavailable; installed builds have no note.
   expect.ok(startupExpected === 'open' ? startupNote === '' : /^Not available (when running from source|in the portable app|in this copy of Soundstage)\./.test(startupNote), `startup availability note (${startupNote})`)
   // Packaged runs keep updates on (pointed at the loopback stand-in, which has
   // no releases): the automatic check ~3 s after load may already have
   // answered when Behavior is read. The request count is checked below.
-  expect.match(version ?? '', /^(v\S+ · .+ · (not checked yet|automatic updates are off for this run \(SOUNDSTAGE_UPDATES=off\))|Up to date · v\S+ · checked just now)$/, 'version line: not checked yet, updates off for this run, or up to date from the loopback check')
+  expect.match(version ?? '', /^(Soundstage \S+, (running from source|.+)\.( (Not checked yet|Automatic updates are off for this run \(SOUNDSTAGE_UPDATES=off\))\.)?|Up to date\. Soundstage \S+, .+\. Checked today at .+\.)$/, 'version line: not checked yet, updates off for this run, or up to date from the loopback check')
   expect.deepEqual(r.keybinds, {global: 'false', name: 'Global keys', groups: ['Talking', 'Your voice state', 'Clips and sounds', 'AI agents'],
     rows: [['ptt', 'Not set'], ['ptw', 'Not set'], ['mute', 'Not set'], ['deafen', 'Not set'], ['away', 'Not set'], ['clip', 'Not set'], ['clipKeep', 'Not set'], ['sbStop', 'Not set'], ['aiToggle', 'Not set']], traySummary: false, stored: null},
   'Keybinds: one Global keys master (off), four groups, every key unset, nothing stored')
@@ -715,6 +715,12 @@ function releaseMock() {
     close: () => new Promise(done => { server.closeAllConnections?.(); server.close(() => done()) }),
   })))
 }
+// updates.json after a first run: the default mode and the version What's New
+// starts from (so a fresh profile is never told it was updated).
+function updatesFile(profile) {
+  try { return JSON.parse(fs.readFileSync(path.join(profile, 'updates.json'), 'utf8')) } catch { return null }
+}
+const UPDATES_FRESH = {v: 1, auto: true, mode: 'auto', seen: require('../package.json').version}
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 async function until(test, ms) {
   for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) if (test()) return true
@@ -908,8 +914,8 @@ async function inProcess(profile) {
   'fresh profile: no file listing or ftinitdownload, no media-cache file, no project, no clip-sharing record')
   // The automatic check would have run 3 s after the first load.
   await sleep(Math.max(0, loadedAt + 5000 - Date.now()))
-  const updates = {requests: updateRequests.length, settings: fs.existsSync(path.join(profile, 'updates.json')), staged: fs.existsSync(path.join(profile, 'pending-update'))}
-  expect.deepEqual(updates, {requests: 0, settings: false, staged: false}, 'SOUNDSTAGE_UPDATES=off: no update request, nothing written')
+  const updates = {requests: updateRequests.length, settings: updatesFile(profile), staged: fs.existsSync(path.join(profile, 'pending-update'))}
+  expect.deepEqual(updates, {requests: 0, settings: UPDATES_FRESH, staged: false}, 'SOUNDSTAGE_UPDATES=off: no update request; only the first version recorded')
   await netLog.stopLogging()
   const network = netLogHosts(netFile)
   expect.deepEqual(network, [], 'no network activity in the net log')
@@ -993,8 +999,13 @@ async function external(executable) {
   })
   try {
     const errors = [], requests = []
+    // Windows Setup and AppImage first show the slate, which goes
+    // once Soundstage opens: every page is attached and the main one found
+    // by its address.
     let attached
+    const sessions = new Set(), shown = new Set()
     handlers.push(({method, params, sessionId}) => {
+      if (method === 'Target.detachedFromTarget') sessions.delete(params.sessionId)
       if (method === 'Inspector.targetCrashed' && sessionId === attached) failAll('the page crashed')
       if (method === 'Target.detachedFromTarget' && params.sessionId === attached) failAll('the page went away (detached)')
     })
@@ -1002,21 +1013,23 @@ async function external(executable) {
     // enables and the resume together and only then wait for the answers.
     // Waiting for Runtime.enable before resuming left Windows CI 49745471366
     // with no answer in 30 s (the paused renderer never replied). A failed
-    // call rejects pageReady instead of escaping as an uncaught exception,
+    // call rejects firstPage instead of escaping as an uncaught exception,
     // so the failure trail is printed.
-    const pageReady = new Promise((resolve, reject) => handlers.push(({method, params, sessionId}) => {
+    const firstPage = new Promise((resolve, reject) => handlers.push(({method, params, sessionId}) => {
       if (method === 'Target.attachedToTarget') {
         const {sessionId: id, targetInfo, waitingForDebugger} = params
         const calls = []
-        if (targetInfo.type === 'page' && !attached) {
-          attached = id
+        const page = targetInfo.type === 'page'
+        if (page) {
+          sessions.add(id)
           calls.push(send('Runtime.enable', {}, id), send('Network.enable', {}, id), send('Page.enable', {}, id))
         }
         if (waitingForDebugger) calls.push(send('Runtime.runIfWaitingForDebugger', {}, id))
         const done = Promise.all(calls)
-        if (attached === id) done.then(() => resolve(), reject)
+        // The slate may go while it is being attached: not a failure.
+        if (page) done.then(resolve, error => sleep(500).then(() => { if (sessions.has(id)) reject(error) }))
         else done.catch(() => { /* another target went away */ })
-      } else if (sessionId === attached) {
+      } else if (sessions.has(sessionId)) {
         if (method === 'Runtime.exceptionThrown' || (method === 'Runtime.consoleAPICalled' && params.type === 'error')) errors.push(method)
         if (method === 'Network.requestWillBeSent' && !/^(file|data|blob|devtools|chrome|ssmedia):/.test(params.request.url)) requests.push(new URL(params.request.url).protocol)
       }
@@ -1024,15 +1037,26 @@ async function external(executable) {
     // The window may load before this attaches; the net log covers startup.
     const version = await send('Browser.getVersion')
     await send('Target.setAutoAttach', {autoAttach: true, waitForDebuggerOnStart: true, flatten: true})
-    await Promise.race([pageReady, sleep(CALL_MS).then(() => { throw Error(ended ?? `no page attached in ${CALL_MS / 1000} s`) })])
+    await Promise.race([firstPage, sleep(CALL_MS).then(() => { throw Error(ended ?? `no page attached in ${CALL_MS / 1000} s`) })])
     const evaluate = async expression => {
       const {result, exceptionDetails} = await send('Runtime.evaluate', {expression, awaitPromise: true, returnByValue: true}, attached)
       if (exceptionDetails) throw Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
       return result.value
     }
-    // A failed probe ends the run with its error (it used to leave this wait hanging).
-    for (const end = Date.now() + CALL_MS; !(await evaluate(`location.pathname.endsWith('/ui/index.html') && document.readyState === 'complete'`)); await sleep(100)) {
-      if (Date.now() > end) throw Error(`the main page did not load (showing ${await evaluate(`location.pathname.split('/').pop() + ' ' + document.readyState`).catch(() => '?')})`)
+    // Within CALL_MS one of the pages is the main window, loaded. A page that
+    // goes away or is being replaced meanwhile simply isn't it.
+    const where = async id => {
+      const probe = send('Runtime.evaluate', {expression: `location.pathname.split('/').pop() + ' ' + document.readyState`, returnByValue: true}, id)
+      return Promise.race([probe.then(r => r.result.value, () => ''), sleep(2000).then(() => '')])
+    }
+    for (const end = Date.now() + CALL_MS; !attached; await sleep(100)) {
+      for (const id of [...sessions]) {
+        const at = await where(id)
+        if (at) shown.add(at.split(' ')[0])
+        if (at === 'index.html complete') attached = id
+      }
+      if (ended) throw Error(ended)
+      if (!attached && Date.now() > end) throw Error(`the main page did not load (showing ${[...shown].join(', ') || 'nothing'})`)
     }
     const page = {
       eval: code => evaluate(typeof code === 'function' ? `(${code})()` : code),
@@ -1059,12 +1083,12 @@ async function external(executable) {
     expect.deepEqual(pages, ['index.html'], 'no overlay window on a fresh start')
     const join = await joinPrefs(page)
     checkJoin(join)
-    // The automatic update check (3 s after load) reached only the stand-in,
-    // once; its connection is closed before the socket tables are read.
+    // The automatic update check (by the slate before this page, or
+    // 3 s after load in the other builds) reached only the stand-in, once; its connection is closed before the socket tables are read.
     await until(() => releases.hits.length > 0, 20000)
     await sleep(1000)
-    const updates = {requests: [...releases.hits], settings: fs.existsSync(path.join(profile, 'updates.json')), staged: fs.existsSync(path.join(profile, 'pending-update'))}
-    expect.deepEqual(updates, {requests: ['GET /releases'], settings: false, staged: false}, 'updates on by default: one check, to the loopback stand-in only, nothing written')
+    const updates = {requests: [...releases.hits], settings: updatesFile(profile), staged: fs.existsSync(path.join(profile, 'pending-update'))}
+    expect.deepEqual(updates, {requests: ['GET /releases'], settings: UPDATES_FRESH, staged: false}, 'updates on by default: one check, to the loopback stand-in only; only the first version recorded')
     const linux = process.platform === 'linux' ? linuxSandbox(child.pid) : null
     if (linux) checkLinux(linux)
     expect.deepEqual(requests, [], 'no network requests')
@@ -1106,7 +1130,7 @@ async function external(executable) {
         expect.equal(marker, null, 'not installed: no startup default marker')
       }
     }
-    return report('packaged', {storage, pages, network, linux, files, mediaStudio, updates, startup, checks: result.r, join})
+    return report('packaged', {storage, pages, network, linux, files, mediaStudio, updates: {...updates, updaterWindow: shown.has('update-splash.html')}, startup, checks: result.r, join})
   } catch (error) {
     kill()
     explain()
