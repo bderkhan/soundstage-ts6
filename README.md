@@ -171,6 +171,7 @@ Press **Ctrl+/** or **?** inside Soundstage for the complete interactive shortcu
 | Clip Editor | **Space** · **J/K/L** · **E / W** · **Ctrl+B** · **[ / ]** | Play/pause · shuttle · append/insert clip · split at playhead · trim start/end |
 | Clip Editor | **Ctrl+R** · **Alt+F** · **Ctrl+Alt+B** · **Shift+M** · **Ctrl+E** | Speed / slow-mo · add freeze frame · detach audio · snapping · Save video |
 | Desktop pop-out | **F11** · **Ctrl+Shift+T** · **Ctrl+W** | Full screen · keep on top (Win/X11) · reattach |
+| Main window or desktop pop-out | **Ctrl+Shift+G** | Gather windows: every desktop pop-out back onto the main window's screen (Win/X11) |
 | System-wide (opt-in) | **Ctrl+Shift+O** + custom binds in Keybinds | Unlock overlay · global PTT / Whisper / Clip That / Keep clip local / Soundboard / AI Pause/Play / Mute / Deafen / Away |
 
 ---

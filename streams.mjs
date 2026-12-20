@@ -20,8 +20,9 @@ const busy = seconds => `TeamSpeak is limiting requests from this client. ${seco
 const refusal = {
   publish: s => busy(`Share again in ${s} s.`),
   watch: s => busy(`Select Watch again in ${s} s.`),
+  retry: s => busy(`Select Retry again in ${s} s.`),
   accept: s => busy(`The viewer was not connected; they can ask to watch again in ${s} s.`),
-  viewer: s => busy(`The stream connection stopped. Select Watch again in ${s} s.`),
+  viewer: s => busy(`The stream connection stopped. Try again in ${s} s.`),
   owner: () => busy('A viewer could not connect. Your stream is still live.')
 }
 
@@ -134,12 +135,14 @@ export function createStreamAdapter(client, emit) {
     return job
   }
 
-  function finish(job) {
+  // cause: why the server side ended it ('stopped': the stream is over), so a
+  // feed can say "ended" or "disconnected" without guessing.
+  function finish(job, cause) {
     if (!current(job)) return
     jobs.delete(job.key)
     clearTimeout(job.timer)
     job.abort.abort()
-    send({ type: 'closed', key: job.key })
+    send({ type: 'closed', key: job.key, cause })
   }
 
   // The SDK view sends its leave once. A leave the server refused as flooding
@@ -192,7 +195,7 @@ export function createStreamAdapter(client, emit) {
     const relay = (type, value) => {
       if (allowed(job)) send({ type, key: job.key, value })
     }
-    peer.on('closed', () => finish(job))
+    peer.on('closed', event => finish(job, event?.cause))
     // The SDK replays early ICE synchronously on listener attachment.
     if (!job.owner) relay('offer', peer.offer)
     const inbound = job.owner ? 'answer' : 'offer'
@@ -238,25 +241,29 @@ export function createStreamAdapter(client, emit) {
     }
   }
 
-  async function watch({ key, id }) {
+  // retry: the same single request after leaving a stalled feed. It differs in
+  // wording only: never resent by itself, and the publisher decides again.
+  async function watch({ key, id, retry }) {
+    const refused = retry === true ? refusal.retry : refusal.watch
+    const action = retry === true ? 'Retry' : 'Watch'
     const info = sdk.get(id)
     requireValid(info?.clientId && info.clientId !== client.clientID, 'Unknown or local stream')
     const job = start(key, info.clientId)
     job.stream = id
     try {
-      if (quietUntil - Date.now() > FLOOD_WAIT_LIMIT) throw new StreamRefusedError(refusal.watch(seconds()))
+      if (quietUntil - Date.now() > FLOOD_WAIT_LIMIT) throw new StreamRefusedError(refused(seconds()))
       await leaving.get(id)?.catch(() => {})
       requireValid(allowed(job), 'Stream peer left')
       bind(job, await paced('watch', () => {
         requireValid(allowed(job) && sdk.get(id)?.clientId === job.remote, 'Stream peer left')
         return sdk.watch(id, { signal: job.abort.signal })
-      }, { refused: refusal.watch, failFast: refusal.watch }))
+      }, { refused, failFast: refused }))
     } catch (error) {
       finish(job)
       if (error instanceof StreamJoinDeniedError) throw new Error('Viewer request declined')
       // The SDK withdrew the unanswered request; nothing is left pending.
-      if (error?.name === 'CommandTimeoutError') throw new StreamRefusedError('No answer from the streamer. Select Watch to ask again.')
-      if (error?.code === ErrorCode.StreamAlreadyJoined) throw new StreamRefusedError(busy('TeamSpeak still lists you as a viewer. Select Watch again in a few seconds.'))
+      if (error?.name === 'CommandTimeoutError') throw new StreamRefusedError(`No answer from the streamer. Select ${action} to ask again.`)
+      if (error?.code === ErrorCode.StreamAlreadyJoined) throw new StreamRefusedError(busy(`TeamSpeak still lists you as a viewer. Select ${action} again in a few seconds.`))
       throw error
     }
   }

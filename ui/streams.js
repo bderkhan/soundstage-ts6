@@ -160,7 +160,9 @@ export async function createStreamEngine(api, { onEvent = () => {}, approveViewe
   }
   const report = (job, error) => notify({ type: 'error', id: job.id, message: error.message })
 
-  function release(job) {
+  // reason: 'left' (here), 'retry', 'ended' (the stream is over), 'closed'
+  // (the other side or the server) or 'failed', with words for the feed.
+  function release(job, reason, message = '') {
     if (!active(job)) return
     jobs.delete(job.key)
     clearTimeout(job.timer)
@@ -174,18 +176,20 @@ export async function createStreamEngine(api, { onEvent = () => {}, approveViewe
       for (const peer of jobs.values()) if (peer.owner === job) release(peer)
       for (const track of job.tracks) track.stop()
     } else stopTracks(job.media)
-    if (job.visible || !job.local) notify({ type: 'removed', id: job.id })
+    if (job.visible || !job.local) notify({ type: 'removed', id: job.id, reason, message })
   }
 
-  async function close(job) {
+  async function close(job, reason, message) {
     if (!job || !active(job)) return
-    release(job) // stop sending immediately, not after a server round trip
+    release(job, reason, message) // stop sending immediately, not after a server round trip
     await command(job, 'close')
   }
+  // A feed already on the wall says what happened itself and offers Retry.
+  const shown = job => job.local === false && (job.visible || job.retry)
   function fail(job, error) {
     if (!active(job)) return
-    close(job).catch(e => report(job, e))
-    report(job, error)
+    close(job, 'failed', error.message).catch(e => { if (!shown(job)) report(job, e) })
+    if (!shown(job)) report(job, error)
   }
   function show(job) {
     if (!active(job) || job.visible) return
@@ -208,9 +212,10 @@ export async function createStreamEngine(api, { onEvent = () => {}, approveViewe
     }
     // A viewer's failed connection never ends the publisher's own stream.
     const lost = job.owner ? 'A viewer connection failed. Your stream is still live.' : null
+    const broke = what => new Error(lost ?? (shown(job) ? what : `${what} Select Watch to try again.`))
     function deadline(ms) {
       clearTimeout(job.timer)
-      job.timer = setTimeout(() => fail(job, new Error(lost ?? 'Media connection timed out. Select Watch to try again.')), ms)
+      job.timer = setTimeout(() => fail(job, broke('Media connection timed out.')), ms)
     }
     deadline(30000)
     pc.onconnectionstatechange = () => {
@@ -220,13 +225,13 @@ export async function createStreamEngine(api, { onEvent = () => {}, approveViewe
         clearTimeout(job.timer)
         if (!job.owner) show(job)
       } else if (state === 'disconnected') deadline(10000)
-      else if (state === 'failed') return fail(job, new Error(lost ?? 'Media connection failed. Select Watch to try again.'))
+      else if (state === 'failed') return fail(job, broke('Media connection failed.'))
       notify({ type: 'peer', id: job.id, clientId: job.clientId, state })
     }
     if (!job.owner) pc.ontrack = ({ track }) => {
       if (!active(job)) return track.stop()
       job.media.addTrack(track)
-      if (track.kind === 'video') track.onended = () => close(job).catch(error => report(job, error))
+      if (track.kind === 'video') track.onended = () => close(job, 'closed').catch(error => report(job, error))
     }
     return pc
   }
@@ -287,7 +292,7 @@ export async function createStreamEngine(api, { onEvent = () => {}, approveViewe
     else {
       const job = jobs.get(key)
       if (!job) return
-      if (type === 'closed') release(job)
+      if (type === 'closed') release(job, event.cause === 'stopped' ? 'ended' : 'closed')
       else if (['offer', 'answer', 'candidate'].includes(type)) enqueue(job, () => receive(job, event))
     }
   }
@@ -334,11 +339,32 @@ export async function createStreamEngine(api, { onEvent = () => {}, approveViewe
   }
 
   // Resolves on publisher acceptance. Only a later feed event means connected.
-  async function watch(id) {
+  async function watch(id, { retry = false } = {}) {
     const info = catalog.streams.find(stream => stream.id === id && !stream.mine)
     if (disposed || !info || findFeed(id, false)) throw new Error('Stream unavailable or already requested')
-    const job = register({ local: false, id, clientId: info.clientId, media: new MediaStream() })
-    try { await command(job, 'watch', { id }) } catch (error) { release(job); throw error }
+    const job = register({ local: false, id, clientId: info.clientId, retry, media: new MediaStream() })
+    try { await command(job, 'watch', { id, retry }) } catch (error) { release(job, 'failed'); throw error }
+  }
+
+  // One feed again, from the start: leave it, then one ordinary Watch request
+  // that the publisher decides on. No other peer is touched. The adapter makes
+  // the request wait for the leave, so a refused leave shows up there.
+  // cancelled: asked between the two steps.
+  async function retry(id, cancelled = () => false) {
+    await close(findFeed(id, false), 'retry').catch(() => {})
+    if (!cancelled()) await watch(id, { retry: true })
+  }
+
+  // Counters the peer keeps anyway, read when a feed went quiet. bytes is
+  // video payload without padding; sent is the publisher's own report.
+  async function probe(id) {
+    const pc = findFeed(id, false)?.pc
+    const track = pc?.getReceivers().find(r => r.track.kind === 'video')?.track
+    if (!track) return null
+    const stats = [...(await pc.getStats(track)).values()]
+    const inbound = stats.find(s => s.type === 'inbound-rtp')
+    return { connection: pc.connectionState, bytes: inbound?.bytesReceived ?? 0, decoded: inbound?.framesDecoded ?? 0,
+      sent: stats.find(s => s.type === 'remote-outbound-rtp')?.packetsSent }
   }
 
   async function dispose(signal = true) {
@@ -356,9 +382,9 @@ export async function createStreamEngine(api, { onEvent = () => {}, approveViewe
   return {
     get supported() { return !disposed && catalog.supported },
     list: () => disposed ? [] : catalog.streams.slice(),
-    publish, watch,
+    publish, watch, retry, probe,
     stop: id => close(findFeed(id, true)),
-    leave: id => close(findFeed(id, false)),
+    leave: id => close(findFeed(id, false), 'left'),
     dispose: () => dispose()
   }
 }

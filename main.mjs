@@ -5,7 +5,7 @@ import {pathToFileURL} from 'node:url'
 import {Session, HostMessageQuit, connectCause} from './session.mjs'
 import {StreamRefusedError} from './streams.mjs'
 import {installCapturePolicy} from './capture-policy.mjs'
-import {installDetached} from './detached.mjs'
+import {installDetached, gatherItem} from './detached.mjs'
 import {installBrowserViewer} from './browser-viewer.mjs'
 import {installChannelFiles} from './channel-files.mjs'
 import {createIdentityStore} from './identity-store.mjs'
@@ -115,6 +115,7 @@ const SEAMS={
   pins:{},
   notify:{state:{supported:false}},
   paste:{},
+  popouts:{state:{open:0,placement:false}}, // [lane-streams] Gather windows (detached.mjs)
 }
 const provided=new Map()
 function provide(channel,handler) {
@@ -472,10 +473,11 @@ async function openWindow() {
   // (qa-wave027 MEDIUM-1). This window's menu is Electron's default without
   // Window > Close (the item behind Ctrl+W; setIgnoreMenuShortcuts did not
   // stop it on Linux). Alt+F4, the window's × and File > Quit still close.
-  win.setMenu(Menu.buildFromTemplate([{role:'fileMenu'},{role:'editMenu'},{role:'viewMenu'},{label:'Window',submenu:[{role:'minimize'},{role:'zoom'}]}]))
+  win.setMenu(Menu.buildFromTemplate([{role:'fileMenu'},{role:'editMenu'},{role:'viewMenu'},{label:'Window',submenu:[{role:'minimize'},{role:'zoom'},{type:'separator'},{...gatherItem,click:()=>detached?.gather()}]}]))
   // [lane-E] A whole-screen share arms Streamer Mode before Chromium captures.
   capture=installCapturePolicy({win,page,trusted,isLive:()=>!!active?.live,streamer:()=>streamer})
   detached=installDetached({win,page})
+  provide('popouts',detached.handle) // [lane-streams]
   browserViewer=installBrowserViewer({win,trusted,isLive:()=>!!active?.live})
   files=installChannelFiles({win,trusted})
   // [lane-pins] Shared pins: channel and server lists in channel Files, read and
