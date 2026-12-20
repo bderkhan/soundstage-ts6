@@ -578,6 +578,7 @@ export async function openDownloadStream(session,cid,path,{password,signal,offse
   return {size,offset,stream:readable,done}
 }
 
+const TAIL=64*1024 // Compare this much overlap when continuing a download.
 // Save one server file to a local path chosen by the user: private .part
 // next to it, published by hard link without replacing anything (as the
 // Files panel's downloads).
