@@ -611,25 +611,24 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     if(e.kind==='folder') return [null,`Folder, ${e.partial?'contents not listed':`${e.files} file${e.files===1?'':'s'}${deeper(e)?' or more':''}`}${folder}${where_}`,false]
     return [null,`${KIND_WORD[cat(e)]}${e.modified?`, ${day(e.modified)}`:''}${folder}${where_}`,false]
   }
-  // This PC can recognise a previously listed partial by its salted fact key
-  // after reconnect. That is a hint only, never authority to resume or replace.
-  function partialFor(e){
-    if(e.kind==='folder') return
-    return [...stopped.values()].find(p=>p.to.channel===e.channel && p.to.folder===e.folder && p.name===e.name && e.size===p.have && (p.modified==null || p.modified===e.modified))
+  // Only a main-owned ticket for this exact server leaf gives a total.
+  function ownPartial(e){
+    if(e.incomplete) return [...stopped.values()].find(p=>p.channel===e.channel && p.folder===e.folder && p.leaf===e.name)
   }
   function row(e){
-    const on=selected.has(e.ref), [h,t]=cut(safe(e.name)), fact=facts.get(e.ref)
+    const on=selected.has(e.ref), [h,t]=cut(safe(e.incomplete || e.name)), fact=facts.get(e.ref)
     const check=e.reserved ? el('span',{class:'ml-held','aria-hidden':'true'},ic('lock')) : el('span',{class:'oa-check'+(on?'':' is-off'),'aria-hidden':'true'},on?ic('check'):null)
-    const slate=fact?.thumb ? el('span',{class:'ml-thumb'},el('img',{src:fact.thumb,alt:''})) : e.kind==='folder' ? el('span',{class:'ml-slate is-dir'},ic('folder')) : el('span',{class:'ml-slate',text:slateText(e.name)})
-    const incomplete=partialFor(e)
-    const [mi,mt,isLocal]=incomplete ? [null,'Incomplete',false] : e.reserved ? [null,'Soundstage pins · change them in the pins menu',false] : metaFor(e)
-    const meta=el('span',{class:'ml-meta'},incomplete?icon('fileWarning'):mi?ic(mi):null,el('span',{class:isLocal?'ml-local':null,text:mt}))
+    const incomplete=e.incomplete || fact?.stoppedAt>e.size
+    const slate=incomplete ? el('span',{class:'ml-slate is-part'},icon('fileWarning')) : fact?.thumb ? el('span',{class:'ml-thumb'},el('img',{src:fact.thumb,alt:''})) : e.kind==='folder' ? el('span',{class:'ml-slate is-dir'},ic('folder')) : el('span',{class:'ml-slate',text:slateText(e.name)})
+    const own=incomplete && ownPartial(e), total=own?.size || fact?.stoppedAt
+    const [mi,mt,isLocal]=incomplete ? [null,`Incomplete upload · ${bytes(own?.have ?? e.size)} ${total?`of ${bytes(total)}`:'so far'}`,false] : e.reserved ? [null,'Soundstage pins · change them in the pins menu',false] : metaFor(e)
+    const meta=el('span',{class:'ml-meta'},mi?ic(mi):null,el('span',{class:isLocal?'ml-local':null,text:mt}))
     if(isLocal) meta.title='Remembered by this PC only. The server doesn’t record who uploaded a file, so other PCs won’t show this.'
     const n=el('div',{class:'ml-row',role:'option',id:'mlRow-'+e.ref,'data-ref':e.ref,'aria-selected':String(on),tabIndex:-1,
-      'aria-label':`${safe(e.name)}, ${e.partial && !e.size?'size not listed':bytes(e.size)}, ${mt}`},
+      'aria-label':incomplete?`${safe(e.incomplete || e.name)}, ${mt}`:`${safe(e.name)}, ${e.partial && !e.size?'size not listed':bytes(e.size)}, ${mt}`},
       check,slate,el('span',{class:'ml-name'},el('b',{title:safe(e.name)},el('span',{class:'ml-fn-h',text:h}),t?el('span',{class:'ml-fn-t',text:t}):null),meta),
       // A folder the listing never opened has no known size (never "0 B").
-      e.partial && !e.size ? el('span',{class:'ml-size is-unknown',text:'–',title:'Not listed'}) : el('span',{class:'ml-size',text:bytes(e.size)}))
+      incomplete ? null : e.partial && !e.size ? el('span',{class:'ml-size is-unknown',text:'–',title:'Not listed'}) : el('span',{class:'ml-size',text:bytes(e.size)}))
     if(viewer.open && viewer.id===idOf(e)) n.setAttribute('aria-current','true')
     if(deleting.has(e.ref)){ n.setAttribute('aria-busy','true'); n.append(el('div',{class:'oa-load'},el('i'))) }
     if(refused.has(idOf(e))) n.setAttribute('aria-invalid','true')
@@ -706,24 +705,20 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
   }
   async function refreshPartials(){
     if(!scope || uploading) return
-    const id=scope, state=await api.files('partials',scope).catch(()=>null)
+    const id=scope, state=await api.files('partials',scope,'check').catch(()=>null)
     if(scope!==id || uploading || !state?.partials) return
-    const prior=new Map(stopped)
     stopped.clear()
-    for(const p of state.partials){
-      const canResume=p.canResume && prior.get(p.ref)?.canResume!==false
-      stopped.set(p.ref,{...p,canResume,to:{channel:p.channel,folder:p.folder}})
-    }
+    for(const p of state.partials) stopped.set(p.ref,{...p,to:{channel:p.channel,folder:p.folder}})
     renderTransfers()
   }
   window.addEventListener('focus',()=>{ if(shown) void refreshPartials() })
   function renderTransfers(){
     const button=(text,onclick,primary=false,disabled=false)=>el('button',{type:'button',class:'oa-btn oa-btn--sm'+(primary?' oa-btn--primary':''),disabled,onclick},text)
     const card=(p,cause,help,...actions)=>{
-      const fill=el('i'), percent=Math.floor(100*p.have/p.size)
+      const fill=el('i'), percent=Math.floor(100*(p.have ?? 0)/p.size)
       fill.style.width=`${percent}%`
-      return el('div',{class:'xfer is-stop'},icon('alertCircle'),el('b',{text:safe(p.name),title:p.label || safe(p.name)}),
-        el('em',{text:`${percent} % · ${bytes(p.have)} of ${bytes(p.size)}`}),el('div',{class:'bar'},fill),
+      return el('div',{class:'xfer is-stop','data-ticket':p.ref},icon('alertCircle'),el('b',{text:safe(p.name),title:p.label || safe(p.name)}),
+        el('em',{text:p.have==null?`Total ${bytes(p.size)}`:`${percent} % · ${bytes(p.have)} of ${bytes(p.size)}`}),el('div',{class:'bar'},fill),
         cause && el('p',{class:'is-attn',text:cause}),el('p',{text:help}),el('div',{class:'act'},actions))
     }
     const rows=[]
@@ -737,11 +732,14 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     }
     if(!uploading) for(const p of [...stopped.values()].reverse()){
       const name=safe(p.name), place=destText(p.to), local=p.canResume
-      const cause=local?'Upload stopped: the file transfer was interrupted.':`Upload stopped. ${name} changed on this PC since.`
-      const help=local?`Your file hasn’t changed, so it can carry on from ${bytes(p.have)} while you stay connected. Until then others see an incomplete ${name}.`:'Uploading again replaces the incomplete copy and starts from 0.'
+      const cause=p.reconnected?'Upload stopped before you reconnected.':'Upload stopped: the file transfer was interrupted.'
+      const help=p.checking?'Checking the incomplete copy…':local?
+        `Your file hasn’t changed, so it can carry on from ${bytes(p.have)} while you stay connected. Until then others see an incomplete ${safe(p.leaf.slice(0,-5))}.`:
+        p.reconnected?`An incomplete ${name} is still on the server. It can only be sent again from the start.`:'Uploading again replaces the incomplete copy and starts from 0.'
       const here=dest()?.channel===p.to.channel && dest()?.folder===p.to.folder
       rows.push(card(p,cause,here?help:`${place} · ${help}`,
-        button(local?'Resume upload':'Upload again',()=>upload(p.ref,undefined,p.to,local?'resume':'restart'),true),
+        ...(local?[button('Resume upload',()=>upload(p.ref,undefined,p.to,'resume'),true)]:[]),
+        button('Upload again',()=>upload(p.ref,undefined,p.to,'restart'),!local,!!p.checking),
         button('Delete incomplete file',()=>{
           const s=sheet(`Delete incomplete ${name}?`)
           s.body.append(`This removes the incomplete copy from ${place} for everyone. This can’t be undone.`)
@@ -754,29 +752,50 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
             s.dlg.close(); stopped.delete(p.ref);renderFoot();await scan()
           }
           s.dlg.showModal()
-        })))
+        },false,!!p.checking)))
     }
     if(!uploading && shown) for(const e of entries()){
       const total=facts.get(e.ref)?.stoppedAt
-      if(!(total>e.size) || partialFor(e) || e.reserved) continue
+      if(!(total>e.size) || e.reserved) continue
       const to={channel:e.channel,folder:e.folder}
-      rows.push(card({name:e.name,have:e.size,size:total},'Upload stopped before you reconnected.',
+      rows.push(card({ref:e.ref,name:e.name,have:e.size,size:total},'Upload stopped before you reconnected.',
         `An incomplete ${safe(e.name)} in ${destText(to)} can only be sent again from the start. Choose the file again.`,
         button('Upload again',()=>upload(undefined,undefined,to),true),button('Delete incomplete file',()=>confirmDelete([e])),
         button('Dismiss',()=>{ const key=keys.get(e.ref); remember(key,{stoppedAt:null}); facts.set(e.ref,local.items[key]); renderTransfers() })))
       if(rows.length>=16) break
     }
-    cards.hidden=!rows.length; cards.replaceChildren(...rows)
+    // A relist can fill in the byte count while the user presses Resume.
+    // Update the meter without taking the buttons out of the document.
+    const stable=cards.children.length===rows.length && rows.every((row,i)=>{
+      const old=cards.children[i]
+      if(row.dataset.ticket && row.dataset.ticket===old.dataset.ticket){
+        old.querySelector('em').textContent=row.querySelector('em').textContent
+        old.querySelector('.bar i').style.width=row.querySelector('.bar i').style.width
+      }
+      return row.isEqualNode(old)
+    })
+    cards.hidden=!rows.length
+    if(!stable) cards.replaceChildren(...rows)
+  }
+  const progressLabel=el('span',{class:'ml-foot__msg'}), progressBar=el('div',{class:'oa-load'},el('i')), progressBytes=el('span',{class:'ml-foot__sz'})
+  const cancelUpload=el('button',{type:'button',class:'oa-btn oa-btn--sm ml-upload-cancel',onclick:()=>{ cancelUpload.disabled=true; void api.files('cancel',scope) }},'Cancel')
+  function paintProgress(){
+    const t=transfer
+    progressLabel.textContent=`${t.checking?'Checking':t.finishing?'Finishing':'Uploading'} ${safe(t.name)}`
+    progressBar.firstChild.style.width=t.total?`${Math.floor(t.bytes/t.total*100)}%`:'0%'
+    progressBytes.textContent=bytes(t.bytes)
+    cancelUpload.disabled=t.finishing
   }
   function renderFoot(){
     renderTransfers()
     resultEl.hidden=!result
     if(result){ foot.hidden=true; return }
     if(transfer){
-      const t=transfer, load=el('div',{class:'oa-load'},el('i'))
-      load.firstChild.style.width=t.total?`${Math.floor(t.bytes/t.total*100)}%`:'0%'
-      const cancel=el('button',{type:'button',class:'oa-btn oa-btn--sm',disabled:t.finishing,onclick:()=>{ cancel.disabled=true; void api.files('cancel',scope) }},'Cancel')
-      foot.replaceChildren(el('span',{class:'ml-foot__msg',text:t.finishing?`Finishing ${safe(t.name)}`:`Uploading ${safe(t.name)}`}),load,el('span',{class:'ml-foot__sz',text:`${bytes(t.bytes)}`}),cancel)
+      if(!foot.contains(cancelUpload)){
+        cancelUpload.disabled=false
+        foot.replaceChildren(progressLabel,progressBar,progressBytes,cancelUpload)
+      }
+      paintProgress()
       foot.hidden=false; return
     }
     if(busy==='delete'){
@@ -792,7 +811,8 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     }
     const items=deletion([...selected])
     if(!selected.size){ foot.hidden=true; return }
-    const move=el('button',{type:'button',class:'oa-btn oa-btn--sm',id:'mlMove',onclick:()=>moveItems(items)},icon('folderOpen'),'Move…')
+    const blocked=items.some(e=>e.incomplete)
+    const move=el('button',{type:'button',class:'oa-btn oa-btn--sm',id:'mlMove',disabled:blocked,title:blocked?'Finish or delete the upload first.':null,onclick:()=>moveItems(items)},icon('folderOpen'),'Move…')
     const del=el('button',{type:'button',class:'oa-btn oa-btn--sm',id:'mlDelete',onclick:()=>confirmDelete(items)},ic('trash'),`Delete ${items.length}…`)
     foot.replaceChildren(el('span',{class:'ml-foot__n',text:`${selected.size} selected`}),el('span',{class:'ml-foot__sz',text:bytes(sizeOf(items))}),
       el('div',{class:'ml-foot__acts'},el('button',{type:'button',class:'oa-btn oa-btn--quiet ml-clear',onclick:()=>clear()},'Clear'),move,del))
@@ -884,13 +904,6 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     selected=new Set(r.entries.filter(e=>prevSel.has(idOf(e))).map(e=>e.ref))
     await Promise.all([decorate(),refreshPartials()])
     if(my!==scanGen || mine!==gen) return false
-    for(const e of entries()){
-      const p=partialFor(e), k=keys.get(e.ref)
-      if(p && k && !facts.get(e.ref)?.stoppedAt){
-        // Store no name, local path, password, transfer ticket or content.
-        remember(k,{stoppedAt:p.size}); facts.set(e.ref,local.items[k])
-      }
-    }
     markUploaded()
     if(viewer.open) viewer.relist()
     render()
@@ -1234,18 +1247,28 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
       clashesIn(s,s.body,to,r.clashes,'Continue',choices=>{ s.dlg.close('send'); void upload(r.ref,password,{...to,choices}) })
       render(); s.dlg.showModal(); return
     }
-    if(op!=='upload') stopped.delete(ref)
+    if(ref && !r.partial && stopped.size){
+      await refreshPartials()
+      if(scope!==id || mine!==gen) return
+    }
     if(r.partial){
-      stopped.set(r.partial.ref,{...r.partial,to:{channel:to.channel,folder:to.folder}})
-      while(stopped.size>16) stopped.delete(stopped.keys().next().value)
-      await scan()
+      stopped.set(r.partial.ref,{...r.partial,checking:true,to:{channel:to.channel,folder:to.folder}})
+      if(r.error) footMsg={errors:[r],text:'',relist:true}
+      if(!shown) warn('Upload stopped. Open Files to finish it or remove the incomplete copy.')
+      render()
+      // Queued TCP bytes can land after Cancel. List after the tail check so
+      // the folder, selection and recovery card all use the settled count.
+      await refreshPartials()
+      if(scope===id && mine===gen && !uploading) await scan()
     }else if(r.error){
       footMsg={errors:[r],text:r.sent?`Uploaded ${r.sent} before stopping.`:'',relist:true}
       if(!shown) warn(r.error)
     }else if(r.left) notify('Nothing was sent. The file stays on this PC.')
     else if(r.cancelled) notify(r.picker?'Cancelled. Nothing was sent.':'Upload stopped. List again to check for a partial file.',!r.picker)
     else {
-      const name=r.name, text=`Uploaded ${r.count?`${r.count} files`:safe(name)} to ${place}.`
+      const name=r.name, text=`Uploaded ${r.count?`${r.count} files`:safe(name)} to ${place}.`+
+        (r.leftCount?` ${r.leftCount} left on this PC.`:'')+
+        (r.late?` Someone added ${safe(r.late)} while yours was uploading.`:'')
       // Show it where it went (a drop on the chat may be another channel's).
       if(viewing!==to.channel && viewing!=='all'){ viewing=to.channel; at=null; list=null }
       lateUpload={name,...to}
@@ -1485,6 +1508,15 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
 
   async function openFile(e){
     if(e.kind==='folder') return
+    if(e.incomplete){
+      footMsg=null
+      toggle1(e.ref)
+      const p=ownPartial(e)
+      $('mlRow-'+e.ref)?.scrollIntoView({block:'nearest'})
+      if(p) cards.querySelector(`[data-ticket="${p.ref}"]`)?.scrollIntoView({block:'nearest'})
+      return
+    }
+    if(facts.get(e.ref)?.stoppedAt>e.size) return notify('This upload isn’t finished. List again later.',true)
     const mine=++viewer.seq
     teardownPlayer()
     if(!viewer.open){ viewer.live=liveName(); if(viewer.live || liveVideos().length) muteLive() }
@@ -1787,7 +1819,14 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
   }
   function update(id,name,isShown,srv,state){
     const cid=state?.channel ?? null
-    if(id!==scope){ clearDrop(); clearAsk(); transfer=null; uploading=false }
+    if(id!==scope){
+      clearDrop(); clearAsk(); transfer=null; uploading=false
+      if(id) void api.files('partials',id).then(r=>{
+        if(id!==scope || !r.partials?.length || uploading) return
+        if(!shown) warn('Upload stopped. Open Files to finish it or remove the incomplete copy.')
+        else void refreshPartials()
+      }).catch(()=>{})
+    }
     const moved=here && cid && here.id!==cid
     scope=id; serverName=srv || ''
     visible=!!id && isShown
@@ -1803,10 +1842,14 @@ export function createMediaLibrary({api,warn,layout,server,people,channels,room=
     if(shown && !moved) renderSpace()
     else if(shown) render()
   }
-  function progress({id,name,bytes:b,total:t}){
+  function progress({id,name,bytes:b,total:t,checking}){
     if(id!==scope || !uploading) return
-    transfer={name,bytes:b,total:t,finishing:!!t && b===t}
-    renderFoot()
+    // Don't unmount a pressed button (including a neighbouring download
+    // card) between pointerdown and click, or steal keyboard focus.
+    const first=!transfer
+    transfer={name,bytes:b,total:t,checking,finishing:!checking && !!t && b===t}
+    if(first) renderFoot()
+    else paintProgress()
   }
   function reset(){
     gen++; scanGen++
