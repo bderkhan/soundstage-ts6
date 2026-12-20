@@ -148,10 +148,11 @@ export function createChannelTree({api,choose,renderPeer,openChat,drop,say,quiet
       wait=Number(/Try again in (\d+) s\.$/.exec(error)?.[1] || 0)
     }
     active=null
-    if(pending.get(id)===task && !wait){
+    // A gate check is one attempt. Still respect a flood wait for queued rooms.
+    if(pending.get(id)===task && (!wait || c.roster==='unknown')){
       pending.delete(id);completed++
       if(error){
-        if(show && c.roster==='unknown') denied.add(id)
+        if(show && c.roster==='unknown' && error==='This server doesn’t show you who is in that room.') denied.add(id)
         say(error)
       }else{
         denied.delete(id)
@@ -172,8 +173,8 @@ export function createChannelTree({api,choose,renderPeer,openChat,drop,say,quiet
   more.onclick=()=>{
     const opt=(mode,label,sub)=>({kind:'opt',label,sub,checked:only===mode,run:()=>{only=mode;save();applyMode()}})
     openSectionMenu({label:'Who’s shown',className:'treeOptions',head:el('b','nt-head','Who’s shown'),items:[null,
-      opt(false,'Every room','Rooms the server hides say “No access”.'),
-      opt(true,'Only my room and rooms I follow','Other rooms say “Not shown”. Joining a room shows it.'),
+      opt(false,'Every room','Rooms the server hides say “Hidden by server”.'),
+      opt(true,'Only my room and rooms I follow','Other rooms say “Hidden by you”. Joining a room shows it.'),
     ]},{anchor:more})
   }
   function follow({id}){
@@ -213,7 +214,7 @@ export function createChannelTree({api,choose,renderPeer,openChat,drop,say,quiet
     return [
       ['Room info',()=>card.open(id)],
       [follows?'Unfollow':'Follow',()=>follow(c),'',follows?'Stop join and leave alerts for this room.':'Keep its people shown and tell me when someone joins.','bookmark'],
-      c.roster!=='known'?[hidden?'Show who’s here':'Try again',()=>enqueue(c,true)]:
+      c.roster!=='known'?[hidden?'Show who’s here':'Check again',()=>enqueue(c,true)]:
         !follows && id!==current && ['Hide who’s here',()=>enqueue(c,false),'','Stops this room’s updates. Less traffic on big servers.','eyeOff'],
       null,step(-1,'Move up','↑'),step(1,'Move down','↓'),null,
     ]
@@ -580,7 +581,8 @@ export function createChannelTree({api,choose,renderPeer,openChat,drop,say,quiet
 
   function render(state,room,unread){
     const tree=branches(state,unread,listed), moved=current!==state.channel
-    const focused=document.activeElement.closest?.('#channels .channelGroup>button.item')?.parentElement.dataset.channel
+    const checking=document.activeElement.matches('#channels .channelGroup>button.st')
+    const focused=document.activeElement.closest?.('#channels .channelGroup>button:is(.item,.st)')?.parentElement.dataset.channel
     const old=byId, was=current
     byId=tree.byId
     current=state.channel
@@ -625,14 +627,20 @@ export function createChannelTree({api,choose,renderPeer,openChat,drop,say,quiet
         const mark=icon('bookmark');mark.classList.add('fl');row.append(mark)
         card.watch(row,c.id)
       }
-      const label=hidden?'Not shown':unknown?'No access':''
-      if(label){
+      group.append(row)
+      const label=hidden?'Hidden by you':unknown?'Hidden by server':''
+      if(hidden){
         const tail=el('span','st',label)
-        tail.prepend(icon(hidden?'eyeOff':'lock'))
-        tip(tail,{name:hidden?'Show who’s here':'Try again',what:hidden?'You hid this room’s people. Click to show them.':
-          `${denied.has(c.id)?'Still hidden. ':''}${state.server} doesn’t show you who’s in ${c.name}. You may still be able to join.`})
-        tail.onclick=e=>{e.stopPropagation();enqueue(c,true)}
-        row.append(tail)
+        tail.prepend(icon('eyeOff'));row.append(tail)
+        tip(row,{name:'Show who’s here',what:'You hid this room’s people. Click to show them.'})
+      }else if(unknown){
+        // Subscribe power isn’t join power. Keep the room button for joining
+        // and make the words a separate keyboard-accessible action.
+        const check=el('button','st',label), why=`${state.server} doesn’t show you who’s in ${c.name}`
+        check.type='button';check.setAttribute('aria-label',`${label}: Check again for ${c.name}`)
+        tip(check,{name:'Check again',what:denied.has(c.id)?`Still hidden. ${why}.`:`${why}, so it may not be empty. Click to check again.`})
+        check.onclick=()=>enqueue(c,true)
+        group.append(check)
       }else if(people.length) row.append(el('span','occupancy',people.length))
       // Your voice channel, while you are in voice there. Browsing, the
       // channel you are listed in is not "yours" (Wave 029 SPEC 1.3): its
@@ -643,7 +651,6 @@ export function createChannelTree({api,choose,renderPeer,openChat,drop,say,quiet
       row.setAttribute('aria-label',c.name+(c.locked?', protected':'')+(unread.has(c.id)?', unread':'')+(follows?', following':'')+(label?`, people: ${label}`:people.length?`, ${people.length} in voice`:''))
       row.setAttribute('aria-keyshortcuts','Alt+Shift+ArrowUp Alt+Shift+ArrowDown')
       row.onclick=()=>hidden?enqueue(c,true):choose(c)
-      group.append(row)
       // Your voice channel also carries its text chat, one click away.
       if(mine){
         const chat=el('button','rowChat')
@@ -694,7 +701,10 @@ export function createChannelTree({api,choose,renderPeer,openChat,drop,say,quiet
     updateCategory()
     if(!results.hidden) search(true)
     else if(moved) byId.get(current)?.row.scrollIntoView({block:'nearest'})
-    if(focused) rowOf(focused)?.focus({preventScroll:true})
+    if(focused){
+      const row=rowOf(focused), check=checking && row?.parentElement.querySelector(':scope>button.st')
+      ;(check || row)?.focus({preventScroll:true})
+    }
     card.refresh()
     // A drag survives a roster update unless its source left or changed.
     if(drag?.room){

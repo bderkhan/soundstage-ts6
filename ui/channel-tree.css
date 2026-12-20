@@ -38,12 +38,15 @@
 .tg.is-prio{box-shadow:inset 0 0 0 1.5px var(--oa-ink2);color:var(--oa-ink)}
 :is(#channels,#people) .presence:has(.tg){margin-left:auto}
 :is(#channels,#people) .presence:has(.tg)~.icon{margin-left:0}
-#channels .channelGroup>.item .st{margin-left:auto;font-size:12px;color:var(--oa-ink3);white-space:nowrap;flex:none;display:flex;gap:4px;align-items:center}
+#channels .channelGroup .st{margin-left:auto;font-size:12px;color:var(--oa-ink2);white-space:nowrap;flex:none;display:flex;gap:4px;align-items:center}
 #channels .st .icon{width:13px;height:13px}
-#channels .item:has(.st)>.channelName{color:var(--oa-ink2)}
+#channels .channelGroup:has(>button.st){display:grid;grid-template-columns:minmax(0,1fr) auto}
+#channels .channelGroup:has(>button.st)>:not(.item,.st){grid-column:1/-1}
+#channels .channelGroup>button.st{padding:0 8px 0 0;background:transparent;font-weight:400}
+#channels .channelGroup>button.st:is(:hover,:focus-visible){text-decoration:underline}
 #channels .item .fl{margin-left:auto;width:14px;height:14px;color:var(--oa-ink3);flex:none}
 #channels .item .fl~:is(.occupancy,.st){margin-left:0}
-#channels.sn-browsing .channelGroup:has(>.item .st)>.rowJoin{display:none}
+#channels.sn-browsing .channelGroup:has(>.item .st,>button.st)>.rowJoin{display:none}
 .treeHead,.treeProgress{display:flex;align-items:center;gap:4px}
 .treeHead{align-items:end}
 .treeHead #category{flex:1}
