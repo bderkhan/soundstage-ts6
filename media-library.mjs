@@ -21,7 +21,7 @@ import {mkdir, open, rm} from 'node:fs/promises'
 import {extname, join} from 'node:path'
 import {ErrorCode} from '@honeybbq/teamspeak'
 import {getServerVariables} from '@honeybbq/teamspeak/client'
-import {listTree, deletePaths, openDownloadStream, saveFile, message, FileNotice} from './channel-files.mjs'
+import {listTree, deletePaths, openDownloadStream, saveFile, message, FileNotice, reserved} from './channel-files.mjs'
 
 export const MEDIA_SCHEME='ssmedia'
 // Passed to protocol.registerSchemesAsPrivileged before app ready (main.mjs).
@@ -196,7 +196,7 @@ export function installMediaLibrary({win,trusted,session,userData}) {
         // A folder's size is what it holds (what deleting it frees, F6).
         refs.set(ref,{cid:ch.id,path:e.path,size:e.isDirectory?f.bytes:e.size,name:e.name,isFolder:e.isDirectory})
         entries.push({ref,name:e.name,size:e.isDirectory?f.bytes:e.size,modified:e.modified,channel:id,channelName:row.name,folder,
-          kind:e.isDirectory?'folder':kindOf(e.name),...(e.isDirectory?{files:f.files,partial:f.partial}:{})})
+          kind:e.isDirectory?'folder':kindOf(e.name),...(e.isDirectory?{files:f.files,partial:f.partial}:{}),...(reserved(e.path)?{reserved:true}:{})})
       }
     }
     if (sc.scan!==controller) throw new FileNotice('Scan replaced by a newer one.')
@@ -337,10 +337,14 @@ export function installMediaLibrary({win,trusted,session,userData}) {
     for (const [id,items] of byChannel) {
       const cid=BigInt(id), row={channel:id,channelName:channelName(sc,cid),deleted:[],gone:[],failed:[],freed:0}
       out.channels.push(row)
-      const byPath=new Map(items.map(i=>[i.path,i]))
+      // Soundstage pins never go with other files (the page doesn't offer them either).
+      for (const i of items.filter(i=>reserved(i.path))) row.failed.push({ref:i.ref,error:'Soundstage pins aren’t deleted with other files. Change them in the pins menu.'})
+      const rest=items.filter(i=>!reserved(i.path))
+      const byPath=new Map(rest.map(i=>[i.path,i]))
       let result
-      try { result=await deletePaths(sc.session,cid,items.map(i=>i.path),sc.passwords.get(id)) }
-      catch (err) { for (const i of items) row.failed.push({ref:i.ref,error:message(err)}); continue }
+      if (!rest.length) { out.failed+=row.failed.length; continue }
+      try { result=await deletePaths(sc.session,cid,rest.map(i=>i.path),sc.passwords.get(id)) }
+      catch (err) { for (const i of rest) row.failed.push({ref:i.ref,error:message(err)}); continue }
       for (const p of result.deleted) { const i=byPath.get(p); row.deleted.push(i.ref); row.freed+=i.size }
       for (const p of result.gone) row.gone.push(byPath.get(p).ref)
       for (const f of result.failed) row.failed.push({ref:byPath.get(f.path).ref,error:f.code===ErrorCode.PermissionsClientInsufficient || f.code===ErrorCode.FileInvalidPermissions ? `You can’t delete files in #${row.channelName}. Server permissions.` : f.error})

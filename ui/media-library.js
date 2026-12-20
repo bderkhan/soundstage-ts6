@@ -489,7 +489,8 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
   const placeName=()=>viewing==='all' ? 'every channel' : channels().find(c=>c.id===viewing)?.name || list?.channels?.[0]?.name || here?.name || 'this channel'
   // A folder takes its contents with it: never send (or count) both.
   function deletion(refs){
-    const chosen=refs.map(byRef).filter(Boolean)
+    // Soundstage pins (/.soundstage, marked reserved by main) never go with other files.
+    const chosen=refs.map(byRef).filter(e=>e && !e.reserved)
     const folders=chosen.filter(e=>e.kind==='folder')
     return chosen.filter(e=>!folders.some(f=>f!==e && f.channel===e.channel && pathOf(e).startsWith(pathOf(f)+'/')))
   }
@@ -579,9 +580,9 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
   }
   function row(e){
     const on=selected.has(e.ref), [h,t]=cut(safe(e.name)), fact=facts.get(e.ref)
-    const check=el('span',{class:'oa-check'+(on?'':' is-off'),'aria-hidden':'true'},on?ic('check'):null)
+    const check=e.reserved ? el('span',{class:'ml-held','aria-hidden':'true'},ic('lock')) : el('span',{class:'oa-check'+(on?'':' is-off'),'aria-hidden':'true'},on?ic('check'):null)
     const slate=fact?.thumb ? el('span',{class:'ml-thumb'},el('img',{src:fact.thumb,alt:''})) : e.kind==='folder' ? el('span',{class:'ml-slate is-dir'},ic('folder')) : el('span',{class:'ml-slate',text:slateText(e.name)})
-    const [mi,mt,isLocal]=metaFor(e)
+    const [mi,mt,isLocal]=e.reserved ? [null,'Soundstage pins · change them in the pins menu',false] : metaFor(e)
     const meta=el('span',{class:'ml-meta'},mi?ic(mi):null,el('span',{class:isLocal?'ml-local':null,text:mt}))
     if(isLocal) meta.title='Remembered by this PC only. The server doesn’t record who uploaded a file, so other PCs won’t show this.'
     const n=el('div',{class:'ml-row',role:'option',id:'mlRow-'+e.ref,'data-ref':e.ref,'aria-selected':String(on),tabIndex:-1,
@@ -694,9 +695,9 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
   // ---- selection and keyboard (listbox)
   function setKind(k){ kind=k; render() }
   function clear(){ selected.clear(); anchor=null; render() }
-  function toggle1(ref){ if(selected.has(ref)) selected.delete(ref); else selected.add(ref); anchor=ref; result=null; render() }
+  function toggle1(ref){ if(byRef(ref)?.reserved) return; if(selected.has(ref)) selected.delete(ref); else selected.add(ref); anchor=ref; result=null; render() }
   function toggleAll(){
-    const items=visibleEntries(), all=items.length && items.every(e=>selected.has(e.ref))
+    const items=visibleEntries().filter(e=>!e.reserved), all=items.length && items.every(e=>selected.has(e.ref))
     for(const e of items) all?selected.delete(e.ref):selected.add(e.ref)
     result=null; render()
   }
@@ -705,7 +706,7 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
     if(!ref) return
     if(extend){
       const a=items.findIndex(e=>e.ref===(anchor ?? focusKey)), b=items.findIndex(e=>e.ref===ref)
-      if(a>=0 && b>=0) for(let i=Math.min(a,b);i<=Math.max(a,b);i++) selected.add(items[i].ref)
+      if(a>=0 && b>=0) for(let i=Math.min(a,b);i<=Math.max(a,b);i++) if(!items[i].reserved) selected.add(items[i].ref)
       result=null
     }
     focusKey=ref
@@ -744,10 +745,10 @@ export function createMediaLibrary({api,warn,layout,server,people,channels}){
       focusRow(items[j].ref,e.shiftKey)
     }else if(e.key==='Home' || e.key==='End'){ e.preventDefault(); focusRow(items[e.key==='Home'?0:items.length-1].ref,e.shiftKey) }
     else if(e.key===' '){ e.preventDefault(); toggle1(items[i].ref); $('mlRow-'+items[i].ref)?.focus() }
-    else if(e.key==='a' && (e.ctrlKey || e.metaKey)){ e.preventDefault(); for(const x of items) selected.add(x.ref); result=null; render(); $('mlRow-'+items[i].ref)?.focus() }
+    else if(e.key==='a' && (e.ctrlKey || e.metaKey)){ e.preventDefault(); for(const x of items) if(!x.reserved) selected.add(x.ref); result=null; render(); $('mlRow-'+items[i].ref)?.focus() }
     else if(e.key==='Escape' && selected.size){ e.preventDefault(); e.stopPropagation(); clear(); $('mlRow-'+items[i].ref)?.focus() }
     else if(e.key==='Enter'){ e.preventDefault(); const x=items[i]; if(x.kind==='folder') openFolder(x); else void openFile(x) }
-    else if(e.key==='Delete'){ e.preventDefault(); const sel=selected.size?deletion([...selected]):[items[i]]; confirmDelete(sel) }
+    else if(e.key==='Delete'){ e.preventDefault(); const sel=deletion(selected.size?[...selected]:[items[i].ref]); if(sel.length) confirmDelete(sel) }
   })
 
   // ---- scanning (listing only)

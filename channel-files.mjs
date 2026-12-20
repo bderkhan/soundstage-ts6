@@ -168,6 +168,12 @@ export async function listTree(session,cid,password,{maxDepth=4,max=5000,signal}
   return {entries,skipped,truncated}
 }
 
+// Soundstage pins live in /.soundstage (pins.mjs). Ordinary deletes (Files,
+// media library, clip cleanup) never include that folder or anything in it;
+// only pins.mjs touches it, through its own temp + rename writes.
+export const RESERVED_DIR='/.soundstage'
+export const reserved=path=>path===RESERVED_DIR || path.startsWith(RESERVED_DIR+'/')
+
 // Delete paths in one channel. ftdeletefile is not atomic (F5): the server
 // stops at the first path it cannot delete, and the rows before it are
 // already gone. So: batches of at most 50, a re-list after every batch, and
@@ -181,6 +187,7 @@ export async function deletePaths(session,cid,paths,password,{signal}={}) {
   live(session)
   if (!Array.isArray(paths) || !paths.length || paths.length>5000) throw new FileNotice('Choose files to delete.')
   const wanted=[...new Set(paths.map(serverPath))]
+  if (wanted.some(reserved)) throw new FileNotice('Soundstage pins aren’t deleted with other files. Change them in the pins menu.')
   const sig=stopped(session,signal), c=session.client
   // A path inside a folder that is also being deleted goes with that folder.
   const parentOf=new Map()

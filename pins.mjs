@@ -35,7 +35,7 @@ export const ICONS_DIR = PINS_DIR + '/icons'
 export const PINS_NOTICE = 'soundstage-pins/1'
 export const MAX_PINS = 25, MAX_BYTES = 16384, MAX_LABEL = 40, MAX_TEXT = 500, MAX_URL = 2048, ICON_PX = 40, ICON_BYTES = 8192
 const COMMAND_MS = 15000
-const counters = {reads: 0, writes: 0, notices: 0, icons: 0, iconWrites: 0}
+const counters = {reads: 0, writes: 0, notices: 0, icons: 0, iconWrites: 0, conflicts: 0}
 export const pinsActivity = () => ({...counters})
 
 const chars = s => [...s].length
@@ -162,8 +162,30 @@ export function applyChange(pins, change, me) {
   return {error: 'invalid'}
 }
 
+// Is this write's change in the list as read back after the rename? (Another
+// writer's rename may have replaced it with a list made before it.)
+export function landed(pins, change, next) {
+  const has = id => pins.some(p => p.id === id)
+  if (change.type === 'add') return has(next.id)
+  if (change.type === 'remove') return !has(change.id)
+  if (change.type === 'edit') {
+    const want = next.pins.find(p => p.id === change.id), got = pins.find(p => p.id === change.id)
+    return !got || JSON.stringify(got) === JSON.stringify(want)
+  }
+  if (change.type === 'move') {
+    // The moved pin and the one it swapped with, in the new order.
+    const at = next.pins.findIndex(p => p.id === change.id), other = next.pins[at + (change.by === -1 ? 1 : -1)]
+    const a = pins.findIndex(p => p.id === change.id), b = other ? pins.findIndex(p => p.id === other.id) : -1
+    return a < 0 || b < 0 || (change.by === -1 ? a < b : a > b)
+  }
+  return true
+}
+
 function words(err, where) {
+  if (err?.stage === 'rename' && (err.code === ErrorCode.PermissionsClientInsufficient || err.code === ErrorCode.FileInvalidPermissions))
+    return `You can upload files ${where.server ? 'in the default channel ' + where.room : 'in ' + where.room} but not rename them, and ${where.server ? 'server' : 'channel'} pins need both. Ask a server admin.`
   switch (err?.message) {
+    case 'conflict': return 'Someone else changed these pins at the same moment, so your change wasn’t saved. Try again.'
     case 'too-large': return 'Too large. Shorten this entry.'
     case 'icon': return 'Can’t use this image. Choose a PNG or JPEG, not a URL or SVG.'
     case 'full': return `${MAX_PINS} pins · Unpin one to add another.`
@@ -217,16 +239,25 @@ export function installPins({win, session, clipboard}) {
     if (ch.hasPassword && !password && s.client.channelID !== ch.id) throw Object.assign(fail('locked'), {where})
     return {s, c: s.client, cid: ch.id, file: server ? FILES.server : FILES.channel, where, options: {password, signal: s.abort.signal, timeoutMs: COMMAND_MS}}
   }
-  async function load({c, cid, file, options}) {
+  // The list's bytes as the server has them now: 'missing', 'empty', 'big' or
+  // their SHA-256 (what a write compares against its base).
+  async function raw({c, cid, file, options}) {
     counters.reads++
     let info
-    try { info = await paced(() => getFileInfo(c, cid, file, options), options.signal) } catch (err) { if (missing(err)) return {pins: [], at: 0}; throw err }
-    if (Number(info.size) > MAX_BYTES) throw fail('file-too-large')
-    if (!Number(info.size)) return {pins: [], at: info.modifiedAt?.getTime() ?? 0}
+    try { info = await paced(() => getFileInfo(c, cid, file, options), options.signal) } catch (err) { if (missing(err)) return {mark: 'missing', at: 0}; throw err }
+    const at = info.modifiedAt?.getTime() ?? 0
+    if (Number(info.size) > MAX_BYTES) return {mark: 'big', at}
+    if (!Number(info.size)) return {mark: 'empty', at}
     const bytes = await paced(() => downloadFile(c, cid, file, {...options, idleTimeoutMs: COMMAND_MS}), options.signal)
-    const parsed = parsePins(bytes)
+    return {mark: createHash('sha256').update(bytes).digest('hex'), at, bytes}
+  }
+  async function load(ctx) {
+    const r = await raw(ctx)
+    if (r.mark === 'big') throw fail('file-too-large')
+    if (!r.bytes) return {pins: [], at: r.at, mark: r.mark}
+    const parsed = parsePins(r.bytes)
     if (parsed.error) throw fail(parsed.error)
-    return {pins: parsed.pins, at: info.modifiedAt?.getTime() ?? 0, skipped: parsed.skipped}
+    return {pins: parsed.pins, at: r.at, skipped: parsed.skipped, mark: r.mark}
   }
   async function mkdirs(c, cid, options) {
     for (const dir of [PINS_DIR, ICONS_DIR]) {
@@ -245,7 +276,7 @@ export function installPins({win, session, clipboard}) {
     await paced(() => uploadFile(c, cid, temp, bytes, {...options, size: bytes.length, overwrite: false, resume: false, idleTimeoutMs: COMMAND_MS}), options.signal)
     try { await paced(() => renameFile(c, cid, temp, path, options), options.signal) } catch (err) {
       await deleteFile(c, cid, temp, options).catch(() => {})
-      throw err
+      throw Object.assign(err, {stage: 'rename'})
     }
     return id
   }
@@ -257,35 +288,60 @@ export function installPins({win, session, clipboard}) {
     queues.set(s, previous.then(() => mine))
     await previous
     try {
-      // An unreadable list is never overwritten by itself (someone with file
-      // upload permission fixes or removes it).
-      const current = await load(ctx)
-      if (change.type === 'add' && current.pins.length >= MAX_PINS) throw fail('full')
-      if (change.type === 'add' || image) await mkdirs(c, cid, options)
       // The icon goes up first, so a list never names a missing image.
       if (image) {
         const bytes = checkIcon(image)
         if (!bytes) throw fail('icon')
+        await mkdirs(c, cid, options)
         const id = await putIcon(ctx, bytes)
         change = {...change, pin: {...change.pin, icon: {type: 'image', value: id}}}
       }
-      const me = c.view.client(c.clientID)
-      const next = applyChange(current.pins, change, {name: me?.nickname ?? '', uid: typeof me?.uid === 'string' ? me.uid : ''})
-      if (next.error) throw fail(next.error)
-      const bytes = encodePins(next.pins)
-      if (bytes.length > MAX_BYTES) throw fail('too-large')
-      counters.writes++
-      const temp = `${PINS_DIR}/list.${randomBytes(6).toString('hex')}.tmp`
-      await paced(() => uploadFile(c, cid, temp, bytes, {...options, size: bytes.length, overwrite: false, resume: false, idleTimeoutMs: COMMAND_MS}), options.signal)
-      try { await paced(() => renameFile(c, cid, temp, file, options), options.signal) } catch (err) {
-        await deleteFile(c, cid, temp, options).catch(() => {})
-        throw err
+      const me = c.view.client(c.clientID), who = {name: me?.nickname ?? '', uid: typeof me?.uid === 'string' ? me.uid : ''}
+      // TS6 has no compare-and-swap for files, and another Soundstage (any
+      // PC with upload rights) may write the same list at the same moment.
+      // So: read, apply, upload a temp file; right before the rename, check
+      // the list is still the one this change was applied to; after it, read
+      // it back and check the change is there. Either check failing starts
+      // again from the fresh list (3 tries), so a lost update needs two
+      // writers inside one round trip twice in a row (DOCS: pins two-writer).
+      for (let attempt = 1; ; attempt++) {
+        // An unreadable list is never overwritten by itself (someone with file
+        // upload permission fixes or removes it).
+        const current = await load(ctx)
+        if (change.type === 'add' && current.pins.length >= MAX_PINS) throw fail('full')
+        if (change.type === 'add' && !image && attempt === 1) await mkdirs(c, cid, options)
+        const next = applyChange(current.pins, change, who)
+        if (next.error) throw fail(next.error)
+        const bytes = encodePins(next.pins)
+        if (bytes.length > MAX_BYTES) throw fail('too-large')
+        counters.writes++
+        const temp = `${PINS_DIR}/list.${randomBytes(6).toString('hex')}.tmp`
+        await paced(() => uploadFile(c, cid, temp, bytes, {...options, size: bytes.length, overwrite: false, resume: false, idleTimeoutMs: COMMAND_MS}), options.signal)
+        const drop = () => paced(() => deleteFile(c, cid, temp, options), options.signal).catch(() => {})
+        let base
+        try { base = await raw(ctx) } catch (err) { await drop(); throw err }
+        if (base.mark !== current.mark) {
+          counters.conflicts++
+          await drop()
+          if (attempt < 3) continue
+          throw fail('conflict')
+        }
+        try { await paced(() => renameFile(c, cid, temp, file, options), options.signal) } catch (err) {
+          await drop()
+          throw Object.assign(err, {stage: 'rename'})
+        }
+        const after = await load(ctx)
+        if (!landed(after.pins, change, next)) {
+          counters.conflicts++
+          if (attempt < 3) continue
+          throw fail('conflict')
+        }
+        // Tell open Soundstage clients (whole server). Best effort: they also
+        // read the list again whenever they open it.
+        counters.notices++
+        void sendPluginCommand(c, PINS_NOTICE, JSON.stringify({scope: where.server ? 'server' : 'channel', cid: String(cid)}), 'server').catch(() => {})
+        return {pins: after.pins, id: next.id, at: Date.now(), tries: attempt}
       }
-      // Tell open Soundstage clients (whole server). Best effort: they also
-      // read the list again whenever they open it.
-      counters.notices++
-      void sendPluginCommand(c, PINS_NOTICE, JSON.stringify({scope: where.server ? 'server' : 'channel', cid: String(cid)}), 'server').catch(() => {})
-      return {pins: next.pins, id: next.id, at: Date.now()}
     } finally { setTimeout(release, 300) }
   }
   async function icon(ctx, id) {

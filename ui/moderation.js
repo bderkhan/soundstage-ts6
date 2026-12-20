@@ -551,10 +551,20 @@ export function createModeration({api,select,onPoke,user={}}){
     else say(talker?`${r.value.name} can talk in ${r.value.channel||'their channel'} now, until they leave it.`:`${r.value.name}’s talk power override was removed.`)
   }
   // ---- Channel quick settings
-  async function makeDefault(c){
-    const r=await request({op:'makeDefault',channel:c.id,name:c.name})
-    if(r.error) alertBox('Default channel not changed',r.error)
-    else say(`${r.value.name} is now the default channel.`)
+  // Server-wide pins live in the default channel's Files (pins.mjs), so a new
+  // default changes which pins everyone sees: say so with both names first.
+  function makeDefault(c){
+    const old=state?.channels.find(x=>x.isDefault)?.name
+    open({title:`Make ${c.name} the default channel?`,
+      lead:old?`New people will join ${c.name} instead of ${old}.`:`New people will join ${c.name}.`,
+      submit:'Make default',target:{channel:c},
+      fields:[el('p',{class:'modPinsNote',text:old
+        ?`Server pins are kept in the default channel’s Files. The server pins saved in ${old} stay there but stop showing; ${c.name}’s own server pins, if any, show instead. Nothing is copied or deleted.`
+        :'Server pins are kept in the default channel’s Files, so the server pins people see will come from this channel. Nothing is copied or deleted.'})],
+      run:async()=>{
+        const r=await request({op:'makeDefault',channel:c.id,name:c.name})
+        return r.error?r:{done:`${r.value.name} is now the default channel.`}
+      }})
   }
   async function talkPower(c){
     const live=await request({op:'inspect',channel:c.id})

@@ -55,6 +55,9 @@
 .ml-meta .ml-local{color:var(--oa-ink2)}                                         /* "Uploaded from this PC", "Saved on this PC": local facts */
 .ml-size{font-stretch:var(--oa-w-cnd);font-weight:700;font-size:15px;font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right}
 .ml-row .oa-check{cursor:pointer}
+/* Soundstage pins (/.soundstage): never selectable for delete. */
+.ml-row .ml-held{width:18px;height:18px;display:grid;place-items:center;flex:none;color:var(--oa-ink3)}
+.ml-row .ml-held .ic{width:13px;height:13px}
 .ml-row[aria-busy=true] .ml-name b,.ml-row[aria-busy=true] .ml-size{color:var(--oa-ink3)}
 .ml-row[aria-busy=true] .oa-load{position:absolute;left:0;right:0;bottom:-1px}
 .ml-row[aria-invalid=true] .ml-meta{color:var(--oa-attn-text);font-weight:500}  /* refused or failed: says why */
