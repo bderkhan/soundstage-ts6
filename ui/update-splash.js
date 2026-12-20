@@ -46,6 +46,9 @@ function showStage({stage,from,to,received=0,total=0,updated=false,current=false
   }
   else if(stage==='verifying'){ title='Downloading update'; line=['Checking the download…']; run(1,100) }
   else if(stage==='installing'){ title='Installing update'; line=['Your settings, servers and identity stay as they are.']; run(2,64) }
+  // The picture Setup holds while files are swapped (5-20 s): nothing in it
+  // may look stuck, so Install is current with an empty track and no motion.
+  else if(stage==='handover'){ title='Installing update'; line=['Soundstage closes and reopens by itself. This takes a few seconds.']; run(2,0) }
   else if(stage==='failed'){ title='Opening your current version'; line=['The update didn’t install. Details are in Settings, Behavior.']; run(3,50,[2]) }
   else {
     line=[updated ? `Updated to ${now}.` : later ? 'The update finishes in the background and installs next time.' : current ? 'You have the newest version.' : '']

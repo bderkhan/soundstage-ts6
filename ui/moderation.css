@@ -143,3 +143,4 @@ input.umSlider{--fill:50%;-webkit-appearance:none;appearance:none;display:block;
 .modPokes .quote{font-size:13px;color:var(--oa-ink);background:var(--oa-s2);border-radius:var(--oa-r-bug);padding:6px 9px;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .modPokes [hidden]{display:none}
 .modPokes button:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:-2px}
+:root[data-theme=onyx] .modPokes .quote{box-shadow:inset 0 0 0 1px var(--oa-rule)}

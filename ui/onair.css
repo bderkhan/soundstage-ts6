@@ -298,10 +298,11 @@ footer .controls .oa-key,.dk .oa-key{padding:0 7px;font-size:12px;letter-spacing
    top right under the 52 px header, newest on top, 3 shown (2 under 700 px
    tall), then "+N more". Pokes and message alerts both live here. */
 .oa-toasts{position:fixed;inset:60px 16px auto auto;margin:0;padding:0;border:0;background:transparent;overflow:visible;
-  width:min(380px,calc(100vw - 32px));max-height:calc(100vh - 76px)}
-.oa-toasts:popover-open{display:grid;gap:8px;justify-items:end}
-.oa-toasts.is-open{overflow:auto}
-.oa-toasts__list{display:grid;gap:8px;width:100%}
+  width:min(380px,calc(100vw - 32px));max-height:calc(100vh - 72px)}
+/* The list scrolls inside the box (60 px top, 12 px bottom); "Show fewer" stays pinned under it. */
+.oa-toasts:popover-open{display:grid;grid-template-rows:minmax(0,1fr) auto;gap:8px;justify-items:end}
+.oa-toasts__list{display:grid;align-content:start;gap:8px;width:100%;min-height:0;overflow:hidden}
+.oa-toasts.is-open .oa-toasts__list{overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent}
 .oa-toasts__list>.oa-toast{width:100%}
 .oa-toasts__list>.oa-toasts__off{display:none}
 .oa-toasts__more[hidden]{display:none}

@@ -1,0 +1,2 @@
+# Not a secret: a local named "key" in ui/mic-test.js (since renamed); gitleaks generic-api-key false positive in lane commit 7675bbd.
+7675bbd12a9cb98ded30798a4a97558aa4650b35:ui/mic-test.js:generic-api-key:72

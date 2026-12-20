@@ -1,4 +1,4 @@
-// Draws assets/slate-{100,125,150,200}.bmp: the slate's Install step (dark, no
+// Draws assets/slate-{100,125,150,200}.bmp: the slate's static handover step (dark, no
 // version) that installer.nsi shows while it updates a Soundstage that saved
 // no picture of its own (0.1.2-alpha.8 and older). Run again after a change
 // to ui/update-splash.*:  electron scripts/installer-slate.cjs
@@ -33,7 +33,7 @@ app.setPath('userData', fs.mkdtempSync(path.join(app.getPath('temp'), 'slate-'))
 app.whenReady().then(async () => {
   const win = new BrowserWindow({width: 480, height: 270, frame: false, show: true, webPreferences: {sandbox: true, partition: 'slate'}})
   await win.loadFile(path.join(root, 'ui/update-splash.html'), {search: 'theme=dark'})
-  await win.webContents.executeJavaScript(`showStage({stage:'installing'}); document.getElementById('us').style.height='270px'; document.fonts.ready.then(() => new Promise(r => setTimeout(() => r(1), 300)))`)
+  await win.webContents.executeJavaScript(`showStage({stage:'handover'}); document.getElementById('us').style.height='270px'; document.fonts.ready.then(() => new Promise(r => setTimeout(() => r(1), 300)))`)
   // The first capture of a new window can fail.
   let image = null
   for (let i = 0; i < 5 && !image; i++) image = await win.webContents.capturePage({x: 0, y: 0, width: 480, height: 270}).catch(() => new Promise(r => setTimeout(() => r(null), 300)))

@@ -306,7 +306,9 @@ function updaterWindow(theme) {
     // What it shows right now as a bitmap file, and where (physical pixels):
     // the switch that lets Setup keep the same picture on the same spot.
     async picture(file) {
-      await Promise.race([run('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(1))))'),wait(400)])
+      // Design: the frozen frame is the static handover state, never a part-filled bar or a sliding block.
+      state={from:version,...state,stage:'handover'}
+      await Promise.race([run(`showStage(${JSON.stringify(state)});new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(1))))`),wait(400)])
       const take=()=>w.webContents.capturePage(), image=await take().catch(()=>wait(150).then(take)), {width,height}=image.getSize()
       await fsp.writeFile(file,bitmapFile(image.toBitmap(),width,height),{mode:0o600})
       const {x,y}=process.platform==='win32' ? screen.dipToScreenRect(w,w.getBounds()) : w.getBounds()
