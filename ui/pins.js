@@ -27,6 +27,8 @@ import {tip} from './tooltip.js'
 
 const MAX=25, LABEL=40, TEXT=500, URL_MAX=2048, KEYS=5, KEY_W=32, ICON_PX=40, ICON_BYTES=8192, SOURCE_BYTES=4*1024*1024, SOURCE_PX=2048
 const STALE_MS=60000
+// Reopening within this window reuses the list (quick toggles cost no read).
+const REOPEN_MS=15000, FRESH_MS=3000
 
 function el(tag,cls='',text=''){ const n=document.createElement(tag); if(cls) n.className=cls; if(text) n.textContent=text; return n }
 // A box holding one element (el()'s text argument is text only).
@@ -210,7 +212,7 @@ export function createPins({api,$,warn,current,history,select,askLink}){
     const r=await api.pins('read',{scope:wire(s)}).catch(()=>({error:`${s.title} unavailable. Check your connection and try again.`}))
     if(lists.get(s.key)!==entry) return
     // A failed read never empties what was shown; it says why.
-    lists.set(s.key,r?.error ? {...entry,loading:false,loaded:Date.now(),error:r.error,blind:r.refused==='read',again:false} : {...entry,pins:(r.pins ?? []).map(cleanPin).filter(Boolean),at:r.at,loading:false,loaded:Date.now(),error:'',blind:false,again:false})
+    lists.set(s.key,r?.error ? {...entry,loading:false,loaded:Date.now(),error:r.error,blind:r.refused==='read',again:false,stale:false} : {...entry,pins:(r.pins ?? []).map(cleanPin).filter(Boolean),at:r.at,loading:false,loaded:Date.now(),error:'',blind:false,again:false,stale:false})
     // Rights changed while this read was out: its answer may be stale.
     // (The grant already cleared the old refusal on this entry; a refusal
     // set since then is newer than the grant and stays.)
@@ -354,6 +356,9 @@ export function createPins({api,$,warn,current,history,select,askLink}){
       // a refusal that lands after this point still marks it again.
       if(l.loading){ l.again=true; l.refused=false; continue }
       if(l.refused || l.error){ lists.set(key,{...l,refused:false,loaded:0}); again.add(key) }
+      // A list that loaded may no longer be readable: it is read when the
+      // drawer next opens (not now, so a burst of rights pushes costs no reads).
+      else l.stale=true
     }
     for(const s of where()?.scopes ?? []) if(again.has(s.key)) void load(s,true)
   }
@@ -387,9 +392,11 @@ export function createPins({api,$,warn,current,history,select,askLink}){
     pendingOpen=null
     draftKey=w?.key ?? ''
     render()
-    // Opening is a fresh look: a list that failed is read again (a good one
-    // keeps its short cache).
-    if(w) for(const s of w.scopes) void load(s,!!listOf(s)?.error)
+    // Opening is a fresh look: a list that failed, or one older than a short
+    // window, is read again. The server pushes nothing when only a room's
+    // file powers change, so a cached list could outlive the right to see it.
+    // (A stale list read in the last few seconds is current enough.)
+    if(w) for(const s of w.scopes){ const l=listOf(s), age=Date.now()-(l?.loaded || 0); void load(s,!!l?.error || (!!l?.stale && age>FRESH_MS) || age>REOPEN_MS) }
   })
   dropdown.addEventListener('toggle',e=>{
     const open=e.newState==='open'
