@@ -2252,7 +2252,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     const model=modelOf(a)||providerName(a)
     if(!(per>0)) return [h('span',{text:`${providerName(a)} bills for what is said and heard, not connected time, so a quiet call costs nothing.`})]
     const lim=a.limits||{}, set=[lim.sessionUSD>0?`${money(lim.sessionUSD)} a session`:'',lim.dailyUSD>0?`${money(lim.dailyUSD)} a day`:''].filter(Boolean)
-    const link=h('a',{class:'lf-link',href:'#',text:set.length?'Change limits…':'Set a limit…',on:{click:e=>{ e.preventDefault(); closeMenus(); openStudio(agentId,'#aiLimsessionUSD') }}})
+    const link=h('a',{class:'lf-link',href:'#',text:set.length?'Change limits…':'Set a limit…',on:{click:e=>{ e.preventDefault(); closeMenus(); openStudio(agentId,'#aiLimdailyUSD') }}})
     return [h('span',{text:`${model} bills about ${money(per*60)} an hour while connected, even when nobody talks. ${set.length?`Your limits: ${set.join(', ')}.`:'No spending limit set.'} `}),link]
   }
   function listenMenu(agentId,ctx){
