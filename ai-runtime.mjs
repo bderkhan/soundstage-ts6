@@ -468,7 +468,9 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
       if (inst.voice) {
         if (inst.mode === 'local') await localRecording(inst, true)
         // Play after a filter refusal or retries that ran out: the same
-        // policy as a reconnect (a refused seed starts fresh, A4).
+        // policy as a reconnect (a refused seed starts fresh, A4). The user
+        // chose to try again: earlier drops and misses no longer count (QA L4).
+        inst.drops = []; inst.silentRecoveries = 0
         await openVoice(inst)
       }
     } catch (error) {
@@ -957,6 +959,8 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
     if (!inst.audio || inst.paused) return
     if (!inst.outActive) {
       inst.outActive = true
+      // It answers again: unanswered-question recoveries start over.
+      inst.silentRecoveries = 0
       // The end of an earlier reply may still be queued: not part of this one.
       inst.replyStartFrames = inst.companion ? inst.companion.framesSent + inst.companion.queue.length : inst.localFrames ?? 0
       clearTimeout(inst.sleepTimer)
@@ -1080,7 +1084,9 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
     const n = inst.agent.name, p = inst.providerName ?? providerNameOf(inst.agent)
     const body = kind === 'fresh'
       ? sentence(`${p}'s content filter refused the earlier conversation (${categoryWords(extra.category)}) when ${n} reconnected, so ${n} started over without it`, "It's listening again")
-      : sentence(`${p}'s content filter ended the call`, `${n} reconnected without that last exchange`)
+      : kind === 'unanswered'
+        ? sentence(`${p} stopped answering, so ${n} reconnected with the conversation kept`, extra.who ? `It's answering ${extra.who} now` : 'Ask again if you were waiting for an answer')
+        : sentence(`${p}'s content filter ended the call`, `${n} reconnected without that last exchange`)
     emit('notice', {agentId: inst.agent.id, kind, title: kind === 'fresh' ? `${n} started fresh` : `${n} reconnected`, body, report: kind === 'fresh' && !!extra.report})
   }
   // Why it can't run, as the pause the user sees. Transient faults never get
@@ -1152,6 +1158,58 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
         {details: inst.drops.map(d => String(d.why)).join(' · ').slice(0, 120)})
     }
   }
+  // ---------- a question that got no answer (QA alpha.12 H1) ----------
+  // A provider that takes turns itself (spicy-live-2) can hear a question and
+  // never answer, and an open call can go deaf for good. The adapter reports
+  // 'unanswered' after a turn: stage 1 (8 s) re-asks the transcribed question
+  // as text on the same call; stage 2 (15 s) opens a fresh session with the
+  // conversation carried, re-asks there and tells the owner. A call that
+  // still doesn't answer after SILENT_RECOVERIES fresh sessions in a row
+  // pauses as Offline instead of staying silent.
+  const SILENT_RECOVERIES = 2
+  // An answer is expected: the instructions don't tell it to stay silent
+  // (see groupRules) and this PC's name gate didn't already decide.
+  const expectsAnswer = inst => !inst.group || inst.agent.triggers.open || voiceKind(inst) === 'spicyapi' || gateOf(inst) === 'hybrid'
+  // The newest thing someone said since the agent last answered, if any.
+  function lastQuestion(inst) {
+    for (let i = inst.lines.length - 1; i >= 0; i--) {
+      const l = inst.lines[i]
+      if (l.who === 'agent') return null
+      if (l.final && !l.private && !l.screened && l.text.trim().split(/\s+/).length >= 2) return l
+    }
+    return null
+  }
+  async function unanswered(inst, adapter, {stage, speechMs = 0} = {}) {
+    if (inst.adapter !== adapter || inst.paused || inst.left || inst.rotating || !expectsAnswer(inst) || speakingNow(inst)) return
+    const q = lastQuestion(inst)
+    if (stage === 1) {
+      if (q && !q.reasked && adapter.reask?.(q.text, q.who)) q.reasked = true
+      return
+    }
+    // Stage 2. Noise with nothing transcribed is not a question.
+    if (!q && speechMs < 1000) return
+    inst.silentRecoveries = (inst.silentRecoveries ?? 0) + 1
+    if (inst.silentRecoveries > SILENT_RECOVERIES) {
+      const p = inst.providerName ?? providerNameOf(inst.agent)
+      return void pause(inst, 'offline', sentence(`${p} stopped answering, so ${inst.agent.name} paused`, 'Your settings are fine'), {details: 'unanswered'})
+    }
+    inst.rotating = true
+    try {
+      billMinutes(inst)
+      await openVoice(inst, {keepAudio: true})
+    } catch (error) {
+      inst.rotating = false
+      if (inst.left || inst.paused) return
+      return transient(error?.kind) ? void reconnect(inst, 'unanswered') : void stopFor(inst, error)
+    }
+    inst.rotating = false
+    if (inst.adapter !== adapter) { try { adapter.close() } catch {} }
+    if (inst.left || inst.paused || !inst.adapter) return
+    notice(inst, 'unanswered', {who: q ? q.who : null})
+    if (!speakingNow(inst)) status(inst, inst.floor ? 'listening' : 'live')
+    if (q) { q.reasked = true; inst.adapter.reask?.(q.text, q.who) }
+  }
+
   // A provider call limit (SpicyAPI max_seconds): the next session opens at a
   // quiet moment before it, from the same conversation, then the old one
   // closes. Nothing is lost mid-sentence and nobody waits for a reconnect.
@@ -1278,6 +1336,8 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
         usd = providers.voiceUsd(inst.voiceProvider, a.voice.model, {tokens: value?.tokens})
       } else { usd = providers.voiceUsd(inst.voiceProvider, a.voice.model, value); minutes = ((value?.audioIn ?? 0) + (value?.audioOut ?? 0)) / 60 || 0 }
       addCost(inst, usd, minutes)
+    } else if (kind === 'unanswered') {
+      void unanswered(inst, adapter, value)
     } else if (kind === 'error') {
       status(inst, inst.state, {message: value})
     } else if (kind === 'closed') {

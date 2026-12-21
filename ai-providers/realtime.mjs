@@ -67,8 +67,16 @@ const STALL_MS = 30000
 // ignores the cancel and finishes sending it). The next reply's own
 // response.created ends the wait sooner.
 const CANCEL_MS = 3000
-// A server that takes turns itself and stays silent this long gets a notice.
-const SILENT_MS = 15000
+// Servers that take turns themselves (spicy-live-2), after a speaker's turn:
+//  KEEP_MS   real-time silence keeps flowing until the server ends the turn
+//            (speech_stopped / committed) or answers. A 0.8 s burst alone
+//            sometimes left its VAD waiting (QA alpha.12 H1).
+//  NUDGE_MS  no answer yet: 'unanswered' stage 1 (the runtime re-asks the
+//            transcribed question as text, which spicy-live-2 answers;
+//            response.create is accepted and ignored there).
+//  SILENT_MS still none: stage 2 (the runtime opens a fresh session).
+// While a reply is playing, the stage waits for it.
+const KEEP_MS = 5000, NUDGE_MS = 8000, SILENT_MS = 15000
 // The output rate the server says it uses (session.updated), or null.
 export const sessionRate = session => rateOf(session?.audio?.output?.format?.rate)
 
@@ -91,7 +99,10 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
   const ws = await openWithProbe(t, desc.url, {headers: desc.headers, signal}, desc.probe, desc.model)
   let closed = false, responding = false, pending = false, itemId = null, inSamples = 0, outSeconds = 0, transcript = '', configured = false
   let conversationId = null, resumeChecked = false, seeded = false, expired = false, fatal = null, fatalTimer
-  let rateOut = desc.rateOut, spoke = false, itemSeconds = 0, stall, unanswered, told = false
+  let rateOut = desc.rateOut, spoke = false, itemSeconds = 0, stall, unanswered
+  // autoTurns: the silence keeper and how much speech the last turn held.
+  let keeper = null, keepUntil = 0, turnSamples = 0
+  const stopKeeper = () => { clearInterval(keeper); keeper = null }
   const carry = frames()
   const tags = [], items = new Map()
   // spicy-live-2 sends a reply's audio BEFORE its response.created, and with
@@ -111,7 +122,7 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
     clearTimeout(stall)
     if (responding || pending) stall = setTimeout(() => { if (closed) return; end('failed'); onEvent('error', new ProviderError(t.provider, 'down').message) }, STALL_MS)
   }
-  const begin = () => { if (!responding) { responding = true; pending = false; transcript = ''; spoke = false; carry.reset(); clearTimeout(unanswered); told = false } alive() }
+  const begin = () => { if (!responding) { responding = true; pending = false; transcript = ''; spoke = false; carry.reset(); clearTimeout(unanswered); stopKeeper() } alive() }
   // The reply is over: what was handed up is played out whatever the server calls it.
   const end = status => {
     responding = false; pending = false
@@ -132,7 +143,7 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
   const close = (code = 1000) => {
     if (closed) return
     closed = true; closedByUs = true
-    clearTimeout(stall); clearTimeout(unanswered); settled()
+    clearTimeout(stall); clearTimeout(unanswered); stopKeeper(); settled()
     try { ws.close(code) } catch {}
   }
   let settle
@@ -149,7 +160,7 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
     // not a Pause: one fresh session), then the close code.
     const kind = fatal && !closedByUs ? fatal : expired && !closedByUs ? 'down' : closeKind(event.code)
     closed = true
-    clearTimeout(stall); clearTimeout(unanswered); clearTimeout(fatalTimer); settled()
+    clearTimeout(stall); clearTimeout(unanswered); clearTimeout(fatalTimer); stopKeeper(); settled()
     // Closed before the session was configured: refused (bad model, key or
     // quota), else a dropped connection (transient; the runtime retries).
     settle(new ProviderError(t.provider, kind === 'refused' || kind === 'rate' || kind === 'screened' || kind === 'balance' ? kind : 'down'))
@@ -193,6 +204,8 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
         if (!muted) { created = true; begin() }
         break
       case 'input_audio_buffer.speech_started': muted = false; break
+      // The server ended the turn: the silence keeper's job is done.
+      case 'input_audio_buffer.speech_stopped': stopKeeper(); break
       case 'response.output_item.added': if (typeof event.item?.id === 'string' && !dropped()) { itemId = event.item.id; itemSeconds = 0 } break
       case 'response.output_audio.delta': case 'response.audio.delta':
         if (!dropped() && typeof event.delta === 'string') { begin(); play(carry.base64(event.delta)) }
@@ -208,6 +221,7 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
         break
       case 'input_audio_buffer.committed':
         muted = false
+        stopKeeper()
         // Which committed turn became which item (for its transcript below).
         if (typeof event.item_id === 'string' && tags.length) items.set(event.item_id, tags.shift())
         break
@@ -306,6 +320,22 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
   const tail = () => {
     const chunk = Math.round(desc.rateIn / 10)
     for (let i = 0; i < 8; i++) send({type: 'input_audio_buffer.append', audio: b64(new Int16Array(chunk))})
+    // Then real-time silence (100 ms every 100 ms) until the server ends the
+    // turn or answers, at most KEEP_MS: like an open mic in a quiet room.
+    if (!desc.autoTurns) return
+    stopKeeper(); keepUntil = Date.now() + KEEP_MS
+    keeper = setInterval(() => { if (closed || Date.now() > keepUntil) return stopKeeper(); send({type: 'input_audio_buffer.append', audio: b64(new Int16Array(chunk))}) }, 100)
+  }
+  // No answer after a turn: stage 1 at NUDGE_MS, stage 2 at SILENT_MS. A
+  // reply that is still playing (an earlier question's) holds the stage.
+  const arm = (stage, ms, speechMs) => {
+    clearTimeout(unanswered)
+    unanswered = setTimeout(() => {
+      if (closed) return
+      if (responding || pending) return arm(stage, 2000, speechMs)
+      onEvent('unanswered', {stage, speechMs})
+      if (stage === 1) arm(2, SILENT_MS - NUDGE_MS, speechMs)
+    }, ms)
   }
   return {
     rateIn: desc.rateIn, get rateOut() { return rateOut },
@@ -323,7 +353,9 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
     get busy() { return responding || pending },
     append(int16) {
       if (!int16.length) return
-      inSamples += int16.length
+      inSamples += int16.length; turnSamples += int16.length
+      // Real speech again: it replaces the keeper's silence.
+      stopKeeper()
       send({type: 'input_audio_buffer.append', audio: b64(int16)})
     },
     commit({speaker, respond = true, group = false, tag} = {}) {
@@ -332,9 +364,10 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
         // possible here (the runtime gates by name on this PC instead).
         tags.push(tag ?? null); if (tags.length > 32) tags.shift()
         if (respond) {
+          const speechMs = Math.round(turnSamples * 1000 / desc.rateIn)
+          turnSamples = 0
           tail()
-          clearTimeout(unanswered)
-          if (!told) unanswered = setTimeout(() => { if (closed || responding) return; told = true; onEvent('error', new ProviderError(t.provider, 'silent').message) }, SILENT_MS)
+          arm(1, NUDGE_MS, speechMs)
         }
         return
       }
@@ -345,6 +378,15 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
     },
     respond({group = false} = {}) { if (desc.autoTurns) return tail(); if (!responding && !pending) reply(group) },
     discard() { if (!desc.autoTurns) send({type: 'input_audio_buffer.clear'}) },
+    // autoTurns recovery: ask a question that went unanswered again, as text
+    // (spicy-live-2 answers a user text item; response.create is ignored
+    // there). Not a pending reply: stage 2 still follows if nothing comes.
+    reask(text, speaker) {
+      if (!desc.autoTurns || closed || typeof text !== 'string' || !text.trim()) return false
+      muted = false
+      send({type: 'conversation.item.create', item: {type: 'message', role: 'user', content: [{type: 'input_text', text: speaker ? `${speaker}: ${text}` : text}]}})
+      return true
+    },
     ask(text, {speaker, group = false} = {}) {
       send({type: 'conversation.item.create', item: {type: 'message', role: 'user', content: [{type: 'input_text', text: speaker ? `${speaker}: ${text}` : text}]}})
       reply(group)
