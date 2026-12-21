@@ -25,7 +25,9 @@ import {ProviderError} from './endpoints.mjs'
 import {edgeTrim} from './pcm.mjs'
 
 const MAX_BUFFER_S = 60
-const HISTORY = 12
+// A memory bound only (about a 3-hour conversation); the text model gets all
+// of it. A refused request trims it (see remember/ask below).
+const HISTORY_MAX = 2000
 // Sentences asked for while an earlier one is still arriving (SpicyAPI: 0.7 s
 // to the first sound of each, so one after the other leaves holes).
 const AHEAD = 2
@@ -155,7 +157,7 @@ const legacySpeech = model => /^(tts-|gpt-4o-mini-tts)/.test(model ?? '')
 export async function createPipeline({stt, llm, tts, system, maxTokens, signal, onAudio, onText, onEvent, accept, history = []}) {
   const life = new AbortController()
   const lifeSignal = signal ? AbortSignal.any([signal, life.signal]) : life.signal
-  let closed = false, turn = null, turns = 0, sttSeconds = 0, ttsChars = 0, groupCap = null
+  let closed = false, turn = null, turns = 0, sttSeconds = 0, ttsChars = 0
   // Replies waiting for the running one; cancel() drops them (epoch).
   // hearing: questions still with the speech-to-text; a cancel drops those too.
   let replies = Promise.resolve(), waiting = 0, epoch = 0, hearing = 0, asking = new AbortController(), fed = 0
@@ -192,11 +194,11 @@ export async function createPipeline({stt, llm, tts, system, maxTokens, signal, 
   // Fail early (summon/Play) if TTS can't open, not on the first reply.
   if (tts.kind === 'elevenlabs') await socketTts()
   else if (realtimeSpeak) await realtimeSpeaker()
-  // After the last text is flushed, the reply is over at isFinal, or once its
-  // context has been quiet for a while: 900 ms when about all of the text has
-  // been spoken, longer while
-  // the server still owes audio, so a slow moment doesn't cut the reply off.
-  function settle(t) { clearTimeout(t.quiet); t.quiet = setTimeout(() => finish(t), !t.seconds ? 8000 : t.seconds < t.chars / FASTEST ? 3000 : 900) }
+  // After the last text is flushed, the reply is over at isFinal (the real
+  // end), or once its context has been quiet for a while: 2.5 s when about
+  // all of the text has been spoken, longer while the server still owes
+  // audio, so a slow moment never cuts the reply off.
+  function settle(t) { clearTimeout(t.quiet); t.quiet = setTimeout(() => finish(t), !t.seconds ? 8000 : t.seconds < t.chars / FASTEST ? 4000 : 2500) }
   function finish(t, status = 'completed') {
     if (turn !== t || t.finished) return
     if (t.failure && status === 'completed') status = 'failed'
@@ -231,7 +233,11 @@ export async function createPipeline({stt, llm, tts, system, maxTokens, signal, 
     const lib = stt.kind === 'compat' ? compat : stt.kind === 'cartesia' ? cartesia : stt.kind === 'spicyapi' ? spicyapi : openai
     return lib.transcribe({t: stt.t, key: stt.key, model: stt.model, pcm, rate: rateIn, signal: AbortSignal.any([lifeSignal, stop])})
   }
-  const remember = entry => { history.push(entry); while (history.length > HISTORY) history.shift() }
+  // The whole conversation goes to the text model; only a refusal (most
+  // often a context window smaller than the talk so far) drops its older
+  // half once, so the reply still comes.
+  const remember = entry => { history.push(entry); while (history.length > HISTORY_MAX) history.shift() }
+  const ask = opts => llm.fn({t: llm.t, key: llm.key, model: llm.model, version: llm.version, api: llm.api, temperature: llm.temperature, system, messages: history, maxTokens, ...opts})
   function reply(...question) {
     const asked = epoch
     waiting++
@@ -270,8 +276,13 @@ export async function createPipeline({stt, llm, tts, system, maxTokens, signal, 
         if (sock) { billed(piece); sock.speak(t.id, piece) } else t.line.say(piece)
       })
       try {
-        const result = await llm.fn({t: llm.t, key: llm.key, model: llm.model, version: llm.version, api: llm.api, temperature: llm.temperature,
-          system, messages: history, maxTokens: group && groupCap ? Math.min(maxTokens, groupCap) : maxTokens, signal: turnSignal, onDelta: delta => { if (gone()) return; said += delta; onText(delta, false); chunks.push(delta) }})
+        const opts = {signal: turnSignal, onDelta: delta => { if (gone()) return; said += delta; onText(delta, false); chunks.push(delta) }}
+        let result
+        try { result = await ask(opts) } catch (error) {
+          if (gone() || said || error?.kind !== 'request' || history.length < 4) throw error
+          history.splice(0, Math.floor((history.length - 1) / 2))
+          result = await ask(opts)
+        }
         t.usage = result.usage
         chunks.end()
       } catch (error) {
@@ -345,7 +356,6 @@ export async function createPipeline({stt, llm, tts, system, maxTokens, signal, 
     },
     // The system prompt is read per reply: a change applies to the next one.
     setInstructions(text) { system = text },
-    setGroupCap(tokens) { groupCap = tokens },
     close() {
       if (closed) return
       closed = true

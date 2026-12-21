@@ -63,7 +63,9 @@ const roleOf = role => role === 'assistant' ? 'assistant' : 'user'
 
 // POST /v1/responses with stream:true. onDelta(text) per output_text delta.
 export async function responses({t, key, model, system, messages, maxTokens, temperature, signal, onDelta, headers = auth(key)}) {
-  const body = {model, instructions: system, input: messages.map(m => ({role: roleOf(m.role), content: m.content})), stream: true, store: false, max_output_tokens: maxTokens}
+  // No maxTokens (the default): the field is left out, so the model's own
+  // maximum output applies (no Soundstage cap).
+  const body = {model, instructions: system, input: messages.map(m => ({role: roleOf(m.role), content: m.content})), stream: true, store: false, ...(maxTokens > 0 ? {max_output_tokens: maxTokens} : {})}
   if (Number.isFinite(temperature)) body.temperature = temperature
   const response = await request(t, `${t.http}/v1/responses`, {method: 'POST', headers: {...headers, 'Content-Type': 'application/json', Accept: 'text/event-stream'}, body: JSON.stringify(body), signal})
   let text = '', usage = null
@@ -82,7 +84,7 @@ export async function responses({t, key, model, system, messages, maxTokens, tem
 // usageOption:false leaves stream_options out (providers that always send
 // usage in the final chunk, e.g. SpicyAPI, and may refuse unknown fields).
 export async function chat({t, key, model, system, messages, maxTokens, temperature, signal, onDelta, path = '/v1/chat/completions', headers = key ? auth(key) : {}, usageOption = true}) {
-  const body = {model, stream: true, ...(usageOption ? {stream_options: {include_usage: true}} : {}), max_tokens: maxTokens,
+  const body = {model, stream: true, ...(usageOption ? {stream_options: {include_usage: true}} : {}), ...(maxTokens > 0 ? {max_tokens: maxTokens} : {}),
     messages: [...(system ? [{role: 'system', content: system}] : []), ...messages.map(m => ({role: roleOf(m.role), content: m.content}))]}
   if (Number.isFinite(temperature)) body.temperature = temperature
   const response = await request(t, `${t.http}${path}`, {method: 'POST', headers: {...headers, 'Content-Type': 'application/json', Accept: 'text/event-stream'}, body: JSON.stringify(body), signal})

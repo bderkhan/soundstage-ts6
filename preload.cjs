@@ -150,7 +150,7 @@ const AI_GESTURE = ['save','delete','setKey','pasteKey','removeKey','test','mode
 const aiGated = gated('ai', [...AI_GESTURE,'state','dismiss','control','ask','limits'], AI_GESTURE)
 // Live control: pause/play/toggle/stop/return/post work without a gesture
 // (global keys, the tally); a control that SAVES a setting needs one.
-const AI_SAVING = ['model','voice','credential','triggers','audience','mode','channelSwitch','followUpSec','groupGate','groupMode','reset','treatAsBot']
+const AI_SAVING = ['model','voice','credential','triggers','audience','mode','channelSwitch','followUpSec','groupGate','groupMode','reset','treatAsBot','answers','quietHangup','report']
 const ai = (op,arg) => op==='control' && AI_SAVING.includes(arg?.action) && !navigator.userActivation.isActive ? Promise.resolve({error:GESTURE}) : aiGated(op,arg)
 // Saved server passwords (server-passwords.mjs): state is free, saving and removal need a gesture.
 const serverPasswords = gated('server-passwords', ['state','flush','save','remove','forget-all'], ['save','remove','forget-all'])

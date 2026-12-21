@@ -2,6 +2,34 @@
   "v": 1,
   "releases": [
     {
+      "version": "0.1.2-alpha.12",
+      "date": "2026-12-21",
+      "title": "AI agents that keep listening",
+      "highlights": [
+        {
+          "title": "Hands-free stays in the conversation",
+          "body": "An AI agent set to Hands-free stays connected, says everything it wants, then listens again by itself, even with several people in the channel. It no longer hangs up after each answer. If you want, it can hang up after 2, 5 or 15 quiet minutes; the menu shows what a quiet connection costs."
+        },
+        {
+          "title": "No limit on how long it talks",
+          "body": "Answers have no length limit by default. Pick Short in groups or Always short under Answers if you prefer, and stop it any time with a click or its name and stop. While it speaks, its menu shows the time and cost of that answer."
+        },
+        {
+          "title": "Your limits, only if you want them",
+          "body": "There is no default session timer and no default spending limit. Set a session, daily or monthly limit, or a session time, in Settings and your agent pauses when it is reached. Limits still at the old default values are now off; set them again if you chose them on purpose.",
+          "action": {
+            "label": "AI agent settings",
+            "target": "agents"
+          }
+        }
+      ],
+      "fixes": [
+        "An AI agent on SpicyAPI no longer drops into \"refused the request\" in the middle of a conversation. If SpicyAPI's content filter refuses the earlier conversation, the agent starts fresh and keeps listening, and you can report the decision as wrong.",
+        "A dropped connection reconnects by itself up to three times and keeps the conversation. Only a problem you can fix, like a key, a balance or your instructions, pauses the agent, and it says which one.",
+        "Long calls on SpicyAPI move to a new session at a quiet moment before the provider's time limit, so nobody is cut off mid-sentence."
+      ]
+    },
+    {
       "version": "0.1.2-alpha.11",
       "date": "2026-12-20",
       "title": "Studio tools for recording, streaming and running a server",

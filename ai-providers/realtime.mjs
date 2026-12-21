@@ -45,10 +45,22 @@ import {ProviderError, closeKind, socket} from './endpoints.mjs'
 import {frames, looksJson, rateOf} from './pcm.mjs'
 
 const b64 = int16 => Buffer.from(int16.buffer, int16.byteOffset, int16.byteLength).toString('base64')
-// A group reply stays short: ~12 s of speech is ~240 audio tokens out (1 per
-// 50 ms) plus its transcript; this hard cap sits above the spoken target.
-export const GROUP_MAX_OUTPUT = 400
+// No output cap is sent (owner, 2026-12-21: "don't limit speech output"):
+// a reply runs as long as the provider lets it. Length is the agent's
+// Answers setting, in its instructions only.
 const READY_MS = 2500
+// A provider error that ends the call (the server closes right after it):
+// the close reports this kind instead of a plain end.
+//   screened  a content filter ended it (SpicyAPI content_blocked)
+//   balance   the account ran out (SpicyAPI payment_required)
+//   down      the provider's own service failed (moderation_unavailable,
+//             upstream_unavailable): transient
+const FATAL = [[/payment_required|insufficient_(balance|funds|quota)/i, 'balance'], [/content_blocked/i, 'screened'], [/moderation_unavailable|upstream_unavailable/i, 'down']]
+const fatalKind = code => FATAL.find(([re]) => re.test(code))?.[1] ?? null
+// A fatal error the server does not follow with a close: we close after this.
+const FATAL_CLOSE_MS = 1500
+// What one transcript may hold (display and context; never what is spoken).
+const MAX_TRANSCRIPT = 100000
 // A reply with no event for this long is over (it must not hold the floor).
 const STALL_MS = 30000
 // How long a cancelled reply may take to report its own end (spicy-live-1
@@ -78,7 +90,7 @@ export const errorKind = code => /blocked|content_(filter|policy)/i.test(code) ?
 export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}) {
   const ws = await openWithProbe(t, desc.url, {headers: desc.headers, signal}, desc.probe, desc.model)
   let closed = false, responding = false, pending = false, itemId = null, inSamples = 0, outSeconds = 0, transcript = '', configured = false
-  let conversationId = null, resumeChecked = false, seeded = false, expired = false
+  let conversationId = null, resumeChecked = false, seeded = false, expired = false, fatal = null, fatalTimer
   let rateOut = desc.rateOut, spoke = false, itemSeconds = 0, stall, unanswered, told = false
   const carry = frames()
   const tags = [], items = new Map()
@@ -132,13 +144,17 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
   ready.catch(() => {})
   signal?.addEventListener('abort', () => close(), {once: true})
   ws.addEventListener('close', event => {
-    // The provider's time limit (not ours, not a Pause): one fresh session.
-    const kind = expired && !closedByUs ? 'down' : closeKind(event.code)
+    // Why it ended: a fatal provider error first (the server closes 1000
+    // right after content_blocked), then the provider's time limit (not ours,
+    // not a Pause: one fresh session), then the close code.
+    const kind = fatal && !closedByUs ? fatal : expired && !closedByUs ? 'down' : closeKind(event.code)
     closed = true
-    clearTimeout(stall); clearTimeout(unanswered); settled()
-    // Refused before the session was configured: a bad model, key or quota.
-    settle(new ProviderError(t.provider, kind === 'refused' ? 'refused' : kind === 'rate' ? 'rate' : kind ? 'down' : 'request'))
-    onEvent('closed', kind)
+    clearTimeout(stall); clearTimeout(unanswered); clearTimeout(fatalTimer); settled()
+    // Closed before the session was configured: refused (bad model, key or
+    // quota), else a dropped connection (transient; the runtime retries).
+    settle(new ProviderError(t.provider, kind === 'refused' || kind === 'rate' || kind === 'screened' || kind === 'balance' ? kind : 'down'))
+    // A clean close nobody asked for is not a normal end: 'dropped'.
+    onEvent('closed', kind ?? (closedByUs ? null : 'dropped'))
   })
   ws.addEventListener('message', ({data}) => {
     let event
@@ -188,7 +204,7 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
         break
       // spicy-live-2 sends the whole transcript once, with no deltas before it.
       case 'response.output_audio_transcript.done': case 'response.audio_transcript.done':
-        if (!dropped() && !transcript && typeof event.transcript === 'string') { transcript = event.transcript.slice(0, 8000); onText(transcript, false) }
+        if (!dropped() && !transcript && typeof event.transcript === 'string') { transcript = event.transcript.slice(0, MAX_TRANSCRIPT); onText(transcript, false) }
         break
       case 'input_audio_buffer.committed':
         muted = false
@@ -239,6 +255,22 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
         if (/already[_ ]has[_ ](an[_ ])?active[_ ]response/i.test(said)) break
         // The provider's session time limit: the close that follows reconnects.
         if (configured && /expired|session_timeout/i.test(code)) { expired = true; break }
+        // A call-ending error (content filter, balance, provider outage): the
+        // runtime acts on the close, which reports this kind. No message here
+        // (the old "declined to say part of that reply" was wrong: the call ended).
+        const ends = fatalKind(code)
+        if (ends) {
+          // A refusal outranks an earlier outage report.
+          if (ends !== 'down') fatal = ends; else fatal ??= ends
+          if (!configured) settle(new ProviderError(t.provider, ends))
+          // Only a filter or balance refusal ends the call on our side; a
+          // provider outage ('down') is acted on only if the server closes.
+          if (ends !== 'down' || !configured) {
+            clearTimeout(fatalTimer)
+            fatalTimer = setTimeout(() => { if (!closed) try { ws.close(4000) } catch {} }, FATAL_CLOSE_MS)
+          }
+          break
+        }
         // The turn held no usable audio. An answer now would repeat the last
         // one: take the question back, quietly (a cough, a click).
         if (/commit/i.test(said)) {
@@ -262,10 +294,10 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
     }
   })
   if (desc.session) send(desc.session); else if (!desc.manual) settle()
-  const reply = group => {
+  const reply = () => {
     pending = true; muted = false; created = false; spoke = false; itemId = null
     alive()
-    send(group && desc.maxOutput ? {type: 'response.create', response: {max_output_tokens: GROUP_MAX_OUTPUT}} : {type: 'response.create'})
+    send({type: 'response.create'})
   }
   await ready
   if (desc.resume?.id && !resumeChecked) seedNow()
@@ -285,6 +317,8 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
     // needs a fresh session.
     fixedInstructions: !desc.update,
     get resume() { return conversationId ? {kind: 'xai', id: conversationId} : null },
+    // The call's own time limit in seconds (SpicyAPI max_seconds), or null.
+    maxSeconds: desc.maxSeconds ?? null,
     get speaking() { return responding },
     get busy() { return responding || pending },
     append(int16) {

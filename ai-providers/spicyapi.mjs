@@ -57,7 +57,9 @@ export async function catalog({t, key, signal}) {
   const out = []
   for (const m of await listed({t, key, signal})) {
     const c = classify(m.id, typeof m.raw?.kind === 'string' ? m.raw.kind : '')
-    if (c) out.push({id: m.id, ...c})
+    // Live calls billed per connected minute (spicy-live-2: pricing.usd_per_minute).
+    const perMinute = Number(m.raw?.pricing?.usd_per_minute)
+    if (c) out.push({id: m.id, ...c, ...(c.kind === 'realtime' && Number.isFinite(perMinute) && perMinute > 0 && perMinute < 10 ? {usdPerMinute: perMinute} : {})})
   }
   return out
 }
@@ -81,7 +83,7 @@ export async function voices({t, key, signal}) {
   ])
   if (listedVoices.status === 'rejected' && live.status === 'rejected') {
     const e = listedVoices.reason
-    if (e?.kind === 'auth' || e?.kind === 'rate' || signal?.aborted) throw e
+    if (e?.kind === 'auth' || e?.kind === 'rate' || e?.kind === 'balance' || signal?.aborted) throw e
   }
   if (listedVoices.status === 'fulfilled' && Array.isArray(listedVoices.value?.data)) {
     // Spicy Voice 3 voices first (Bella Bright leads), then the rest.
@@ -132,6 +134,18 @@ export async function speech({t, key, model, voice, input, signal, onPcm}) {
   await pcmBody(t, response, {signal, rate: RATE_OUT, onPcm})
 }
 
+// ---------- wrong declines ----------
+// POST /v1/moderations/appeals {moderation_id}: the user's own report that a
+// content-screening refusal was wrong (free; one report per decline). Only
+// ever sent on the user's click.
+export async function appeal({t, key, moderationId, signal}) {
+  if (typeof moderationId !== 'string' || !/^[A-Za-z0-9_.:-]{1,128}$/.test(moderationId)) fail(t.provider, 'request')
+  const response = await request(t, `${t.http}/v1/moderations/appeals`, {method: 'POST', headers: {...auth(key), 'Content-Type': 'application/json'}, body: JSON.stringify({moderation_id: moderationId}), signal})
+  await response.body?.cancel().catch(() => {})
+  response.release()
+  return {reported: true}
+}
+
 // ---------- live calls ----------
 const isLive2 = model => /^spicy-live-2/i.test(model ?? '')
 // Opens a session (the key stays here) and describes the socket for
@@ -148,10 +162,13 @@ export async function realtime({t, key, model, voice, instructions, signal}) {
   const session = await json(t, `${t.http}/v1/realtime/sessions`, {method: 'POST', headers: {...auth(key), 'Content-Type': 'application/json'}, body: JSON.stringify(body), signal})
   const ticket = session?.client_secret?.value
   if (typeof ticket !== 'string' || !TICKET.test(ticket)) fail(t.provider, 'bad')
+  // The call's own time limit (780 s live): the runtime opens the next
+  // session at a quiet moment before it.
+  const maxSeconds = Number.isInteger(session?.max_seconds) && session.max_seconds >= 60 ? session.max_seconds : null
   return {
     // Built from our own fixed origin, never from the answer's `url`.
     url: `${t.ws}/v1/realtime?session=${encodeURIComponent(ticket)}`,
-    headers: {}, model,
+    headers: {}, model, maxSeconds,
     rateIn: RATE_IN, rateOut: RATE_OUT,
     session: null, ...(live2 ? {} : {manual: {type: 'session.update', session: {turn_detection: null}}}), update: null, maxOutput: false, truncate: false,
     // spicy-live-1: manual turns + its own input transcripts (provider gate).

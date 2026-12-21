@@ -64,8 +64,18 @@ const AI_CUSHION=0.16
 const OPENAI_VOICES=['marin','cedar','alloy','ash','ballad','coral','echo','sage','shimmer','verse']
 // Voice IDs, or preset names with single inner spaces (SpicyAPI "Bella Bright").
 const MODEL_ID=/^[\w.:/@+-]{1,128}$/, VOICE_ID=/^(?=.{1,64}$)[\w.-]+(?: [\w.-]+)*$/
-// Paused, needs you (amber): the engine's pause reasons that are not yours.
-const HELD=['budget','limit','moved','error']
+// Paused, needs you (amber): the engine's pause reasons that are not yours
+// (alpha.12: filtered by the provider's content filter, balance too low, key
+// or model refused, offline after its retries ran out).
+const HELD=['budget','limit','moved','error','filtered','balance','key','model','offline']
+// Answers (design Answers B, owner 2026-12-21): no length limit by default.
+const ANSWERS_TEXT={full:'No limit',groupShort:'Short in groups',short:'Always short'}
+// Hands-free "Hang up after quiet" (minutes; 0 = Never, the owner's default).
+const QUIET_TEXT=[[2,'2 min'],[5,'5 min'],[15,'15 min'],[0,'Never']]
+// Provider dashboards for "balance too low" (verified hosts only).
+const DASHBOARD={spicyapi:'https://www.spicyapi.com/dashboard/'}
+// "A. B." from parts that may already end in a full stop (never "..").
+const sentence=(...parts)=>parts.filter(Boolean).map(p=>String(p).trim().replace(/[.\s]+$/,'')).filter(Boolean).join('. ')+'.'
 const TREAT_STORE='soundstage.aiTreatAsBot.v1'
 const MAX_INSTRUCTIONS=8000
 // Push-to-Ask bindings, per agent id, this PC only (key names like "F8").
@@ -97,11 +107,11 @@ const initial=name=>[...(String(name||'').trim()||'?')][0].toUpperCase()
 let uid=0
 const nextId=p=>`ai${p}${++uid}`
 
-export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=>''}){
+export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=>'',askLink=null}){
   const $=id=>document.getElementById(id)
   const call=(op,arg)=>api?.ai ? api.ai(op,arg).catch(()=>({error:'AI agent action failed. Nothing was changed.'})) : Promise.resolve({error:'Unavailable'})
   // ---------- model ----------
-  let snap={storage:null,reason:null,locked:false,lockReason:null,agents:[],credentials:[],globalLimits:{monthlyUSD:20,maxCompanions:3},monthUSD:0,max:{instructions:MAX_INSTRUCTIONS},live:[]}
+  let snap={storage:null,reason:null,locked:false,lockReason:null,agents:[],credentials:[],globalLimits:{monthlyUSD:null,maxCompanions:3},monthUSD:0,max:{instructions:MAX_INSTRUCTIONS},live:[]}
   let loaded=false
   const live=new Map()        // agentId -> live summary + last status fields
   const problems=new Map()    // agentId -> {message, suggestLocal, upgrade} from a failed summon
@@ -121,7 +131,8 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
   // string, read as well as it can be.
   function pauseOf(l){
     const p=l?.paused
-    if(p && typeof p==='object') return {why:String(p.why||'owner'),message:String(p.message||''),by:p.by?String(p.by):'',since:p.since}
+    if(p && typeof p==='object') return {why:String(p.why||'owner'),message:String(p.message||''),by:p.by?String(p.by):'',since:p.since,
+      report:!!p.report,reported:!!p.reported,details:typeof p.details==='string'?p.details:''}
     if(typeof p==='string' && p){
       const why=/moved by/i.test(p)?'moved':/session (time )?limit|minutes/i.test(p)?'limit':/budget|limit|spend|\$/i.test(p)?'budget':/error|stopped answering|failed|did ?n.t accept/i.test(p)?'error':'owner'
       return {why,message:p,by:/moved by (.+?)(?:\.|$)/i.exec(p)?.[1] ?? ''}
@@ -131,7 +142,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
   // live | speaking | paused | held | switching (+ why), from a live summary.
   function viewOf(l){
     if(!l) return null
-    if(l.state==='switching' || l.state==='reconnecting' || l.switching) return {state:'switching',retry:l.state==='reconnecting',to:l.switching?.model || l.switchingTo || ''}
+    if(l.state==='switching' || l.state==='reconnecting' || l.switching) return {state:'switching',retry:l.state==='reconnecting',attempt:l.attempt ?? l.retry?.attempt ?? null,of:l.of ?? l.retry?.of ?? null,to:l.switching?.model || l.switchingTo || ''}
     if(l.state==='joining') return {state:'switching',joining:true}
     const p=pauseOf(l)
     if(p) return HELD.includes(p.why)?{state:'held',why:p.why,p}:{state:'paused',why:p.why,p}
@@ -139,10 +150,12 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     if(l.state==='speaking') return {state:'speaking'}
     return {state:'live'}
   }
-  const HELD_TAIL={budget:'Limit',limit:'Time limit',moved:'Moved',error:'Error'}
+  // Held by the daily limit (the one "Raise limit" can lift), not session/month.
+  const dailyHeld=v=>v?.why==='budget' && (!v.p?.message || /daily|today/i.test(v.p.message))
+  const HELD_TAIL={budget:'Limit',limit:'Time limit',moved:'Moved',error:'Error',filtered:'Filtered',balance:'Balance',key:'Key',model:'Model',offline:'Offline'}
   // The reason in full (People sub-line, tile note, titles; contract §3.2).
   function heldReason(v,a){
-    if(v.why==='budget') return "Today's limit reached"
+    if(v.why==='budget') return dailyHeld(v) ? "Today's limit reached" : v.p.message
     if(v.why==='limit') return 'Session time limit reached'
     if(v.why==='moved') return v.p?.by?`Moved by ${v.p.by}`:'Moved to another channel'
     return v.p?.message || `${providerName(a)} stopped answering`
@@ -179,7 +192,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
   const onEmptyOf=a=>(a?.onEmpty==='pause'?'pause':'leave')
   // Listens to: its name (local wake word) | Push-to-Ask only | everything.
   const listenOf=a=>{ const t=a?.triggers||{}; return t.open?'open':(t.wakeWord||'').trim()?'name':'ptt' }
-  const LISTEN_TEXT={name:'Its name',ptt:'Push-to-Ask',open:'Everything'}
+  const LISTEN_TEXT={name:'Its name',ptt:'Push-to-Ask',open:'Hands-free'}
   const WHO_TEXT={everyone:'Everyone here',owner:'Only me',allowlist:'Chosen people'}
   const MODE_TEXT={'voice+text':'Voice and text',voice:'Voice only',text:'Text only'}
   // Spend today for one agent (engine usage ledger).
@@ -285,6 +298,11 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
           l.until=value.state==='joining' && value.seconds>0 ? Date.now()+value.seconds*1000 : null
           if(l.until) countdown()
           l.speaker=value.speaker ?? null
+          // alpha.12: the reconnect try (A1) and the running answer's start.
+          l.attempt=value.state==='reconnecting'?value.attempt ?? null:null
+          l.of=value.state==='reconnecting'?value.of ?? null:null
+          if(value.state==='speaking'){ if(value.answerSince) { l.answerSince=value.answerSince; l.answerUSD=0 } }
+          else l.answerSince=null
           // Engine v2 sends the structured reason; the 026 engine a message.
           if(value.state==='paused') { l.paused=value.paused ?? (value.message||l.paused||'Paused'); l.recording=false }
           else if(['live','listening','thinking','speaking'].includes(value.state)) l.paused=null
@@ -295,8 +313,12 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       }
       paint(); refreshSoon(); return
     }
+    // A one-off notice for the owner (alpha.12): a fresh start after the
+    // content filter refused the earlier conversation (A4), or a call the
+    // filter ended (mid-call). Only this PC's page gets it.
+    if(kind==='notice') return notice(id,value)
     if(kind==='usage'){
-      const l=live.get(id); if(l) l.sessionUSD=value.usd
+      const l=live.get(id); if(l){ l.sessionUSD=value.usd; if(Number.isFinite(value.answerUSD)) l.answerUSD=value.answerUSD }
       const a=agentById(id); if(a) a.usage={monthUSD:value.monthUSD,todayUSD:value.todayUSD,minutes:value.minutes,replies:value.replies}
       paintPreview(); popover.paint(); refreshSoon(); return
     }
@@ -547,8 +569,10 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     return {id:undefined,name:'',nickFormat:'suffix',mode:voiceKey?'voice':'text',
       text:{credentialId:firstOf(TEXT_KINDS),model:'',api:'responses'},
       voice:{provider:voiceProv,credentialId:voiceKey,model:'',voice:'',stt:{credentialId:voiceCred?.provider==='openai'?voiceKey:firstOf(STT_KINDS),model:''},tts:{credentialId:null,voice:'',model:''}},
-      instructions:'',verbosity:'short',triggers:{mention:true,wakeWord:'',pushToAsk:true,open:true},audience:'everyone',allowUIDs:[],
-      aiToAi:{enabled:false,turnCap:4},channelSwitch:'follow',allowLinks:false,limits:{sessionUSD:1,dailyUSD:2,sessionMinutes:15,repliesPerMin:6,idleMinutes:10},
+      // Owner (2026-12-21): answers have no length limit, Hands-free never
+      // hangs up by itself, and no limit is set until you set one (null).
+      instructions:'',answers:'full',quietHangup:0,triggers:{mention:true,wakeWord:'',pushToAsk:true,open:true},audience:'everyone',allowUIDs:[],
+      aiToAi:{enabled:false,turnCap:4},channelSwitch:'follow',allowLinks:false,limits:{sessionUSD:null,dailyUSD:null,sessionMinutes:null,repliesPerMin:null,idleMinutes:null},
       group:groupOf(null),onEmpty:'leave',
       wakeOn:false,wakeAuto:false,wakeDefault:false,dirty:false}
   }
@@ -687,7 +711,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       text:{credentialId:okCred(d.text.credentialId,TEXT_KINDS),model:text?d.text.model.trim():'',api:['compat','spicyapi'].includes(credById(d.text.credentialId)?.provider)?'chat':d.text.api||'responses',maxTokens:d.text.maxTokens,temperature:d.text.temperature},
       voice:{provider:vp,credentialId:vp==='pipeline'?null:okVoice(d.voice.credentialId),model:d.voice.model.trim(),voice:d.voice.voice.trim(),
         stt:{credentialId:okCred(d.voice.stt.credentialId,STT_KINDS),model:d.voice.stt.model.trim()},tts:{credentialId:okCred(d.voice.tts.credentialId,TTS_KINDS),voice:d.voice.tts.voice.trim(),model:d.voice.tts.model.trim()}},
-      instructions:d.instructions,verbosity:d.verbosity,triggers:triggersOf(d),audience:d.audience,allowUIDs:d.allowUIDs,
+      instructions:d.instructions,answers:d.answers,quietHangup:d.quietHangup,triggers:triggersOf(d),audience:d.audience,allowUIDs:d.allowUIDs,
       aiToAi:d.aiToAi,channelSwitch:d.channelSwitch,allowLinks:d.allowLinks,limits:d.limits,
       // v2 engine store fields (DOCS 3.5); the rest only where it stores them.
       groupGate:g.gate,followUpSec:g.followUpSec,groupMode:g.adaptive?'adaptive':'always',
@@ -743,6 +767,13 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
   const number=(props,get,set)=>{
     const n=h('input',{type:'number',inputmode:'decimal',...props,value:String(get())})
     n.addEventListener('change',()=>{ const v=+n.value; if(Number.isFinite(v)) set(v); n.value=String(get()) })
+    return n
+  }
+  // A limit you may set: empty (or 0) = no limit, shown as "No limit".
+  const optNumber=(props,get,set)=>{
+    const show=()=>{ const v=get(); return v>0?String(v):'' }
+    const n=h('input',{type:'number',inputmode:'decimal',placeholder:'No limit',...props,value:show()})
+    n.addEventListener('change',()=>{ const raw=n.value.trim(), v=+raw; if(!raw || v===0) set(null); else if(Number.isFinite(v) && v>0) set(v); n.value=show() })
     return n
   }
   // A saved-key picker for one role: options from the key manager, plus "Add".
@@ -985,7 +1016,8 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     const instr=h('textarea',{id:'aiInstructions',class:'oa-ta',rows:'4',maxlength:String(max),placeholder:'What the agent is for and how it should answer.',value:d.instructions})
     const count=h('span',{class:'oa-hint aiCount'})
     instr.addEventListener('input',on(()=>{ d.instructions=instr.value }))
-    const verbosity=seg('Reply length',[['short','Short'],['normal','Normal'],['detailed','Detailed']],()=>d.verbosity,on(v=>{ d.verbosity=v }))
+    // Answers (design Answers B): no length limit by default.
+    const verbosity=seg('Answers',Object.entries(ANSWERS_TEXT),()=>d.answers,on(v=>{ d.answers=v }))
     // Who it listens to
     const audience=seg('Who it listens to',[['owner','Only me'],['everyone','Everyone here'],['allowlist','Chosen people']],()=>d.audience,on(v=>{ d.audience=v }))
     // Settings search anchors (ui/settings-index.js).
@@ -1050,13 +1082,11 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     const follow=seg('Follow-up window',[['0','Off'],['2','2 s'],['4','4 s'],['6','6 s'],['8','8 s']],()=>String(groupOf(d).followUpSec),on(v=>grpSet('followUpSec',+v)))
     follow.id='aiFollowUp'
     const followRow=avRow('Follow-up without the name',()=>`After an answer, the person who asked can keep talking to ${nm()} for a moment. Everyone else still says "${nm()}".`,follow)
-    const shortSw=h('button',{type:'button',role:'switch',class:'oa-switch',id:'aiShortAnswers','aria-label':'Short answers in groups',on:{click:on(()=>grpSet('shortReplies',!groupOf(d).shortReplies))}})
-    const shortRow=avRow('Short answers in groups',()=>engineHas('shortReplies')?'One or two sentences, about 12 seconds, then it offers more.':'One or two sentences, about 12 seconds, then it offers more. Always on in this version.',shortSw)
     const adaptSw=h('button',{type:'button',role:'switch',class:'oa-switch',id:'aiAdaptive','aria-label':"Talk normally when it's just you",on:{click:on(()=>grpSet('adaptive',!groupOf(d).adaptive))}})
     const adaptRow=avRow("Talk normally when it's just you",'Alone with you, no name needed and you can interrupt it.',adaptSw)
     // Cost (§6.2): what it listens to, leaving an empty channel, idle pause,
     // the daily limit, and the spend so far (the runtime's ledger).
-    const listens=seg('Listens to',[['name','Its name'],['ptt','Push-to-Ask'],['open','Everything']],
+    const listens=seg('Listens to',[['name','Its name'],['ptt','Push-to-Ask'],['open','Hands-free']],
       ()=>d.triggers.open?'open':wakeOnOf(d)?'name':'ptt',
       on(v=>{
         d.triggers.open=v==='open'
@@ -1074,16 +1104,19 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     const ai2ai=toggle('Answer other AI agents',()=>d.aiToAi.enabled,on(v=>{ d.aiToAi.enabled=v }),{hint:'Off stops two agents talking in a loop.'})
     const cap=number({min:'1',max:'10',step:'1',id:'aiTurnCap'},()=>d.aiToAi.turnCap,on(v=>{ d.aiToAi.turnCap=Math.round(Math.min(10,Math.max(1,v))) }))
     const links=toggle('Allow links in replies',()=>d.allowLinks,on(v=>{ d.allowLinks=v }))
-    const lim=(key,props,min,max,round)=>number({...props,id:'aiLim'+key},()=>d.limits[key],on(v=>{ d.limits[key]=round?Math.round(Math.min(max,Math.max(min,v))):Math.min(max,Math.max(min,Math.round(v*100)/100)) }))
+    // Every limit is yours to set; empty = no limit (owner, 2026-12-21).
+    const lim=(key,props,min,max,round)=>optNumber({...props,id:'aiLim'+key},()=>d.limits[key],on(v=>{ d.limits[key]=v===null?null:round?Math.round(Math.min(max,Math.max(min,v))):Math.min(max,Math.max(min,Math.round(v*100)/100)) }))
     const limits=h('div',{class:'aiGrid aiLimits'},
-      field('Session budget, $',lim('sessionUSD',{min:'0.01',max:'100',step:'any'},0.01,100)),
-      field('Most replies a minute',lim('repliesPerMin',{min:'1',max:'30',step:'1'},1,30,true)),
-      field('Voice session limit, min',lim('sessionMinutes',{min:'1',max:'60',step:'1'},1,60,true)),
+      field('Session budget, $',lim('sessionUSD',{min:'0',max:'1000',step:'any'},0.01,1000)),
+      field('Most replies a minute',lim('repliesPerMin',{min:'0',max:'60',step:'1'},1,60,true)),
+      field('Voice session limit, min',lim('sessionMinutes',{min:'0',max:'1440',step:'1'},1,1440,true)),
       field('Monthly cap, all agents, $',(()=>{
-        const n=h('input',{type:'number',min:'0.01',max:'1000',step:'any',id:'aiMonthly',value:String(snap.globalLimits?.monthlyUSD??20)})
-        n.addEventListener('change',async()=>{ const v=+n.value; if(!Number.isFinite(v)) return; const r=await call('limits',{monthlyUSD:v}); if(r?.globalLimits){ snap.globalLimits=r.globalLimits; n.value=String(r.globalLimits.monthlyUSD) } paintPreview() })
+        const shown=()=>snap.globalLimits?.monthlyUSD>0?String(snap.globalLimits.monthlyUSD):''
+        const n=h('input',{type:'number',min:'0',max:'10000',step:'any',id:'aiMonthly',placeholder:'No limit',value:shown()})
+        n.addEventListener('change',async()=>{ const raw=n.value.trim(), v=+raw; if(raw && !(Number.isFinite(v) && v>=0)) return; const r=await call('limits',{monthlyUSD:raw && v>0?v:null}); if(r?.globalLimits) snap.globalLimits=r.globalLimits; n.value=shown(); paintPreview() })
         return n
-      })()))
+      })()),
+      h('p',{class:'oa-hint is-wide',text:'Leave a limit empty for no limit. Spend is always shown while an agent runs.'}))
     // Companion identity (its own TeamSpeak UID)
     const level=h('span',{class:'aiLevel'})
     const target=h('input',{type:'number',min:'1',max:'32',step:'1',id:'aiUpgradeTo'})
@@ -1202,12 +1235,12 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     const groupLead=h('p',{class:'oa-hint'})
     const groupSec=v2sec('secGroup','In group chat','How it shares the floor',groupLead,bargeRows,
       h('div',null,h('span',{class:'av-flabel',text:'Who hears its name'}),gateRows),
-      h('div',null,followRow,shortRow,adaptRow))
+      h('div',null,followRow,adaptRow))
     // Daily limit and idle pause live in Cost; the same inputs (and anchors).
-    const idleField=lim('idleMinutes',{min:'1',max:'120',step:'1','aria-label':'Minutes'},1,120,true)
-    const dailyField=lim('dailyUSD',{min:'0.01',max:'500',step:'any','aria-label':'Daily limit in dollars'},0.01,500)
-    const idleRow=avRow('Pause when nobody asks for',()=>`The connection closes. Click ${nm()} to play.`,[idleField,h('span',{class:'oa-hint',text:'min'})])
-    const dailyRow=avRow('Daily limit, $',()=>`${nm()} pauses when today's spend reaches it.`,dailyField)
+    const idleField=lim('idleMinutes',{min:'0',max:'1440',step:'1','aria-label':'Minutes'},1,1440,true)
+    const dailyField=lim('dailyUSD',{min:'0',max:'1000',step:'any','aria-label':'Daily limit in dollars'},0.01,1000)
+    const idleRow=avRow('Leave when nobody asks for',()=>d.limits.idleMinutes>0?`${nm()} leaves after this many minutes without being asked.`:`Off. ${nm()} stays until you dismiss it. Set minutes to turn it on.`,[idleField,h('span',{class:'oa-hint',text:'min'})])
+    const dailyRow=avRow('Daily limit, $',()=>d.limits.dailyUSD>0?`${nm()} pauses when today's spend reaches it.`:'No daily limit. Set one if you want it to pause.',dailyField)
     const costSec=v2sec('secCost','Cost','Nothing is sent while it is paused or gone',
       h('div',null,h('span',{class:'av-flabel',text:'Listens to'}),listens,listensHint),
       h('div',null,leaveRow,idleRow,dailyRow),
@@ -1258,13 +1291,13 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       // v2 group chat and cost
       const g=groupOf(d), n2=d.name.trim()||'Nova'
       setText(groupLead,`With two or more people in voice, ${n2} waits for its name and holds the floor while it answers. Alone with you, it talks like a normal call.`)
-      for(const r of [bargeRows,gateRows,followRow,shortRow,adaptRow,leaveRow,idleRow,dailyRow]) r.paint()
-      shortSw.setAttribute('aria-checked',String(g.shortReplies)); adaptSw.setAttribute('aria-checked',String(g.adaptive))
+      for(const r of [bargeRows,gateRows,followRow,adaptRow,leaveRow,idleRow,dailyRow]) r.paint()
+      adaptSw.setAttribute('aria-checked',String(g.adaptive))
       leaveSw.setAttribute('aria-checked',String(onEmptyOf(d)==='leave'))
       // What this engine cannot change is shown as it behaves, not as a switch.
-      shortSw.disabled=!engineHas('shortReplies'); leaveSw.disabled=!engineHas('onEmpty')
+      leaveSw.disabled=!engineHas('onEmpty')
       groupSec.hidden=!voiceOn
-      setText(listensHint,`Its name: your PC listens for "${(d.triggers.wakeWord||'').trim()||n2}" and sends nothing until someone says it, then only that person's question. Everything sends all talk and costs the most.`)
+      setText(listensHint,`Its name: your PC listens for "${(d.triggers.wakeWord||'').trim()||n2}" and sends nothing until someone says it, then only that person's question. Hands-free hears everyone, answers without its name and listens again after it speaks.`)
       listens.parentElement.hidden=!voiceOn
       textSec.hidden=d.mode==='voice' && vp!=='pipeline'
       wakeRow.hidden=!wakeOnOf(d) || !voiceOn
@@ -1430,15 +1463,17 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     // Spend (estimates from the engine's price table)
     const u=saved?.usage||{todayUSD:0,monthUSD:0}
     // Any spend shows at least a sliver of fill (CSSOM width, CSP-safe).
-    const day=d.limits.dailyUSD, spent=+u.todayUSD||0, pct=spent>0?Math.min(100,Math.max(2,spent/(day||1)*100)):0
+    // "of $X" only where a limit is set (null = no limit).
+    const of=(v,lim)=>lim>0?`${money(v)} of ${money(lim)}`:`${money(v)} · no limit`
+    const day=d.limits.dailyUSD, spent=+u.todayUSD||0, pct=day>0 && spent>0?Math.min(100,Math.max(2,spent/day*100)):0
     const cost=h('div',{class:'aiCost av-spend'},
-      h('div',{class:'aiCostRow'},h('span',{text:'Spent today (estimate)'}),h('b',{class:'oa-num',text:`${money(u.todayUSD)} of ${money(day)}`})),
-      h('div',{class:'oa-meter',role:'meter','aria-label':'Spent today','aria-valuemin':'0','aria-valuemax':String(day),'aria-valuenow':String(+(u.todayUSD||0).toFixed(2))},h('i',{style:{width:`${+pct.toFixed(2)}%`}})),
-      l?h('div',{class:'aiCostRow'},h('span',{text:'This session'}),h('b',{class:'oa-num',text:`${money(l.sessionUSD)} of ${money(d.limits.sessionUSD)}`})):null,
-      h('div',{class:'aiCostRow'},h('span',{text:'This month, all agents'}),h('b',{class:'oa-num',text:`${money(snap.monthUSD)} of ${money(snap.globalLimits?.monthlyUSD??20)}`})),
-      h('div',{class:'aiCostRow'},h('span',{text:'Pauses when nobody asks for'}),h('b',{class:'oa-num',text:`${d.limits.idleMinutes} min`})),
+      h('div',{class:'aiCostRow'},h('span',{text:'Spent today (estimate)'}),h('b',{class:'oa-num',text:of(u.todayUSD,day)})),
+      day>0?h('div',{class:'oa-meter',role:'meter','aria-label':'Spent today','aria-valuemin':'0','aria-valuemax':String(day),'aria-valuenow':String(+(u.todayUSD||0).toFixed(2))},h('i',{style:{width:`${+pct.toFixed(2)}%`}})):null,
+      l?h('div',{class:'aiCostRow'},h('span',{text:'This session'}),h('b',{class:'oa-num',text:of(l.sessionUSD,d.limits.sessionUSD)})):null,
+      h('div',{class:'aiCostRow'},h('span',{text:'This month, all agents'}),h('b',{class:'oa-num',text:of(snap.monthUSD,snap.globalLimits?.monthlyUSD)})),
+      h('div',{class:'aiCostRow'},h('span',{text:'Leaves when nobody asks for'}),h('b',{class:'oa-num',text:d.limits.idleMinutes>0?`${d.limits.idleMinutes} min`:'Never'})),
       h('div',{class:'aiCostRow'},h('span',{text:'When nobody is listening'}),h('b',{text:onEmptyOf(d)==='leave'?'Leaves at once':'Pauses'})),
-      h('div',{class:'aiCostRow'},h('span',{text:'Most replies a minute'}),h('b',{class:'oa-num',text:String(d.limits.repliesPerMin)})),
+      h('div',{class:'aiCostRow'},h('span',{text:'Most replies a minute'}),h('b',{class:'oa-num',text:d.limits.repliesPerMin>0?String(d.limits.repliesPerMin):'No limit'})),
       saved?btn('Reset usage','oa-btn--sm oa-btn--quiet aiReset',async()=>{ const r=await call('resetUsage',{agentId:saved.id}); if(r?.error) warn(r.error); await refresh() },{id:'aiResetUsage'}):null)
     const status=l?h('div',{class:'aiPvStatus',role:'status'},hearing(l)?h('span',{class:'oa-bug is-rec',text:'Hears'}):null,h('span',{text:statusText(l)})):null
     box.replaceChildren(...[h('h4',{class:'aiPvHead',id:'aiPreviewTitle',text:`How ${chan} sees ${n}`}),tile,chyron,status,cost].filter(Boolean))
@@ -1628,7 +1663,9 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
   function tileNote(l,v,a){
     if(v.state==='speaking') return groupOf(a).bargeIn==='finish'?'Speaking · finishes its answer':'Speaking'
     if(v.state==='paused') return v.why==='empty'?'Paused · nobody is listening':'Paused · costs nothing'
-    if(v.state==='held'){ const r=heldReason(v,a); return `Paused · ${r.charAt(0).toLowerCase()}${r.slice(1)}` }
+    // Lower-case only an ordinary first word ("Daily limit" -> "daily
+    // limit"), never a name such as "SpicyAPI" or "OpenAI".
+    if(v.state==='held'){ const r=heldReason(v,a); return `Paused · ${/^[A-Z][a-z]*$/.test(r.split(/\s/)[0]) ? r.charAt(0).toLowerCase()+r.slice(1) : r}` }
     if(v.state==='switching') return v.joining?'Joining':v.to?`Switching to ${v.to}`:v.retry?'Retrying':'Switching'
     return l.state==='listening' && l.speaker?`Listening to ${l.speaker}`:''
   }
@@ -1855,7 +1892,8 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       if(node.dataset.aiState!==v.state) node.dataset.aiState=v.state
       setText(av,initials(n)); av.classList.toggle('is-talk',v.state==='speaking')
       setText(nm,l.mode==='local'?`${n} · just you`:nickOf(a))
-      const bug=v.state==='held'?['oa-bug is-attn',HELD_TAIL[v.why]||'Paused']:l.recording && ['live','speaking'].includes(v.state)?['oa-bug is-rec','Hears']:null
+      // A1 Reconnecting: a neutral bug (not amber: nothing for you to do).
+      const bug=v.state==='held'?['oa-bug is-attn',HELD_TAIL[v.why]||'Paused']:v.retry?['oa-bug is-plate','Reconnecting']:l.recording && ['live','speaking'].includes(v.state)?['oa-bug is-rec','Hears']:null
       const old=row.querySelector('.oa-bug')
       if(!bug) old?.remove()
       else if(!old) row.append(h('span',{class:bug[0],text:bug[1]}))
@@ -1866,12 +1904,20 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       const retiring=typeof l.retires==='string' && l.retires?{shutdown:l.retires}:catalogs.get(a.voice?.provider==='pipeline' || a.mode==='text'?a.text?.credentialId:a.voice?.credentialId)?.models?.find(m=>m.id===model && m.shutdown)
       const listen=listenOf(a), wake=(a.triggers?.wakeWord||a.name).trim()
       let third, attn=false
-      if(v.state==='held'){ attn=true; third=v.why==='budget'?`${today} today, your daily limit. Nothing is sent.`:`${heldReason(v,a)}. Nothing is sent.` }
-      else if(v.state==='switching') third=v.joining?'Joining':v.retry?'Retrying':v.to?`Switching to ${v.to}`:'Switching'
+      const prov=typeof l.providerName==='string' && l.providerName?l.providerName:providerName(a)
+      if(v.state==='held'){ attn=true; third=v.why==='budget' && dailyHeld(v)?`${today} today, your daily limit. Nothing is sent.`:sentence(heldReason(v,a),'Nothing is sent') }
+      else if(v.state==='switching') third=v.joining?'Joining':v.retry?(v.attempt?`The connection to ${prov} dropped. Trying again, ${v.attempt} of ${v.of||3}. Conversation kept.`:'Reconnecting'):v.to?`Switching to ${v.to}`:'Switching'
       else if(v.state==='paused') third=v.why==='empty'?(l.mode==='local'?"Stopped: you're not listening. Play when you're back.":'Paused · nobody is listening · $0 now'):'Paused by you · $0 now'
-      else if(v.state==='speaking') third=`Speaking · ${today} today`
+      else if(v.state==='speaking'){
+        // Answers B: the running answer's time and cost, live.
+        const s=l.answerSince?Math.max(0,Math.floor((Date.now()-l.answerSince)/1000)):null
+        third=s===null?`Speaking · ${today} today`:`Speaking ${Math.floor(s/60)}:${String(s%60).padStart(2,'0')} · ${money(l.answerUSD)} this answer`
+        clearTimeout(node.tick); node.tick=setTimeout(()=>{ if(node.isConnected) paint() },1000)
+      }
       else if(l.state==='listening' && l.speaker) third=`Listening to ${l.speaker}`
-      else third=`${today} today · ${listen==='name'?`listening for "${wake}"`:listen==='open'?'hears everything':'Push-to-Ask only'}`
+      // A4: started over without the refused conversation (for two minutes).
+      else if(l.fresh && Date.now()-l.fresh.at<120000) third=`Started fresh · ${listen==='open'?'listening to everyone':listen==='name'?`listening for "${wake}"`:'Push-to-Ask only'}`
+      else third=listen==='open'?`Listening to everyone · ${today} today`:`${today} today · ${listen==='name'?`listening for "${wake}"`:'Push-to-Ask only'}`
       if(retiring && !attn && v.state!=='switching'){ third=`Retires ${dateText(retiring.shutdown)} · switch it under Model`; attn=true }
       setText(meta3,third)
       meta3.className='av-meta '+(attn?'is-attn':'is-3')
@@ -1892,11 +1938,17 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       {separator:true},
       {id:'aiMiPause',primary:true,icon:'pause',label:'Pause',sub:'',run:()=>void menuPlay(agentId)},
       {id:'aiMiStop',icon:'square',label:'Stop speaking',value:'keeps listening',run:()=>{ player.stop(agentId); void act(agentId,'stop') }},
+      // alpha.12 held states (design Pass 1c): A5 Try again and Report as
+      // wrong, A2 Copy details. Hidden unless they apply.
+      {id:'aiMiRetry',icon:'refresh-cw',label:'Try again',value:'sometimes passes',run:()=>void act(agentId,'play')},
+      {id:'aiMiReport',icon:'flag',label:'Report as wrong',value:'',keep:true,run:()=>{ const n=document.getElementById('aiMiReport'); void reportWrong(agentId,null).then(r=>{ if(!r?.error && n){ setText(n.querySelector('.lbl')||n.querySelector('b'),`Reported to ${providerName(agentById(agentId))}`); const v0=n.querySelector('.av-val'); if(v0) setText(v0,''); n.setAttribute('aria-disabled','true') } }) }},
+      {id:'aiMiCopy',icon:'copy',label:'Copy details',value:'',run:()=>{ const p=pauseOf(live.get(agentId)); void navigator.clipboard?.writeText(`${p?.message||''}${p?.details?` (${p.details})`:''}`).catch(()=>{}) }},
       {separator:true},
       {id:'aiMiModel',icon:'cpu',label:'Model',value:'',submenu:ctx=>modelMenu(agentId,ctx)},
       {id:'aiMiKey',icon:'key-round',label:'API key',value:'',submenu:()=>keyMenu(agentId)},
       {id:'aiMiVoice',icon:'audio-waveform',label:'Voice',value:'',submenu:ctx=>voiceMenu(agentId,ctx)},
-      {id:'aiMiGroup',icon:'messages-square',label:'Group chat',value:'',submenu:()=>groupMenu(agentId)},
+      {id:'aiMiAnswers',icon:'list',label:'Answers',value:'',submenu:()=>answersMenu(agentId)},
+      {id:'aiMiGroup',icon:'messages-square',label:'Talked over',value:'',submenu:()=>groupMenu(agentId)},
       {separator:true},
       {id:'aiMiListen',icon:'ear',label:'Listens to',value:'',submenu:()=>listenMenu(agentId)},
       {id:'aiMiWho',icon:'users',label:'Who can ask',value:'',submenu:()=>whoMenu(agentId)},
@@ -1922,17 +1974,28 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
         const val=(id,text)=>{ const n=q(id)?.querySelector('.av-val'); if(n) setText(n,text) }
         const pp=q('aiMiPause')
         if(pp){
-          const playing=v.state==='live' || v.state==='speaking', more=v.state==='held' && v.why==='budget'
-          retarget(pp.firstElementChild,playing?'pause':'play')
-          const raised=money((+a.limits?.dailyUSD||0)+1)
-          setText(pp.querySelector('b'),playing?'Pause':more?`Play, raise the daily limit to ${raised}`:'Play')
-          setText(pp.querySelector('small'),v.state==='speaking'?'Stops talking and closes the connection.':playing?'Stops listening, even for its name, and closes the connection. Costs nothing.'
-            :more?`Saves ${a.name}'s daily limit as ${raised}. Change it in Settings.`:v.state==='switching'?'Wait a moment.'
-            :v.why==='moved'?'Brings it back to your channel and opens the connection again.':'Opens the connection again and keeps the conversation.')
-          if(v.state==='switching') pp.setAttribute('aria-disabled','true'); else pp.removeAttribute('aria-disabled')
+          const playing=v.state==='live' || v.state==='speaking', more=v.state==='held' && dailyHeld(v) && a.limits?.dailyUSD>0
+          const pv=prim(v,a,playing,more)
+          retarget(pp.firstElementChild,pv.icon)
+          pp.classList.toggle('lf-stroke',!!pv.stroke)
+          setText(pp.querySelector('b'),pv.label)
+          setText(pp.querySelector('small'),pv.sub)
+          if(v.state==='switching' && !v.retry) pp.setAttribute('aria-disabled','true'); else pp.removeAttribute('aria-disabled')
         }
         const stop=q('aiMiStop'); if(stop) stop.hidden=v.state!=='speaking'
+        const held=v.state==='held'
+        const retry=q('aiMiRetry'); if(retry) retry.hidden=!(held && v.why==='filtered')
+        const rep=q('aiMiReport')
+        if(rep){
+          rep.hidden=!(held && v.why==='filtered' && (v.p?.report || v.p?.reported))
+          val('aiMiReport',v.p?.reported?'':`to ${providerName(a)}`)
+          setText(rep.querySelector('.lbl')||rep.querySelector('b'),v.p?.reported?`Reported to ${providerName(a)}`:'Report as wrong')
+          if(v.p?.reported) rep.setAttribute('aria-disabled','true'); else rep.removeAttribute('aria-disabled')
+          rep.title='Sends '+providerName(a)+' the ID of the blocked text so it can review the rule.'
+        }
+        const copy=q('aiMiCopy'); if(copy) copy.hidden=!(held && v.why==='offline')
         const text=a.mode==='text'
+        val('aiMiAnswers',ANSWERS_TEXT[a.answers]||'No limit')
         val('aiMiModel',modelOf(a)||'Default')
         val('aiMiKey',keyLabel(a))
         val('aiMiVoice',text?'No voice':cap(voiceOf(a))||'Default')
@@ -1950,9 +2013,29 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     if(a.voice?.provider==='pipeline' && a.mode!=='text') return 'Pipeline'
     return credById(a.mode==='text'?a.text?.credentialId:a.voice?.credentialId)?.label || 'No key'
   }
+  // The primary row for each state (design Pass 1c): what fixes it, first.
+  function prim(v,a,playing,more){
+    const p=providerName(a), n=a.name
+    if(v.state==='switching' && v.retry) return {icon:'pause',label:'Stop trying and pause',sub:'Keeps the conversation. Play when you want it back.'}
+    if(v.state==='held'){
+      if(v.why==='filtered') return {icon:'pencil',stroke:true,label:'Edit instructions…',sub:`The filter checks them each time ${n} connects.`}
+      if(v.why==='balance' && DASHBOARD[a.voice?.provider]) return {icon:'external-link',stroke:true,label:`Open ${p} dashboard`,sub:`Add credit there, then play ${n}.`}
+      if(v.why==='key') return {icon:'key-round',stroke:true,label:'Fix the key…',sub:'Opens your saved keys.'}
+      if(v.why==='offline') return {icon:'play',label:'Reconnect',sub:'Keeps the conversation.'}
+      if(more){ const raised=money((+a.limits.dailyUSD||0)+1); return {icon:'play',label:`Play, raise the daily limit to ${raised}`,sub:`Saves ${n}'s daily limit as ${raised}. Change it in Settings.`} }
+    }
+    if(playing) return {icon:'pause',label:'Pause',sub:v.state==='speaking'?'Stops talking and closes the connection.':'Stops listening, even for its name, and closes the connection. Costs nothing.'}
+    return {icon:'play',label:'Play',sub:v.state==='switching'?'Wait a moment.':v.why==='moved'?'Brings it back to your channel and opens the connection again.':'Opens the connection again and keeps the conversation.'}
+  }
   async function menuPlay(agentId){
-    const v=viewOf(live.get(agentId))
-    if(v?.state==='held' && v.why==='budget') return raiseAndPlay(agentId)
+    const l=live.get(agentId), v=viewOf(l), a=agentById(agentId)
+    if(v?.state==='switching' && v.retry) return act(agentId,'pause')
+    if(v?.state==='held' && a){
+      if(v.why==='filtered') return openStudio(agentId,'#aiInstructions')
+      if(v.why==='balance' && DASHBOARD[a.voice?.provider]) return askLink?.(DASHBOARD[a.voice.provider])
+      if(v.why==='key'){ openStudio(); return showKeys() }
+      if(dailyHeld(v) && a.limits?.dailyUSD>0) return raiseAndPlay(agentId)
+    }
     return pausePlay(agentId)
   }
 
@@ -2135,11 +2218,15 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     // shortReplies only where the engine stores them; otherwise the engine's
     // fixed behaviour is shown, disabled.
     const set=(ctl,key,value)=>void choose(agentId,ctl,d=>{ d.group={...groupOf(d),[key]:value} })
-    const barge=hasField(a,'bargeIn'), short=hasField(a,'shortReplies')
-    return {label:'Group chat',width:340,items:[
+    const barge=hasField(a,'bargeIn'), handsFree=listenOf(a)==='open'
+    const adapt=check(`Talk normally when it's just you`,'Alone with you, no name needed and you can interrupt it.',g.adaptive,on=>set({action:'groupMode',groupMode:on?'adaptive':'always'},'adaptive',!!on))
+    const head=[
       subhd(`When someone talks over ${n}`,`Laughs and "nice!" shouldn't cut it off.`),
       radio('Finish its answer',`In a group, only "${n}, stop" or a click cuts it off. Alone with you, it stops when you talk.`,g.bargeIn==='finish',barge?()=>set({action:'bargeIn',bargeIn:'finish'},'bargeIn','finish'):null),
-      radio('Stop when anyone talks',barge?'Like a one-on-one call, even in a group.':'Not in this version. Alone with you, it already stops when you talk.',g.bargeIn==='anyone',()=>set({action:'bargeIn',bargeIn:'anyone'},'bargeIn','anyone'),{disabled:!barge}),
+      radio('Stop when anyone talks',barge?'Like a one-on-one call, even in a group.':'Not in this version. Alone with you, it already stops when you talk.',g.bargeIn==='anyone',()=>set({action:'bargeIn',bargeIn:'anyone'},'bargeIn','anyone'),{disabled:!barge})]
+    // Hands-free needs no name: the name rows do nothing there (design A).
+    if(handsFree) return {label:'Talked over',width:340,items:[...head,{separator:true},adapt]}
+    return {label:'Talked over',width:340,items:[...head,
       {separator:true},grp('Who hears its name'),
       radio('The provider',`Default. The voice model hears the channel and answers to "${n}". Your PC still catches "${n}, stop".`,g.gate==='provider',()=>set({action:'groupGate',groupGate:'provider'},'gate','provider')),
       radio('Your PC first',`Cheapest. Nothing is sent until someone says "${n}", then only their question.`,g.gate==='hybrid',()=>set({action:'groupGate',groupGate:'hybrid'},'gate','hybrid')),
@@ -2149,8 +2236,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
         const sec=on?(lastFollow.get(agentId)||4):0
         set({action:'followUpSec',followUpSec:sec},'followUpSec',sec)
       }),
-      {...check('Short answers',short?'One or two sentences, then it offers more.':'Always on in group chat in this version.',g.shortReplies,on=>set({action:'shortReplies',shortReplies:!!on},'shortReplies',!!on)),disabled:!short},
-      check(`Talk normally when it's just you`,'Alone with you, no name needed and you can interrupt it.',g.adaptive,on=>set({action:'groupMode',groupMode:on?'adaptive':'always'},'adaptive',!!on)),
+      adapt,
     ]}
   }
   const lastFollow=new Map()   // agentId -> the follow-up seconds before Off
@@ -2158,18 +2244,60 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     const t=a.triggers||{}
     return {mention:mention ?? t.mention!==false,wakeWord:listen==='name'?((t.wakeWord||'').trim()||a.name):'',pushToAsk:listen==='ptt'?true:t.pushToAsk!==false,open:listen==='open'}
   }
-  function listenMenu(agentId){
+  // Hands-free cost line (design Pass 1c): only engines billed per connected
+  // minute show the price (live figure from the engine) and the user's own
+  // limits; token-billed engines say a quiet call costs nothing.
+  function costLine(agentId){
+    const a=agentById(agentId), l=live.get(agentId), per=+l?.perMinute||0
+    const model=modelOf(a)||providerName(a)
+    if(!(per>0)) return [h('span',{text:`${providerName(a)} bills for what is said and heard, not connected time, so a quiet call costs nothing.`})]
+    const lim=a.limits||{}, set=[lim.sessionUSD>0?`${money(lim.sessionUSD)} a session`:'',lim.dailyUSD>0?`${money(lim.dailyUSD)} a day`:''].filter(Boolean)
+    const link=h('a',{class:'lf-link',href:'#',text:set.length?'Change limits…':'Set a limit…',on:{click:e=>{ e.preventDefault(); closeMenus(); openStudio(agentId,'#aiLimsessionUSD') }}})
+    return [h('span',{text:`${model} bills about ${money(per*60)} an hour while connected, even when nobody talks. ${set.length?`Your limits: ${set.join(', ')}.`:'No spending limit set.'} `}),link]
+  }
+  function listenMenu(agentId,ctx){
     const a=agentById(agentId)
     if(!a) return {items:[]}
-    const n=a.name, cur=listenOf(a), key=askKeys()[agentId]
+    const n=a.name, cur=listenOf(a), key=askKeys()[agentId], chan=channelName()||'this channel'
     const set=(listen,mention)=>{ const t=triggersFor(agentById(agentId)||a,listen,mention); void choose(agentId,{action:'triggers',triggers:t},d=>{ d.triggers={...d.triggers,...t}; d.wakeOn=!!t.wakeWord; d.wakeAuto=false; d.wakeDefault=false }) }
-    return {label:'Listens to',width:320,items:[
+    const per=+live.get(agentId)?.perMinute||0, follow=groupOf(a).followUpSec
+    // Hands-free extras (shown under it while it is chosen): the quiet
+    // hang-up (per-minute engines only; Never by default), cost, how to stop.
+    const extras=[]
+    if(cur==='open' && a.mode!=='text'){
+      if(per>0){
+        let qv=String(a.quietHangup ?? 0)
+        const q=seg('Hang up after quiet',QUIET_TEXT.map(([m,t])=>[String(m),t]),()=>qv,
+          v=>{ qv=v; void choose(agentId,{action:'quietHangup',quietHangup:+v},d=>{ d.quietHangup=+v }) })
+        extras.push({node:h('div',{class:'lf-segrow'},h('span',{text:'Hang up after quiet'}),q)})
+      }
+      extras.push({node:h('p',{class:'av-hint lf-in'},...costLine(agentId))},
+        {node:h('p',{class:'av-hint lf-in',text:`${per>0 && (a.quietHangup>0)?'The next person to talk wakes it again in about 2 s. ':''}"${n}, stop" or a click cuts it off.`})})
+    }
+    return {label:'Listens to',width:340,items:[
       ...(a.mode==='text'?[]:[
-        radio('Its name',`Sends what's said after "${(a.triggers?.wakeWord||n).trim()}". Cheapest in a busy channel.`,cur==='name',()=>set('name')),
+        subhd(`How ${n} takes turns`,'Who it hears, and what it does after it speaks.'),
+        radio('Hands-free',`Hears everyone, no name needed. Says all it wants, then listens again by itself. Answers anything said in ${chan}.`,cur==='open',()=>set('open')),
+        ...extras,
+        {separator:true},
+        radio('Its name',`Waits for "${(a.triggers?.wakeWord||n).trim()}".${follow>0?` After an answer, the person who asked can carry on for ${follow} s.`:''}`,cur==='name',()=>set('name')),
         radio('Push-to-Ask',`Only while you hold ${key?keyName(key):'your Push-to-Ask key'}.`,cur==='ptt',()=>set('ptt')),
-        radio('Everything','Sends all talk in the channel. Costs the most.',cur==='open',()=>set('open')),
         {separator:true}]),
-      check(`@${n} in chat`,'Typed questions, answered in chat',a.triggers?.mention!==false,on=>set(listenOf(agentById(agentId)||a),!!on)),
+      check(`@${n} in chat`,'Typed questions, answered in chat.',a.triggers?.mention!==false,on=>set(listenOf(agentById(agentId)||a),!!on)),
+    ]}
+  }
+  function answersMenu(agentId){
+    const a=agentById(agentId)
+    if(!a) return {items:[]}
+    const n=a.name, p=providerName(a), cur=a.answers||'full', day=a.limits?.dailyUSD
+    const set=v=>void choose(agentId,{action:'answers',answers:v},d=>{ d.answers=v })
+    return {label:'Answers',width:320,items:[
+      subhd(`How long ${n} talks`,'Applies from its next answer.'),
+      radio('No limit',day>0?`Says everything it wants. Only your daily limit (${money(day)}) or ${p} itself ends it.`:`Says everything it wants. Only you or ${p} itself ends it.`,cur==='full',()=>set('full')),
+      radio('Short in groups',"About 12 s when two or more people are here, then it offers more. Full answers when it's just you.",cur==='groupShort',()=>set('groupShort')),
+      radio('Always short','One to three sentences.',cur==='short',()=>set('short')),
+      {separator:true},
+      hint(`Cut it off any time: click ${n} or say "${n}, stop".`),
     ]}
   }
   function whoMenu(agentId){
@@ -2226,8 +2354,9 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       const close=h('button',{type:'button',class:'oa-icbtn x','aria-label':'Close',title:'Close',on:{click:done}},icon('close'))
       const node=h('div',{class:'oa-toast'+(attn?' is-attn':''),role:attn?'alert':'status','data-ai-toast':key||''},
         h('div',{class:'oa-toast__hd'},icon(ic),h('span',{class:'ct-title',text:title}),close),h('p',{text:body}),
-        actions.length?h('div',{class:'act'},...actions.map(([label,fn,primary,ic2])=>h('button',{type:'button',class:'oa-btn oa-btn--sm '+(primary?'oa-btn--primary':'oa-btn--quiet'),
-          on:{click:()=>{ done(); fn?.() }}},ic2?icon(ic2):null,h('span',{text:label})))):null)
+        // keep: the toast stays and the action gets its button (Report as wrong).
+        actions.length?h('div',{class:'act'},...actions.map(([label,fn,primary,ic2,keep])=>h('button',{type:'button',class:'oa-btn oa-btn--sm '+(primary?'oa-btn--primary':'oa-btn--quiet'),
+          on:{click:e=>{ if(keep){ arm(); fn?.(e.currentTarget) } else { done(); fn?.() } }}},ic2?icon(ic2):null,h('span',{text:label})))):null)
       // Status toasts leave after 6 s, only once the pointer and focus left.
       const arm=()=>{ clearTimeout(timer); if(!attn) timer=setTimeout(()=>{ if(node.matches(':hover,:focus-within')) arm(); else done() },6000) }
       node.addEventListener('mouseleave',arm); node.addEventListener('focusout',arm)
@@ -2238,6 +2367,27 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     function drop(key){ for(const old of document.querySelectorAll('.ct-toasts [data-ai-toast]')) if(old.dataset.aiToast===key) old.remove() }
     return {show,drop}
   })()
+  // Report as wrong (design Pass 1c): the blocked text's ID goes to the
+  // provider, only on this click. Then "Reported to SpicyAPI", disabled.
+  async function reportWrong(agentId,button){
+    const p=providerName(agentById(agentId))
+    if(button){ button.disabled=true; setText(button.querySelector('span')||button,'Reporting…') }
+    const r=await call('control',{agentId,action:'report'})
+    if(r?.error){ if(button){ button.disabled=false; setText(button.querySelector('span')||button,'Report as wrong') } warn(r.error); return r }
+    if(button) setText(button.querySelector('span')||button,`Reported to ${p}`)
+    const l=live.get(agentId); if(l){ l.reported=true; if(l.paused && typeof l.paused==='object') l.paused={...l.paused,report:false,reported:true} }
+    paint(); refreshSoon()
+    return r
+  }
+  function notice(agentId,value){
+    if(typeof value.body!=='string' || !value.body) return
+    const l=live.get(agentId)
+    if(l && value.kind==='fresh') l.fresh={at:Date.now()}
+    toasts.show({key:'notice-'+agentId,ic:'rotate-ccw',title:String(value.title||'Your agent reconnected'),body:value.body,
+      actions:[['Show transcript',()=>drawer.open(agentId),false,'scroll-text'],
+        ...(value.report?[['Report as wrong',btn=>void reportWrong(agentId,btn),false,'flag',true]]:[])]})
+    paint()
+  }
   // Held by today's limit: once per pause (role=alert).
   const heldSeen=new Map()
   function watchHeld(){
@@ -2616,10 +2766,10 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
   // fade-in and widens the cushion by 40 ms (up to 300 ms) for this agent.
   const player=(()=>{
     // learned: each agent's cushion, kept across stops (barge-in) this run.
-    const players=new Map(), learned=new Map(), START=0.12, STEP=0.04, MAX=0.3, FADE=192
+    const players=new Map(), learned=new Map(), START=0.12, STEP=0.04, MAX=0.3, FADE=192, AHEAD_S=30, LATER_S=3600
     let watch=0
     function make(id,ctx){
-      const p={ctx,next:0,ts:0,sources:new Set(),gain:ctx.createGain(),target:learned.get(id)??START,dry:0,ended:true}
+      const p={ctx,next:0,ts:0,sources:new Set(),gain:ctx.createGain(),target:learned.get(id)??START,dry:0,ended:true,later:[],laterS:0,told:false}
       p.gain.connect(ctx.destination)
       p.dec=typeof AudioDecoder==='function' ? new AudioDecoder({output:frame=>{
         try {
@@ -2633,7 +2783,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       players.set(id,p)
       return p
     }
-    function play(id,p,f,rate){
+    function play(id,p,f,rate,drain=false){
       const v=voice(), ctx=p.ctx
       if(!v || v.deaf || v.closed || v.ctx!==ctx || !output.ready) return stop(id)
       const now=ctx.currentTime
@@ -2644,7 +2794,16 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
         p.next=now+p.target; fade=true
       }
       p.ended=false
-      if(p.next-now>90) return
+      // Audio far ahead of the clock waits here unscheduled (fast engines send
+      // a long answer in seconds): the whole answer plays, nothing is cut
+      // (owner, 2026-12-21). Bounded by memory only: past LATER_S of speech
+      // ahead the rest is not kept, and the owner is told once.
+      if(!drain && (p.later.length || p.next-now>AHEAD_S)){
+        if(p.laterS<LATER_S){ p.later.push([f,rate]); p.laterS+=f.length/rate }
+        else if(!p.told){ p.told=true; warn('This answer is over an hour of speech ahead of playback, so the rest of it was not kept.') }
+        if(!watch) watch=setInterval(check,200)
+        return
+      }
       if(fade) for(let i=0;i<Math.min(FADE,f.length);i++) f[i]*=i/FADE
       const buf=ctx.createBuffer(1,f.length,rate)
       buf.copyToChannel(f,0)
@@ -2682,7 +2841,12 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     // Deafen, speakers lost, voice context replaced or closed: stop at once.
     function check(){
       const v=voice()
-      for(const [id,p] of players) if(!v || v.deaf || v.closed || v.ctx!==p.ctx || !output.ready) stop(id)
+      for(const [id,p] of players){
+        if(!v || v.deaf || v.closed || v.ctx!==p.ctx || !output.ready){ stop(id); continue }
+        // Schedule waiting audio as the clock reaches it (in order).
+        while(p.later.length && p.next-p.ctx.currentTime<AHEAD_S/2){ const [f,rate]=p.later.shift(); p.laterS-=f.length/rate; const ended=p.ended; play(id,p,f,rate,true); p.ended=ended }
+        if(!p.later.length){ p.laterS=0; p.told=false }
+      }
       if(!players.size){ clearInterval(watch); watch=0 }
     }
     return {frame,stop,stopAll:()=>{ for(const id of [...players.keys()]) stop(id) },get count(){ return players.size }}
