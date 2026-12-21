@@ -1237,7 +1237,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       h('div',null,h('span',{class:'av-flabel',text:'Who hears its name'}),gateRows),
       h('div',null,followRow,adaptRow))
     // Daily limit and idle pause live in Cost; the same inputs (and anchors).
-    const idleField=lim('idleMinutes',{min:'0',max:'1440',step:'1','aria-label':'Minutes'},1,1440,true)
+    const idleField=lim('idleMinutes',{min:'0',max:'1440',step:'1','aria-label':'Minutes',placeholder:'Never'},1,1440,true)
     const dailyField=lim('dailyUSD',{min:'0',max:'1000',step:'any','aria-label':'Daily limit in dollars'},0.01,1000)
     const idleRow=avRow('Leave when nobody asks for',()=>d.limits.idleMinutes>0?`${nm()} leaves after this many minutes without being asked.`:`Off. ${nm()} stays until you dismiss it. Set minutes to turn it on.`,[idleField,h('span',{class:'oa-hint',text:'min'})])
     const dailyRow=avRow('Daily limit, $',()=>d.limits.dailyUSD>0?`${nm()} pauses when today's spend reaches it.`:'No daily limit. Set one if you want it to pause.',dailyField)
