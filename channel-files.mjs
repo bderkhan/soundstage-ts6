@@ -182,15 +182,18 @@ async function settleUpload(session,p,password,transfer) {
     const size=await transfer.promise
     if (!Number.isSafeInteger(size) || size<0 || !session.live) return
     if (size>p.written || size<(p.have ?? 0)) { p.mismatch=true; return }
-    let previous
+    let first
     while (!signal.aborted) {
       const row=await present(client,channel,remote,password,signal)
       if (signal.aborted || !session.live || partialsOf(session).get(ref)!==p || p.channel!==channel || p.remote!==remote) return
-      if (row?.isDirectory || Number(row?.size)>size) { p.mismatch=true; return }
-      if (row && Number(row.size)===size && previous===stamp(row)) {
-        p.have=size; p.seen=previous; return
+      // Once the terminal count appears, confirm that exact file on the
+      // next read. A replacement can also look stable on subsequent reads.
+      if (first) {
+        if (stamp(row)!==first) { p.mismatch=true; return }
+        p.have=size; p.seen=first; return
       }
-      previous=stamp(row)
+      if (row?.isDirectory || Number(row?.size)>size) { p.mismatch=true; return }
+      if (row && Number(row.size)===size) first=stamp(row)
       await delay(100,undefined,{signal})
     }
   } finally { transfer.off?.() }
