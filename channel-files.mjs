@@ -515,7 +515,7 @@ async function download(job, entry, path, password) {
     return {name:basename(path)}
   } finally { await unlink(temp) }
 }
-async function list(job, scope, password) {
+async function list(job, scope, password, earlier) {
   scope.entries.clear()
   const rows=await listFiles(job.client,job.channel,'/',{password,signal:job.signal,timeoutMs:15000})
   job.check()
@@ -528,7 +528,7 @@ async function list(job, scope, password) {
     scope.entries.set(ref,{name,size})
     files.push({ref,name,size,modified:row.modifiedAt?.getTime()})
   }
-  return {files,skipped}
+  return {files,skipped,...(earlier ? {retained:rows.some(r=>!r.isDirectory && r.name===earlier)} : {})}
 }
 
 // ---- Server-wide helpers for media-library.mjs, server-clips-admin.mjs and
@@ -1016,11 +1016,19 @@ export function installChannelFiles({win,trusted}) {
         if (count<items.length) uploaded.leftCount=items.length-count
         job.check()
         job.committing=true
-        // The scope's own list is the top of the channel you are in.
-        if (to.channel!==current.channel || to.folder!=='/') return uploaded
-        // The fresh listing rides along; its count of unlisted rows does not.
-        try { const {skipped:_unlisted,...listed}=await list(job,current,password); return {...uploaded,...listed} }
-        catch {return uploaded} // Upload may be allowed without browse access.
+        // A large upload outlives the gesture for a new library scan. Check
+        // the earlier leaf as part of this upload, in its destination only.
+        try {
+          if (to.channel===current.channel && to.folder==='/') {
+            const {skipped:_unlisted,...listed}=await list(job,current,password,uploaded.earlier)
+            return {...uploaded,...listed}
+          }
+          if (uploaded.earlier) {
+            const old=await present(job.client,to.channel,child(to.folder,uploaded.earlier),password,job.signal)
+            uploaded.retained=!!old && !old.isDirectory
+          }
+        } catch {} // Upload may be allowed without browse access.
+        return uploaded
       }
       const result=await dialog.showSaveDialog(win,{title:`Save from ${channelName}`,defaultPath:entry.name,properties:['dontAddToRecent','showOverwriteConfirmation']})
       job.check()
@@ -1030,8 +1038,17 @@ export function installChannelFiles({win,trusted}) {
       // A confirmed drop stays staged only while its channel password is asked.
       if (err.code===ErrorCode.ChannelInvalidPassword) {job.keep=true;return {needsPassword:true,detail:refusalDetail(job.session,err)}}
       if (op==='upload' && missing(err)) return {error:`${to.label} no longer exists. List the files again.`,detail:refusalDetail(job.session,err)}
-      // [w031] An upload that stopped part way can be resumed: its handle
-      // (never a path) goes to the page with the outcome.
+      // Only return the recovery card once the transfer has settled or
+      // timed out. Cancelling the upload does not cancel this metadata check.
+      if (err?.partial?.settling) {
+        if (current===scope && !win.isDestroyed())
+          win.webContents.send('update','fileProgress',{id:current.id,name:err.partial.name,stopping:true})
+        const ticket=partialsOf(job.session).get(err.partial.ref)
+        if (ticket) {
+          await ticket.settling
+          err.partial=describePartial(ticket,!err.partial.changed,job.session)
+        }
+      }
       const partial=err?.partial ? {partial:{...err.partial,label:to?.label}} : {}
       const outcome=job.signal.aborted ? {cancelled:true} : fileError(job.session,err)
       return {...outcome,...partial,sent:job.sent,needsRename:err.needsRename,needsDownload:err.needsDownload}
