@@ -1312,11 +1312,18 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
   // The exchange a content filter ended a call on: the agent's last reply
   // and what was said since the reply before it. Kept in the transcript,
   // never carried into the next session.
+  // The filter hit either what someone just said (the newest lines are
+  // people's, with no reply yet: only those go) or the agent's reply (the
+  // newest line is the agent's: it and the lines that prompted it go).
+  // Earlier, already-answered exchanges are always kept.
   function dropLastExchange(inst) {
     const lines = inst.lines
     let i = lines.length - 1
-    while (i >= 0 && lines[i].who !== 'agent') { lines[i].screened = true; i-- }
     if (i < 0) return
+    if (lines[i].who !== 'agent') {
+      for (; i >= 0 && lines[i].who !== 'agent'; i--) lines[i].screened = true
+      return
+    }
     lines[i].screened = true
     for (i--; i >= 0 && lines[i].who !== 'agent'; i--) lines[i].screened = true
   }

@@ -112,6 +112,8 @@
 .av-meta{font-size:12.5px;color:var(--oa-ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .av-meta.is-3{color:var(--oa-ink3);font-variant-numeric:tabular-nums}
 .av-meta.is-attn{color:var(--oa-attn-text);white-space:normal}
+/* Reconnecting: the whole line ("Trying again, 1 of 3. Conversation kept.") shows; neutral, not amber. */
+.av-meta.is-3.is-wrap{color:var(--oa-ink2);white-space:normal}
 .av-ro{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--oa-ink3)}
 .av-ro .ic,.av-ro .icon,.av-ro svg{width:14px;height:14px;flex:none}
 

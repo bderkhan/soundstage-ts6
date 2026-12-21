@@ -415,7 +415,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
         return v?.why==='empty'?'Paused · nobody is listening':'Paused · costs nothing'
       }
       case 'switching': return l.switching?.model?`Switching to ${l.switching.model}`:'Switching'
-      case 'reconnecting': return 'Retrying'
+      case 'reconnecting': return l.attempt?`Reconnecting, ${l.attempt} of ${l.of||3}`:'Reconnecting'
       case 'error': return l.message || 'Something went wrong'
       default:
         if(l.mode==='local') return l.voice?'Listening privately for you':'Ready, only for you'
@@ -1645,7 +1645,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
   function tailFor(own,v,p){
     if(own && v && ['paused','held','switching'].includes(v.state)){
       const ic=v.state==='paused'?'pause':v.state==='held'?'circle-pause':'refresh-cw'
-      const text=v.state==='paused'?'Paused':v.state==='held'?HELD_TAIL[v.why]||'Paused':v.joining?'Joining':v.retry?'Retrying':'Switching'
+      const text=v.state==='paused'?'Paused':v.state==='held'?HELD_TAIL[v.why]||'Paused':v.joining?'Joining':v.retry?'Reconnecting':'Switching'
       return h('span',{class:'av-state aiTail','data-k':`${v.state}|${text}`},icon(ic),h('span',{text}))
     }
     if(p.isRecording) return h('span',{class:'oa-bug is-rec aiBug aiTail','data-k':'rec',text:'Hears',title:'Hears this channel'})
@@ -1666,7 +1666,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     // Lower-case only an ordinary first word ("Daily limit" -> "daily
     // limit"), never a name such as "SpicyAPI" or "OpenAI".
     if(v.state==='held'){ const r=heldReason(v,a); return `Paused · ${/^[A-Z][a-z]*$/.test(r.split(/\s/)[0]) ? r.charAt(0).toLowerCase()+r.slice(1) : r}` }
-    if(v.state==='switching') return v.joining?'Joining':v.to?`Switching to ${v.to}`:v.retry?'Retrying':'Switching'
+    if(v.state==='switching') return v.joining?'Joining':v.retry?(v.attempt?`Reconnecting, ${v.attempt} of ${v.of||3}`:'Reconnecting'):v.to?`Switching to ${v.to}`:'Switching'
     return l.state==='listening' && l.speaker?`Listening to ${l.speaker}`:''
   }
   // A participant row (tree) or member row (People): tail, hover key, the
@@ -1903,10 +1903,10 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       setText(meta,`${v.state==='held'?'Paused · ':''}${typeof l.providerName==='string' && l.providerName?l.providerName:providerName(a)}${model?` · ${model}`:''}`)
       const retiring=typeof l.retires==='string' && l.retires?{shutdown:l.retires}:catalogs.get(a.voice?.provider==='pipeline' || a.mode==='text'?a.text?.credentialId:a.voice?.credentialId)?.models?.find(m=>m.id===model && m.shutdown)
       const listen=listenOf(a), wake=(a.triggers?.wakeWord||a.name).trim()
-      let third, attn=false
+      let third, attn=false, wrap=false
       const prov=typeof l.providerName==='string' && l.providerName?l.providerName:providerName(a)
       if(v.state==='held'){ attn=true; third=v.why==='budget' && dailyHeld(v)?`${today} today, your daily limit. Nothing is sent.`:sentence(heldReason(v,a),'Nothing is sent') }
-      else if(v.state==='switching') third=v.joining?'Joining':v.retry?(v.attempt?`The connection to ${prov} dropped. Trying again, ${v.attempt} of ${v.of||3}. Conversation kept.`:'Reconnecting'):v.to?`Switching to ${v.to}`:'Switching'
+      else if(v.state==='switching') { third=v.joining?'Joining':v.retry?(v.attempt?`The connection to ${prov} dropped. Trying again, ${v.attempt} of ${v.of||3}. Conversation kept.`:'Reconnecting'):v.to?`Switching to ${v.to}`:'Switching'; wrap=!v.joining && !!v.retry }
       else if(v.state==='paused') third=v.why==='empty'?(l.mode==='local'?"Stopped: you're not listening. Play when you're back.":'Paused · nobody is listening · $0 now'):'Paused by you · $0 now'
       else if(v.state==='speaking'){
         // Answers B: the running answer's time and cost, live.
@@ -1920,7 +1920,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       else third=listen==='open'?`Listening to everyone · ${today} today`:`${today} today · ${listen==='name'?`listening for "${wake}"`:'Push-to-Ask only'}`
       if(retiring && !attn && v.state!=='switching'){ third=`Retires ${dateText(retiring.shutdown)} · switch it under Model`; attn=true }
       setText(meta3,third)
-      meta3.className='av-meta '+(attn?'is-attn':'is-3')
+      meta3.className='av-meta '+(attn?'is-attn':wrap?'is-3 is-wrap':'is-3')
     }
     return {node,paint}
   }
@@ -2496,7 +2496,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     const a=agentById(l.agentId), n=a?.name||(p?base(p.name):'Assistant'), v=viewOf(l)
     const common={short:n,data:{'data-ai':'own','data-ai-state':v.state,'data-ai-why':v.state==='held'?v.why:null},aria:{'aria-busy':v.state==='switching'?'true':null},
       action:e=>void pausePlay(l.agentId,e?.currentTarget),menu:e=>openAgentMenu(l.agentId,{anchor:e?.currentTarget})}
-    if(v.state==='switching') return {...common,tone:'off',icon:'refresh-cw',text:`${n} ${v.joining?'joining':'switching'}`,label:`${n} is ${v.joining?'joining':'switching'}${v.to?` to ${v.to}`:''}`}
+    if(v.state==='switching') return {...common,tone:'off',icon:'refresh-cw',text:`${n} ${v.joining?'joining':v.retry?'reconnecting':'switching'}`,label:v.retry?`${n} is reconnecting${v.attempt?`, try ${v.attempt} of ${v.of||3}`:''}`:`${n} is ${v.joining?'joining':'switching'}${v.to?` to ${v.to}`:''}`}
     if(v.state==='paused') return {...common,tone:'off',className:'av-paused',icon:'pause',text:`${n} paused`,label:`${n} is paused. Click to play.`}
     if(v.state==='held'){ const why=heldReason(v,a); return {...common,tone:'attn',icon:'circle-pause',text:`${n} paused`,title:`Paused: ${why}`,label:`${n} paused: ${why}. Click for options.`} }
     if(v.state==='speaking') return {...common,tone:'rec',icon:'audio-lines',text:`${n} speaking`,label:`${n} is speaking. Click to pause.`}
