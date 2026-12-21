@@ -24,17 +24,22 @@ import {createPortalShortcuts, portalTrigger} from './portal-shortcuts.mjs'
 export const SETS = Array.from({length: 8}, (_, i) => 'ws' + (i + 1))
 export const HOLDS = ['ptt', 'ptw', ...SETS]
 export const SLOTS = Array.from({length: 24}, (_, i) => 'sb' + (i + 1))
-export const PRESSES = ['clip', 'clipKeep', 'sbStop', 'mute', 'deafen', 'away', 'aiToggle', ...SLOTS]
+export const PRESSES = ['clip', 'clipKeep', 'sbStop', 'mute', 'deafen', 'away', 'aiToggle', 'recToggle', 'recPause', ...SLOTS]
 // Sets last: on a clash the key you set for an action everywhere wins.
 export const ACTIONS = ['ptt', 'ptw', ...PRESSES, ...SETS]
 const DESKTOP = ['mute', 'deafen', 'away']
 // Presses main handles itself (onPress); the page gets no hotkey event for them.
 const MAIN = ['aiToggle']
-const NAMES = {ptt: 'Push to talk', ptw: 'Push to whisper', clip: 'Clip That', clipKeep: 'Keep the last clip off chat', sbStop: 'Stop all sounds', mute: 'Toggle mute', deafen: 'Toggle deafen', away: 'Toggle away', aiToggle: 'Pause/Play my AI agents'}
+// The page starts the recording, but main hears the press first: it is the
+// user's permission to start one without a click (recording.mjs pressed()).
+const ALSO_MAIN = ['recToggle']
+// A key Test must never start or pause a recording.
+const TEST_ONLY = ['recToggle', 'recPause']
+const NAMES = {ptt: 'Push to talk', ptw: 'Push to whisper', clip: 'Clip That', clipKeep: 'Keep the last clip off chat', sbStop: 'Stop all sounds', mute: 'Toggle mute', deafen: 'Toggle deafen', away: 'Toggle away', aiToggle: 'Pause/Play my AI agents', recToggle: 'Start or stop recording', recPause: 'Pause or resume recording'}
 const nameOf = action => NAMES[action] ?? (SETS.includes(action) ? 'Whisper set ' : 'Soundboard slot ') + action.slice(2)
 // Stable portal ids: binding never changes the set (sb1..sb12 only, to keep
 // the desktop's dialog short).
-const PORTAL_IDS = ['ptt', 'ptw', 'clip', 'clipKeep', 'sbStop', 'mute', 'deafen', 'away', 'aiToggle', ...SLOTS.slice(0, 12), ...SETS]
+const PORTAL_IDS = ['ptt', 'ptw', 'clip', 'clipKeep', 'sbStop', 'mute', 'deafen', 'away', 'aiToggle', 'recToggle', 'recPause', ...SLOTS.slice(0, 12), ...SETS]
 export const APP_ID = 'io.github.soundstage_ts6.Soundstage'
 
 // DOM KeyboardEvent.code -> libuiohook key code (from uiohook-napi's
@@ -155,8 +160,12 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
     }
     if (!down || recorderOpen() || locked || !isLive()) return
     if (DESKTOP.includes(action)) desktop?.press(action)
+    else if (test && TEST_ONLY.includes(action)) return
     else if (MAIN.includes(action)) { totals.delivered++; try { onPress?.(action) } catch { /* a press never throws into the hook */ } }
-    else send({action, down: true})
+    else {
+      if (ALSO_MAIN.includes(action)) try { onPress?.(action) } catch { /* a press never throws into the hook */ }
+      send({action, down: true})
+    }
   }
   // Every hold the engine delivered gets its release now (source: one or all).
   function releaseHolds(source = null) {

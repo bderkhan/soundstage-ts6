@@ -45,12 +45,13 @@ function updater(op,flag) {
   if (!['state','check','download','cancel','install','reveal','set-mode','whats-new','whats-new-seen'].includes(op)) return Promise.resolve({error:'Unavailable'})
   return ipcRenderer.invoke('updater',op,op==='install' ? {disconnect:flag===true} : op==='download' ? {install:flag===true} : op==='set-mode' ? {mode:String(flag)} : undefined)
 }
-// Local recording: the Save dialog opens only from a live user gesture; chunks
-// and stop go to main, which writes only behind a confirmed recording flag.
+// Local recording: starting needs a live user gesture here or a Record key
+// press that main itself just saw; so do the folder picker and Show in
+// folder. Chunks and stop go to main, which writes only behind a confirmed
+// recording flag.
 function recording(op,arg) {
-  if (op==='start' && !navigator.userActivation.isActive) return Promise.resolve({error:'Select Record again to continue.'})
-  if (!['start','chunk','stop','discard'].includes(op)) return Promise.resolve({error:'Unavailable'})
-  return ipcRenderer.invoke('recording',op,arg)
+  if (!['start','chunk','stop','discard','info','folder','reveal','copy-path'].includes(op)) return Promise.resolve({error:'Unavailable'})
+  return ipcRenderer.invoke('recording',op,arg,navigator.userActivation.isActive)
 }
 // Stream snapshots: 'arm' runs synchronously in the click handler and notes a
 // live user gesture; the save/copy that follows (after the off-thread PNG
@@ -99,8 +100,9 @@ const streamer = gated('streamer', ['state','arm','disarm','set'], ['disarm','se
 // Global hold keys: bound actions only. The compositor dialog and the key
 // test need a gesture; config restores the saved bindings.
 const hotkeys = gated('hotkeys', ['status','config','portal-setup','test','suspend'], ['portal-setup','test'])
-// Per-app stream audio: lists and releases for a picker/stream id main issued.
-const streamAudio = gated('stream-audio', ['apps','release','state'], [])
+// Per-app stream audio for a picker/stream id main issued: the app list while
+// it is shown, and releases. Changing a live stream's apps needs the gesture.
+const streamAudio = gated('stream-audio', ['watch','unwatch','pick','release','state'], ['pick'])
 // Soundboard: clips are read by id; the page never names a path.
 const soundboardOps = gated('soundboard', ['list','read','import','update','delete','export','reveal'], ['import','update','delete','export','reveal'])
 function soundboard(op,arg) {
@@ -123,7 +125,7 @@ function clipEars(op,arg) {
 // Media Studio. Server media (Space Manager): listing never downloads;
 // opening a preview, saving, deleting, scanning and a channel password
 // need a gesture. Refs are opaque; the page never names a server path.
-const mediaLibrary = gated('media-library', ['state','channels','scan','cancel','info','preview','read','close','password','forget','remove','save'], ['scan','preview','password','remove','save'])
+const mediaLibrary = gated('media-library', ['state','channels','scan','cancel','info','preview','read','close','password','forget','remove','save','mkdir','move'], ['scan','preview','password','remove','save','mkdir','move'])
 // Local media for the editor: opaque handles, ≤ 4 MB reads and export
 // writes, the clips folder listing (library.*). Opening files, choosing
 // where to export, deleting a project and showing a file in the OS file
@@ -190,7 +192,7 @@ if (main) contextBridge.exposeInMainWorld('stage', {
       const {path,error}=droppedPath()
       return error ? Promise.resolve({error}) : ipcRenderer.invoke('channel-files','drop',scope,path,undefined,to)
     }
-    if ((op==='upload' || op==='download') && !navigator.userActivation.isActive) return Promise.resolve({error:'Select a file action to continue.'})
+    if ((op==='upload' || op==='download' || op==='resume' || op==='restart') && !navigator.userActivation.isActive) return Promise.resolve({error:'Select a file action to continue.'})
     return ipcRenderer.invoke('channel-files',op,scope,ref,password,to)
   },
   // Metadata only. File dialogs and every identity change need a live user gesture.
@@ -246,7 +248,7 @@ if (main) contextBridge.exposeInMainWorld('stage', {
   hotkeys: (op,arg) => hotkeys(op,arg),
   hotkeyEvents: fn => events('hotkey',fn),
   streamAudio: (op,arg) => streamAudio(op,arg),
-  streamAudioEvents: fn => { if (typeof fn==='function') { events('stream-audio-state',value => fn('state',value)); events('stream-pcm',value => fn('pcm',value)) } },
+  streamAudioEvents: fn => { if (typeof fn==='function') { events('stream-audio-state',value => fn('state',value)); events('stream-pcm',value => fn('pcm',value)); events('stream-audio-apps',value => fn('apps',value)); events('stream-audio-levels',value => fn('levels',value)) } },
   soundboard: (op,arg) => soundboard(op,arg),
   clips: (op,arg) => clips(op,arg),
   clipEars: (op,arg) => clipEars(op,arg),

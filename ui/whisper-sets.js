@@ -49,13 +49,28 @@ function cleanRooms(list){
   }
   return [...out.values()].slice(0,MAX_ROOMS)
 }
+// Radio is one rule, never a mixture of a rule and direct targets. Discard
+// malformed rules rather than defaulting to a wider scope or an old list.
+function recipients({group,members,rooms}){
+  if(group==null) return {members:cleanMembers(members),rooms:cleanRooms(rooms)}
+  const {type,scope,id,name}=group
+  if(type==='server' && ['all','current'].includes(scope) && typeof id==='string' && /^[1-9]\d{0,19}$/.test(id)){
+    return {members:[],rooms:[],group:{type,scope,id,name:label(name,64) || `Group ${id}`}}
+  }
+  if(type==='commander' && ['all','current','family'].includes(scope) || type==='everyone' && ['sub','parent','all'].includes(scope)){
+    return {members:[],rooms:[],group:{type,scope}}
+  }
+  return null
+}
 function cleanSets(list){
   const out=[], slots=new Set(), ids=new Set()
   for(const s of Array.isArray(list)?list:[]){
     const name=text(s?.name,NAME_MAX)
     if(!name || typeof s.id!=='string' || !/^[0-9a-f]{16}$/.test(s.id) || ids.has(s.id) || !Number.isInteger(s.slot) || s.slot<1 || s.slot>MAX_SETS || slots.has(s.slot)) continue
+    const to=recipients(s)
+    if(!to) continue
     slots.add(s.slot); ids.add(s.id)
-    out.push({id:s.id,slot:s.slot,name,members:cleanMembers(s.members),rooms:cleanRooms(s.rooms),bind:cleanBind(s.bind)})
+    out.push({id:s.id,slot:s.slot,name,...to,bind:cleanBind(s.bind)})
   }
   return out
 }
@@ -88,12 +103,36 @@ function resolveRoom(room,rooms){
   if(there.length===1) return {status:'recreated',room:there[0]}
   return there.length ? {status:'unsure',options:there} : {status:'missing'}
 }
+// A radio routes by rule, not by expanding the visible roster into a list.
+// Count matching people in voice (including away and deafened). Even zero
+// visible matches isn't proof of an empty route if a room is hidden.
+export function resolveRadio({type,scope,id,name},s){
+  const here=s.channels.find(c=>c.id===s.channel), room=here?.name || 'your room'
+  const rooms=new Set()
+  if(scope==='parent' && here?.parent!=='0') rooms.add(here?.parent)
+  if(scope==='current' || scope==='family') rooms.add(s.channel)
+  if(scope==='family' || scope==='sub'){
+    // Snapshot is parent first, even for rooms whose people are hidden.
+    for(const c of s.channels) if(c.parent===s.channel || rooms.has(c.parent)) rooms.add(c.id)
+  }
+  const within=channel=>scope==='all' || rooms.has(channel)
+  const partial=s.channels.some(c=>within(c.id) && (c.roster==='unknown' || c.roster==='hidden'))
+  const matches=p=>type==='everyone' || (type==='commander'?p.isChannelCommander:p.groups?.includes(id))
+  const count=s.people.filter(p=>p.id!==s.self && p.outputHardware!==false && within(p.channel) && matches(p)).length
+  const place={all:`on ${s.server}`,current:`in ${room}`,family:`in ${room} and the rooms under it`,sub:`in the rooms under ${room}`,parent:`in the room above ${room}`}[scope]
+  const group=type==='server'?{type,scope,id}:{type,scope}
+  const target=type==='commander'?'every commander':type==='server'?`members of ${name}`:'everyone'
+  const why=type==='commander'?'No commanders in voice':type==='server'?`Nobody in ${name} is in voice`:'Nobody in voice there'
+  return {radio:true,route:`${target} ${place}`,why,inVoice:`${count} in voice`,partial,
+    people:[],rooms:[],count,targets:{group},review:false}
+}
 // set + snapshot -> {people, rooms, targets, count, review}
 //   people[]: {uid, name, status: 'here'|'deaf'|'browse'|'offline', namesake?}
 //   rooms[]:  {id, name, status: 'here'|'moved'|'recreated'|'renamed'|'unsure'|'missing', room?, options?, people}
 //   targets:  what a whisper is sent to; count: different people who hear it
 //   review:   something is left out until you decide
 export function resolveSet(set,state){
+  if(set.group) return resolveRadio(set.group,state)
   const here=state.people.filter(p=>p.id!==state.self), clients=new Map(), channels=new Map(), ears=new Set()
   const ear=p=>{ if(hears(p)) ears.add(p.uid || 'id:'+p.id) }
   const people=set.members.map(m=>{
@@ -139,6 +178,7 @@ export function missing(r){
 }
 // "2 of 3 here · Mara is offline", "Mara, Dev and Sam · all 3 here"
 export function summary(r){
+  if(r.radio) return `Radio · Routes to ${r.route} · ${r.inVoice}`
   const out=[], n=r.people.length, ok=r.people.filter(p=>p.status==='here').length, rooms=r.rooms.filter(x=>x.room)
   if(n) out.push(ok<n ? `${ok} of ${n} here` : n===1 ? `${r.people[0].name} is here` : `${listNames(r.people.map(p=>p.name))} · ${n===2?'both':'all '+n} here`)
   if(rooms.length===1) out.push(`#${rooms[0].room.name}, ${rooms[0].people ? people(rooms[0].people) : 'empty'}`)
@@ -206,18 +246,21 @@ export function createWhisperSets({storage=globalThis.localStorage}={}){
       sets=cleanSets(data?.servers[key]); ready=true
       tell()
     },
-    create({name,members=[],rooms=[],bind=null}){
+    create({name,members=[],rooms=[],group=null,bind=null}){
       const slot=api.freeSlot, error=!ready ? 'Connect to a server first.' : !slot ? `You can have ${MAX_SETS} sets on a server.` : nameError(name)
       if(error) return {error}
-      const set={id:hex(crypto.getRandomValues(new Uint8Array(8))),slot,name:name.trim(),members:cleanMembers(members),rooms:cleanRooms(rooms),bind:cleanBind(bind)}
+      const to=recipients({members,rooms,group})
+      if(!to) return {error:'Choose a radio target.'}
+      const set={id:hex(crypto.getRandomValues(new Uint8Array(8))),slot,name:name.trim(),...to,bind:cleanBind(bind)}
       sets=[...sets,set]; save()
       return {set}
     },
     update(id,patch){
       const old=api.get(id), error=!old ? 'This set was deleted.' : 'name' in patch ? nameError(patch.name,id) : ''
       if(error) return {error}
-      const set={...old,...('name' in patch?{name:patch.name.trim()}:{}),...(patch.members?{members:cleanMembers(patch.members)}:{}),
-        ...(patch.rooms?{rooms:cleanRooms(patch.rooms)}:{}),...('bind' in patch?{bind:cleanBind(patch.bind)}:{})}
+      const to=recipients({...old,...patch})
+      if(!to) return {error:'Choose a radio target.'}
+      const set={id,slot:old.slot,name:patch.name?.trim() ?? old.name,...to,bind:'bind' in patch?cleanBind(patch.bind):old.bind}
       sets=sets.map(s=>s.id===id?set:s); save()
       return {set}
     },

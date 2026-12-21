@@ -21,7 +21,7 @@ import {mkdir, open, rm} from 'node:fs/promises'
 import {extname, join} from 'node:path'
 import {ErrorCode} from '@honeybbq/teamspeak'
 import {getServerVariables} from '@honeybbq/teamspeak/client'
-import {listTree, deletePaths, openDownloadStream, saveFile, message, FileNotice, reserved} from './channel-files.mjs'
+import {incomplete, listTree, deletePaths, openDownloadStream, saveFile, message, fileError, removePartial, FileNotice, reserved, createFolder, movePaths, planClashes, serverPath, validName} from './channel-files.mjs'
 
 export const MEDIA_SCHEME='ssmedia'
 // Passed to protocol.registerSchemesAsPrivileged before app ready (main.mjs).
@@ -30,7 +30,7 @@ const CACHE_DIR='media-cache'
 const MEMORY_MAX=64*1024*1024, MEMORY_TOTAL=96*1024*1024
 const DISK_TOTAL=2*1024*1024*1024
 const CHUNK_MAX=4*1024*1024
-const LIMITS={channels:128,entries:5000,depth:4}
+const LIMITS={channels:128,entries:5000,depth:16}
 const PREVIEWS_AT_ONCE=2
 const READ_WAIT=30000
 const KINDS={video:['mp4','m4v','mov','webm','mkv','avi','ts','mts'],image:['png','jpg','jpeg','gif','webp','avif','bmp','heic','heif','svg','tif','tiff'],audio:['mp3','m4a','aac','ogg','oga','opus','wav','flac','weba']}
@@ -175,6 +175,7 @@ export function installMediaLibrary({win,trusted,session,userData}) {
       try { tree=await listTree(sc.session,ch.id,password,{maxDepth:depth,max:budget,signal}) }
       catch (err) {
         if (signal.aborted) break
+        row.detail=fileError(sc.session,err).detail
         if (err.code===ErrorCode.ChannelInvalidPassword) { sc.passwords.delete(id); row.status='locked'; row.wrongPassword=password!==undefined; continue }
         if (err.code===ErrorCode.PermissionsClientInsufficient || err.code===ErrorCode.FileInvalidPermissions) { row.status='hidden'; continue }
         row.status='error'; row.error=message(err); continue
@@ -194,9 +195,9 @@ export function installMediaLibrary({win,trusted,session,userData}) {
         const ref=randomUUID(), folder=e.path.slice(0,e.path.lastIndexOf('/')) || '/'
         const f=folders.get(e.path)
         // A folder's size is what it holds (what deleting it frees, F6).
-        refs.set(ref,{cid:ch.id,path:e.path,size:e.isDirectory?f.bytes:e.size,name:e.name,isFolder:e.isDirectory})
+        refs.set(ref,{cid:ch.id,path:e.path,size:e.isDirectory?f.bytes:e.size,name:e.name,isFolder:e.isDirectory,modified:e.modified})
         entries.push({ref,name:e.name,size:e.isDirectory?f.bytes:e.size,modified:e.modified,channel:id,channelName:row.name,folder,
-          kind:e.isDirectory?'folder':kindOf(e.name),...(e.isDirectory?{files:f.files,partial:f.partial}:{}),...(reserved(e.path)?{reserved:true}:{})})
+          incomplete:!e.isDirectory && incomplete(e.name),kind:e.isDirectory?'folder':kindOf(e.name),...(e.isDirectory?{files:f.files,partial:f.partial}:{}),...(reserved(e.path)?{reserved:true}:{})})
       }
     }
     if (sc.scan!==controller) throw new FileNotice('Scan replaced by a newer one.')
@@ -236,6 +237,7 @@ export function installMediaLibrary({win,trusted,session,userData}) {
   async function preview(sc,ref) {
     const e=entryOf(sc,ref)
     if (e.isFolder) throw new FileNotice('Folders have no preview.')
+    if (incomplete(e.name)) throw new FileNotice('This upload isn’t finished.')
     if (!e.size) throw new FileNotice('This file is empty.')
     const open_=sc.previews.get(ref)
     if (open_) return describe(open_)
@@ -275,7 +277,7 @@ export function installMediaLibrary({win,trusted,session,userData}) {
       await done
       d.finish(d.written===d.size ? null : new FileNotice('Incomplete download. Try again.'))
     } catch (err) {
-      d.finish(err.code===ErrorCode.ChannelInvalidPassword ? new FileNotice('Enter this channel’s password.') : err instanceof FileNotice ? err : new FileNotice(message(err)))
+      d.finish(Object.assign(new FileNotice(fileError(sc.session,err).error),{cause:err}))
     } finally { free() }
   }
   function closePreview(sc,p) {
@@ -344,23 +346,47 @@ export function installMediaLibrary({win,trusted,session,userData}) {
       let result
       if (!rest.length) { out.failed+=row.failed.length; continue }
       try { result=await deletePaths(sc.session,cid,rest.map(i=>i.path),sc.passwords.get(id)) }
-      catch (err) { for (const i of rest) row.failed.push({ref:i.ref,error:message(err)}); continue }
+      catch (err) { for (const i of rest) row.failed.push({ref:i.ref,...fileError(sc.session,err)}); out.failed+=row.failed.length; continue }
       for (const p of result.deleted) { const i=byPath.get(p); row.deleted.push(i.ref); row.freed+=i.size }
       for (const p of result.gone) row.gone.push(byPath.get(p).ref)
-      for (const f of result.failed) row.failed.push({ref:byPath.get(f.path).ref,error:f.code===ErrorCode.PermissionsClientInsufficient || f.code===ErrorCode.FileInvalidPermissions ? `You can’t delete files in #${row.channelName}. Server permissions.` : f.error})
+      for (const f of result.failed) row.failed.push({ref:byPath.get(f.path).ref,detail:f.detail,error:f.code===ErrorCode.PermissionsClientInsufficient || f.code===ErrorCode.FileInvalidPermissions ? `You can’t delete files in #${row.channelName}. Server permissions.` : f.error})
       if (result.failed.some(f=>f.code===ErrorCode.PermissionsClientInsufficient || f.code===ErrorCode.FileInvalidPermissions)) sc.denied.add(id)
       for (const ref of [...row.deleted,...row.gone]) { const p=sc.previews.get(ref); if (p) closePreview(sc,p); sc.refs.delete(ref) }
       out.deleted+=row.deleted.length; out.gone+=row.gone.length; out.failed+=row.failed.length; out.freed+=row.freed
     }
     return out
   }
-  async function save(sc,ref) {
-    const e=entryOf(sc,ref)
+  async function save(sc,arg) {
+    if (sc.saving) throw new FileNotice('Finish the current download first.')
+    const prev=sc.held
+    if (arg?.dismiss && arg.dismiss===prev?.ref) {
+      sc.held=null; await prev.discard(); return {dismissed:true}
+    }
+    if (prev && arg?.resume!==prev.ref) throw new FileNotice('Continue or dismiss the interrupted download first.')
+    const e=prev?.entry ?? entryOf(sc,arg)
     if (e.isFolder) throw new FileNotice('Save files one at a time.')
-    const result=await dialog.showSaveDialog(win,{title:`Save from ${channelName(sc,e.cid)}`,defaultPath:e.name,properties:['dontAddToRecent','showOverwriteConfirmation']})
-    if (result.canceled || !result.filePath) return {cancelled:true}
-    activity.saves++
-    return saveFile(sc.session,e.cid,e.path,result.filePath,{password:sc.passwords.get(String(e.cid)),size:e.size})
+    if (incomplete(e.name)) throw new FileNotice('This upload isn’t finished.')
+    const ctrl=sc.saving=new AbortController()
+    try {
+      let destination=prev?.destination
+      if (!prev) {
+        const result=await dialog.showSaveDialog(win,{title:`Save from ${channelName(sc,e.cid)}`,defaultPath:e.name,properties:['dontAddToRecent','showOverwriteConfirmation']})
+        if (result.canceled || !result.filePath || sc!==scope) return {cancelled:true}
+        destination=result.filePath
+      }
+      activity.saves++
+      sc.held=null
+      return await saveFile(sc.session,e.cid,e.path,destination,{password:sc.passwords.get(String(e.cid)),size:e.size,modified:e.modified,
+        signal:ctrl.signal,previous:prev,hold:part=>{
+          if (sc!==scope) return false
+          sc.held={...part,entry:e,destination,ref:randomUUID()}
+          return true
+        }})
+    } catch (err) {
+      const held=sc.held
+      if (!held) throw err
+      return {...(ctrl.signal.aborted ? {cancelled:true} : fileError(sc.session,err)),partial:{ref:held.ref,name:e.name,have:held.have,size:e.size}}
+    } finally { sc.saving=null }
   }
 
   // Everything per connection ends here (leave), and the session's cache folder goes.
@@ -370,6 +396,9 @@ export function installMediaLibrary({win,trusted,session,userData}) {
     for (const t of [...tokens.keys()]) tokens.delete(t)
     if (!sc) return
     sc.scan?.abort()
+    sc.saving?.abort()
+    sc.removing?.controller.abort()
+    await sc.held?.discard()
     sc.passwords.clear()
     sc.refs.clear()
     await Promise.all([...sc.previews.values()].map(p=>p.download.close()))
@@ -384,13 +413,29 @@ export function installMediaLibrary({win,trusted,session,userData}) {
     try {
       if (op==='state') {
         const sc=scope && scope.session===session() && session()?.live ? scope : null
-        return {connected:!!session()?.live,scanning:!!sc?.scan,previews:sc?.previews.size ?? 0,locked:sc ? [...sc.passwords.keys()] : [],deleteDenied:sc ? [...sc.denied] : []}
+        const state={connected:!!session()?.live,scanning:!!sc?.scan,previews:sc?.previews.size ?? 0,locked:sc ? [...sc.passwords.keys()] : [],deleteDenied:sc ? [...sc.denied] : []}
+        if (sc?.removing?.progress) state.checkingDelete=sc.removing.progress
+        return state
       }
       const sc=current()
       switch (op) {
         case 'channels': return {channels:allChannels(sc).map(ch=>({id:String(ch.id),name:text(ch.name,64),locked:!!ch.hasPassword,unlocked:sc.passwords.has(String(ch.id)),parent:ch.parentID?String(ch.parentID):null}))}
-        case 'scan': return await scan(sc,arg)
-        case 'cancel': sc.scan?.abort(); return {}
+        case 'scan': {
+          // A destination picker must not invalidate the selected source refs.
+          if (arg?.foldersFor!==undefined) {
+            const ch=channel(sc,arg.foldersFor)
+            const tree=await listTree(sc.session,ch.id,sc.passwords.get(String(ch.id)),{maxDepth:LIMITS.depth,max:LIMITS.entries})
+            return {folders:tree.entries.filter(e=>e.isDirectory && !reserved(e.path)).map(e=>e.path),truncated:tree.truncated}
+          }
+          return await scan(sc,arg)
+        }
+        case 'cancel':
+          if (arg?.partial) {
+            const job=sc.removing
+            if (job?.ref===arg.partial && !job.committing) job.controller.abort()
+          } else if (arg?.download) sc.saving?.abort()
+          else sc.scan?.abort()
+          return {}
         case 'info': { const x=entryOf(sc,arg); const p=sc.previews.get(arg); return {name:x.name,size:x.size,isFolder:x.isFolder,channelName:channelName(sc,x.cid),preview:p?describe(p):null} }
         case 'preview': return await preview(sc,arg)
         case 'read': return await read(sc,arg)
@@ -403,11 +448,62 @@ export function installMediaLibrary({win,trusted,session,userData}) {
           return {}
         }
         case 'forget': sc.passwords.clear(); return {}
-        case 'remove': return await remove(sc,arg)
+        case 'remove': {
+          if (!arg?.partial) return await remove(sc,arg)
+          if (sc.removing) throw new FileNotice('Finish the current file check first.')
+          const job=sc.removing={ref:arg.partial,controller:new AbortController()}
+          try {
+            return await removePartial(sc.session,job.ref,sc.passwords,win,{
+              signal:job.controller.signal,
+              progress:(bytes,total)=>{ job.progress={ref:job.ref,bytes,total} },
+              commit:()=>{ job.committing=true }
+            })
+          } catch (err) {
+            if (job.controller.signal.aborted && !job.committing) return {cancelled:true}
+            throw err
+          } finally { sc.removing=null }
+        }
         case 'save': return await save(sc,arg)
+        // [w031] New folder (parents made one level at a time) and Move to
+        // a folder of this or another channel. Only a reviewed clash can
+        // authorize deleting the old destination before the move.
+        case 'mkdir': {
+          const ch=channel(sc,arg?.channel), parent=arg?.folder==='/' || arg?.folder===undefined ? '' : serverPath(arg.folder)
+          if (typeof arg?.name!=='string') throw new FileNotice('Enter a folder name.')
+          const parts=arg.name.trim().split('/')
+          for (const [i,part] of parts.entries()) if (!validName(part)) throw new FileNotice(`Check the name at level ${i+1}. Use / between folder names.`)
+          return await createFolder(sc.session,ch.id,`${parent}/${parts.join('/')}`,{password:sc.passwords.get(String(ch.id))})
+        }
+        case 'move': {
+          if (!Array.isArray(arg?.refs) || !arg.refs.length || arg.refs.length>200) throw new FileNotice('Choose what to move.')
+          const items=arg.refs.map(ref=>entryOf(sc,ref)), cid=items[0].cid
+          if (items.some(e=>!e.isFolder && incomplete(e.name))) throw new FileNotice('An unfinished upload can’t be moved.')
+          if (items.some(i=>i.cid!==cid)) throw new FileNotice('Move files from one channel at a time.')
+          const target=channel(sc,arg.to?.channel ?? String(cid))
+          const folder=arg.to?.folder ?? '/', targetPassword=sc.passwords.get(String(target.id))
+          const key=JSON.stringify([String(target.id),folder,arg.refs])
+          if (arg.check===true) {
+            const pending=sc.move={}
+            const clashes=await planClashes(sc.session,target.id,folder,items.map((item,i)=>({...item,ref:arg.refs[i]})),targetPassword)
+            if (pending!==sc.move) throw new FileNotice('Choose a destination again.')
+            sc.move={key,clashes,ref:randomUUID()}
+            return {plan:sc.move.ref,clashes}
+          }
+          const choices=new Map()
+          if (arg.plan) {
+            const plan=sc.move
+            if (!plan || plan.key!==key || plan.ref!==arg.plan) throw new FileNotice('Choose a destination again.')
+            sc.move=null
+            for (const clash of plan.clashes) choices.set(entryOf(sc,clash.ref).path,{clash,choice:arg.choices?.[clash.ref]})
+          }
+          const result=await movePaths(sc.session,cid,items.map(i=>i.path),{channel:target.id,folder},{password:sc.passwords.get(String(cid)),targetPassword,choices})
+          const byPath=new Map(arg.refs.map((ref,k)=>[items[k].path,ref]))
+          for (const m of result.moved) { const ref=byPath.get(m.path); const p=sc.previews.get(ref); if (p) closePreview(sc,p); sc.refs.delete(ref) }
+          return {moved:result.moved.length,skipped:result.skipped.map(s=>({ref:byPath.get(s.path) ?? null,name:s.path.slice(s.path.lastIndexOf('/')+1),reason:s.reason,detail:s.detail,left:s.left}))}
+        }
         default: return {error:'Unavailable'}
       }
-    } catch (err) { return {error:err instanceof FileNotice ? err.message : message(err)} }
+    } catch (err) { return fileError(scope?.session,err) }
   }
   // Your own server groups changed: delete refusals remembered per channel
   // no longer hold; the next attempt asks the server again.

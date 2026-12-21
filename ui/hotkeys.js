@@ -19,7 +19,8 @@ const STORE='soundstage.keybinds.v1'
 const SLOTS=Array.from({length:24},(_,i)=>'sb'+(i+1))
 export const HOLD_ACTIONS=Object.freeze(['ptt','ptw'])
 // aiToggle: Pause/Play your AI agents in this channel (ai-agents.js listens).
-export const PRESS_ACTIONS=Object.freeze(['clip','clipKeep','sbStop','mute','deafen','away','aiToggle',...SLOTS])
+// recToggle, recPause: start or stop, and pause or resume, a recording (recorder.js).
+export const PRESS_ACTIONS=Object.freeze(['clip','clipKeep','sbStop','mute','deafen','away','aiToggle','recToggle','recPause',...SLOTS])
 const ACTIONS=[...HOLD_ACTIONS,...PRESS_ACTIONS]
 const SET_ACTIONS=Array.from({length:8},(_,i)=>'ws'+(i+1))
 const MODS=['ctrl','alt','shift','meta']
@@ -46,8 +47,14 @@ let saved=(()=>{
 })()
 // Whisper set keys of this connection: action -> {name, bind}.
 let setKeys=new Map()
+// Keep old conflicts editable, but don't register or dispatch them.
+export const recordingAction=a=>a==='recToggle' || a==='recPause'
+let recordingConflict
+function usable(action,bind){
+  return bind && recordingAction(action) && recordingConflict?.(action,bind) ? null : bind
+}
 // What main gets: flags and one global bind per action.
-const forMain=p=>({global:p.global,xwaylandMouse:p.xwaylandMouse,portalSetup:p.portalSetup,binds:{...Object.fromEntries(ACTIONS.map(a=>[a,p.binds[a].global])),
+const forMain=p=>({global:p.global,xwaylandMouse:p.xwaylandMouse,portalSetup:p.portalSetup,binds:{...Object.fromEntries(ACTIONS.map(a=>[a,usable(a,p.binds[a].global)])),
   ...Object.fromEntries([...setKeys].map(([a,k])=>[a,k.bind]))}})
 
 // A recorder's DOM event -> global bind (keyboard code + held modifiers, or
@@ -105,6 +112,7 @@ export const hotkeys={
   // The whisper set a key belongs to ('' for none), for the in-app recorders.
   whisperSetOn:code=>[...setKeys.values()].find(k=>k.bind.type==='key' && k.bind.code===code)?.name ?? '',
   whisperSetName:action=>setKeys.has(action) ? `Whisper set “${setKeys.get(action).name}”` : `Whisper set ${action.slice(2)}`,
+  checkRecordingKeys(check){ recordingConflict=check },
   get status(){ return status },
   onStatus(fn){ if(typeof fn==='function'){ statusWatchers.add(fn); return ()=>statusWatchers.delete(fn) } return ()=>{} },
   // Wayland: shows the desktop's shortcut dialog (needs a user gesture).
@@ -157,6 +165,25 @@ function pause(){
 // Mounted once by app.js after the voice and whisper controls exist.
 export function mountHotkeys({api:stage,voice,whisper}){
   api=stage
+  // With Global keys on the hook owns the press (including Test). Otherwise
+  // use the same saved recording keys here, with the page's real gesture.
+  function recordingKey(e){
+    if(saved.global || !e.isTrusted || e.defaultPrevented || e.repeat || e.isComposing || !voice() || !document.hasFocus()) return
+    for(const action of ['recToggle','recPause']){
+      const b=saved.binds[action].global
+      if(!b) continue
+      if(b.type==='mouse' ? e.type!=='mousedown' || bindFromEvent(e)?.button!==b.button : e.code!==b.code) continue
+      // A modifier bound by itself carries its own flag on keydown.
+      const own=e.code?.replace(/(Left|Right)$/,'').replace('Control','Ctrl').toLowerCase()
+      if(MODS.some(m=>m!==own && e[m+'Key']!==(b.mods?.includes(m) ?? false))) continue
+      if(recorderOpen() || !usable(action,b)) return
+      e.preventDefault()
+      hotkeys.trigger(action)
+      return
+    }
+  }
+  addEventListener('keydown',recordingKey)
+  addEventListener('mousedown',recordingKey)
   api.hotkeyEvents(value=>{
     if(!value || typeof value!=='object') return
     if(value.status) return receiveStatus(value.status)
@@ -173,12 +200,13 @@ export function mountHotkeys({api:stage,voice,whisper}){
       return
     }
     if(action==='ptw' || SET_ACTIONS.includes(action)) return whisper.hold('global',down,action==='ptw'?'list':action,value.forced===true)
+    if(recordingAction(action) && (!saved.global || !usable(action,saved.binds[action].global))) return
     if(down && PRESS_ACTIONS.includes(action)) hotkeys.trigger(eventName(action))
   })
   const watch=new MutationObserver(pause)
   for(const id of RECORDERS){ const n=document.getElementById(id); if(n) watch.observe(n,{attributes:true,attributeFilter:['aria-pressed','class']}) }
-  // Wayland, first time: turning Global keys on (Settings › Keybinds) shows
-  // the desktop's confirmation dialog (ui/hotkeys-settings.js).
-  void configure()
+  // Keybinds installs the conflict check in the same mount pass, before
+  // the first registration (including the Wayland portal).
+  queueMicrotask(configure)
   return hotkeys
 }

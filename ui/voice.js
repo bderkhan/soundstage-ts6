@@ -1,7 +1,8 @@
 import {output} from './output.js'
-import {Filter,constraints,sameProcessing,limit} from './noise-filter.js'
+import {Filter,constraints,sameProcessing,limit,limiterCurve,LIMIT_RANGE} from './noise-filter.js'
 import {prefs,audioPro} from './prefs.js'
 import {chimes} from './chimes.js'
+import {tally} from './tally.js'
 import {hideStreamSources} from './stream-audio.js'; hideStreamSources() // [lane-stream-audio] mic/speaker pickers never list the stream-audio virtual source/sink
 const $ = id => document.getElementById(id)
 // Voice settings microphone input gain as a linear factor (0..2).
@@ -81,6 +82,37 @@ async function unpin() {
   } catch { /* no default device: nothing to move */ }
   finally { await ctx.close().catch(()=>{}) }
 }
+// Playback only. The server announces priority on people, not on packets.
+// Keep the setting independent of per-person levels and watched streams.
+const DUCK='soundstage.priority.v1', duck=$('priorityDuck'), db=$('priorityDb')
+const levels=new EventTarget()
+function priorityLevel(){ return duck?.ariaChecked==='true'?Number(db.value):0 }
+function showLevel(){
+  db.disabled=duck.ariaChecked!=='true'
+  db.setAttribute('aria-valuetext',`${db.value} dB`)
+  $('priorityDbValue').value=`${db.value} dB`
+}
+function saveLevel(){
+  showLevel()
+  try { localStorage.setItem(DUCK,JSON.stringify({on:!db.disabled,db:Number(db.value)})) } catch { /* this run only */ }
+  levels.dispatchEvent(new Event('change'))
+}
+if(duck && db){
+  try {
+    const saved=JSON.parse(localStorage.getItem(DUCK))
+    if(saved?.on===false) duck.ariaChecked='false'
+    if(Number.isInteger(saved?.db) && saved.db>=0 && saved.db<=24) db.value=saved.db
+  } catch { /* defaults */ }
+  showLevel()
+  duck.onclick=()=>{ duck.ariaChecked=String(duck.ariaChecked!=='true'); saveLevel() }
+  db.oninput=saveLevel
+}
+function showPriority(names,amount){
+  const name=names[0], text=`Priority · ${name}${names.length>1?` +${names.length-1}`:''}`
+  const what=`${names.join(', ')} ${names.length>1?'are':'is'} talking, so other voices are ${amount} dB quieter for you. Doesn’t change who may talk. Click to change this in Voice settings.`
+  tally.set('prio',amount?{tone:'off',icon:'audioLines',text,short:'Priority',title:'Priority speaker',label:what,data:{'data-tip-what':what},
+    action:()=>{ $('prefs').click(); duck.focus(); duck.scrollIntoView({block:'center'}) }}:null)
+}
 export class Voice {
   muted = true
   deaf = false
@@ -148,6 +180,9 @@ export class Voice {
   onchain = () => {}
   // Passive taps (local recording): told when the context, the peer mix or
   // the microphone tap changed, and on each transmit open/close edge.
+  // Optional: peer(id, gain) when a member's gain node is built (a tap may
+  // connect it onward; release() disconnects it) and forget(id) when that
+  // numeric ID stops being that member.
   taps = new Set()
   sending = false
   changed() {
@@ -161,6 +196,7 @@ export class Voice {
     this.dropped = dropped
     input.watchers++
     this.open()
+    levels.addEventListener('change',this.#priorityChanged)
     this.unroute=output.subscribe(id=>this.route(id))
   }
   // A new context on no device: nothing plays until the chosen speakers are
@@ -168,9 +204,14 @@ export class Voice {
   open() {
     const ctx=this.ctx=new AudioContext({sampleRate:48000,latencyHint:'interactive',sinkId:{type:'none'}})
     this.sink=null
-    // Every member's gain feeds one unity mix bus, which plays as before; a
-    // recording only listens to this bus.
-    this.mix=ctx.createGain()
+    // Every member's gain feeds one unity sum, then the same soft limiter as
+    // the microphone (identity up to -1.4 dBFS, never full scale): a decoder
+    // overshoot after a gap or a restart, or two loud people at once, never
+    // clips (QA alpha.10 L1b). `mix` is the limited bus: it plays, and a
+    // recording or clip only listens to it.
+    this.sum=ctx.createGain()
+    this.mix=new WaveShaperNode(ctx,{curve:limiterCurve(),oversample:'none'})
+    this.sum.connect(new GainNode(ctx,{gain:1/LIMIT_RANGE})).connect(this.mix)
     this.mix.connect(ctx.destination)
     ctx.resume().catch(()=>{ if(ctx===this.ctx) this.warn('Could not open audio device.') })
     ctx.onerror=()=>{ if(!this.closed && this.routed && ctx===this.ctx) output.fail() }
@@ -503,8 +544,10 @@ export class Voice {
     if (node!==this.capture?.node) return
     const mic=data instanceof Float32Array ? data : data?.mic, bus=data instanceof Float32Array ? null : data?.board
     if (!(mic instanceof Float32Array)) return
+    // micLevel: this frame's RMS, also while muted (the mic-switch note shows
+    // the new microphone's level before you unmute it). Read only by meters.
+    const rms=this.micLevel=Math.sqrt(mic.reduce((total,x)=>total+x*x,0)/mic.length)
     if (this.muted || this.deaf || this.closed || !encoder) { tx.pre=null; this.#txGates(false,false); return this.send(false) }
-    const rms=Math.sqrt(mic.reduce((total,x)=>total+x*x,0)/mic.length)
     if (rms>Number($('threshold').value)/1000) tx.hang=14
     const vad=$('mode').value!=='ptt'
     const userOpen=!!(vad ? tx.hang>0 : this.pttOpen)
@@ -552,13 +595,94 @@ export class Voice {
     if (this.encoder?.state==='configured') this.encoder.close()
     this.encoder=null
   }
+  #priority=new Map()
+  #quietBy=0
+  #releaseTimer
+  // Observe the existing talking edge, not the microphone or encoder. This
+  // also respects listen-only rooms where our mic never lights the ring.
+  #selfUntil=0
+  #rosterObserver=new MutationObserver(records=>{
+    if(records.some(r=>r.type==='childList')) this.#paintPriority()
+    if(this.#priority.has(this.#self)) this.#selfTalking()
+  })
+  #selfTalking(){
+    const on=$('me').classList.contains('talking') && !this.deaf && !this.muted
+    if(on===(this.#selfUntil===Infinity)) return
+    // The ring already holds for 260 ms after the final frame (app.js).
+    this.#selfUntil=on?Infinity:performance.now()+140
+    this.#priorityChanged()
+  }
+  // Decorate the rebuilt rows too (switching chat can replace the whole stage).
+  #paintPriority(){
+    for(const id of this.#priority.keys()){
+      for(const row of [$('participant'+id),$('member'+id),$('tile'+id)]) row?.querySelector('.avatar')?.classList.add('is-prio')
+    }
+    for(const tile of $('stage').children){
+      const id=Number(tile.id.slice(4)), prio=this.#priority.has(id)
+      tile.classList.toggle('is-prio',prio)
+      const lower=this.#quietBy && id!==this.#self && !prio && this.volumes.get(id)!==0
+      const sub=prio?'Priority speaker · speaking':lower?`Speaking · ${this.#quietBy} dB quieter for you`:''
+      if(tile.dataset.prioritySub!==sub){
+        if(sub) tile.dataset.prioritySub=sub; else delete tile.dataset.prioritySub
+      }
+    }
+  }
+  #self
+  priorityRoster(s){
+    const next=new Map(s.people.filter(p=>p.isPrioritySpeaker).map(p=>[p.id,p.name]))
+    if(next.size===this.#priority.size && [...next].every(([id,name])=>this.#priority.get(id)===name)) return
+    for(const id of this.#priority.keys()) if(!next.has(id)){
+      for(const row of [$('participant'+id),$('member'+id),$('tile'+id)]) row?.querySelector('.avatar')?.classList.remove('is-prio')
+    }
+    this.#self=s.self
+    this.#priority=next
+    this.#rosterObserver.disconnect()
+    if(next.size){
+      this.#rosterObserver.observe($('stage'),{childList:true})
+      this.#rosterObserver.observe($('channels'),{childList:true})
+    }
+    if(next.has(s.self)){
+      this.#rosterObserver.observe($('me'),{attributes:true,attributeFilter:['class']})
+      this.#selfTalking()
+    }else this.#selfUntil=0
+    this.#priorityChanged()
+    this.#paintPriority()
+  }
+  // Use the timestamp of the last accepted packet. One timer for all talkers;
+  // no new audio node, no frame queue, no writes to the user's chosen gains.
+  #priorityChanged=()=>{
+    clearTimeout(this.#releaseTimer)
+    const now=performance.now(), names=[]
+    let wait=Infinity
+    if(!this.deaf && !this.closed && this.routed) for(const [id,name] of this.#priority){
+      const left=(id===this.#self?this.#selfUntil:this.peers.get(id)?.last+400)-now
+      if(left>0 && this.volumes.get(id)!==0){ names.push(name); wait=Math.min(wait,left) }
+    }
+    if(wait<Infinity) this.#releaseTimer=setTimeout(this.#priorityChanged,Math.ceil(wait))
+    const amount=names.length?priorityLevel():0
+    if(!amount && !this.#quietBy) return
+    this.#quietBy=amount
+    for(const [id,p] of this.peers) this.#ramp(id,p)
+    showPriority(names,amount)
+    this.#paintPriority()
+  }
+  #gain(id){
+    const base=this.volumes.get(id) ?? 1
+    return this.#quietBy && !this.#priority.has(id)?base * 10**(-this.#quietBy/20):base
+  }
+  #ramp(id,p){
+    // Three time constants ≈ 45 ms, as for a user volume change.
+    p.gain.gain.setTargetAtTime(this.#gain(id),p.gain.context.currentTime,0.015)
+  }
   // Member gain 0..2 (0 = muted locally). Ramped briefly so a slider drag or
   // a local mute never clicks.
   setGain(id,gain) {
     gain=clampGain(gain)
     this.volumes.set(id,gain)
     const p=this.peers.get(id)
-    if (p) p.gain.gain.setTargetAtTime(gain,p.gain.context.currentTime,0.015)
+    if (p) this.#ramp(id,p)
+    if(this.#priority.has(id)) this.#priorityChanged()
+    else if(this.#quietBy) this.#paintPriority()
   }
   setVolume(id,volume) { this.setGain(id,volume) }
   // Stop a member's playback but keep their gain (deafen, decoder error).
@@ -569,11 +693,17 @@ export class Voice {
     p.gain.disconnect()
     if (p.decoder.state!=='closed') p.decoder.close()
     this.peers.delete(id)
+    if(this.#priority.has(id)) this.#priorityChanged()
   }
-  releaseAll() { for (const id of [...this.peers.keys()]) this.release(id) }
+  releaseAll() {
+    this.#selfUntil=0
+    for (const id of [...this.peers.keys()]) this.release(id)
+    this.#priorityChanged()
+  }
   // The member left or was replaced: never carry their gain to a reused ID.
   forget(id) {
     this.release(id)
+    for (const tap of this.taps) tap.forget?.(id)
     this.volumes.delete(id)
     this.heard.delete(id)
     this.cushion.delete(id)
@@ -603,10 +733,13 @@ export class Voice {
     this.#order(this.peers.get(id),id,seq,data)
   }
   #order(p,id,seq,data) {
-    const now=performance.now()
+    const now=performance.now(), previous=p.last
     // A new stretch (nothing for 500 ms): whatever still waits goes first.
     if (p.expect===undefined || now-p.last>500) { this.#drain(p,id,true); p.expect=seq; p.open=false }
     p.last=now
+    // A priority speaker starting again (≥ 400 ms quiet) ducks the others now;
+    // while they keep talking the release timer reads p.last.
+    if (data.length && this.#priority.has(id) && !(now-previous<400)) this.#priorityChanged()
     const d=(seq-p.expect)&65535
     if (d>32767) return data.length ? this.#count(id,'late') : undefined
     // A far jump is a restarted sender, not loss: start over from it.
@@ -647,8 +780,8 @@ export class Voice {
     const ctx=this.ctx
     {
       const gain=ctx.createGain()
-      gain.gain.value=this.volumes.get(id)??1
-      gain.connect(this.mix)
+      gain.gain.value=this.#gain(id)
+      gain.connect(this.sum)
       // queued/played: decodes asked/returned; holes: played index -> lost frames before it.
       const p={next:0,gain,hold:new Map(),holdTimer:0,holes:new Map(),queued:0,played:0,ts:0}
       p.decoder=new AudioDecoder({output:frame=>{
@@ -658,7 +791,40 @@ export class Voice {
           p.played++
           if (this.closed || this.deaf || !this.routed || this.peers.get(id)!==p) return
           const buf=ctx.createBuffer(frame.numberOfChannels,frame.numberOfFrames,frame.sampleRate)
-          for (let i=0;i<buf.numberOfChannels;i++) frame.copyTo(buf.getChannelData(i),{planeIndex:i,format:'f32-planar'})
+          // Opus predictor state can be wrong after a lost packet or a sender
+          // restart (seen >6x full scale). The mix limiter alone would let a
+          // quiet member blast through their volume setting. Use the already
+          // decoded packet to find a linked ramp that reaches every overload
+          // in time. Carry the release across packets, with no extra buffering.
+          const previous=p.scale??1, release=1/192 // 4 ms at 48 kHz
+          let start=previous, target=1, attack=0, last=-1
+          for (let i=0;i<buf.numberOfChannels;i++) {
+            const d=buf.getChannelData(i)
+            frame.copyTo(d,{planeIndex:i,format:'f32-planar'})
+            for (let k=0;k<d.length;k++) {
+              if (!Number.isFinite(d[k])) d[k]=0
+              const v=Math.abs(d[k])
+              if (v<=1) continue
+              const bound=1/v
+              target=Math.min(target,bound)
+              if (k===0) start=Math.min(start,bound)
+              else attack=Math.max(attack,(previous-bound)/k)
+              last=Math.max(last,k)
+            }
+          }
+          if (target<1 || start<1) {
+            for (let i=0;i<buf.numberOfChannels;i++) {
+              const d=buf.getChannelData(i)
+              let scale=start
+              for (let k=0;k<d.length;k++) {
+                if (k>last) scale=Math.min(1,scale+release)
+                else if (start<=target) scale=Math.min(target,scale+release)
+                else scale=Math.max(target,start-attack*k)
+                d[k]*=scale
+              }
+              p.scale=scale
+            }
+          }
           const now=ctx.currentTime
           // A lost frame keeps its time: silence, then this frame fades in.
           if (hole && p.next>now) { p.next+=hole*0.02; p.settle=SETTLE; for (let i=0;i<buf.numberOfChannels;i++) { const d=buf.getChannelData(i); for (let k=0;k<192 && k<d.length;k++) d[k]*=k/192 } }
@@ -675,7 +841,8 @@ export class Voice {
           const src=ctx.createBufferSource()
           src.buffer=buf; src.connect(gain)
           if (p.next<now+0.003) {
-            if (!p.fresh) { this.#count(id,'dry'); c.target=Math.min(CUSHION_MAX,c.target+0.03); c.dryAt=now }
+            // Ran dry mid-speech: the decoder resumes after a gap too, so ease in like after a loss.
+            if (!p.fresh) { this.#count(id,'dry'); c.target=Math.min(CUSHION_MAX,c.target+0.03); c.dryAt=now; p.settle=SETTLE; for (let i=0;i<buf.numberOfChannels;i++) { const d=buf.getChannelData(i); for (let k=0;k<d.length;k++) d[k]*=0.7+0.3*k/SETTLE } p.settle=Math.max(0,SETTLE-buf.length) }
             else if (c.target>(c.floor??CUSHION) && now-c.dryAt>60) c.target=Math.max(c.floor??CUSHION,c.target-0.02)
             p.next=now+c.target
             // Fade in over 4 ms: a stream restarting mid-word never clicks.
@@ -688,10 +855,13 @@ export class Voice {
       },error:()=>{ if (this.peers.get(id)===p) this.release(id) }})
       p.decoder.configure({codec:'opus',numberOfChannels:2,sampleRate:48000})
       this.peers.set(id,p)
+      for (const tap of this.taps) tap.peer?.(id,gain)
     }
   }
   close() {
     this.closed=true; this.routed=false; this.unroute(); this.stop(); input.watchers--
+    levels.removeEventListener('change',this.#priorityChanged)
+    this.#rosterObserver.disconnect()
     this.releaseAll(); this.volumes.clear()
     this.ctx.close()
   }

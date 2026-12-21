@@ -14,7 +14,7 @@ import {fileURLToPath} from 'node:url'
 // rejects anything that does not decode or plays longer than 5 s (announcement 10 s).
 // 'announce' is the spoken join announcement (off by default): a longer clip
 // (1 MB, 10 s) and a bundled built-in voice (ui/sounds/join-announce.ogg).
-export const SOUND_EVENTS=Object.freeze(['dm','mention','server','poke','join','leave','mute','unmute','deafen','undeafen','pttOn','pttOff','recordStart','recordStop','announce'])
+export const SOUND_EVENTS=Object.freeze(['dm','mention','server','poke','join','leave','mute','unmute','deafen','undeafen','pttOn','pttOff','recordStart','recordStop','recordPause','recordResume','announce'])
 export const MAX_BYTES=512*1024
 const MIN_BYTES=32
 const MAX_SECONDS=5

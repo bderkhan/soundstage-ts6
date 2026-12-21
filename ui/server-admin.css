@@ -23,8 +23,8 @@
 #adminDialog .adminPanel:focus-visible{outline-offset:-3px}
 #adminDialog .adminPanel[aria-busy=true]{cursor:progress}
 #adminDialog .adminTools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:10px}
-:is(#adminDialog,#adminConfirm) button:not([role=tab],.adminClose){padding:7px 14px;border-radius:var(--oa-r-ctl);background:var(--oa-s3);color:var(--oa-ink);font-size:14px;font-weight:600}
-:is(#adminDialog,#adminConfirm) button:not([role=tab],.adminClose):hover{background:var(--oa-s4)}
+:is(#adminDialog,#adminConfirm) button:not([role=tab],.adminClose,.dir__r,.pd__remove,.add){padding:7px 14px;border-radius:var(--oa-r-ctl);background:var(--oa-s3);color:var(--oa-ink);font-size:14px;font-weight:600}
+:is(#adminDialog,#adminConfirm) button:not([role=tab],.adminClose,.dir__r,.pd__remove,.add):hover{background:var(--oa-s4)}
 :is(#adminDialog,#adminConfirm) button:disabled{opacity:.45;cursor:not-allowed}
 :is(#adminDialog,#adminConfirm) button.primary{background:var(--oa-plate);color:var(--oa-plate-ink)}
 :is(#adminDialog,#adminConfirm) button.primary:hover{background:color-mix(in srgb,var(--oa-plate) 86%,var(--oa-s4))}
@@ -115,6 +115,68 @@
   #adminDialog .adminPeople li{grid-template-columns:minmax(0,1fr)}
   #adminDialog .adminPeople .adminMeta{grid-column:1}
   #adminDialog .adminRowItem{flex-direction:column;align-items:stretch}
+}
+#adminDialog [role=tablist]:has(#adminTab-people) [role=tab]{padding-inline:8px}
+#adminDialog .adminGroupList li:has(.adminGroupEdit){flex-wrap:wrap;align-items:center;gap:6px}
+.adminGroupEdit{flex-basis:100%;min-width:0;overflow-wrap:anywhere}
+.adminGroupTools,.adminGroupMember{display:flex;gap:4px;flex-wrap:wrap;align-items:center}
+.adminGroupMember{justify-content:space-between;padding:6px 0;border-top:1px solid var(--oa-rule)}
+.adminGroupEdit>div+div:not(:empty){padding-top:8px}
+#adminDialog .adminGroupEdit button{padding:5px 8px;font-size:12.5px}
+:is(#adminDialog,#adminConfirm) .adminError:has(.dn){padding:0;box-shadow:none}
+:is(#adminDialog,#adminConfirm) .adminError:has(.dn)::before{display:none}
+:is(#adminDialog,#adminConfirm) .dn{overflow-wrap:anywhere}
+#adminDialog .dir__q .oa-input:focus-visible{outline:none}
+/* People directory */
+#adminDialog #adminPanel-people:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) 270px;padding:0;overflow:hidden}
+.dir{display:flex;flex-direction:column;min-height:0;min-width:0;padding:12px 14px 12px 20px;gap:10px;overflow:auto}
+.dir__q{display:flex;gap:8px;align-items:center}
+.dir__q .oa-input{flex:1;border:none;margin:0;padding:0 10px}
+.dir__cap{font-size:12px;color:var(--oa-ink3);overflow-wrap:anywhere}
+.dir__q+.dir__cap{display:flex;gap:8px}
+.dir__cap span:last-child{margin-left:auto;white-space:nowrap}
+.dir>:empty:not(button),.pd__grp>:empty:not(button){display:none}
+.dir__list{display:grid;align-content:start;min-height:54px;overflow:auto;border-radius:var(--oa-r-ctl);box-shadow:inset 0 0 0 1px var(--oa-rule)}
+.dir__r{display:grid;grid-template-columns:30px minmax(0,1fr) minmax(0,36%);gap:1px 10px;align-items:center;padding:7px 10px;min-height:50px;color:var(--oa-ink);background:transparent;text-align:start;border-radius:0}
+.dir__r+.dir__r{border-top:1px solid var(--oa-rule)}
+.dir__r .oa-av{width:30px;height:30px;font-size:12px;grid-row:span 2}
+.dir__r b{font-size:13.5px;font-weight:600;display:flex;min-width:0}
+.dir__r b>span,.dir__r small,.dir__r .wh{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dir__r small{grid-column:2;font-size:12px;color:var(--oa-ink3);text-align:start;font-weight:400}
+.dir__r .wh{grid-row:1/span 2;grid-column:3;font-size:12.5px;color:var(--oa-ink2);text-align:right;font-weight:400}
+.dir__r .wh.is-here{color:var(--oa-ink);font-weight:600}
+.dir__r:hover,.dir__r[aria-pressed=true]{background:var(--oa-s3)}
+#adminDialog .dir__r:focus-visible{outline-offset:-2px}
+.dir>button{align-self:center}
+.pd{border-inline-start:1px solid var(--oa-rule);padding:14px 16px;display:grid;gap:10px;align-content:start;grid-template-columns:minmax(0,1fr);min-height:0;overflow:auto;background:var(--oa-s1);overflow-wrap:anywhere}
+:root[data-theme=ash] .pd{background:var(--oa-s2)}
+.pd__who{display:grid;grid-template-columns:44px minmax(0,1fr);gap:2px 10px;align-items:center}
+.pd__who .oa-av{width:44px;height:44px;font-size:16px;grid-row:span 2}
+.pd__who b{font-stretch:var(--oa-w-cnd);font-weight:700;font-size:18px;line-height:1.1}
+.pd__who small{font-size:12.5px;color:var(--oa-ink2);text-align:start}
+.pd dl{display:grid;grid-template-columns:auto minmax(0,1fr);margin:0}
+.pd dt,.pd dd{font-size:12.5px;padding:4px 0;border-top:1px solid var(--oa-rule);margin:0}
+.pd dt{color:var(--oa-ink3);padding-right:10px}
+.pd dd{text-align:right;color:var(--oa-ink);font-variant-numeric:tabular-nums;min-width:0}
+.pd code{font:12px var(--oa-mono);user-select:text}
+#adminDialog .pd button.adminCopy{padding:2px 6px;font-size:12px;margin-left:6px}
+.pd__grp{display:flex;gap:4px;flex-wrap:wrap}
+.pd__grp .chip{display:inline-flex;align-items:center;gap:4px;min-height:24px;padding:0 4px 0 8px;border-radius:var(--oa-r-bug);background:var(--oa-s3);font-size:12.5px;max-width:100%}
+.pd__remove{padding:3px;background:transparent;display:grid}
+#adminDialog .pd__grp .icon{width:13px;height:13px;color:var(--oa-ink3)}
+.pd__grp .add{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border-radius:var(--oa-r-bug);box-shadow:inset 0 0 0 1px var(--oa-edge);font-size:12.5px;color:var(--oa-ink2);background:transparent}
+.pd__grp :is(.add,.pd__remove):hover{background:var(--oa-s4)}
+.pd__grp select{max-width:100%;min-width:0}
+.pd__act{display:grid;gap:6px}
+.pd__act button,.pd .pd__back{display:flex;align-items:center;gap:8px;justify-content:flex-start}
+#adminDialog .pd__act .icon{height:16px;width:16px}
+.pd h5{font-size:12px;font-weight:600;color:var(--oa-ink3);margin:2px 0 0}
+.pd .pd__back{display:none}
+@media (max-width:1000px),(max-height:640px){
+  #adminDialog #adminPanel-people:not([hidden]){grid-template-columns:minmax(0,1fr)}
+  #adminPanel-people:not(.drilled) .pd,#adminPanel-people.drilled .dir{display:none}
+  .pd .pd__back{display:flex;justify-self:start}
+  .dir{padding:10px 14px}
 }
 @media (max-height:620px){
   #adminDialog .adminHead{padding:12px 16px 6px}

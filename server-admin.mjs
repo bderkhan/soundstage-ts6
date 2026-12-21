@@ -8,7 +8,9 @@
 import {addBan, addPrivilegeKey, addTempPassword, deleteBan, deletePrivilegeKey, deleteTempPassword, editServer, ErrorCode, floodWaitMs, getServerGroupsByClient, getServerInfo, GroupType, listBans, listChannelGroups, listPrivilegeKeys, listServerGroups, listTempPasswords, PrivilegeKeyType, usePrivilegeKey} from '@honeybbq/teamspeak'
 import {getServerVariables} from '@honeybbq/teamspeak/client'
 import {randomBytes} from 'node:crypto'
-import {explain} from './moderation.mjs'
+import {addClientToServerGroup, copyServerGroup, deleteServerGroup, listServerGroupClients, removeClientFromServerGroup, renameServerGroup} from '@honeybbq/teamspeak'
+import {explain, refusalDetail} from './moderation.mjs'
+import {directorySeen} from './offline-messages.mjs'
 
 class Refused extends Error {}
 const MEMBERS=32
@@ -37,7 +39,8 @@ const typeName=type=>type===GroupType.Template?'template':type===GroupType.Regul
 const text=(value,max)=>typeof value==='string' ? value.slice(0,max) : ''
 
 function denied(err,what,permission) {
-  if (err?.code===ErrorCode.PermissionsClientInsufficient) return `Permission denied by the server. ${what} needs ${permission}.`
+  // The permission it needs goes to Server details (refusalDetail), not here.
+  if (err?.code===ErrorCode.PermissionsClientInsufficient) return `${what} isn’t allowed for you on this server. Ask an admin.`
   return explain(err)
 }
 
@@ -45,7 +48,7 @@ const operations={
   async bans(session) {
     let list
     try { list=await listBans(session.client,options(session)) }
-    catch (err) { throw new Refused(denied(err,'Viewing the ban list','b_client_ban_list')) }
+    catch (err) { throw new Refused(denied(err,'Viewing the ban list','b_client_ban_list'),{cause:err}) }
     const now=Date.now(), bans=list.slice(0,500).map(b=>{
       const created=b.createdAt?.getTime()
       return {id:String(b.id), uid:text(b.uid,64), ip:text(b.ip,128), name:text(b.name,128), mytsid:text(b.mytsid,64),
@@ -62,7 +65,7 @@ const operations={
     try { await deleteBan(session.client,BigInt(id),options(session)) }
     catch (err) {
       if (err?.code===ErrorCode.BanInvalidID || err?.code===ErrorCode.DatabaseEmptyResult) throw new Refused('This ban no longer exists. Refresh the list.')
-      throw new Refused(denied(err,'Removing a ban','b_client_ban_delete'))
+      throw new Refused(denied(err,'Removing a ban','b_client_ban_delete'),{cause:err})
     }
     seen.get(session)?.delete(id)
     return {id}
@@ -75,7 +78,7 @@ const operations={
     if (reason!==undefined && (typeof reason!=='string' || [...reason].length>80)) throw new Refused('The reason is longer than 80 characters.')
     if (uid.trim()===session.client.view.self?.uid) throw new Refused('That is your own unique ID.')
     try { await addBan(session.client,{uid:uid.trim(),durationMs:seconds*1000,reason:reason || undefined},options(session)) }
-    catch (err) { throw new Refused(denied(err,'Adding a ban','b_client_ban_create')) }
+    catch (err) { throw new Refused(denied(err,'Adding a ban','b_client_ban_create'),{cause:err}) }
     return {uid:uid.trim()}
   },
   async groups(session) {
@@ -122,7 +125,7 @@ const operations={
     try { await usePrivilegeKey(c,token.trim(),options(session)) }
     catch (err) {
       if (err?.code===ErrorCode.PrivilegeKeyInvalid || err?.code===ErrorCode.ParameterInvalid || err?.code===ErrorCode.DatabaseEmptyResult) throw new Refused('The server did not accept this privilege key. It may be mistyped, expired or already used.')
-      if (err?.code===ErrorCode.PermissionsClientInsufficient) throw new Refused('Permission denied by the server. Using a privilege key needs b_virtualserver_token_use.')
+      if (err?.code===ErrorCode.PermissionsClientInsufficient) throw new Refused(denied(err,'Using a privilege key'),{cause:err})
       if (typeof err?.code==='number' && floodWaitMs(err)===undefined) throw new Refused(`The server did not accept this privilege key (error ${err.code}).`)
       throw new Refused(explain(err))
     }
@@ -152,7 +155,7 @@ const operations={
     catch (err) {
       // An empty key list is answered as "no result" by some servers.
       if (err?.code===ErrorCode.DatabaseEmptyResult) list=[]
-      else throw new Refused(denied(err,'Viewing privilege keys','b_virtualserver_token_list'))
+      else throw new Refused(denied(err,'Viewing privilege keys','b_virtualserver_token_list'),{cause:err})
     }
     const v=session.client.view, names=targets.get(session)
     const keys=list.slice(0,200).map(k=>{
@@ -179,7 +182,7 @@ const operations={
     } else throw new Refused('Choose a server group or a channel group.')
     let token
     try { token=await addPrivilegeKey(session.client,key,options(session)) }
-    catch (err) { throw new Refused(denied(err,'Creating a privilege key','b_virtualserver_token_add')) }
+    catch (err) { throw new Refused(denied(err,'Creating a privilege key','b_virtualserver_token_add'),{cause:err}) }
     if (typeof token!=='string' || !token) throw new Refused('The server created no key. Refresh the list to check.')
     keysSeen.get(session)?.add(token)
     return {token}
@@ -189,7 +192,7 @@ const operations={
     try { await deletePrivilegeKey(session.client,token,options(session)) }
     catch (err) {
       if (err?.code===ErrorCode.PrivilegeKeyInvalid || err?.code===ErrorCode.DatabaseEmptyResult) throw new Refused('This key no longer exists. Refresh the list.')
-      throw new Refused(denied(err,'Deleting a privilege key','b_virtualserver_token_delete'))
+      throw new Refused(denied(err,'Deleting a privilege key','b_virtualserver_token_delete'),{cause:err})
     }
     keysSeen.get(session)?.delete(token)
     return {}
@@ -201,7 +204,7 @@ const operations={
     try { list=await listTempPasswords(session.client,options(session)) }
     catch (err) {
       if (err?.code===ErrorCode.DatabaseEmptyResult) list=[]
-      else throw new Refused(denied(err,'Viewing temporary passwords','b_virtualserver_modify_password'))
+      else throw new Refused(denied(err,'Viewing temporary passwords','b_virtualserver_modify_password'),{cause:err})
     }
     const v=session.client.view
     // The target channel's own password (tcpw) never leaves the main process.
@@ -226,7 +229,7 @@ const operations={
       target=ch.id
     }
     try { await addTempPassword(session.client,{password:chosen,description:description.trim(),durationMs:seconds*1000,targetChannelID:target},options(session)) }
-    catch (err) { throw new Refused(denied(err,'Creating a temporary password','b_virtualserver_modify_password')) }
+    catch (err) { throw new Refused(denied(err,'Creating a temporary password','b_virtualserver_modify_password'),{cause:err}) }
     passwordsSeen.get(session)?.add(chosen)
     return {password:chosen, ends:Date.now()+seconds*1000}
   },
@@ -235,10 +238,77 @@ const operations={
     try { await deleteTempPassword(session.client,password,options(session)) }
     catch (err) {
       if (err?.code===ErrorCode.DatabaseEmptyResult || err?.code===ErrorCode.ParameterInvalid) throw new Refused('This password no longer exists. Refresh the list.')
-      throw new Refused(denied(err,'Deleting a temporary password','b_virtualserver_modify_password'))
+      throw new Refused(denied(err,'Deleting a temporary password','b_virtualserver_modify_password'),{cause:err})
     }
     passwordsSeen.get(session)?.delete(password)
     return {}
+  },
+
+  // ---- Wave 031: server group lifecycle (admin). Copy a group with its
+  // permissions (beta15: copying Guest keeps guest rights for members, an
+  // empty new group would strip them), rename, delete (a group with members
+  // needs force: 2567 otherwise), list members, add or remove someone by the
+  // database ID of a directory row (offline people too).
+  // One selected person, not one member-list scan per group. Include the
+  // regular choices for Add; the session's join-time list can be stale.
+  async personGroups(session,{dbid,uid}) {
+    checkPerson(session,dbid,uid)
+    const c=session.client, o=options(session)
+    const row=g=>({id:String(g.id),name:text(g.name,64)})
+    const groups=(await getServerGroupsByClient(c,BigInt(dbid),o)).map(row)
+    const available=(await listServerGroups(c,o)).filter(g=>g.type===GroupType.Regular).map(row)
+    return {groups,available}
+  },
+  async groupMembers(session,{group}) {
+    const g=await regularServerGroup(session,group)
+    let list
+    try { list=await listServerGroupClients(session.client,g.id,{...options(session),names:true}) }
+    catch (err) { if (err?.code===ErrorCode.DatabaseEmptyResult) list=[]; else throw new Refused(denied(err,'Listing group members','b_virtualserver_servergroup_client_list'),{cause:err}) }
+    // beta15 answers an empty group with one row {databaseID 0, no name, no
+    // uid} instead of an empty list: database ID 0 is never a member.
+    const members=list.filter(m=>String(m.databaseID)!=='0').map(m=>({dbid:String(m.databaseID),name:text(m.nickname ?? '',64),uid:text(m.uid ?? '',64)}))
+    const known=directorySeen.get(session) ?? new Map()
+    for (const m of members) if (m.uid) known.set(m.dbid,m.uid)
+    directorySeen.set(session,known)
+    return {group:String(g.id),name:text(g.name,64),members,total:members.length}
+  },
+  async copyGroup(session,{from,name}) {
+    const source=await regularServerGroup(session,from)
+    if (typeof name!=='string' || !name.trim() || [...name.trim()].length>30) throw new Refused('Enter a group name (up to 30 characters).')
+    if (source.name===name.trim()) throw new Refused('A group with this name already exists.')
+    try { await copyServerGroup(session.client,source.id,0n,name.trim(),GroupType.Regular,options(session)) }
+    catch (err) { throw new Refused(denied(err,'Creating a group','b_virtualserver_servergroup_create'),{cause:err}) }
+    return {name:name.trim(),from:text(source.name,64)}
+  },
+  async renameGroup(session,{group,name}) {
+    const g=await regularServerGroup(session,group)
+    if (typeof name!=='string' || !name.trim() || [...name.trim()].length>30) throw new Refused('Enter a group name (up to 30 characters).')
+    if (name.trim()===g.name) throw new Refused('Nothing changed.')
+    try { await renameServerGroup(session.client,g.id,name.trim(),options(session)) }
+    catch (err) { throw new Refused(denied(err,'Renaming a group','b_virtualserver_servergroup_rename'),{cause:err}) }
+    return {name:name.trim()}
+  },
+  async deleteGroup(session,{group,name,force}) {
+    const g=await regularServerGroup(session,group)
+    if (name!==g.name) throw new Refused('This group changed since you opened it. Review it and try again.')
+    try { await deleteServerGroup(session.client,g.id,{...options(session),force:force===true}) }
+    catch (err) {
+      if (err?.code===2567) throw new Refused(`${text(g.name,64)} still has members. Delete it anyway to remove them from it.`,{cause:err})
+      throw new Refused(denied(err,'Deleting a group','b_virtualserver_servergroup_delete'),{cause:err})
+    }
+    return {name:text(g.name,64)}
+  },
+  async groupMember(session,{group,dbid,uid,member}) {
+    checkPerson(session,dbid,uid)
+    if (typeof member!=='boolean') throw new Refused('Invalid request.')
+    const g=await regularServerGroup(session,group)
+    try { await (member ? addClientToServerGroup : removeClientFromServerGroup)(session.client,g.id,BigInt(dbid),options(session)) }
+    catch (err) {
+      if (member && err?.code===ErrorCode.PermissionDuplicateEntry) throw new Refused('They are already in this group.')
+      if (!member && err?.code===ErrorCode.DatabaseEmptyResult) throw new Refused('They are not in this group.')
+      throw new Refused(denied(err,'Changing group members',member ? 'i_group_member_add_power' : 'i_group_member_remove_power'),{cause:err})
+    }
+    return {member}
   },
 
   // ---- Server information, and the name and welcome message.
@@ -285,12 +355,23 @@ const operations={
     try { await editServer(session.client,settings,options(session)) }
     catch (err) {
       const need=[settings.virtualserver_name!==undefined && 'b_virtualserver_modify_name',settings.virtualserver_welcomemessage!==undefined && 'b_virtualserver_modify_welcomemessage'].filter(Boolean).join(' and ')
-      throw new Refused(denied(err,'Changing server settings',need))
+      throw new Refused(denied(err,'Changing server settings',need),{cause:err})
     }
     return {changed:Object.keys(settings).map(k=>k==='virtualserver_name'?'name':'welcome')}
   },
 }
 
+function checkPerson(session,dbid,uid) {
+  if (!idText(dbid) || typeof uid!=='string' || !UID.test(uid) || directorySeen.get(session)?.get(dbid)!==uid) throw new Refused('Choose someone from the list again.')
+}
+// Check the current list: a copied/renamed group may not be in the join view.
+async function regularServerGroup(session,id) {
+  if (!idText(id)) throw new Refused('Invalid group.')
+  const g=(await listServerGroups(session.client,options(session))).find(group=>String(group.id)===id)
+  if (!g) throw new Refused('This group no longer exists.')
+  if (g.type!==GroupType.Regular) throw new Refused('Only regular groups can be changed here.')
+  return g
+}
 // Channels as the page may name them for keys and invites.
 function channelList(session) {
   const v=session.client.view, out=[]
@@ -298,7 +379,7 @@ function channelList(session) {
   visit(v.children(),0)
   return out
 }
-const CHANGES={unban:'change',banUID:'change',addPrivilegeKey:'keyChange',deletePrivilegeKey:'keyChange',addTempPassword:'tempChange',deleteTempPassword:'tempChange'}
+const CHANGES={copyGroup:'groupChange',renameGroup:'groupChange',deleteGroup:'groupChange',groupMember:'groupChange',unban:'change',banUID:'change',addPrivilegeKey:'keyChange',deletePrivilegeKey:'keyChange',addTempPassword:'tempChange',deleteTempPassword:'tempChange'}
 
 export async function administer(session,arg) {
   if (!session?.live) return {error:'Not connected.'}
@@ -310,6 +391,6 @@ export async function administer(session,arg) {
   if (mine.has(key)) return {error:'Still working on the previous request.'}
   mine.add(key)
   try { return {value:await run(session,arg)} }
-  catch (err) { return {error:err instanceof Refused ? err.message : explain(err)} }
+  catch (err) { const detail=refusalDetail(session,err); return {error:err instanceof Refused ? err.message : explain(err,session),...(detail && {detail})} }
   finally { mine.delete(key) }
 }

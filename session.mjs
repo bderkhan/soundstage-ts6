@@ -1,5 +1,5 @@
-import { Client, subscribeAllChannels, MAX_VOICE_FRAME_SIZE } from '@honeybbq/teamspeak/client'
-import { ErrorCode, Reason, floodWaitMs, getClientConnectionInfo, getClientProperties, moveClient, sendChannelMessage, sendChatComposing, sendPrivateMessage, sendServerMessage, updateClient } from '@honeybbq/teamspeak'
+import { Client, subscribeAllChannels, subscribeChannel, unsubscribeChannel, GroupWhisperType, GroupWhisperScope, MAX_VOICE_FRAME_SIZE } from '@honeybbq/teamspeak/client'
+import { ErrorCode, Reason, floodWaitMs, getClientConnectionInfo, getClientProperties, getClientUIDByID, moveClient, sendChannelMessage, sendChatComposing, sendPrivateMessage, sendServerMessage, updateClient } from '@honeybbq/teamspeak'
 import { createHash, randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createStreamAdapter } from './streams.mjs'
@@ -76,6 +76,14 @@ export function connectCause(err) {
   if (err?.name === 'AbortError') return {cause:'cancelled'}
   return {cause:'unknown'}
 }
+// Group radio (sendGroupWhisper): who and where, as the page names them.
+// Measured on TeamSpeak 6.0.0-beta15: every
+// type and scope here routes exactly as named and bystanders hear nothing.
+// Hidden DM peers kept at most (oldest out first).
+const HIDDEN_PEERS = 64
+const GROUP_TYPES = {server:GroupWhisperType.ServerGroup, channel:GroupWhisperType.ChannelGroup, commander:GroupWhisperType.ChannelCommander, everyone:GroupWhisperType.AllClients}
+const GROUP_SCOPES = {all:GroupWhisperScope.AllChannels, current:GroupWhisperScope.CurrentChannel, parent:GroupWhisperScope.ParentChannel,
+  parents:GroupWhisperScope.AllParentChannels, family:GroupWhisperScope.ChannelFamily, complete:GroupWhisperScope.CompleteChannelFamily, sub:GroupWhisperScope.Subchannels}
 // Server-supplied text for the renderer: a string, capped, NUL-free.
 function clean(value, max) { return typeof value === 'string' ? value.replace(/\0/g, '').slice(0, max) : '' }
 // Icon ids are unsigned 32-bit; the protocol may carry them signed. 0 = none.
@@ -146,6 +154,12 @@ export class Session {
     // Optional main-process hook (AI runtime): clid -> this app's own companion.
     this.isOwnCompanion = undefined
     this.groupTableHash = ''
+    // Rooms whose people this client can see (channelSubscribed, plus every
+    // room it joined or moved into). Rooms the user chose to hide are in
+    // `hidden`; any other room is unknown: the server skipped it (subscribe
+    // power) and said nothing, so it must never read as empty.
+    this.subscribed = new Set()
+    this.hidden = new Set()
   }
   // Main process only. Never send the result to a renderer or log it.
   secrets() {
@@ -202,9 +216,16 @@ export class Session {
     }
     c.on('clientChatComposing', typing(false))
     c.on('clientChatClosed', typing(true))
+    // Which rooms' people are known (see this.subscribed). Joining or moving
+    // into a room subscribes it without an event; leaving keeps it.
+    c.on('channelSubscribed', ({channelID}) => { this.subscribed.add(String(channelID)); this.hidden.delete(String(channelID)) })
+    c.on('channelUnsubscribed', ({channelID}) => this.subscribed.delete(String(channelID)))
+    c.on('channelDeleted', ({channelID}) => { this.subscribed.delete(String(channelID)); this.hidden.delete(String(channelID)) })
+    c.on('clientMoved', ({clientID, targetChannelID}) => { if (clientID === c.clientID) { this.subscribed.add(String(targetChannelID)); this.hidden.delete(String(targetChannelID)) } })
     watchModeration(this)
     await c.connect({signal})
     await c.view.whenReady({signal})
+    this.subscribed.add(String(c.channelID))
     // Host message mode 3 (ModalQuit): leave before anything is set up, so
     // the session never goes live, never unmutes and sends no voice.
     if (c.serverCapabilities?.hostMessageMode === 3) {
@@ -240,7 +261,21 @@ export class Session {
           icon:iconId(ch.iconID), neededTalkPower:Number.isFinite(ch.neededTalkPower) ? ch.neededTalkPower : undefined,
           maxClients:Number.isInteger(ch.maxClients) ? ch.maxClients : undefined,
           maxUnlimited:typeof ch.isMaxClientsUnlimited === 'boolean' ? ch.isMaxClientsUnlimited : undefined,
-          isDefault:ch.isDefault === true, lifetime:ch.isPermanent ? 'permanent' : ch.isSemiPermanent ? 'semi' : 'temporary'})
+          isDefault:ch.isDefault === true, lifetime:ch.isPermanent ? 'permanent' : ch.isSemiPermanent ? 'semi' : 'temporary',
+          // Wave 031 room facts (every client gets them on beta15). parent +
+          // order: sibling order for reordering (order = the sibling before it).
+          parent:String(ch.parentID ?? 0n), order:String(ch.order ?? 0n),
+          quality:Number.isInteger(ch.codecQuality) ? ch.codecQuality : undefined,
+          unencrypted:typeof ch.isUnencrypted === 'boolean' ? ch.isUnencrypted : undefined,
+          silenced:typeof ch.isForcedSilence === 'boolean' ? ch.isForcedSilence : undefined,
+          familyMax:Number.isInteger(ch.maxFamilyClients) ? ch.maxFamilyClients : undefined,
+          familyUnlimited:typeof ch.isMaxFamilyClientsUnlimited === 'boolean' ? ch.isMaxFamilyClientsUnlimited : undefined,
+          familyInherited:typeof ch.isMaxFamilyClientsInherited === 'boolean' ? ch.isMaxFamilyClientsInherited : undefined,
+          deleteDelay:Number.isFinite(ch.deleteDelayMs) && ch.deleteDelayMs > 0 ? Math.round(ch.deleteDelayMs / 1000) : undefined,
+          phonetic:clean(ch.namePhonetic, 64),
+          // 'known': people in it are listed; 'hidden': you chose not to see
+          // them; 'unknown': the server didn't let you (never "empty").
+          roster:this.subscribed.has(String(ch.id)) ? 'known' : this.hidden.has(String(ch.id)) ? 'hidden' : 'unknown'})
         if (depth < 32) visit(v.children(ch.id), depth+1)
       }
     }
@@ -251,13 +286,25 @@ export class Session {
     // or whisper targets. Our own entry always stays.
     const voice = p => p.type === 0 || p.id === c.clientID
     // Numeric client IDs can be reused. Bind each DM to this particular roster entry.
-    for (const id of this.recipients.keys()) { const p = v.client(id); if (!p || !voice(p)) this.recipients.delete(id) }
+    // Someone who drops out of view WITHOUT a clientLeave went out of view with
+    // a room you (or the server) don't show (beta15: unsubscribing sends no
+    // leave). They stay a DM peer with the same ref, marked hidden, until a
+    // leave, a mismatch on reappearing, or a send that finds them gone (send
+    // checks their UID with the server first: a client id can be reused).
+    for (const [id, r] of this.recipients) {
+      const p = v.client(id)
+      if (p && !voice(p)) this.recipients.delete(id)
+      else if (!p && !r.hidden) r.hidden = Date.now()
+    }
+    const hidden = [...this.recipients].filter(([, r]) => r.hidden).sort((a, b) => a[1].hidden - b[1].hidden)
+    for (const [id] of hidden.slice(0, Math.max(0, hidden.length - HIDDEN_PEERS))) this.recipients.delete(id)
     const people = Array.from(v.clients.values()).filter(voice).map(p => {
       let recipient=this.recipients.get(p.id)
       if (!recipient || recipient.uid!==p.uid || recipient.name!==p.nickname) {
         recipient={uid:p.uid, name:p.nickname, ref:randomUUID()}
         this.recipients.set(p.id,recipient)
       }
+      recipient.hidden = 0
       // uid: the member's public TeamSpeak identity (never a key); the
       // renderer keys per-user volume to it, not to the reusable numeric id.
       return {id:p.id, ref:recipient.ref, uid:typeof p.uid==='string' ? p.uid.slice(0,64) : '', name:p.nickname, channel:String(p.channelID), muted:p.isInputMuted, deaf:p.isOutputMuted,
@@ -281,7 +328,10 @@ export class Session {
         // AI participants: announced by meta data; ownAi only from main's hook.
         ai:typeof p.metaData === 'string' && p.metaData.includes(AI_MARKER), ownAi:this.ownCompanion(p.id)}
     })
-    const state = {server:v.server.name, version:c.serverCapabilities.version, self:c.clientID, channel:String(c.channelID), channels, people, ping:c.roundTrip?.meanMs,
+    // DM peers out of your view (see above): a DM with them stays open and
+    // can still be written; the page says "Not in your view".
+    const dmPeers = [...this.recipients].filter(([, r]) => r.hidden).map(([id, r]) => ({id, ref:r.ref, uid:typeof r.uid==='string' ? r.uid.slice(0,64) : '', name:r.name, hidden:true}))
+    const state = {server:v.server.name, version:c.serverCapabilities.version, self:c.clientID, channel:String(c.channelID), channels, people, dmPeers, ping:c.roundTrip?.meanMs,
       // This connection: Browse (sound off) or in voice.
       browsing:this.browsing,
       // {known, admin}: your server-level rights as the server pushes them (moderation.mjs watchRights).
@@ -337,12 +387,17 @@ export class Session {
       if (arg.room === String(c.channelID)) return sendChannelMessage(c,arg.text,{onSent})
       if (arg.room === 'server') return sendServerMessage(c,arg.text,{onSent})
       const id = this.bound(arg)
-      if (id !== undefined) { this.composed?.delete(id); return sendPrivateMessage(c,id,arg.text,{onSent}) }
+      if (id !== undefined) {
+        if (!c.view.client(id)) await this.confirmHidden(id)
+        this.composed?.delete(id); return sendPrivateMessage(c,id,arg.text,{onSent})
+      }
     }
     // Typing notice to a live DM recipient; at most one per 3 s each.
     if (kind === 'composing') {
       const id = this.bound(arg), now = Date.now()
       if (id === undefined) throw Error('Invalid request')
+      // No typing notices to a peer out of view (each would cost a UID check).
+      if (!c.view.client(id)) return
       if (now - (this.composed?.get(id) ?? -Infinity) < 3000) return
       ;(this.composed ??= new Map()).set(id, now)
       return sendChatComposing(c,id)
@@ -417,7 +472,7 @@ export class Session {
       if (!this.txHold) {
         if (this.whispering && !this.muted && !this.deaf) {
           const t = this.whisperTargets(this.whisperTo)
-          if (t.clients.length || t.channels.length) this.whisperFrame(new Uint8Array(), t)
+          if (t.group || t.clients.length || t.channels.length) this.whisperFrame(new Uint8Array(), t)
         }
         this.send(new Uint8Array())
       }
@@ -513,6 +568,48 @@ export class Session {
       }
       return
     }
+    // Show or hide the people in a room (channelsubscribe / channelunsubscribe).
+    // Hiding is quiet: the server sends no leave for them, and a DM with
+    // someone in that room keeps working. Your own room is always shown.
+    // Refused (subscribe power, beta15 2568 perm 146) = the server keeps that
+    // room's people unknown to you; nothing changes here.
+    if (kind === 'roster' && typeof arg?.channel === 'string' && /^\d{1,20}$/.test(arg.channel) && typeof arg.show === 'boolean') {
+      const id = BigInt(arg.channel)
+      if (!c.view.channel(id)) throw Error('Invalid request')
+      if (!arg.show && id === c.channelID) throw Object.assign(Error('Own room'), {roster:'You’re in this room, so its people always show.'})
+      const signal = this.abort.signal
+      const run = () => (arg.show ? subscribeChannel : unsubscribeChannel)(c, id, {signal})
+      try { await run() } catch (error) {
+        const wait = floodWaitMs(error)
+        if (wait !== undefined && wait <= 6000) { await delay(wait + FLOOD_MARGIN, undefined, {signal}); if (!this.live) throw Error('Offline'); await run() }
+        else {
+          if (error?.code === 2568) error.roster = 'This server doesn’t show you who is in that room.'
+          throw error
+        }
+      }
+      if (arg.show) { this.hidden.delete(arg.channel); this.subscribed.add(arg.channel) }
+      else { this.subscribed.delete(arg.channel); this.hidden.add(arg.channel) }
+      if (this.live) this.snapshot()
+      return
+    }
+    // Your own Channel Commander flag (clientupdate client_is_channel_commander).
+    // beta15: needs b_client_use_channel_commander (guests don't have it, 2568);
+    // nobody can set it for someone else; if the right is taken away while it
+    // is on, it stays on until you reconnect (and can't be cleared, 2568).
+    if (kind === 'commander' && typeof arg?.on === 'boolean') {
+      const signal = this.abort.signal
+      try { await updateClient(c, {isChannelCommander:arg.on}, {signal}) } catch (error) {
+        const wait = floodWaitMs(error)
+        if (wait === undefined || wait > 6000) {
+          if (error?.code === 2568) error.commander = arg.on ? 'This server doesn’t let you be Channel Commander.' : 'You can’t turn Commander off here any more. It clears when you reconnect.'
+          throw error
+        }
+        await delay(wait + FLOOD_MARGIN, undefined, {signal})
+        if (!this.live) throw Error('Offline')
+        await updateClient(c, {isChannelCommander:arg.on}, {signal})
+      }
+      return
+    }
     // On demand only: the renderer asks while its Connection Info popover is open.
     if (kind === 'connectionInfo') {
       // Beta15 answers getconnectioninfo about yourself with loss and idle time
@@ -563,6 +660,23 @@ export class Session {
     if (typeof room !== 'string' || !/^dm:\d+$/.test(room)) return
     const id = Number(room.slice(3)), current=this.client.view.client(id), recipient=this.recipients.get(id)
     if (current && recipient && recipient.ref===ref && recipient.uid===current.uid && recipient.name===current.nickname) return id
+    // Out of view: the same roster entry, still to be confirmed (confirmHidden).
+    if (!current && recipient?.hidden && recipient.ref===ref) return id
+  }
+  // A hidden DM peer is still the same person: the server's UID for that
+  // client id must equal the one bound to the thread. Otherwise the peer is
+  // dropped and the send refused as "left the server" (code 512).
+  async confirmHidden(id) {
+    const recipient=this.recipients.get(id)
+    if (this.client.view.client(id)) return
+    let uid
+    try { uid=await getClientUIDByID(this.client,id,{signal:this.abort.signal,timeoutMs:6000}) }
+    catch (error) { if (floodWaitMs(error)!==undefined) throw error; uid=undefined }
+    if (!recipient || !uid || String(uid)!==recipient.uid) {
+      this.recipients.delete(id)
+      if (this.live) this.snapshot()
+      throw Object.assign(Error('Gone'),{code:ErrorCode.ClientInvalidID})
+    }
   }
   send(bytes) {
     if (bytes instanceof Uint8Array && bytes.length > MAX_VOICE_FRAME_SIZE) { this.droppedVoiceFrames++; return }
@@ -582,6 +696,21 @@ export class Session {
   whisperTargets(list) {
     const c=this.client, v=c.view, clients=[], channels=[]
     if (!list || typeof list !== 'object') return {clients, channels}
+    // Group radio: one group target instead of people and rooms. A server or
+    // channel group must still exist on this server; the server decides who
+    // is in it at each frame (it never tells us who was reached).
+    const g=list.group
+    if (g && typeof g === 'object') {
+      const type=GROUP_TYPES[g.type], scope=GROUP_SCOPES[g.scope]
+      if (type === undefined || scope === undefined) return {clients, channels}
+      if (g.type === 'server' || g.type === 'channel') {
+        const id=typeof g.id === 'string' && /^\d{1,20}$/.test(g.id) ? BigInt(g.id) : undefined
+        const groups=g.type === 'server' ? v.serverGroups : v.channelGroups
+        if (id === undefined || !groups?.get?.(id)) return {clients, channels}
+        return {clients, channels, group:{type, scope, group:id}}
+      }
+      return {clients, channels, group:{type, scope}}
+    }
     for (const t of Array.isArray(list.clients) ? list.clients.slice(0,32) : []) {
       const id=t?.id, recipient=Number.isInteger(id) && this.recipients.get(id), current=recipient && v.client(id)
       if (id!==c.clientID && current && typeof t.ref==='string' && recipient.ref===t.ref && recipient.uid===current.uid && recipient.name===current.nickname && !clients.includes(id)) clients.push(id)
@@ -594,7 +723,7 @@ export class Session {
   // op: 'start' | 'stop'. Start answers the targets that are valid now.
   whisper(op, list) {
     if (!this.live) throw Error('Offline')
-    const t=this.whisperTargets(list), any=t.clients.length || t.channels.length
+    const t=this.whisperTargets(list), any=!!t.group || t.clients.length || t.channels.length
     if (op==='start') {
       if (this.browsing) throw Error('Not in voice')
       if (this.txHold) throw Error('Mic check')
@@ -605,6 +734,7 @@ export class Session {
       this.whispering=true
       this.whisperTo=list
       if (!any) throw Error('No whisper targets')
+      if (t.group) return {group:list.group}
       return {clients:t.clients, channels:t.channels.map(String)}
     }
     if (op==='stop') {
@@ -621,14 +751,15 @@ export class Session {
     if (!this.live || this.browsing || !this.whispering || this.muted || this.deaf || !(bytes instanceof Uint8Array)) return
     const t=this.whisperTargets(list)
     this.whisperTo=list
-    if (t.clients.length || t.channels.length) this.whisperFrame(bytes, t)
+    if (t.group || t.clients.length || t.channels.length) this.whisperFrame(bytes, t)
   }
   whisperFrame(bytes, targets) {
     if (this.txHold) return
     const c=this.client, codec=c.view.channel(c.channelID)?.codec
     // Frames are always Opus; a non-Opus home channel still whispers Opus voice.
     this.tx.whisper++
-    c.sendWhisper(bytes, targets, codec===5 ? 5 : 4)
+    if (targets.group) c.sendGroupWhisper(bytes, targets.group, codec===5 ? 5 : 4)
+    else c.sendWhisper(bytes, targets, codec===5 ? 5 : 4)
   }
   async close() {
     // Every owner stops with the session; the secrets go with it.

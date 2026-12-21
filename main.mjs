@@ -273,6 +273,9 @@ async function joinChannel(arg) {
   try { await s.action('join',{id,password}) }
   catch (err) {
     if (err?.code===781 && usedSaved) return {needPassword:true,refused:true}
+    // [w031] Full room (777) / full room + subrooms (778): said with the
+    // counts the server sent; {code} lets the page keep its own wording.
+    if (err?.code===777 || err?.code===778) return {error:fullRoom(s,id,err.code),code:err.code}
     throw err
   }
   if (typed && arg.remember===true && active===s) {
@@ -280,6 +283,17 @@ async function joinChannel(arg) {
     await passwords.rememberChannel(activeAddress,id,name,typed).catch(()=>{})
   }
   return null
+}
+// "Ranked is full (5 of 5)." / "The Ranked family is full (10 of 10)." (SPEC
+// w031 §4.1). Counts only when the server sent them; never guessed.
+function fullRoom(s,id,code) {
+  const ch=s.client.view.channel(BigInt(id)), name=String(ch?.name ?? 'That room').slice(0,64)
+  if (code===777) {
+    const n=[...s.client.view.clients.values()].filter(p=>p.channelID===ch?.id).length, max=ch?.maxClients
+    return Number.isInteger(max) && max>=0 ? `${name} is full (${n} of ${max}).` : `${name} is full.`
+  }
+  const max=ch?.maxFamilyClients, n=ch?.totalFamilyClients
+  return Number.isInteger(max) && max>=0 && Number.isInteger(n) ? `The ${name} family is full (${n} of ${max}).` : `${name} and its subrooms are full.`
 }
 const IDENTITY_GONE='The identity saved for this server was deleted. Choose another one for it, then join.'
 const BUSY='Still closing the last connection. Try again in a moment.'
@@ -348,6 +362,9 @@ function requestError(err,kind) {
     if (err?.message==='Mic check') return 'End the private mic check first, then unmute.'
     // Request to speak (session.mjs talkRequest): its own plain refusals.
     if (kind==='talkRequest' && typeof err?.talk==='string') return err.talk
+    // [w031] Plain words for show/hide room people and Channel Commander.
+    if (kind==='roster' && typeof err?.roster==='string') return err.roster
+    if (kind==='commander' && typeof err?.commander==='string') return err.commander
     // A connect while the last session is still closing (wave028 F1): never
     // reported as a network error. ui/servers.js BUSY has the same words.
     if (kind==='connect' && err?.message==='Busy') return BUSY
@@ -522,7 +539,7 @@ async function openWindow() {
   // [lane-hotkeys] Off until the page enables global keys and you connect;
   // on Wayland it also carries the tray's Mute/Deafen/Away shortcuts.
   hotkeys=installHotkeys({win,isLive:()=>!!active?.live,desktop,overlayHotkey:()=>overlay.hotkey(),
-    onPress:action=>{ if (action==='aiToggle') void aiRuntime?.toggleAll() }}) // [lane-ai] "Pause/Play my AI agents"
+    onPress:action=>{ if (action==='aiToggle') void aiRuntime?.toggleAll(); else if (action==='recToggle') recording?.pressed() }}) // [lane-ai] "Pause/Play my AI agents"
   provide('hotkeys',hotkeys.handle)
   const userData=app.getPath('userData')
   // [lane-E] Streamer-Safe Mode: content protection on every window (the

@@ -1,6 +1,9 @@
 import {createStreamEngine} from './streams.js'
 import {createTheater} from './theater.js'
 import {chooseSource} from './share.js'
+import {openYourStreams,closeYourStreams,addable,CAP} from './your-streams.js'
+import {openStreamSound,showSoundNote} from './sound-mix.js'
+import {tally} from './tally.js'
 import {createDetached} from './detached.js'
 import {createBrowserPopout} from './browser-popout.js'
 import './popout-toast.js'
@@ -56,7 +59,7 @@ function approveViewer({nickname,uid,signal}){
 // to a different channel. The stream engine alone owns tracks and peers.
 export function createCall(warn,refreshRoster){
   const life=new AbortController(), {signal}=life
-  const watching=new Set(), pending=new Map(), viewers=new Set()
+  const watching=new Set(), pending=new Map()
   // Native pop-outs: theirs is the same per-feed Retry and peer reading.
   const detached=createDetached({retry:id=>void retry(id),probe:id=>engine?.probe(id)})
   // Feeds that lost their connection stay on the wall and say so: lost or
@@ -64,7 +67,24 @@ export function createCall(warn,refreshRoster){
   // themselves. id -> {phase, timer}
   const held=new Map()
   const browser=createBrowserPopout(detached,warn)
-  let engine, localId, picking=false, rosterSignature
+  // Your own publications (Wave 031: beta15 lets one person publish several
+  // streams, each watched and stopped on its own; measured on beta15). At most a
+  // camera and one screen/window, or two screens/windows (ui/your-streams.js
+  // CAP). id -> {source, name, preview, viewers:Set}
+  const mine=new Map()
+  let engine, picking=false, rosterSignature
+  const ownSource=new Map() // publication id -> source kind, known at publish
+  // Your streams › Stream sound…: the live sound popover (ui/sound-mix.js)
+  // for your screen or window stream (a camera carries no app sound), over
+  // the Share button. published: id -> the MediaStream that was published.
+  const published=new Map()
+  let streamSound=(anchor=$('share'))=>{
+    const entry=[...mine.entries()].find(([,m])=>m.source!=='camera') ?? [...mine.entries()][0]
+    if(!entry) return
+    const [id,m]=entry, media=published.get(id) ?? m.preview
+    const what=m.source==='camera' ? 'Camera' : m.source==='window' ? 'Window' : 'Screen'
+    openStreamSound(anchor,{media,label:[what,m.name && m.name!==m.source ? m.name : ''].filter(Boolean).join(' · '),watching:m.viewers.size})
+  }
   const actions=new Map()
   // Stream audio follows the same confirmed speakers as voice.
   const theater=createTheater($('theater'),{
@@ -121,7 +141,7 @@ export function createCall(warn,refreshRoster){
     if(request) request.cancelled=true
     // A held feed may have no connection left to report its removal.
     if(held.has(id)){ pending.delete(id);drop(id);render();sync() }
-    const action=id===localId ? engine.stop(id) : engine.leave(id)
+    const action=mine.has(id) || ownSource.has(id) ? engine.stop(id) : engine.leave(id)
     action.catch(report)
   }
   async function watch(id){
@@ -139,7 +159,7 @@ export function createCall(warn,refreshRoster){
   // streamer decides on. Its tile keeps its place, volume and mute; the other
   // feeds keep playing. A refusal is said on the tile, with Retry again.
   async function retry(id){
-    if(signal.aborted || !engine || id===localId || pending.has(id)) return
+    if(signal.aborted || !engine || mine.has(id) || pending.has(id)) return
     const token={}
     pending.set(id,token);watching.delete(id)
     hold(id,'retrying');render();sync()
@@ -153,8 +173,9 @@ export function createCall(warn,refreshRoster){
   }
   function render(){
     if(signal.aborted) return
-    const live=engine?.list() ?? [], sharing=localId!=null
+    const live=engine?.list() ?? [], sharing=mine.size>0
     const list=$('catalog'), share=$('share')
+    const watchers=[...mine.values()].reduce((n,m)=>n+m.viewers.size,0)
     list.replaceChildren()
     actions.clear()
     for(const entry of live){
@@ -180,14 +201,31 @@ export function createCall(warn,refreshRoster){
     $('liveCount').title='Show live streams in your voice channel'
     $('stage').hidden=sharing || !!watching.size || !!held.size
     $('theater').hidden=!$('stage').hidden
-    $('stopShare').hidden=!sharing
-    $('stopShare').textContent=`Stop sharing · ${viewers.size} watching`
+    // One Stop per publication (the first is #stopShare, a second is made
+    // next to it): each names what it stops and who watches it.
+    const own=[...mine.entries()], stops=[$('stopShare'),...document.querySelectorAll('.stopShareMore')]
+    while(stops.length<own.length){ const b=document.createElement('button'); b.className='stopShareMore'; stops.at(-1).after(b); stops.push(b) }
+    stops.forEach((b,k)=>{
+      const entry=own[k]
+      b.hidden=!entry
+      if(!entry){ if(k) b.remove(); b.onclick=null; return }
+      const [id,m]=entry, what=m.source==='camera' ? 'camera' : m.source==='window' ? 'window' : 'screen'
+      b.textContent=own.length>1 ? `Stop ${what} · ${m.viewers.size} watching` : `Stop sharing · ${m.viewers.size} watching`
+      b.onclick=()=>stop(id)
+    })
+    // While live, Share opens Your streams (each stream, its Stop, adding a
+    // second one); with nothing live it opens the picker as before.
     share.disabled=!engine?.supported || picking
     share.classList.toggle('live',sharing)
-    tip(share,sharing ? {name:'Stop sharing',what:`${viewers.size} watching. Stops your stream for everyone.`}
+    share.setAttribute('aria-haspopup',sharing ? 'menu' : 'dialog')
+    const what=[...mine.values()].map(m=>m.source==='camera' ? 'camera' : m.source==='window' ? 'window' : 'screen')
+    tip(share,sharing ? {name:'Your streams',what:`${what.join(' and ').replace(/^./,c=>c.toUpperCase())} ${what.length>1?'are':'is'} live · ${watchers} watching. Add another, or stop one.`}
       : engine?.supported ? {name:'Share your screen',what:`Pick a screen, window or camera. ${document.getElementById('title')?.textContent?.trim() || 'Your channel'} can watch.`}
       : {name:'Share your screen',what:'Streaming isn’t available here.'})
-    glyph(share,'share',sharing?'Stop sharing':picking?'Choosing source…':engine?.supported?'Share screen, window or camera':'Streaming unavailable')
+    glyph(share,'share',sharing?'Your streams':picking?'Choosing source…':engine?.supported?'Share screen, window or camera':'Streaming unavailable')
+    // Header rack: red while you broadcast (D2); Live / Live 2.
+    tally.set('share',sharing ? {tone:'rec',text:mine.size>1 ? `Live ${mine.size}` : 'Live',short:'Live',icon:'share',
+      label:`Your streams: ${mine.size} live, ${watchers} watching`,title:'Your streams',action:e=>menu(e.currentTarget)} : null)
     const signature=JSON.stringify([...actions.values()].map(({entry,action})=>[entry.id,entry.clientId,action,entry.name]))
     if(engine && signature!==rosterSignature){rosterSignature=signature;refreshRoster()}
   }
@@ -198,14 +236,14 @@ export function createCall(warn,refreshRoster){
     if(type==='feed'){
       const entry=engine.list().find(item=>item.id===id)
       pending.delete(id);unhold(id)
-      if(local) localId=id
+      if(local) mine.set(id,{source:ownSource.get(id) ?? entry?.source,name:entry?.name,preview:media,viewers:mine.get(id)?.viewers ?? new Set()})
       else watching.add(id)
       // A local preview must never play captured audio back to the device.
       const stream=local?new MediaStream(media.getVideoTracks()):media
       const name=`${local?'You':entry?.nickname || 'Live'} · ${entry?.name || entry?.source || 'Stream'}`
       theater.addStream({id,name,stream,local,muted:local || watching.size>1})
     }else if(type==='removed'){
-      if(localId===id){localId=undefined;viewers.clear()}
+      mine.delete(id); ownSource.delete(id); published.delete(id)
       const open=watching.delete(id) || held.has(id)
       if(reason==='retry') return
       pending.delete(id)
@@ -216,32 +254,55 @@ export function createCall(warn,refreshRoster){
       const over=[...held.keys()].filter(key=>held.get(key).phase==='lost' && !listed(key))
       for(const key of over) hold(key,'ended')
       if(over.length) sync()
-    }else if(type==='peer' && id===localId){
-      if(event.state==='connected') viewers.add(clientId)
-      else viewers.delete(clientId)
+    }else if(type==='peer' && mine.has(id)){
+      if(event.state==='connected') mine.get(id).viewers.add(clientId)
+      else mine.get(id).viewers.delete(clientId)
     }
     render()
     if(type==='feed' || type==='removed') sync()
   }
-  async function share(){
-    if(localId!=null) return stop(localId)
+  function menu(anchor=$('share')){
+    if(!mine.size) return
+    openYourStreams({anchor,
+      streams:[...mine.entries()].map(([id,m])=>{
+        const s=m.preview?.getVideoTracks()[0]?.getSettings?.() ?? {}
+        return {id,source:m.source,name:m.name && m.name!==m.source ? m.name : '',preview:m.preview,watching:m.viewers.size,
+          quality:s.height ? `${s.height}p${s.frameRate ? Math.round(s.frameRate) : ''}` : ''}
+      }),
+      onStop:id=>stop(id),
+      onStopAll:()=>{ for(const id of [...mine.keys()]) stop(id) },
+      onAdd:kinds=>share(kinds),
+      onSound:streamSound ? ()=>streamSound() : undefined})
+  }
+  async function share(only){
     if(picking || !engine?.supported) return
+    // Live already: the button opens Your streams; adding comes from there
+    // with the kinds that may go next to what is live (cap CAP).
+    if(!Array.isArray(only) && mine.size) return menu()
+    const allowed=addable([...mine.values()].map(m=>m.source))
+    if(Array.isArray(allowed) && !allowed.length) return warn(`You’re already streaming ${CAP} things. Stop one to add another.`)
+    if(Array.isArray(only) && allowed) only=only.filter(k=>allowed.includes(k))
+    else only=allowed
     picking=true;render()
     let selection
     try {
-      selection=await chooseSource(signal,warn)
+      selection=await chooseSource(signal,warn,{only,onSoundNote:showSoundNote})
       if(!selection) return
       if(signal.aborted){selection.media.getTracks().forEach(t=>t.stop());return}
       // encoding: the chosen quality preset's sender hints (ui/stream-presets.js).
       const {media,name,source,encoding}=selection
-      await engine.publish(media,{name,source,encoding})
+      // A second capture of the same kind is refused before publishing.
+      if(only && !only.includes(source)){ media.getTracks().forEach(t=>t.stop()); return }
+      const id=await engine.publish(media,{name,source,encoding})
+      published.set(id,media)
+      ownSource.set(id,source)
+      if(mine.has(id)) mine.get(id).source=source
     }catch(error){
       selection?.media.getTracks().forEach(t=>t.stop())
       if(error.name!=='AbortError') report(error)
     }finally{picking=false;render()}
   }
-  $('share').onclick=share
-  $('stopShare').onclick=()=>stop(localId)
+  $('share').onclick=()=>share()
   render()
   createStreamEngine(bridge,{onEvent,approveViewer}).then(value=>{
     if(signal.aborted) return value.dispose()
@@ -268,7 +329,7 @@ export function createCall(warn,refreshRoster){
     if(theater.selection().spotlightId===null) return false
     theater.setSpotlight(null);return true
   }
-  return {shortcuts,streamsOf,unpin,setDeaf:theater.setDeaf,duck:theater.duck,spotlightTrack:theater.spotlightTrack,onSpotlightChange:theater.onSpotlightChange,destroy(){
+  return {shortcuts,streamsOf,unpin,setStreamSound:fn=>{ streamSound=typeof fn==="function" ? fn : null },setDeaf:theater.setDeaf,duck:theater.duck,spotlightTrack:theater.spotlightTrack,onSpotlightChange:theater.onSpotlightChange,destroy(){
     life.abort()
     for(const id of [...held.keys()]) unhold(id)
     browser.reset()
@@ -277,5 +338,7 @@ export function createCall(warn,refreshRoster){
     $('share').onclick=$('stopShare').onclick=null
     $('catalog').replaceChildren()
     $('stopShare').hidden=$('liveCount').hidden=true
+    for(const b of document.querySelectorAll('.stopShareMore')) b.remove()
+    closeYourStreams(); tally.set('share',null)
   }}
 }

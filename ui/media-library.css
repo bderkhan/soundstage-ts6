@@ -185,8 +185,9 @@ main.withFiles{--side:var(--ml-w)}
 .ml-result__acts{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap}
 .ml-result .oa-err{margin:0}
 .ml-result .oa-err .ic{margin-top:1px}
-#sideFiles>.oa-note{margin:8px 14px 0;flex:none}
-#sideFiles>.oa-note>div{display:grid;gap:2px}
+.ml-browse-tools{display:contents}
+.ml-browse-tools>.oa-note{margin:8px 14px 0;flex:none}
+.ml-browse-tools>.oa-note>div{display:grid;gap:2px}
 
 /* Drop card and upload password: above the list, unchanged behaviour. */
 .ml-drop{flex:none;display:grid;gap:8px;margin:10px 14px 0;padding:12px;border-radius:var(--oa-r-bug);background:var(--oa-s2);box-shadow:inset 0 0 0 1px var(--oa-edge)}
@@ -304,3 +305,93 @@ span.ml-crumb{padding:0 4px;color:var(--oa-ink);font-weight:700}
 .ml-state .ml-none__head+.oa-hint{margin:0;text-align:start}
 .ml-none__acts{display:flex;gap:6px;flex-wrap:wrap}
 @media (max-height:640px){.ml-find{height:30px}}
+
+/* Files · destinations, conflict review and stopped transfers (SPEC §5). */
+.fx-actions{display:flex;align-items:center;gap:6px;min-width:0}
+#sideFiles #mlNew{flex:none}
+#sideFiles .fx-actions .icon,#sideFiles .ml-foot .icon{width:16px;height:16px;flex:none}
+#sideFiles .ml-foot{flex-wrap:wrap;gap:6px;max-height:32%;overflow:auto}
+#sideFiles .ml-result{max-height:32%;overflow:auto}
+#sideFiles .ml-foot__acts{flex-wrap:wrap;flex:0 1 auto}
+#sideFiles .ml-foot .dn{flex-basis:100%}
+#sideFiles .ml-foot__msg{white-space:normal;overflow-wrap:anywhere}
+/* Keep Cancel at the same coordinates as the number of digits changes. */
+#sideFiles .ml-foot:has(.ml-upload-cancel){display:grid;grid-template-columns:minmax(0,1fr) auto auto}
+#sideFiles .ml-foot:has(.ml-upload-cancel) .ml-foot__msg{grid-column:1/3}
+#sideFiles .ml-foot:has(.ml-upload-cancel) .ml-foot__sz{font-size:14px}
+#sideFiles .ml-upload-cancel{grid-column:3;grid-row:1/3}
+#sideFiles .ml-slate.is-part .icon{color:var(--oa-attn-text);height:18px;width:18px}
+#sideFiles .ml-slate.is-part + .ml-name{grid-column:3/-1}
+#sideFiles .ml-slate.is-part + .ml-name .ml-meta{color:var(--oa-attn-text)}
+#sideFiles .ml-updest__who{overflow-wrap:anywhere;white-space:normal}
+#sideFiles .ml-updest{grid-template-columns:minmax(0,1fr)}
+#sideFiles .fx-actions .oa-btn--sm{padding:0 8px;gap:5px}
+#sideFiles .fx-actions #mlUpload{flex:0 1 auto}
+.fx-sheet{width:min(380px,calc(100vw - 32px));padding:16px 18px;gap:10px;overflow-wrap:anywhere;grid-template-columns:minmax(0,1fr)}
+.fx-sheet.fx-wide{width:min(460px,calc(100vw - 32px))}
+.fx-check-size{white-space:nowrap;font-variant-numeric:tabular-nums}
+.fx-body,.fx-review,.fx-error{display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
+.fx-body form{margin:0}
+.fx-body .oa-input input{all:unset;min-width:0;flex:1;color:var(--oa-ink);font:inherit}
+.fx-error:empty,.fx-review:empty{display:none}
+.fx-sheet .ml-dlg__acts .oa-btn{display:block;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fx-sheet .ml-dlg__acts .oa-btn:first-child{flex:none}
+.fx-options{display:grid;gap:6px;min-width:0}
+.fx-options label,.fx-all{display:flex;align-items:start;gap:9px;font-size:13.5px;line-height:1.4;color:var(--oa-ink);cursor:pointer}
+.fx-options label{padding:10px 12px;border-radius:var(--oa-r-ctl);box-shadow:inset 0 0 0 1px var(--oa-edge);background:var(--oa-s2)}
+.fx-options label:has(:checked){box-shadow:inset 0 0 0 2px var(--oa-ink)}
+.fx-sheet label{margin:0;font-weight:400}
+.fx-sheet label input:is([type=radio],[type=checkbox]){appearance:auto;flex:none;width:16px;height:16px;min-height:0;margin:1px 0 0;padding:0;accent-color:var(--oa-ink)}
+.fx-options b{font-weight:600}
+.fx-options small{display:block;color:var(--oa-ink3);font-size:12.5px;text-align:start;margin-top:2px}
+.fx-path{display:flex;align-items:center;gap:4px;flex-wrap:wrap;font-size:13px;color:var(--oa-ink2)}
+.fx-path span:last-child{color:var(--oa-ink);font-weight:600}
+.fx-path .icon{width:13px;height:13px;color:var(--oa-ink3)}
+.fx-tree{display:grid;gap:0;border-radius:var(--oa-r-ctl);box-shadow:inset 0 0 0 1px var(--oa-edge);padding:4px;max-height:220px;overflow:auto;grid-template-columns:minmax(0,1fr)}
+.fx-tree>button{display:flex;align-items:center;justify-content:start;gap:8px;min-height:32px;padding:0 8px;border-radius:var(--oa-r-bug);font-size:13.5px;min-width:0;background:none;color:var(--oa-ink);font-weight:500}
+.fx-tree>button .icon{width:15px;height:15px;color:var(--oa-ink3);flex:none}
+.fx-tree>button span{min-width:0;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+.fx-tree>button small{margin-left:auto;font-size:12px;color:var(--oa-ink3);white-space:nowrap}
+.fx-tree>button:enabled:hover{background:var(--oa-s3)}
+.fx-tree>button[aria-selected=true],.fx-tree>button[aria-selected=true]:hover{background:var(--oa-plate);color:var(--oa-plate-ink)}
+.fx-tree>button[aria-selected=true] :is(.icon,small){color:inherit}
+.fx-tree>button:disabled{color:var(--oa-ink3)}
+@media(max-height:640px){.fx-tree:has([aria-selected=true]){max-height:122px}.fx-sheet,.fx-review,.fx-body{gap:7px}.fx-options label{padding:7px 12px}}
+.xfer{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:3px 10px;align-items:center;padding:9px 12px;border-radius:var(--oa-r-ctl);background:var(--oa-s2);min-width:0;overflow-wrap:anywhere}
+.xfer>.icon{width:16px;height:16px;color:var(--oa-ink2)}
+.xfer>b{font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.xfer>em{font-style:normal;font-size:12px;color:var(--oa-ink3);font-variant-numeric:tabular-nums;white-space:nowrap}
+.xfer>.bar{grid-column:2/-1;height:4px;border-radius:2px;background:var(--oa-s4);position:relative}
+.xfer>.bar i{position:absolute;left:0;top:0;bottom:0;border-radius:2px;background:var(--oa-ink2)}
+/* Only the explanation scrolls. Each file keeps its name and actions in view. */
+.xfer.is-stop{grid-template-rows:auto auto minmax(0,1fr) auto;min-height:0}
+.xfer-detail{grid-column:2/-1;align-self:stretch;overflow:auto;font-size:12.5px;color:var(--oa-ink2);line-height:1.4}
+.xfer-detail .is-attn{color:var(--oa-attn-text);font-weight:500;margin-bottom:3px}
+.xfer>.act{grid-column:2/-1;display:flex;gap:6px;flex-wrap:wrap;margin-top:2px}
+.xfer.is-stop>.icon{color:var(--oa-attn-text)}
+.xfer.is-stop>.bar i{background:var(--oa-attn)}
+/* Reserve a file row and the recovery actions before allocating overflow
+   to the browser tools. Two stopped transfers share the available height. */
+#sideFiles:has(.xfer) .ml-browse-tools{display:block;overflow:auto}
+#sideFiles:has(.xfer) .ml-list:not([hidden]){min-height:53px}
+#sideFiles .fx-transfers{flex:0 1 auto;max-height:45%;overflow:auto;padding:8px 10px;display:grid;gap:6px;border-top:1px solid var(--oa-rule)}
+#sideFiles .fx-transfers:has(.is-stop){min-height:152px}
+#sideFiles .fx-transfers:has(.xfer + .xfer){flex:none;max-height:54%;grid-auto-rows:max-content}
+#sideFiles .fx-transfers:has(.xfer:nth-child(2):last-child){grid-auto-rows:minmax(0,1fr)}
+#sideFiles .fx-transfers[hidden]{display:none}
+#sideFiles .xfer .oa-btn--primary:hover{color:var(--oa-plate-ink)}
+#sideFiles:has(.xfer) .ml-asof{display:none}
+@media(max-height:640px){
+  #sideFiles:has(.xfer) :is(.ml-legend,.ml-meter){display:none}
+  #sideFiles:has(.xfer) .ml-space{padding-block:2px}
+  #sideFiles:has(.xfer) .ml-filter{gap:3px;padding-block:3px}
+  #sideFiles:has(.xfer) .ml-foot:has(.ml-foot__n){display:grid;grid-template-columns:1fr auto;gap:2px;padding-block:5px}
+  #sideFiles:has(.xfer) .ml-foot__n ~ .ml-foot__acts{grid-column:2;grid-row:1/3}
+  #sideFiles:has(.xfer) .ml-updest{padding-top:4px}
+  #sideFiles .fx-transfers{padding-block:4px}
+  #sideFiles .xfer{padding:5px 9px;column-gap:6px}
+  #sideFiles .xfer :is(.xfer-detail,.act){grid-column:1/-1}
+  #sideFiles .xfer .oa-btn--sm{padding:0 6px}
+  #sideFiles .fx-actions .oa-btn--sm{padding:0 6px}
+  #sideFiles #mlNew .icon{display:none}
+}

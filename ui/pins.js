@@ -27,8 +27,12 @@ import {tip} from './tooltip.js'
 
 const MAX=25, LABEL=40, TEXT=500, URL_MAX=2048, KEYS=5, KEY_W=32, ICON_PX=40, ICON_BYTES=8192, SOURCE_BYTES=4*1024*1024, SOURCE_PX=2048
 const STALE_MS=60000
+// Reopening within this window reuses the list (quick toggles cost no read).
+const REOPEN_MS=15000, FRESH_MS=3000
 
 function el(tag,cls='',text=''){ const n=document.createElement(tag); if(cls) n.className=cls; if(text) n.textContent=text; return n }
+// A box holding one element (el()'s text argument is text only).
+function wrap(cls,child){ const n=el('div',cls); n.append(child); return n }
 function button(cls,text='',label=''){ const b=el('button',cls,text); b.type='button'; if(label){ b.title=label; b.setAttribute('aria-label',label) } return b }
 const chars=s=>[...s].length
 const oneLine=s=>String(s ?? '').replace(/[\p{Cc}\p{Bidi_Control}\u2028\u2029]+/gu,' ').replace(/\s+/g,' ').trim()
@@ -208,7 +212,11 @@ export function createPins({api,$,warn,current,history,select,askLink}){
     const r=await api.pins('read',{scope:wire(s)}).catch(()=>({error:`${s.title} unavailable. Check your connection and try again.`}))
     if(lists.get(s.key)!==entry) return
     // A failed read never empties what was shown; it says why.
-    lists.set(s.key,r?.error ? {...entry,loading:false,loaded:Date.now(),error:r.error} : {...entry,pins:(r.pins ?? []).map(cleanPin).filter(Boolean),at:r.at,loading:false,loaded:Date.now(),error:''})
+    lists.set(s.key,r?.error ? {...entry,loading:false,loaded:Date.now(),error:r.error,blind:r.refused==='read',again:false,stale:false} : {...entry,pins:(r.pins ?? []).map(cleanPin).filter(Boolean),at:r.at,loading:false,loaded:Date.now(),error:'',blind:false,again:false,stale:false})
+    // Rights changed while this read was out: its answer may be stale.
+    // (The grant already cleared the old refusal on this entry; a refusal
+    // set since then is newer than the grant and stays.)
+    if(entry.again){ const l=lists.get(s.key); if(l.error) lists.set(s.key,{...l,loaded:0}); if(where()?.scopes.some(x=>x.key===s.key)) return void load(s,true) }
     paint()
   }
   api.pinsEvents?.(value=>{
@@ -327,8 +335,35 @@ export function createPins({api,$,warn,current,history,select,askLink}){
     for(const s of w.scopes) void load(s)
     return true
   }
-  let lastKey=''
+  let lastKey='', rightsSig=''
+  // A refusal is remembered only until your rights or groups change (the
+  // server pushes both): then every list may be tried again and is re-read.
+  function rightsChanged(){
+    const {state}=current()
+    const me=state?.people?.find(p=>p.id===state.self)
+    const sig=JSON.stringify([state?.rights ?? null,me?.groups ?? null,me?.cgroup ?? null])
+    if(sig===rightsSig) return
+    const first=!rightsSig
+    rightsSig=sig
+    if(first) return
+    // A refused write and a failed read (e.g. "You need file upload
+    // permission…") both may be stale now: read the shown lists again.
+    const again=new Set()
+    // A read still in flight was asked with the old rights: let it finish
+    // (two reads at once trip the server's flood limit), then read once more.
+    for(const [key,l] of lists){
+      // The old refusal is cleared on the entry itself (both reads spread it);
+      // a refusal that lands after this point still marks it again.
+      if(l.loading){ l.again=true; l.refused=false; continue }
+      if(l.refused || l.error){ lists.set(key,{...l,refused:false,loaded:0}); again.add(key) }
+      // A list that loaded may no longer be readable: it is read when the
+      // drawer next opens (not now, so a burst of rights pushes costs no reads).
+      else l.stale=true
+    }
+    for(const s of where()?.scopes ?? []) if(again.has(s.key)) void load(s,true)
+  }
   function paint(){
+    rightsChanged()
     const w=where()
     if(!place(w)) return
     // Rebuild the keys only when what they show changes.
@@ -357,7 +392,11 @@ export function createPins({api,$,warn,current,history,select,askLink}){
     pendingOpen=null
     draftKey=w?.key ?? ''
     render()
-    if(w) for(const s of w.scopes) void load(s)
+    // Opening is a fresh look: a list that failed, or one older than a short
+    // window, is read again. The server pushes nothing when only a room's
+    // file powers change, so a cached list could outlive the right to see it.
+    // (A stale list read in the last few seconds is current enough.)
+    if(w) for(const s of w.scopes){ const l=listOf(s), age=Date.now()-(l?.loaded || 0); void load(s,!!l?.error || (!!l?.stale && age>FRESH_MS) || age>REOPEN_MS) }
   })
   dropdown.addEventListener('toggle',e=>{
     const open=e.newState==='open'
@@ -438,7 +477,9 @@ export function createPins({api,$,warn,current,history,select,askLink}){
     const r=await api.pins('write',{scope:wire(s),change,...(image?{image}:{})}).catch(()=>({error:`${s.title} unavailable. Check your connection and try again.`}))
     const entry=lists.get(s.key) ?? {pins:[]}
     if(r?.error){
-      if(r.code===2568) lists.set(s.key,{...entry,refused:true})
+      // A read in flight keeps its entry (replacing it would drop that read
+      // and leave loading:true for good): mark the refusal on it instead.
+      if(r.code===2568){ if(entry.loading) entry.refused=true; else lists.set(s.key,{...entry,refused:true}) }
       if(r.code==='gone' || r.code==='changed') void load(s,true)
       return r
     }
@@ -471,7 +512,7 @@ export function createPins({api,$,warn,current,history,select,askLink}){
     const body=dropdown.querySelector('.pn-body'), scroll=body?.scrollTop ?? 0
     const focusRow=keep ? document.activeElement?.dataset?.row : null
     const w=where()
-    if(!w){ dropdown.replaceChildren(head('Pins',{root:true}),el('div','pn-edit',note('Open a channel to see its pins.'))); return }
+    if(!w){ dropdown.replaceChildren(head('Pins',{root:true}),wrap('pn-edit',note('Open a channel to see its pins.'))); return }
     const fn={list:renderList,add:renderAdd,link:renderForm,message:renderForm,choose:renderChoose,icon:renderIcon,menu:renderMenu,unpin:renderUnpin,saved:renderSaved}[view.name] ?? renderList
     fn(w)
     if(keep){
@@ -500,6 +541,14 @@ export function createPins({api,$,warn,current,history,select,askLink}){
       const pins=l?.pins ?? []
       if(!w.server && s.kind==='server' && !pins.length && !l?.error) continue
       if(both || (s.kind==='server' && !w.server)){ const g=el('div','pn-group'); g.append(el('span','',s.kind==='server' ? 'Server pins' : 'Channel pins'),el('small','',s.kind==='server' ? s.place : '')); body.append(g) }
+      // Not allowed to see them: no Retry (it re-reads by itself when your
+      // groups change and on reopening; retrying can't help).
+      if(l?.blind && !pins.length){
+        const box=el('div','pn-state')
+        box.append(el('strong','',s.kind==='server' ? 'Can’t see server pins' : 'Can’t see channel pins'),note(l.error))
+        body.append(box)
+        continue
+      }
       if(l?.error && !pins.length){
         const box=el('div','pn-state')
         const rest=l.error.startsWith(`${s.title} unavailable. `) ? l.error.slice(`${s.title} unavailable. `.length) : l.error
@@ -512,14 +561,15 @@ export function createPins({api,$,warn,current,history,select,askLink}){
     }
     const loading=groups.some(g=>!g.l?.loaded)
     if(!total && !groups.some(g=>g.l?.error)){
-      if(loading){ body.append(el('div','pn-state',note('Loading pins…'))) }
+      if(loading){ body.append(wrap('pn-state',note('Loading pins…'))) }
       else if(w.scopes.some(editor)){
         const box=el('div','pn-state'); box.append(el('strong','','No pins yet'),note(w.server ? 'Pin a message or link for this server.' : 'Pin a message or link for this channel.'))
         body.append(box,...addCommands(w))
-      } else body.append(el('div','pn-state',note('No pins yet. People with file upload permission can add pins.')))
+      } else body.append(wrap('pn-state',note('No pins yet. People with file upload permission can add pins.')))
     }
     // Nothing could be read: no Add (Retry is the action).
-    const down=groups.every(g=>g.l?.error && !g.l.pins?.length)
+    // Not allowed to see any shown list: no "View only" either (nothing is viewable).
+    const down=groups.every(g=>g.l?.error && !g.l.pins?.length) || (!total && groups.some(g=>g.l?.blind))
     const parts=[head(title,{root:true,after:down ? null : addButton(w)}),body]
     const scope=w.server ? 'server pins' : 'pins'
     if(total>=MAX && w.scopes.some(editor)) parts.push(el('div','pn-grip',`${total} ${scope} · Unpin one to add another.`))
@@ -578,7 +628,7 @@ export function createPins({api,$,warn,current,history,select,askLink}){
   function renderChoose(w){
     const list=(history(w.room) ?? []).filter(m=>typeof m.text==='string' && m.text.trim()).slice(-60).reverse()
     const body=el('div','pn-body')
-    if(!list.length) body.append(el('div','pn-state',note('No messages in this session yet. Only messages received while connected can be pinned.')))
+    if(!list.length) body.append(wrap('pn-state',note('No messages in this session yet. Only messages received while connected can be pinned.')))
     for(const m of list){
       const b=button('pn-item pn-msg'); b.dataset.row='m'+m.seq
       const t=el('span','pn-txt'); t.append(el('b','',`${oneLine(m.author)} · ${when(m.at)}`),el('small','',oneLine(m.text)))
@@ -851,7 +901,7 @@ export function createPins({api,$,warn,current,history,select,askLink}){
     canPin(){ const w=where(); return !!w && w.scopes.some(canTry) },
     pinMessage(m){ const w=where(); if(w) openAt({name:'message',msg:m,...defaults(w)}) },
     // New connection: lists, icons and jump references start over.
-    reset(){ lists.clear(); icons.clear(); localRefs.clear(); conn=Math.random().toString(36).slice(2); keySig=''; lastKey=''; stack=[]; view={name:'list'}; draftKey=''
+    reset(){ lists.clear(); icons.clear(); localRefs.clear(); conn=Math.random().toString(36).slice(2); keySig=''; lastKey=''; rightsSig=''; stack=[]; view={name:'list'}; draftKey=''
       if(dropdown.matches(':popover-open')) dropdown.hidePopover(); bar.hidden=true; backTo.hidden=true },
     get open(){ return dropdown.matches(':popover-open') },
   }

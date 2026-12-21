@@ -67,8 +67,8 @@ export function createWhisper({api,warn,activity,voice,state,pttCode=()=>'Contro
     const first=sets.list.find(s=>s.bind && physical(s.bind)===physical(b))
     return first!==set ? `${hotkeys.label(b)} is already ${first.name}. Choose another key.` : ''
   }
-  // {name, targets, count, why}: count is the different people who hear it
-  // right now (in voice, not deafened); why says what's wrong when it is 0.
+  // Direct counts exclude deafened people; radio counts everyone matching
+  // in voice, including deafened people. Neither is a delivery receipt.
   function destination(key){
     const s=state()
     if(key==='list'){
@@ -80,6 +80,7 @@ export function createWhisper({api,warn,activity,voice,state,pttCode=()=>'Contro
     const set=setOf(key)
     if(!set) return {name:'Whisper set',to:'',targets:NOBODY,count:0,why:'No whisper set uses this key on this server'}
     const r=resolveSet(set,s), gone=missing(r)
+    if(r.radio) return {...r,name:set.name,to:r.route,key:set.bind?hotkeys.label(set.bind):''}
     return {name:set.name,to:set.name,targets:r.targets,count:r.count,
       why:set.members.length+set.rooms.length ? `Nobody in ${set.name} can hear you${gone?': '+gone:' right now'}` : `${set.name} has nobody in it yet`}
   }
@@ -113,6 +114,7 @@ export function createWhisper({api,warn,activity,voice,state,pttCode=()=>'Contro
     // SPEC 1.6: the list alone, or the sets (one line each) when this server has any.
     const words=found.length ? {name:'Whisper sets',what:[...lines,`Whisper list (${keyName(code)}): ${who}.`,'Click to edit.'].join('\n')}
       : {name:'Whisper',key:keyName(code),what:`Hold the key to talk only to your whisper list (${who}). Click to edit the list.`}
+    normalTip=words
     for(const b of [button,$('callWhisper')].filter(Boolean)){
       b.setAttribute('aria-label',[label,...lines].join('. ')); b.dataset.count=n||''
       tip(b,words)
@@ -197,13 +199,16 @@ export function createWhisper({api,warn,activity,voice,state,pttCode=()=>'Contro
     const v=voice(), s=state()
     if(!s) return
     resume?.(); resume=null
-    const to=destination(key), mine=held={key,turn:++turn,phase:'start',name:to.name,to:to.to,count:0}
+    const to=destination(key), mine=held={key,turn:++turn,phase:'start',name:to.name,to:to.to,count:to.count,radio:to.radio?to:null}
     // Browse sends no voice at all: nothing to close, nothing to hold.
     if(s.browsing){ held=null; return warn('Join voice to whisper.') }
     // Sent in the same turn as the key press, so the room is closed from here.
-    const answer=closeRoom(to.count?to.targets:NOBODY)
+    const answer=closeRoom(to.count || to.partial ? to.targets : NOBODY)
     if(!v || v.muted || v.deaf || !v.live || !v.ready) return block('Unmute your microphone to whisper')
-    if(!to.count) return block(to.why)
+    if(!to.count && !to.partial){
+      if(to.radio) warn(`${to.why}. Nobody will hear this radio right now.`)
+      return block(to.why)
+    }
     show()
     const result=await answer
     if(held!==mine) return
@@ -246,8 +251,10 @@ export function createWhisper({api,warn,activity,voice,state,pttCode=()=>'Contro
   function refresh(){
     if(!held || held.phase==='blocked') return
     const to=destination(held.key)
-    Object.assign(held,{name:to.name,to:to.to,count:to.count})
-    if(!to.count) return block(to.why)
+    // Never widen or replace a radio rule under a held key.
+    if(JSON.stringify(held.radio?.targets.group)!==JSON.stringify(to.targets.group)) return block('Radio changed. Release and press again')
+    Object.assign(held,{name:to.name,to:to.to,count:to.count,radio:to.radio?to:null})
+    if(!to.count && !to.partial) return block(to.why)
     targets=to.targets
     show()
   }
@@ -274,9 +281,19 @@ export function createWhisper({api,warn,activity,voice,state,pttCode=()=>'Contro
 
   // ---------- what the voice strip and the banner say ----------
   // null when your voice goes where it always goes.
-  let last=null
+  let last=null, normalTip, radioTip=null
+  // voicePanel sets the native title again on every roster. Keep a single
+  // On Air tooltip on that strip for the duration of the hold.
+  const stripTip=new MutationObserver(()=>{
+    if(radioTip && $('connection').title) tip($('connection'),radioTip)
+  })
   function shown(){
     if(held?.phase==='blocked') return {phase:'blocked',head:'Not sending',where:held.why,title:held.why+'. Nothing is sent, and your room can’t hear you.'}
+    if(held?.radio){
+      const {route,inVoice}=held.radio
+      return {phase:'live',head:'Radio',where:inVoice,
+        title:`Routes to ${route} (${inVoice}). No regular room audio is sent. Release to stop.`}
+    }
     if(held) return {phase:'live',head:'Whispering',where:held.count?`${held.name} · ${held.count} confirmed`:held.name,
       title:`Whispering to ${held.to}. Your room can’t hear you. ${held.count===1?'1 person is':held.count+' people are'} in voice and can hear it.`}
     if(resume) return {phase:'paused',head:'Room paused',where:'Pause to go back to the room',title:'Your whisper was cut off. Your room can’t hear you until you stop talking for a moment.'}
@@ -287,6 +304,12 @@ export function createWhisper({api,warn,activity,voice,state,pttCode=()=>'Contro
   function show(){
     const strip=shown(), now=strip?.phase==='review'?null:strip, key=JSON.stringify([strip,!!linger])
     document.body.classList.toggle('whispering',now?.phase==='live')
+    const radio=held?.radio, full=radio?{name:`Radio · ${held.name}`,key:radio.key,what:strip.title}:null
+    $('connection').classList.toggle('is-radio',!!radio)
+    if(full || radioTip) for(const b of [button,$('callWhisper')]) tip(b,full || normalTip)
+    if(full && !radioTip) stripTip.observe($('connection'),{attributes:true,attributeFilter:['title']})
+    if(!full && radioTip) stripTip.disconnect()
+    radioTip=full
     if(key===last) return
     // A refusal stays readable for a moment after a short tap.
     if(now){ clearTimeout(linger); linger=null }
@@ -295,7 +318,8 @@ export function createWhisper({api,warn,activity,voice,state,pttCode=()=>'Contro
       banner.dataset.phase=now?.phase ?? ''
       if(now){
         const words=document.createElement('span')
-        if(now.phase==='live') words.append('Whispering to ',Object.assign(document.createElement('bdi'),{textContent:held.to}),held.count?` · ${held.count} confirmed`:'')
+        if(now.phase==='live' && held.radio) words.textContent=`Radio · Routes to ${held.to} (${held.radio.inVoice})`
+        else if(now.phase==='live') words.append('Whispering to ',Object.assign(document.createElement('bdi'),{textContent:held.to}),held.count?` · ${held.count} confirmed`:'')
         else words.textContent=now.phase==='blocked'?now.where+'. Nothing is sent.':'Whisper cut off. The room hears you again after a short pause.'
         banner.replaceChildren(svg(),words)
         if(now.phase==='paused'){
@@ -307,6 +331,7 @@ export function createWhisper({api,warn,activity,voice,state,pttCode=()=>'Contro
     }
     last=JSON.stringify([strip,!!linger])
     changed()
+    if(full) tip($('connection'),full)
   }
 
   // ---------- roster ----------
@@ -330,6 +355,9 @@ export function createWhisper({api,warn,activity,voice,state,pttCode=()=>'Contro
     // on: app.js calls again once it does.
     const where=server(), uid=s.people.find(p=>p.id===s.self)?.uid
     if(!attached && where && uid){ attached=true; void sets.attach({server:where,uid}) }
+    // The same snapshot drives both whisper playback and voice priority;
+    // avoid another preload listener copying every incoming audio frame.
+    voice()?.priorityRoster(s)
     if(sets.ready) sets.learn(s)
     refresh()
     // Joined voice with a whisper key already down: the room stays closed.
@@ -538,6 +566,8 @@ export function createWhisper({api,warn,activity,voice,state,pttCode=()=>'Contro
   }
   sync()
   return {update,receive,reset,deafened,end,hold,releaseAll,has,toggle,sets,keyProblem,test,open,
+    // keyTargets already filters out template and ServerQuery groups.
+    radioGroups:()=>api.request('serverAdmin',{op:'keyTargets'}),
     // The set the voice strip asks you to look at, or null.
     get flagged(){return flag?.id ?? null},
     // Told after every roster, list or set change (ui/whisper-sets-ui.js).

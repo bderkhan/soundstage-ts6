@@ -4,6 +4,9 @@
 // only when you open it or select Refresh (never on a timer). Opening a
 // message reads its text from the server and marks it read. Everything is
 // written as plain text.
+import {denial,denialFrom} from './denial.js'
+import {icon} from './icons.js'
+import {messagePerson} from './moderation.js'
 const $=id=>document.getElementById(id)
 function el(tag,props={},...kids){
   const node=document.createElement(tag)
@@ -24,12 +27,55 @@ function svg(d){
 }
 const when=t=>t==null?'':new Date(t).toLocaleString([],{dateStyle:'medium',timeStyle:'short'})
 const FIRST_FETCH_MS=1500
-const OTHER='uid'
+const UID=/^(?:[A-Za-z0-9+/]{27}|[A-Za-z0-9+/]{43})=$/
+let inbox=null
+export const leaveMessage=p=>inbox?.compose(p)
+
+// Shared with People. Main accepts only one read of each kind at a time.
+// Skip superseded queries, including queued pages after a dialog closes.
+const reads=new Map()
+export async function queuedRead(api,arg,current,kind='inbox'){
+  const task=Promise.resolve(reads.get(arg.op)).then(async()=>{
+    if(!current()) return null
+    try {
+      const r=await api.request(kind,arg)
+      return r && typeof r==='object'?r:{error:r || 'Request failed.'}
+    } catch { return {error:'Request failed.'} }
+  })
+  reads.set(arg.op,task)
+  try { return await task } finally { if(reads.get(arg.op)===task) reads.delete(arg.op) }
+}
+export async function directoryPage(api,query,start,current){
+  const entries=[]
+  // Two 25-record pages. Offset counts raw records, including filtered logins.
+  for(let i=0;i<2;i++){
+    const r=await queuedRead(api,{op:'directory',query,start},current)
+    if(!current()) return null
+    if(r.error) return {entries,start,more:true,error:r}
+    entries.push(...r.value.entries)
+    start+=25
+    if(!r.value.more) return {entries,start,more:false}
+  }
+  return {entries,start,more:true}
+}
+export function personAvatar(p){
+  let tone=0
+  for(const c of p.uid) tone=(tone*31+c.charCodeAt(0))%6
+  return el('span',{class:`oa-av t${tone+1}`,'aria-hidden':'true',text:Array.from(p.name).slice(0,2).join('').toUpperCase()})
+}
+export function lastSeen(time){
+  if(!time) return 'unknown'
+  const minutes=Math.floor((Date.now()-time)/60000), hours=Math.floor(minutes/60), days=Math.floor(hours/24)
+  if(days>=7) return new Date(time).toLocaleDateString([],{day:'numeric',month:'short',...(days>=365 && {year:'numeric'})})
+  if(days) return days===1?'yesterday':`${days} days ago`
+  if(hours) return `${hours} h ago`
+  return minutes>0?`${minutes} min ago`:'just now'
+}
 
 export function createOfflineMessages({api}){
   const main=document.querySelector('main')
   let state=null, live=false, gen=0, first=null, messages=null, unread=0, selected=null, confirmTimer=null
-  const recipients=new Map()
+  const refuse=(out,r)=>out.replaceChildren(denialFrom(r,{server:state?.server}))
   const request=arg=>api.request('inbox',arg).then(r=>r && typeof r==='object' ? r : {error:typeof r==='string'?r:'Request failed.'},()=>({error:'Request failed.'}))
 
   // ---- Opener beside the server name, with the unread count.
@@ -61,21 +107,23 @@ export function createOfflineMessages({api}){
   const reader=el('div',{id:'inboxReader',class:'inboxReader',role:'region','aria-label':'Message','aria-live':'polite'})
 
   // New message form: someone on this server, or a unique ID.
-  const to=el('select',{id:'inboxTo',required:true})
-  const uid=el('input',{id:'inboxUid',maxLength:44,autocomplete:'off',spellcheck:false,placeholder:'28 or 44 characters ending in ='})
-  const uidRow=el('label',{hidden:true},'Unique ID',uid)
-  const subject=el('input',{id:'inboxSubject',maxLength:200,autocomplete:'off',required:true})
+  const to=el('input',{id:'inboxTo','data-sensitive':'uid',role:'combobox','aria-autocomplete':'list','aria-controls':'inboxOptions','aria-expanded':'false',maxLength:64,autocomplete:'off',spellcheck:false})
+  const chip=el('div',{class:'to__chip',hidden:true})
+  const options=el('div',{id:'inboxOptions',class:'to__list',role:'listbox','aria-label':'Recipients',hidden:true})
+  const verified=el('div',{class:'inboxHint',role:'status'})
+  const picker=el('div',{class:'to'},el('label',{for:'inboxTo',text:'To'}),to,chip,options,verified)
+  const subject=el('input',{id:'inboxSubject','data-sensitive':'dm',maxLength:200,autocomplete:'off',required:true})
   const body=el('textarea',{id:'inboxBody',rows:5,maxLength:4096,required:true})
   const formError=el('p',{class:'inboxError',role:'alert'})
   const send=el('button',{id:'inboxSend',class:'primary',text:'Send'})
   const cancel=el('button',{type:'button',text:'Cancel'})
+  const hint=el('p',{class:'inboxHint'})
   const form=el('form',{id:'inboxForm',class:'inboxForm',hidden:true,autocomplete:'off'},
-    el('h3',{text:'New offline message'}),
-    el('label',{},'To',to),uidRow,el('label',{},'Subject',subject),el('label',{},'Message',body),
-    el('p',{class:'inboxHint',text:'Delivered to their inbox on this server, even while they are offline. They need to have connected here before.'}),
-    formError,el('div',{class:'inboxButtons'},cancel,send))
+    el('h3',{text:'New message'}),picker,el('label',{},'Subject',subject),el('label',{},'Message',body),
+    hint,formError,el('div',{class:'inboxButtons'},cancel,send))
+  const draft=el('li',{class:'inboxDraft'},el('b',{text:'New message'}),el('span',{text:'Draft'}))
   dialog.append(el('div',{class:'inboxHead'},el('div',{},el('h2',{id:'inboxTitle',text:'Offline messages'}),where),close),
-    el('div',{class:'inboxTools'},refresh,compose,status),error,form,el('div',{class:'inboxBody'},list,reader))
+    el('div',{class:'inboxTools'},refresh,compose,status),error,el('div',{class:'inboxBody'},list,reader,form))
   document.body.append(dialog)
 
   function show(){
@@ -89,7 +137,7 @@ export function createOfflineMessages({api}){
   dialog.onclose=()=>{
     toggleForm(false,false)
     selected=null; clearTimeout(confirmTimer)
-    if(main.dataset.live && opener.isConnected && !opener.hidden) opener.focus()
+    if(main.dataset.live && opener.isConnected && !opener.hidden && document.activeElement===document.body) opener.focus()
   }
 
   // One inbox request at a time: opening during the first check waits for it.
@@ -104,7 +152,7 @@ export function createOfflineMessages({api}){
     const r=await request({op:'list'})
     if(mine!==gen) return
     refresh.disabled=false; dialog.removeAttribute('aria-busy')
-    if(r.error){ status.textContent=''; if(dialog.open) error.textContent=r.error; return }
+    if(r.error){ status.textContent=''; if(dialog.open) refuse(error,r); return }
     error.textContent=''
     messages=r.value.messages
     unread=r.value.unread
@@ -118,6 +166,7 @@ export function createOfflineMessages({api}){
 
   function renderList(){
     list.replaceChildren()
+    if(!form.hidden) list.append(draft)
     if(!messages) return
     if(!messages.length) return list.append(el('li',{class:'inboxEmpty',text:'Your inbox on this server is empty.'}))
     for(const m of messages){
@@ -156,7 +205,7 @@ export function createOfflineMessages({api}){
     reader.replaceChildren(el('p',{class:'inboxEmpty',text:'Loading message…'}))
     const r=await request({op:'open',id:m.id})
     if(mine!==gen || selected?.id!==m.id) return
-    if(r.error){ renderReader(null); error.textContent=r.error; return }
+    if(r.error){ renderReader(null); refuse(error,r); return }
     error.textContent=''
     const wasUnread=!m.read
     Object.assign(m,{read:r.value.read})
@@ -170,7 +219,7 @@ export function createOfflineMessages({api}){
     const r=await request(arg)
     if(mine!==gen) return
     button.disabled=false
-    if(r.error){ out.textContent=r.error; return }
+    if(r.error){ refuse(out,r); return }
     if(arg.op==='remove'){
       messages=messages.filter(x=>x.id!==m.id)
       if(!m.read){ unread=Math.max(0,unread-1); badge() }
@@ -187,45 +236,150 @@ export function createOfflineMessages({api}){
   }
 
   // ---- Compose
-  let roster=''
-  function people(){
-    roster=JSON.stringify(state?.people.map(p=>[p.id,p.ref,p.name]))
-    const keep=to.value
-    to.replaceChildren(new Option('Choose who gets it',''))
-    to.options[0].disabled=true
-    recipients.clear()
-    for(const p of state?.people ?? []){
-      if(p.id===state.self) continue
-      const value='p'+p.id
-      recipients.set(value,{client:p.id,ref:p.ref,name:p.name})
-      to.add(new Option(p.name,value))
-    }
-    to.add(new Option('Someone else (unique ID)…',OTHER))
-    to.value=[...to.options].some(o=>o.value===keep)?keep:''
-    uidRow.hidden=to.value!==OTHER
+  let choice=null, chosen=null, timer, turn=0, draftId=0, active=-1, rows=[], roster='', records=[], loadingTo=false
+  const canSearch=()=>state?.rights?.admin===true
+  const stamp=()=>JSON.stringify([canSearch(),state.people.map(p=>[p.id,p.ref,p.channel]),state.channels.map(c=>[c.id,c.name,c.roster])])
+  function collapse(){
+    options.hidden=true; to.setAttribute('aria-expanded','false'); to.removeAttribute('aria-activedescendant')
+    active=-1
   }
-  to.onchange=()=>{ uidRow.hidden=to.value!==OTHER; if(!uidRow.hidden) uid.focus() }
+  function resetTo(){
+    clearTimeout(timer); turn++; choice=null; chosen=null; records=[]; rows=[]; loadingTo=false
+    collapse(); options.replaceChildren(); verified.replaceChildren(); chip.replaceChildren(); chip.hidden=true
+    to.hidden=false; to.value=''; formError.replaceChildren()
+  }
+  function pick(p,lookup=false){
+    resetTo()
+    // Only a row from the live roster carries a ref. Never retarget by name
+    // or by a reused client ID. Records and verified pastes bind to the UID.
+    choice=p.ref?{client:p.id,ref:p.ref}:p.uid
+    // What the confirmation names: the chip's name and tail, never a full ID.
+    chosen={name:String(p.name ?? '').trim(),tail:String(p.uid ?? '').slice(-4)}
+    const clear=el('button',{type:'button',class:'to__clear','aria-label':'Change recipient'},icon('close'))
+    clear.onclick=()=>{ resetTo(); to.focus() }
+    chip.append(personAvatar(p),el('bdi',{text:p.name}),el('small',{'data-sensitive':'uid',text:`…${p.uid.slice(-4)}`}),icon('check'),clear)
+    chip.hidden=false; to.hidden=true
+    if(lookup) verified.append(el('bdi',{text:p.name}),` · Unique ID found on ${state.server}`)
+    subject.focus()
+  }
+  function highlight(index){
+    active=index
+    rows.forEach((row,i)=>row.setAttribute('aria-selected',String(i===index)))
+    if(rows[index]){ to.setAttribute('aria-activedescendant',rows[index].id); rows[index].scrollIntoView({block:'nearest'}) }
+    else to.removeAttribute('aria-activedescendant')
+  }
+  function suggestions(){
+    if(choice || form.hidden || !picker.contains(document.activeElement)) return
+    const q=to.value.trim().toLowerCase(), here=state.people.filter(p=>p.id!==state.self && p.name.toLowerCase().includes(q))
+    const online=new Set(state.people.map(p=>p.uid)), away=records.filter(p=>!online.has(p.uid))
+    const partial=state.channels.some(c=>c.roster==='hidden' || c.roster==='unknown')
+    const keep=rows[active]?.dataset.uid
+    options.replaceChildren(); rows=[]; options.hidden=false; to.setAttribute('aria-expanded','true')
+    function section(title,list,live){
+      if(!list.length) return
+      options.append(el('h5',{},title,el('span',{text:String(list.length)})))
+      for(const p of list){
+        const room=live && state.channels.find(c=>c.id===p.channel)?.name
+        const name=el('bdi',{text:p.name}), at=p.name.toLowerCase().indexOf(q)
+        if(q && at>=0) name.replaceChildren(p.name.slice(0,at),el('mark',{text:p.name.slice(at,at+q.length)}),p.name.slice(at+q.length))
+        const right=live?el('button',{type:'button',class:'to__dm r',text:'Message now instead'}):el('span',{class:'r',text:partial?'Leave a message':'Waits for them'})
+        const row=el('div',{role:'option',class:'to__o',id:'inboxOption'+rows.length,'data-uid':p.uid},personAvatar(p),el('b',{},name),
+          el('small',{},live?(room?'In '+room:'Here now'):'Last seen '+lastSeen(p.lastSeen),el('span',{'data-sensitive':'uid',text:` · …${p.uid.slice(-4)}`})),right)
+        if(live) right.onclick=e=>{
+          e.stopPropagation()
+          if(!state.people.some(x=>x.id===p.id && x.ref===p.ref)) return search()
+          dialog.close(); $('adminDialog')?.close(); messagePerson(p)
+        }
+        row.onmousedown=e=>e.preventDefault()
+        row.onclick=()=>pick(p)
+        rows.push(row); options.append(row)
+      }
+    }
+    section('Here now',here,true)
+    section(partial?'From the server’s records':'Not here · from the server’s records',away,false)
+    if(loadingTo) options.append(el('p',{text:'Searching…'}))
+    else if(!rows.length) options.append(el('p',{text:canSearch()?'No matches. Try another name or paste a unique ID.':'Paste a TeamSpeak unique ID (28 or 44 characters ending in =).'}))
+    options.append(el('p',{text:hint.textContent}))
+    highlight(keep?rows.findIndex(row=>row.dataset.uid===keep):-1)
+  }
+  function search(){
+    if(choice || form.hidden) return
+    clearTimeout(timer); const mine=++turn, q=to.value.trim(), lookup=UID.test(q)
+    const current=()=>turn===mine && dialog.open && !form.hidden && (lookup || canSearch())
+    roster=stamp(); records=[]; verified.replaceChildren(); formError.replaceChildren()
+    to.placeholder=canSearch()?'Name or unique ID':'Someone here or paste a unique ID'
+    loadingTo=lookup || (!!q && canSearch())
+    collapse(); rows=[]
+    if(!lookup) suggestions()
+    if(!loadingTo) return
+    timer=setTimeout(async()=>{
+      if(lookup){
+        verified.textContent='Checking unique ID…'
+        const r=await queuedRead(api,{op:'lookup',uid:q},current)
+        if(!current()) return
+        loadingTo=false; verified.replaceChildren()
+        if(r.error) return refuse(verified,r)
+        if(!r.value.known || !r.value.name || r.value.uid!==q) return verified.append(denial({title:`No one with that unique ID has joined ${state.server}.`}))
+        pick(r.value,true)
+      } else {
+        const page=await directoryPage(api,q,0,current)
+        if(!page) return
+        records=page.entries; loadingTo=false
+        if(page.error) refuse(verified,page.error)
+        suggestions()
+      }
+    },lookup?0:280)
+  }
+  to.oninput=search
+  to.onfocus=search
+  to.onclick=()=>{ if(options.hidden && !loadingTo) search() }
+  picker.onfocusout=e=>{ if(!picker.contains(e.relatedTarget)) collapse() }
+  to.onkeydown=e=>{
+    if(e.isComposing) return
+    if(e.key==='Enter'){
+      e.preventDefault()
+      if(!options.hidden && rows[active]) rows[active].click()
+      else if(!loadingTo) search()
+    } else if(e.key==='ArrowDown' || e.key==='ArrowUp'){
+      e.preventDefault()
+      if(options.hidden) search()
+      if(rows.length) highlight(e.key==='ArrowDown'?(active+1)%rows.length:active<=0?rows.length-1:active-1)
+    }
+  }
   function toggleForm(open,focus=true){
-    form.hidden=!open; compose.setAttribute('aria-expanded',String(open)); formError.textContent=''
-    if(open){ people(); if(focus) to.focus() }
-    else { subject.value=''; body.value=''; uid.value=''; to.value=''; uidRow.hidden=true; if(focus) compose.focus() }
+    draftId++; resetTo(); form.hidden=!open; compose.setAttribute('aria-expanded',String(open))
+    send.disabled=cancel.disabled=subject.disabled=body.disabled=chip.inert=false; send.textContent='Send'
+    subject.value=''; body.value=''; list.inert=open
+    if(open){
+      hint.textContent=`The message waits on ${state.server} until they join again.`
+      list.prepend(draft); list.scrollTop=0; form.scrollTop=0
+      if(focus) to.focus()
+    } else { draft.remove(); if(focus) compose.focus() }
   }
   compose.onclick=()=>toggleForm(form.hidden)
   cancel.onclick=()=>toggleForm(false)
-  form.onkeydown=e=>{ if(e.key==='Escape'){ e.preventDefault(); e.stopPropagation(); toggleForm(false) } }
+  form.onkeydown=e=>{
+    if(e.key!=='Escape') return
+    e.preventDefault(); e.stopPropagation()
+    if(!options.hidden){ to.focus(); collapse() }
+    else if(!send.disabled) toggleForm(false)
+  }
   form.onsubmit=async e=>{
     e.preventDefault()
     if(send.disabled) return
-    const choice=to.value==='' ? null : to.value===OTHER ? uid.value.trim() : recipients.get(to.value)
-    if(!choice){ formError.textContent='Choose who gets it.'; to.focus(); return }
-    const mine=gen
-    formError.textContent=''; send.disabled=true; send.textContent='Sending…'
-    const r=await request({op:'send',to:typeof choice==='string'?choice:{client:choice.client,ref:choice.ref},subject:subject.value,body:body.value})
-    if(mine!==gen) return
-    send.disabled=false; send.textContent='Send'
-    if(r.error){ formError.textContent=r.error; return }
+    if(!choice){ to.focus(); return }
+    const mine=draftId, who=chosen
+    formError.replaceChildren(); send.disabled=cancel.disabled=subject.disabled=body.disabled=chip.inert=true; send.textContent='Sending…'
+    const r=await request({op:'send',to:choice,subject:subject.value,body:body.value})
+    if(mine!==draftId || !dialog.open) return
+    send.disabled=cancel.disabled=subject.disabled=body.disabled=chip.inert=false; send.textContent='Send'
+    if(r.error){ refuse(formError,r); formError.scrollIntoView({block:'nearest'}); return }
     toggleForm(false)
-    status.textContent=`Sent to ${r.value.to}.`
+    // "Sent to Sam (…ZwM=)." from the picked chip; the tail hides in
+    // Streamer Mode like the chip's. Never the full unique ID.
+    const tail=el('span',{'data-sensitive':'uid',text:`…${who?.tail ?? ''}`})
+    if(who?.name) status.replaceChildren('Sent to ',el('bdi',{text:who.name}),' (',tail,').')
+    else status.replaceChildren('Sent to unique ID ',tail,'.')
   }
 
   // ---- Connection life: shown while connected, one inbox check after joining.
@@ -247,9 +401,24 @@ export function createOfflineMessages({api}){
       first=setTimeout(()=>{ if(mine===gen && live && !dialog.open) void load() },FIRST_FETCH_MS)
     }
     // The recipient list follows the roster only when it really changed.
-    if(dialog.open){ where.textContent=state.server; if(!form.hidden && JSON.stringify(state.people.map(p=>[p.id,p.ref,p.name]))!==roster) people() }
+    if(dialog.open){
+      where.textContent=state.server
+      if(!form.hidden && !choice && stamp()!==roster){
+        roster=stamp()
+        if(!canSearch() && !UID.test(to.value.trim())){
+          clearTimeout(timer); turn++; records=[]; loadingTo=false
+          options.replaceChildren(); rows=[]
+        }
+        if(!options.hidden) suggestions()
+      }
+    }
   })
   new MutationObserver(()=>{ if(!main.dataset.live && live) reset() }).observe(main,{attributes:true,attributeFilter:['data-live']})
   badge()
-  return {open:show}
+  inbox={open:show,compose:p=>{
+    show()
+    if(!dialog.open || !form.hidden) return
+    toggleForm(true,false); pick(p)
+  }}
+  return inbox
 }

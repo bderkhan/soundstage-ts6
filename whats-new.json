@@ -2,6 +2,51 @@
   "v": 1,
   "releases": [
     {
+      "version": "0.1.2-alpha.11",
+      "date": "2026-12-20",
+      "title": "Studio tools for recording, streaming and running a server",
+      "highlights": [
+        {
+          "title": "A track for every voice",
+          "body": "Rec saves the full mix and one file per person into a folder for that session, all lined up. Pause and resume as often as you like; others still see you as recording until you stop.",
+          "action": {
+            "label": "Recording settings",
+            "target": "recording"
+          }
+        },
+        {
+          "title": "Camera and screen at once",
+          "body": "Share your camera and a screen together. Each stream has its own Stop, and people can watch both side by side."
+        },
+        {
+          "title": "Choose the apps your stream plays",
+          "body": "Pick up to eight apps for your stream’s sound, each at its own volume. Voices from your call are never included. If an app closes, its sound stops and Soundstage tells you; on Linux a few sandboxed apps can’t report this, and the list says so. On Windows this needs Windows 10 version 2004 or later."
+        },
+        {
+          "title": "Radio and priority speakers",
+          "body": "Save a Radio set to talk to commanders or a server group anywhere on the server with one key. When a priority speaker talks, other voices get quieter for you, by 12 dB unless you change it in Voice settings.",
+          "action": {
+            "label": "Whisper sets",
+            "target": "keybinds"
+          }
+        },
+        {
+          "title": "Rooms and files that explain themselves",
+          "body": "Room info shows limits, codec and encryption before you join. Folders can hold folders, and a move or upload never replaces a file without asking. A stopped upload shows as unfinished to everyone until you finish or delete it, and a stopped download can carry on where it left off."
+        }
+      ],
+      "fixes": [
+        "Hide a room’s list of people to keep things tidy. A DM with someone in it keeps working.",
+        "Drag rooms, or press Alt+Shift+Up and Down, to reorder them where the server allows it.",
+        "When the server says no, Soundstage says why in plain words, with the details folded away.",
+        "Server admins get People and Groups pages in Server tools, and can look anyone up by name for offline mail.",
+        "Picking the same microphone again changes nothing. Picking a different one mutes you and says so.",
+        "A share that can’t start says so and offers Try again.",
+        "Recording keys work while Soundstage is the window in front, even with Global keys off.",
+        "Loud voices no longer clip, in what you hear or in what you record."
+      ]
+    },
+    {
       "version": "0.1.2-alpha.10",
       "date": "2026-12-20",
       "title": "AI voices that sound clear and stay steady",

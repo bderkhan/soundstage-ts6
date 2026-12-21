@@ -1,13 +1,17 @@
 import {icon} from './icons.js'
 // Channel facts for the voice row's hover/focus detail (topic, Limit, Talk power…).
-import {detailOf as rowDetail,factsOf} from './channel-facts.js'
+import {detailOf as rowDetail,factsOf,roomCard} from './channel-facts.js'
+import {denial,denialFrom} from './denial.js'
+import {chimes} from './chimes.js'
+import {streamer} from './streamer-mode.js'
+import {tip} from './tooltip.js'
 import {userNotes} from './user-notes.js'
 // Channel icons (TeamSpeak built-in or the server's own; the lock wins).
 import {channelGlyph} from './ts-icons.js'
 // Ctrl+K: what a channel result does depends on Clicking a channel joins
 // voice; @person results open the person-bound direct message.
-import {prefs} from './prefs.js'
-import {messagePerson} from './moderation.js'
+import {prefs,roomPrefs} from './prefs.js'
+import {messagePerson,openSectionMenu} from './moderation.js'
 
 const el=(tag,cls,text='')=>{
   const node=document.createElement(tag)
@@ -68,7 +72,7 @@ const DRAG_THRESHOLD=6
 // join(c): join voice in that channel (moving there first when needed);
 // browsing(): connected with voice off, so voice rows offer Join on hover
 // and focus (shell-nav-ux-027 V1).
-export function createChannelTree({choose,renderPeer,openChat,drop,join=null,browsing=()=>false,listed=()=>true}){
+export function createChannelTree({api,choose,renderPeer,openChat,drop,say,quiet,join=null,browsing=()=>false,listed=()=>true}){
   const category=document.getElementById('category'), channels=document.getElementById('channels')
   const filter=document.getElementById('filter'), collapsed=new Set()
   let current, byId=new Map(), people=new Map(), last=null
@@ -76,17 +80,16 @@ export function createChannelTree({choose,renderPeer,openChat,drop,join=null,bro
   // ---- Persistent collapse
   // address: this connection's server; restore: ids read for it (once).
   let address=null, restore=null, writes=Promise.resolve()
-  function server(value){
+  async function server(value,identity){
     address=typeof value==='string' && value.trim() ? value : null
     restore=null
-    const data=address && readCollapsed(), mine=address
-    if(!data) return Promise.resolve()
-    return serverKey(data.salt,mine).then(key=>{
-      if(address!==mine) return
-      restore=new Set(idsOf(data.servers[key]))
-      // The first roster may already be on screen.
-      if(last) render(...last)
-    },()=>{})
+    const data=address && readCollapsed(), mine=++connection
+    if(!address) return
+    const [key,settings]=await Promise.all([data && serverKey(data.salt,address).catch(()=>null),roomPrefs(endpoint(address),identity).catch(()=>null)])
+    if(mine!==connection) return
+    if(key) restore=new Set(idsOf(data.servers[key]))
+    if(settings){ store=settings; followed=settings.ids; only=settings.only }
+    if(last){ render(...last); if(only) applyMode() }
   }
   function persist(){
     const mine=address
@@ -105,6 +108,180 @@ export function createChannelTree({choose,renderPeer,openChat,drop,join=null,bro
     }).catch(()=>{ /* storage unavailable: this run only */ })
   }
 
+  // ---- Who’s shown. Connect already subscribed every room it could. Never
+  // probe those skipped by the server except on an explicit click.
+  let connection=0, store, only=false, followed=new Set(), previousPeople=new Map()
+  const head=el('div','treeHead'), more=el('button','oa-icbtn'), progress=el('div','treeProgress')
+  const status=el('span',''), cancel=el('button','','Cancel')
+  category.before(head,progress);head.append(category,more);more.append(icon('more'))
+  more.type=cancel.type='button'; more.setAttribute('aria-label','Who’s shown');more.setAttribute('aria-haspopup','menu')
+  tip(more,{name:'Who’s shown'});progress.hidden=true;status.setAttribute('role','status');progress.append(status,cancel)
+  const pending=new Map(), denied=new Set()
+  let active=null, timer, completed=0
+  function save(){ store?.save(followed,only) }
+  function stop(){
+    clearTimeout(timer);timer=null;pending.clear();progress.hidden=true;completed=0
+  }
+  cancel.onclick=()=>{ stop();only=false;save();more.focus();say(active?'Stopping after this room.':'Stopped. Rooms already changed stay that way.') }
+  function showProgress(wait=0){
+    const n=pending.size
+    progress.hidden=!n
+    if(!n){completed=0;return}
+    status.textContent=wait?`Waiting ${wait} s · ${n} left`:`Rooms: ${completed} of ${completed+n}`
+  }
+  // One request at a time, including manual changes during a bulk update.
+  // A second choice for the same room supersedes any outstanding choice.
+  function enqueue(c,show,follow=false){
+    pending.set(c.id,{show,follow});showProgress()
+    if(!active && !timer) timer=setTimeout(next,0)
+  }
+  async function next(){
+    timer=null
+    if(!pending.size) return
+    const [id,task]=pending.entries().next().value, c=byId.get(id)?.channel
+    const {show,follow}=task
+    active=task
+    let error=null, wait=0
+    if(c && id!==current && (show?c.roster!=='known':c.roster==='known' && !followed.has(id))){
+      error=await api.request('roster',{channel:id,show}).catch(()=> 'Could not update this room.')
+      if(active!==task) return
+      wait=Number(/Try again in (\d+) s\.$/.exec(error)?.[1] || 0)
+    }
+    active=null
+    // A gate check is one attempt. Still respect a flood wait for queued rooms.
+    if(pending.get(id)===task && (!wait || c.roster==='unknown')){
+      pending.delete(id);completed++
+      if(error){
+        if(show && c.roster==='unknown' && error==='This server doesn’t show you who is in that room.') denied.add(id)
+        say(error)
+      }else{
+        denied.delete(id)
+        if(follow && byId.has(id)){followed.add(id);save()}
+      }
+      if(last && (follow || error)) render(...last)
+    }
+    showProgress(wait)
+    if(pending.size) timer=setTimeout(next,wait?wait*1000+250:800)
+  }
+  function applyMode(){
+    for(const {channel:c} of byId.values()){
+      if(c.id===current || c.roster==='unknown') continue
+      const show=!only || followed.has(c.id)
+      if(show!==(c.roster==='known') || pending.has(c.id)) enqueue(c,show)
+    }
+  }
+  more.onclick=()=>{
+    const opt=(mode,label,sub)=>({kind:'opt',label,sub,checked:only===mode,run:()=>{only=mode;save();applyMode()}})
+    openSectionMenu({label:'Who’s shown',className:'treeOptions',head:el('b','nt-head','Who’s shown'),items:[null,
+      opt(false,'Every room','Rooms the server hides say “Hidden by server”.'),
+      opt(true,'Only my room and rooms I follow','Other rooms hide who’s in them. Joining a room shows it.'),
+    ]},{anchor:more})
+  }
+  function follow({id}){
+    const c=byId.get(id)?.channel
+    if(!c) return
+    if(!followed.has(c.id) && (c.roster!=='known' || pending.has(c.id))) return enqueue(c,true,true)
+    if(followed.delete(c.id)){
+      if(only && c.id!==current) enqueue(c,false)
+    }else followed.add(c.id)
+    save();render(...last)
+  }
+  const card=roomCard({lookup:id=>byId.has(id)?{...byId.get(id),state:last[0],followed:followed.has(id)}:null,join,follow})
+  function changes(state,old){
+    // Compare only continuously visible rooms. Initial rosters and subscribe
+    // replays aren't arrivals, and an unsubscribe isn't a mass departure.
+    const now=new Map(), notices=[]
+    for(const p of state.people) if(p.id!==state.self && followed.has(p.channel)) now.set(p.id,p)
+    function note(p,kind){
+      const id=p.channel, c=byId.get(id)?.channel
+      if(!followed.has(id) || old.get(id)?.channel.roster!=='known' || c?.roster!=='known' || quiet(id) || pending.has(id)) return
+      if(id!==current) chimes.play(kind) // chat-extras owns our room's sound
+      notices.push(`${userNotes.displayName(p)} ${kind==='join'?'joined':'left'} ${c.name}`)
+    }
+    if(last && state!==last[0] && !chimes.quiet){
+      for(const [id,p] of now) if(previousPeople.get(id)?.channel!==p.channel) note(p,'join')
+      for(const [id,p] of previousPeople) if(now.get(id)?.channel!==p.channel) note(p,'leave')
+      if(notices.length && document.getElementById('ntToasts').checked && !document.querySelector('dialog:modal'))
+        say(streamer.armed?'Someone joined or left a room you follow.':notices.join(' · '))
+    }
+    previousPeople=now
+  }
+  function roomActions({id}){
+    const c=byId.get(id)?.channel
+    if(!c) return []
+    const follows=followed.has(id), hidden=c.roster==='hidden'
+    const step=(delta,label,key)=>({label,className:'tgRow treeStep',value:'Alt Shift '+key,disabled:!stepTo(c,delta),run:()=>shiftRoom(c,delta)})
+    return [
+      ['Room info',()=>card.open(id)],
+      [follows?'Unfollow':'Follow',()=>follow(c),'',follows?'Stop join and leave alerts for this room.':'Keep its people shown and tell me when someone joins.','bookmark'],
+      c.roster!=='known'?[hidden?'Show who’s here':'Check again',()=>enqueue(c,true)]:
+        !follows && id!==current && ['Hide who’s here',()=>enqueue(c,false),'','Stops this room’s updates. Less traffic on big servers.','eyeOff'],
+      null,step(-1,'Move up','↑'),step(1,'Move down','↓'),null,
+    ]
+  }
+
+  // ---- Sibling order is a linked list, not an index. Always take the
+  // predecessor from the latest preorder, never guess from the channel id.
+  const siblings=c=>last[0].channels.filter(ch=>ch.parent===c.parent)
+  function stepTo(c,delta){
+    const list=siblings(c), i=list.findIndex(ch=>ch.id===c.id)
+    if(i<0 || !list[i+delta]) return null
+    return delta>0?list[i+1].id:list[i-2]?.id ?? '0'
+  }
+  function shiftRoom(c,delta){
+    const after=stepTo(c,delta)
+    if(after) void place(c,{op:'reorder',after})
+  }
+  // Capture before unread.js: these keys still mean Next/Previous unread
+  // everywhere except on a focused room.
+  addEventListener('keydown',e=>{
+    if(!e.altKey || !e.shiftKey || e.metaKey || e.ctrlKey || e.isComposing || !['ArrowUp','ArrowDown'].includes(e.code)) return
+    const row=e.target.closest?.('#channels .channelGroup>button.item')
+    if(!row) return
+    e.preventDefault();e.stopImmediatePropagation()
+    const c=byId.get(row.parentElement.dataset.channel)?.channel
+    if(c && !e.repeat) shiftRoom(c,e.code==='ArrowUp'?-1:1)
+  },true)
+  const refused=el('div','treeDenied'), dismiss=el('button','oa-btn','Close')
+  refused.popover='auto';document.body.append(refused);dismiss.onclick=()=>refused.hidePopover()
+  let moving=false
+  async function place(c,action){
+    if(moving || byId.get(c.id)?.channel.name!==c.name) return
+    const mine=connection, server=last[0].server
+    moving=true
+    const r=await api.request('moderation',{...action,channel:c.id,name:c.name}).catch(()=>null)
+    if(mine!==connection) return
+    moving=false
+    if(!r || typeof r==='string') return say(r || 'Could not move this room.')
+    if(!r.error) return
+    const detail=r.detail, order=action.op==='reorder'
+    const reason=detail?.code===779?denial({title:'That isn’t possible',text:'A room can’t be placed after itself or after a room in another folder.',detail}):
+      order && detail?.code===2568?denial({title:'You can’t reorder rooms here',detail,text:detail.permission==='b_channel_create_child'?
+        `${server} only lets people who can create subrooms change the order. Ask an admin.`:`${server} decides who may do this. Ask an admin.`}):denialFrom(r,{server})
+    refused.replaceChildren(reason,dismiss);refused.showPopover();dismiss.focus()
+  }
+  function roomHover(d,x,y){
+    const row=document.elementFromPoint(x,y)?.closest('#channels .channelGroup>button.item')
+    const b=row && byId.get(row.parentElement.dataset.channel), c=b?.channel, source=d.room
+    d.action=null;d.line.remove()
+    if(!c || c.id===source.id) return
+    const r=row.getBoundingClientRect(), part=(y-r.top)/r.height, below=part>.7
+    let label
+    if(part>=.3 && !below){
+      for(let a=b;a;a=a.parent) if(a.channel.id===source.id) return
+      if(c.id===source.parent) return
+      d.action={op:'relocate',parent:c.id};label=`Into ${c.name}`
+    }else{
+      if(c.parent!==source.parent) return
+      const list=siblings(c), i=list.indexOf(c), after=below?c.id:list[i-1]?.id ?? '0'
+      if(after===source.id || after===(list[list.indexOf(source)-1]?.id ?? '0')) return
+      d.action={op:'reorder',after};label=`${below?'Below':'Above'} ${c.name}`
+    }
+    d.line.firstChild.textContent=label
+    d.line.style.top=(below?row.offsetHeight:0)+'px';row.parentElement.append(d.line)
+    d.ghost.style.transform=`translate(${Math.round(r.left+18)}px,${Math.round((below?r.bottom:r.top)+4)}px)`
+  }
+
   // ---- Drag a member onto a channel: yourself switches channel, anyone
   // else is a server move (the server decides permission). Esc, a drop
   // outside a channel, or onto their own channel cancels.
@@ -112,6 +289,7 @@ export function createChannelTree({choose,renderPeer,openChat,drop,join=null,bro
   const rowOf=id=>byId.get(id)?.row
   function mark(){
     if(!drag?.active) return
+    if(drag.room) return rowOf(drag.room.id)?.classList.add('treeDragSource')
     document.getElementById('participant'+drag.person.id)?.classList.add('treeDragSource')
     rowOf(drag.person.channel)?.classList.add('treeDragHome')
   }
@@ -119,6 +297,10 @@ export function createChannelTree({choose,renderPeer,openChat,drop,join=null,bro
     const d=drag
     if(!d?.active) return
     d.x=x; d.y=y
+    if(d.room){
+      d.ghost.style.transform=`translate(${Math.round(x+14)}px,${Math.round(y+10)}px)`
+      return roomHover(d,x,y)
+    }
     const id=document.elementFromPoint(x,y)?.closest?.('#channels .channelGroup')?.dataset.channel
     const target=id && byId.has(id) && id!==d.person.channel ? id : null
     for(const n of channels.querySelectorAll('.treeDropTarget')) if(n!==rowOf(target)) n.classList.remove('treeDropTarget')
@@ -137,7 +319,7 @@ export function createChannelTree({choose,renderPeer,openChat,drop,join=null,bro
     drag=null
     removeEventListener('pointermove',move,true); removeEventListener('pointerup',up,true)
     removeEventListener('pointercancel',finish,true); removeEventListener('keydown',key,true); removeEventListener('blur',finish)
-    d.ghost?.remove()
+    d.ghost?.remove();d.line?.remove()
     channels.classList.remove('treeDropping'); document.body.classList.remove('treeDragging')
     for(const n of channels.querySelectorAll('.treeDropTarget,.treeDragSource,.treeDragHome')) n.classList.remove('treeDropTarget','treeDragSource','treeDragHome')
   }
@@ -149,7 +331,11 @@ export function createChannelTree({choose,renderPeer,openChat,drop,join=null,bro
       d.active=true
       d.ghost=el('div','treeDragGhost'); d.ghost.setAttribute('aria-hidden','true')
       document.body.append(d.ghost)
-      channels.classList.add('treeDropping'); document.body.classList.add('treeDragging')
+      if(d.room){
+        d.ghost.classList.add('is-lift');d.ghost.append(icon('grip'),d.room.name)
+        d.line=el('div','ins');d.line.append(el('span',''));d.line.setAttribute('aria-hidden','true')
+      }else channels.classList.add('treeDropping')
+      document.body.classList.add('treeDragging')
       mark()
     }
     e.preventDefault()
@@ -162,6 +348,7 @@ export function createChannelTree({choose,renderPeer,openChat,drop,join=null,bro
     // The click that follows this release is not a click on the row.
     suppress=true; setTimeout(()=>{suppress=false})
     hover(e.clientX,e.clientY)
+    if(d.room){ finish();if(d.action) void place(d.room,d.action);return }
     const target=d.target && byId.get(d.target)?.channel, p=people.get(d.person.id)
     finish()
     if(target && p && p.ref===d.person.ref && p.channel!==target.id) drop?.(p,target)
@@ -172,10 +359,12 @@ export function createChannelTree({choose,renderPeer,openChat,drop,join=null,bro
     finish()
   }
   channels.addEventListener('pointerdown',e=>{
-    if(e.button!==0 || !e.isPrimary || drag || !drop) return
+    if(e.button!==0 || !e.isPrimary || drag) return
     const row=e.target.closest?.('#channels .participant'), p=row && people.get(Number(row.id.replace(/^participant/,'')))
-    if(!p) return
-    drag={person:{id:p.id,ref:p.ref,uid:p.uid,name:p.name,channel:p.channel},pointer:e.pointerId,startX:e.clientX,startY:e.clientY,active:false,target:null}
+    const id=e.target.closest?.('#channels .channelGroup>button.item')?.parentElement.dataset.channel
+    const room=byId.get(id)?.channel
+    if(!room && (!p || !drop)) return
+    drag={room,person:p && {...p},pointer:e.pointerId,startX:e.clientX,startY:e.clientY,active:false,target:null}
     addEventListener('pointermove',move,true); addEventListener('pointerup',up,true)
     addEventListener('pointercancel',finish,true); addEventListener('keydown',key,true); addEventListener('blur',finish)
   })
@@ -279,9 +468,9 @@ export function createChannelTree({choose,renderPeer,openChat,drop,join=null,bro
     option.setAttribute('role','option');option.setAttribute('aria-selected','false')
     label.append(...marked(shown,query))
     if(shown!==real){ const small=el('small',''); small.append(...marked(real,query)); label.append(small) }
-    const verb=gone?'Left':'Message'
+    const verb=gone?'Not in view':'Message'
     if(gone) option.setAttribute('aria-disabled','true')
-    option.title=gone?`${shown} left the server`:`Message ${shown}`+(shown!==real?` (server nickname ${real})`:'')
+    option.title=gone?`${shown} is no longer in your view`:`Message ${shown}`+(shown!==real?` (server nickname ${real})`:'')
     option.setAttribute('aria-label',option.title)
     option.append(icon('message-square'),label,el('span','crVerb',verb))
     option.onclick=()=>pick(option)
@@ -324,7 +513,7 @@ export function createChannelTree({choose,renderPeer,openChat,drop,join=null,bro
     results.replaceChildren(...list)
     results.hidden=false;filter.setAttribute('aria-expanded','true')
     highlight((keep && list.find(o=>o.id===selected)) || (keep && selected ? null : list[0]) || null)
-    if(!list.length) results.append(el('div','noChannels',personal?(people.size>1?'No one by that name is connected':'No one else is connected'):'No matching channels'))
+    if(!list.length) results.append(el('div','noChannels',personal?(people.size>1?'No one by that name in your view':'No one else in your view'):'No matching channels'))
     hint.hidden=personal
     results.append(hint)
   }
@@ -392,10 +581,21 @@ export function createChannelTree({choose,renderPeer,openChat,drop,join=null,bro
 
   function render(state,room,unread){
     const tree=branches(state,unread,listed), moved=current!==state.channel
+    const checking=document.activeElement.matches('#channels .channelGroup>button.st')
+    const focused=document.activeElement.closest?.('#channels .channelGroup>button:is(.item,.st)')?.parentElement.dataset.channel
+    const old=byId, was=current
     byId=tree.byId
+    current=state.channel
+    changes(state,old)
     last=[state,room,unread]
     people=new Map(state.people.map(p=>[p.id,p]))
-    current=state.channel
+    const before=followed.size
+    for(const id of followed) if(!byId.has(id)) followed.delete(id)
+    if(before!==followed.size) save()
+    // Newly created rooms and the one we just left follow the same policy.
+    // Don’t undo an explicit Show on the next push.
+    if(only) for(const {channel:c} of byId.values()) if(c.id!==current && !followed.has(c.id) && c.roster==='known' &&
+      (was===c.id || !old.has(c.id)) && !pending.has(c.id)) enqueue(c,false)
     // Collapsed channels saved for this server, once per connection; the
     // ones that no longer exist are left out.
     if(restore){
@@ -422,16 +622,37 @@ export function createChannelTree({choose,renderPeer,openChat,drop,join=null,bro
       row.title=c.name+(detail?'\n'+detail:'')
       if(detail) row.setAttribute('aria-description',detail)
       row.append(channelGlyph(c),el('span','channelName',c.name))
-      if(people.length) row.append(el('span','occupancy',people.length))
+      const follows=followed.has(c.id), hidden=c.roster==='hidden', unknown=c.roster==='unknown'
+      if(follows){
+        const mark=icon('bookmark');mark.classList.add('fl');row.append(mark)
+        card.watch(row,c.id)
+      }
+      group.append(row)
+      const label=hidden?'Hidden by you':unknown?'Hidden by server':''
+      if(hidden){
+        // Icon only (design acceptance): the words cut the room name short.
+        const tail=el('span','st')
+        tail.append(icon('eyeOff'));tail.setAttribute('role','img');tail.setAttribute('aria-label',label);row.append(tail)
+        tip(row,{name:'Hidden by you',what:'You hid this room’s people. Click to show them.'})
+      }else if(unknown){
+        // Subscribe power isn’t join power. Keep the room button for joining
+        // and make the words a separate keyboard-accessible action.
+        const check=el('button','st',label), why=`${state.server} doesn’t show you who’s in ${c.name}`
+        check.type='button';check.setAttribute('aria-label',`${label}: Check again for ${c.name}`)
+        tip(check,{name:'Check again',what:denied.has(c.id)?`Still hidden. ${why}.`:`${why}, so it may not be empty. Click to check again.`})
+        check.onclick=()=>enqueue(c,true)
+        group.append(check)
+      }else if(people.length) row.append(el('span','occupancy',people.length))
       // Your voice channel, while you are in voice there. Browsing, the
       // channel you are listed in is not "yours" (Wave 029 SPEC 1.3): its
       // text is the # row under Text chat.
       const mine=c.id===current && !voiceOff
       if(mine) row.setAttribute('aria-current','true')
       if(unread.has(c.id)) row.classList.add('unread')
-      row.setAttribute('aria-label',c.name+(c.locked?', protected':'')+(unread.has(c.id)?', unread':'')+(people.length?`, ${people.length} in voice`:''))
-      row.onclick=()=>choose(c)
-      group.append(row)
+      // Hidden by you: the name is the label ('Quiet Room, hidden by you'); the row shows only the eye-off icon.
+      row.setAttribute('aria-label',c.name+(c.locked?', protected':'')+(unread.has(c.id)?', unread':'')+(follows?', following':'')+(hidden?', hidden by you':label?`, people: ${label}`:people.length?`, ${people.length} in voice`:''))
+      row.setAttribute('aria-keyshortcuts','Alt+Shift+ArrowUp Alt+Shift+ArrowDown') // gitleaks:allow (key shortcut names, not a secret)
+      row.onclick=()=>hidden?enqueue(c,true):choose(c)
       // Your voice channel also carries its text chat, one click away.
       if(mine){
         const chat=el('button','rowChat')
@@ -482,8 +703,17 @@ export function createChannelTree({choose,renderPeer,openChat,drop,join=null,bro
     updateCategory()
     if(!results.hidden) search(true)
     else if(moved) byId.get(current)?.row.scrollIntoView({block:'nearest'})
-    // A drag survives a roster update unless its member left or changed.
-    if(drag){
+    if(focused){
+      const row=rowOf(focused), check=checking && row?.parentElement.querySelector(':scope>button.st')
+      ;(check || row)?.focus({preventScroll:true})
+    }
+    card.refresh()
+    // A drag survives a roster update unless its source left or changed.
+    if(drag?.room){
+      const c=byId.get(drag.room.id)?.channel
+      if(!c || c.name!==drag.room.name || c.parent!==drag.room.parent) finish()
+      else {drag.room=c;mark();if(drag.active) hover(drag.x,drag.y)}
+    }else if(drag){
       const p=people.get(drag.person.id)
       if(!p || p.ref!==drag.person.ref) finish()
       else { drag.person.channel=p.channel; mark(); if(drag.active) hover(drag.x,drag.y) }
@@ -493,9 +723,11 @@ export function createChannelTree({choose,renderPeer,openChat,drop,join=null,bro
     finish()
     close();collapsed.clear();byId.clear();people.clear();current=null;last=null
     address=null;restore=null
+    connection++;stop();active=null;moving=false;only=false;store=null;followed.clear();previousPeople.clear();denied.clear()
+    card.close();refused.hidePopover()
     channels.replaceChildren();channels.hidden=false
     channels.classList.remove('sn-browsing')
     updateCategory()
   }
-  return {render,reset,open,server}
+  return {render,reset,open,server,roomActions}
 }

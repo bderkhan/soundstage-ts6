@@ -82,7 +82,7 @@
   .bh-row.is-wide .bh-ctl{justify-content:flex-start}
 }
 
-/* ---------- App integration (ts6-builder, behavior-tab-027) ----------
+/* ---------- App integration ----------
    Everything above is design-behavior-027/src/behavior.css byte for byte.
    These rules only undo the app's global element styles (style.css:
    h4/p/small/label/footer/ul/input/button) that the plates never had, and

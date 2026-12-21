@@ -18,7 +18,7 @@
 // While a row records, the hook worker and the global shortcuts are paused,
 // so the pressed key reaches this page and nothing stays held. Nothing is
 // stored until the user changes something. Built from DOM nodes only.
-import {hotkeys,bindFromEvent} from './hotkeys.js'
+import {hotkeys,bindFromEvent,recordingAction} from './hotkeys.js'
 import {ptt,keyName} from './diagnostics.js'
 import {desktopPrefs,accelLabel,acceleratorFromEvent,canonical} from './tray-hotkeys.js'
 import {overlayPrefs} from './prefs.js'
@@ -50,9 +50,12 @@ const GROUPS=[
   {id:'clips',name:'Clips and sounds',rows:[
     {action:'clip',name:'Clip That',kind:'press',detail:'Saves a clip while Clip That is on.'},
     {action:'sbStop',name:'Stop all sounds',kind:'press',detail:'Stops every soundboard sound.'}]},
+  {id:'rec',name:'Recording',rows:[
+    {action:'recToggle',name:'Start or stop recording',kind:'press',detail:'Starts right away with your choices in Recording, or stops and saves.'},
+    {action:'recPause',name:'Pause or resume recording',kind:'press',detail:'Nothing is saved while paused.'}]},
 ]
 const ROWS=GROUPS.flatMap(g=>g.rows)
-const NAMES={ptt:'Push to talk',ptw:'Push to whisper',clip:'Clip That',sbStop:'Stop all sounds',mute:'Toggle mute',deafen:'Toggle deafen',away:'Toggle Away'}
+const NAMES={ptt:'Push to talk',ptw:'Push to whisper',clip:'Clip That',sbStop:'Stop all sounds',mute:'Toggle mute',deafen:'Toggle deafen',away:'Toggle Away',recToggle:'Start or stop recording',recPause:'Pause or resume recording'}
 const nameOf=a=>NAMES[a] ?? (/^sb\d+$/.test(a)?`Soundboard slot ${a.slice(2)}`:/^ws\d$/.test(a)?hotkeys.whisperSetName(a):a)
 // Keys this window already uses; a set's key works here too, so not for sets.
 const OURS=new Set(['ctrl+KeyK','ctrl+KeyF','ctrl+KeyW','ctrl+Slash','ctrl+shift+KeyB','ctrl+alt+KeyS','Tab','Enter','NumpadEnter','Space','MetaLeft','MetaRight','ContextMenu'])
@@ -120,7 +123,7 @@ export function mountKeybinds({whisperKey=()=>null,desktop=null}={}){
   const master=h('div',{class:'hk-master'},
     svg('keyboard'),
     h('div',{class:'hk-mtext'},h('b',{id:'hkGlobalName',text:'Global keys'}),
-      h('span',{class:'hk-sub',id:'hkGlobalHint',text:'Push to talk, whisper, mute, deafen, Away, Clip That and Stop all sounds while another app or game has focus. Off until you turn it on.'}),readout),
+      h('span',{class:'hk-sub',id:'hkGlobalHint',text:'Push to talk, whisper, mute, deafen, Away, Clip That, Stop all sounds and recording while another app or game has focus. Off until you turn it on.'}),readout),
     masterSwitch)
 
   // ---------- Wayland ----------
@@ -237,9 +240,16 @@ export function mountKeybinds({whisperKey=()=>null,desktop=null}={}){
     const inApp=r.action==='ptt'?ptt.label:r.action==='ptw'&&whisperKey()?keyName(whisperKey()):''
     if(r.kind==='set') r.detail.textContent=r.text()+(view?.trigger?` Desktop: ${view.trigger}.`:'')
     else r.detail.textContent=r.detail0+(inApp?` In app: ${inApp}.`:'')+(r.kind!=='acc' && view?.trigger?` Desktop: ${view.trigger}.`:'')
-    if(recording || r.testing || r.note) return
+    if(recording || r.testing) return
+    if(bind && recordingAction(r.action) && savedConflict(r.action,bind)){
+      r.test.disabled=true
+      r.test.title='Change this key first.'
+      return line(r.msg,'err',`${hotkeys.label(bind)} conflicts with another shortcut. Choose a different key.`)
+    }
+    if(r.note) return
     if(r.kind==='set') return line(r.msg,...setState(r,bind,view,on))
     if(!bind) return line(r.msg,'','')
+    if(!live && recordingAction(r.action)) return line(r.msg,'hint','Works while Soundstage has focus. Turn on Global keys to use it in games.')
     if(!on) return line(r.msg,'hint',STATE_TEXT.off)
     if(!live) return line(r.msg,'hint',STORE_OFF)
     if(!view) return line(r.msg,'hint','')
@@ -299,13 +309,17 @@ export function mountKeybinds({whisperKey=()=>null,desktop=null}={}){
   }
 
   // ---------- validation ----------
-  function conflict(action,bind){
+  // Platform availability (e.g. Wayland mouse support) is not a shortcut
+  // conflict and must not disable an already saved in-window binding.
+  const savedConflict=(action,bind)=>conflict(action,bind,true)
+  function conflict(action,bind,saved=false){
     const p=prefs()
     if(bind.type==='key'){
-      const set=/^ws\d$/.test(action)
+      const set=/^ws\d$/.test(action), local=set || recordingAction(action)
       const c=combo(bind), hold=set || ROWS.find(r=>r.action===action)?.kind==='hold', hasMod=bind.mods.some(m=>m!=='shift')
       if(RESERVED.has(c)) return `${hotkeys.label(bind)} is reserved by your system or other apps. Press another key, or Esc to cancel.`
-      if(set && OURS.has(c)) return `${hotkeys.label(bind)} is already used in Soundstage. Press another key, or Esc to cancel.`
+      // The finder also accepts Ctrl+K with additional modifiers.
+      if(local && (OURS.has(c) || bind.code==='KeyK' && bind.mods.includes('ctrl'))) return `${hotkeys.label(bind)} is already used in Soundstage. Press another key, or Esc to cancel.`
       if(!hold && typing(bind.code) && !hasMod) return `${hotkeys.label(bind)} would block typing in other apps. Add Ctrl, Alt or Super, or use an F-key or a mouse button.`
       const ov=overlayPrefs.get()
       if(ov.enabled && combo(accelerator(ov.hotkey.replace('CommandOrControl','Control')) ?? {type:'mouse',button:0})===c) return `${hotkeys.label(bind)} is the overlay lock hotkey. Press another key, or Esc to cancel.`
@@ -316,13 +330,13 @@ export function mountKeybinds({whisperKey=()=>null,desktop=null}={}){
       }
       // The window's own hold keys: a global key that is another action's
       // in-app key would fire both while Soundstage has focus.
-      // A set's key is an in-app key as well, whatever is held with it.
-      if(!bind.mods.length || set){
+      // The in-app hold keys also match when extra modifiers are held.
+      if(!bind.mods.length || local){
         if(action!=='ptt' && bind.code===ptt.code) return `${hotkeys.label(bind)} is your in-app push-to-talk key. Press another key, or Esc to cancel.`
         if(action!=='ptw' && bind.code===whisperKey()) return `${hotkeys.label(bind)} is your in-app push-to-whisper key. Press another key, or Esc to cancel.`
       }
     }
-    if(bind.type==='mouse' && status()?.wayland && !p.xwaylandMouse) return 'On Wayland, mouse buttons need “Allow XWayland mouse buttons” below. Press a key instead, or Esc to cancel.'
+    if(!saved && bind.type==='mouse' && status()?.wayland && !p.xwaylandMouse) return 'On Wayland, mouse buttons need “Allow XWayland mouse buttons” below. Press a key instead, or Esc to cancel.'
     // One action per physical key or button (a hold matches with extra modifiers).
     for(const [a,entry] of Object.entries(p.binds)){
       const other=entry?.global
@@ -503,6 +517,7 @@ export function mountKeybinds({whisperKey=()=>null,desktop=null}={}){
   new MutationObserver(()=>{ if(pane.hidden){ if(rec) stopRec() } else render() }).observe(pane,{attributes:true,attributeFilter:['hidden']})
   $('settings')?.addEventListener('close',()=>{ if(rec) stopRec() })
   $('settings')?.addEventListener('cancel',e=>{ if(rec) e.preventDefault() })
+  hotkeys.checkRecordingKeys(savedConflict)
   hotkeys.onStatus(render)
   desktop?.onView(render)
   desktopPrefs.watch(render)

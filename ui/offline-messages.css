@@ -21,8 +21,8 @@
 #inboxDialog .inboxClose{width:32px;height:32px;flex:none;border-radius:var(--oa-r-ctl);background:transparent;color:var(--oa-ink2);font-size:22px;line-height:1;padding:0}
 #inboxDialog .inboxClose:hover{background:var(--oa-s3);color:var(--oa-ink)}
 #inboxDialog .inboxTools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:0 20px 10px;border-bottom:1px solid var(--oa-rule)}
-#inboxDialog button:not(.inboxClose,.inboxItem){padding:7px 14px;border-radius:var(--oa-r-ctl);background:var(--oa-s3);color:var(--oa-ink);font-size:14px;font-weight:600}
-#inboxDialog button:not(.inboxClose,.inboxItem):hover{background:var(--oa-s4)}
+#inboxDialog button:not(.inboxClose,.inboxItem,.to__dm,.to__clear){padding:7px 14px;border-radius:var(--oa-r-ctl);background:var(--oa-s3);color:var(--oa-ink);font-size:14px;font-weight:600}
+#inboxDialog button:not(.inboxClose,.inboxItem,.to__dm,.to__clear):hover{background:var(--oa-s4)}
 #inboxDialog button:disabled{opacity:.45;cursor:not-allowed}
 #inboxDialog button.primary{background:var(--oa-plate);color:var(--oa-plate-ink)}
 #inboxDialog button.primary:hover{background:color-mix(in srgb,var(--oa-plate) 86%,var(--oa-s4))}
@@ -68,6 +68,52 @@
 /* Onyx (s0-s2 identical) and Ash (s1/s2 nearly equal): fill-only boxes get a hairline. */
 :root:is([data-theme=onyx],[data-theme=ash]) #inboxDialog :is(.inboxText,.inboxForm){box-shadow:inset 0 0 0 1px var(--oa-rule)}
 :root:is([data-theme=onyx],[data-theme=ash]) #inboxDialog .inboxError:not(:empty){box-shadow:inset 0 0 0 1px var(--oa-rule)}
+/* Draft alongside the inbox; for short windows keep only the form. */
+#inboxDialog[open]:has(#inboxForm:not([hidden])){display:grid;grid-template-columns:260px minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr)}
+#inboxDialog #inboxForm:has(.to__list:not([hidden]))>.inboxHint{visibility:hidden}
+#inboxDialog #inboxForm [hidden]{display:none}
+#inboxDialog{max-width:calc(100vw - 24px)}
+#inboxDialog:has(#inboxForm:not([hidden])) .inboxHead{grid-column:1;padding:16px 14px 8px;background:var(--oa-s0)}
+#inboxDialog:has(#inboxForm:not([hidden])) :is(.inboxTools,.inboxReader){display:none}
+#inboxDialog:has(#inboxForm:not([hidden])) #inboxError{grid-column:1;max-height:30vh;overflow:auto;margin:0}
+#inboxDialog:has(#inboxForm:not([hidden])) .inboxBody{display:contents}
+#inboxDialog:has(#inboxForm:not([hidden])) .inboxList{grid-area:3/1;background:var(--oa-s0);padding:6px;border:0}
+#inboxDialog .inboxDraft{display:grid;gap:2px;padding:8px 10px;background:var(--oa-s3);font-size:13.5px;border-radius:var(--oa-r-ctl)}
+#inboxDialog .inboxDraft span{font-size:12px;color:var(--oa-ink3)}
+#inboxDialog #inboxForm:not([hidden]){grid-area:1/2/4/3;display:flex;flex-direction:column;gap:12px;padding:18px 20px;margin:0;min-width:0;overflow:auto;background:var(--oa-s1);border-radius:0;box-shadow:none;border-inline-start:1px solid var(--oa-rule)}
+#inboxDialog #inboxForm h3{font-size:20px;font-weight:700;font-stretch:var(--oa-w-cnd);color:var(--oa-ink)}
+#inboxDialog #inboxForm label{margin:0;font-size:12.5px;font-weight:500}
+#inboxDialog #inboxForm .inboxButtons{margin-top:auto;gap:8px}
+#inboxDialog .inboxError:has(.dn){padding:0;box-shadow:none}
+#inboxDialog .inboxError:has(.dn)::before{display:none}
+#inboxDialog .dn{overflow-wrap:anywhere}
+#inboxDialog .to{display:grid;gap:6px;min-width:0;position:relative;flex:none}
+#inboxDialog #inboxTo{margin:0;height:36px}
+#inboxDialog .to [hidden],#inboxDialog .to .inboxHint:empty,#inboxDialog .inboxError:empty{display:none}
+#inboxDialog .to__list{position:absolute;top:100%;left:0;right:0;z-index:2;max-height:min(340px,calc(100vh - 214px));overflow:auto;background:var(--oa-s1);border-radius:var(--oa-r-pop);box-shadow:0 0 0 1px var(--oa-edge);padding:4px;display:grid;grid-template-columns:minmax(0,1fr)}
+.to__list>h5{font-size:12px;font-weight:600;color:var(--oa-ink3);padding:6px 8px 3px;margin:0;display:flex}
+.to__list>h5 span{margin-left:auto;font-weight:500}
+.to__o{display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:0 9px;align-items:center;min-height:40px;padding:3px 8px;border-radius:var(--oa-r-ctl);cursor:pointer}
+.to__o .oa-av{width:24px;height:24px;font-size:10px;grid-row:span 2}
+.to__o b{font-size:13.5px;font-weight:600;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.to__o b mark{background:none;color:var(--oa-ink);text-decoration:underline;text-decoration-thickness:1.5px;text-underline-offset:2px}
+.to__o small{grid-column:2;font-size:12px;color:var(--oa-ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:start}
+.to__o .r{grid-column:3;grid-row:1/span 2;font-size:12px;color:var(--oa-ink2);white-space:nowrap;background:transparent;padding:4px 0}
+.to__dm:hover{text-decoration:underline}
+.to__o:hover,.to__o[aria-selected=true]{background:var(--oa-s3)}
+.to__list>p{font-size:12px;color:var(--oa-ink3);padding:4px 8px 6px;margin:0;line-height:1.4}
+.to__chip{display:inline-flex;align-items:center;justify-self:start;gap:7px;height:28px;padding:0 6px 0 3px;border-radius:var(--oa-r-ctl);background:var(--oa-s3);font-size:13px;font-weight:600;max-width:100%;min-width:0}
+.to__chip bdi{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.to__chip .oa-av{width:22px;height:22px;font-size:9.5px}
+.to__chip small{font-weight:400;color:var(--oa-ink2);font-size:12px;white-space:nowrap}
+#inboxDialog .to__chip .icon{width:14px;height:14px;color:var(--oa-ink3);flex:none}
+.to__clear{padding:3px;background:transparent;display:grid}
+.to__clear:hover{background:var(--oa-s4)}
+@media (max-width:1000px),(max-height:640px){
+  #inboxDialog[open]:has(#inboxForm:not([hidden])){grid-template-columns:minmax(0,1fr)}
+  #inboxDialog:has(#inboxForm:not([hidden])) :is(.inboxList,.inboxHead,#inboxError){display:none}
+  #inboxDialog #inboxForm:not([hidden]){grid-column:1;padding:14px 16px;gap:8px;border:0}
+}
 @media (max-width:700px){
   #inboxDialog .inboxBody{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,40%) minmax(0,1fr)}
   #inboxDialog .inboxList{border-right:0;border-bottom:1px solid var(--oa-rule)}

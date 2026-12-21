@@ -11,7 +11,7 @@ import {chimes,decodeSound,themeNames,customEvents,CLICK_SECONDS} from './chimes
 const THEMES={soundstage:['Soundstage','Warm chimes'],classic:['Classic','Crisp retro blips'],minimal:['Minimal','One quiet tick']}
 const GROUPS=[
   ['Notifications',[['dm','DM'],['mention','Mention'],['server','Server'],['poke','Poke'],['join','Channel join'],['leave','Channel leave']]],
-  ['Feedback & Cues',[['mute','Mute'],['unmute','Unmute'],['deafen','Deafen'],['undeafen','Undeafen'],['pttOn','PTT press'],['pttOff','PTT release'],['recordStart','Record start'],['recordStop','Record stop']]]
+  ['Feedback & Cues',[['mute','Mute'],['unmute','Unmute'],['deafen','Deafen'],['undeafen','Undeafen'],['pttOn','PTT press'],['pttOff','PTT release'],['recordStart','Record start'],['recordStop','Record stop'],['recordPause','Record pause'],['recordResume','Record resume']]]
 ]
 const NAMES={...Object.fromEntries(GROUPS.flatMap(([,rows])=>rows)),announce:'Join announcement'}
 const ANNOUNCE_TYPES='MP3, WAV, OGG or Opus'

@@ -6,6 +6,7 @@
 // shortcuts and Voice settings. Escape or a click elsewhere closes it and
 // focus returns to #me.
 import {tip} from './tooltip.js'
+import {denial} from './denial.js'
 const el=(tag,text='',cls='')=>{const n=document.createElement(tag);n.textContent=text;if(cls)n.className=cls;return n}
 const NS='http://www.w3.org/2000/svg'
 const shapes={
@@ -89,7 +90,23 @@ export function createUserPop({api,state,avatar,server,closeOthers,openSettings,
   const admin=button('upBecomeAdmin','Become admin…','shield','upAction'); admin.setAttribute('aria-haspopup','dialog'); admin.hidden=true
   tools.append(admin,copy,identity,sheet,voice)
   const status=el('p','','upStatus'); status.id='upStatus'; status.setAttribute('role','status')
-  card.append(name,presence,facts,statusBox,nickBox,tools,status)
+  const commanderBox=el('div','','upSection sw-row'), commander=el('button','','oa-switch'), hint=el('small')
+  commander.type='button'; commander.id='upCommander'; hint.id='upCommanderHint'
+  commander.setAttribute('role','switch'); commander.setAttribute('aria-label','Channel commander'); commander.setAttribute('aria-describedby',hint.id)
+  commanderBox.append(el('b','Channel commander'),hint,commander)
+  let changing=null
+  commander.onclick=async()=>{
+    if(changing || state()?.rights?.commander!==true || !self()) return
+    const mine=changing={on:!self().isChannelCommander}
+    refused.replaceChildren(); render()
+    const error=await api.request('commander',mine).catch(()=> 'Couldn’t reach the server.')
+    if(changing!==mine) return
+    changing=null; render()
+    if(error && isOpen()) refused.replaceChildren(denial({title:'Channel commander didn’t change.',text:error}))
+    else if(error) warn?.(error)
+  }
+  const refused=el('div')
+  card.append(name,presence,facts,statusBox,commanderBox,refused,nickBox,tools,status)
   pop.append(banner,face,card)
   document.body.append(pop)
 
@@ -135,6 +152,14 @@ export function createUserPop({api,state,avatar,server,closeOthers,openSettings,
     fact.uid.textContent=uid?uid.slice(0,10)+'…':'—'
     fact.uid.title=uid
     online.setAttribute('aria-pressed',String(!p.isAway)); away.setAttribute('aria-pressed',String(!!p.isAway))
+    const allowed=s.rights?.commander, on=!!p.isChannelCommander
+    commander.setAttribute('aria-checked',String(on))
+    commander.disabled=!!changing || allowed!==true
+    commanderBox.classList.toggle('is-na',allowed!==true)
+    hint.textContent=allowed===true?'Shows CMDR by your name. Commander radio reaches you.'
+      : allowed===undefined?'This server hasn’t confirmed your commander rights.'
+      : on?`${s.server} took the right away, so it can’t be switched off now. It clears when you leave the server.`
+      : `${s.server} hasn’t given you this. An admin can.`
     online.disabled=away.disabled=awaySave.disabled=pendingAway
     awaySave.textContent=p.isAway?'Update':'Set Away'
     nickSave.disabled=nickCancel.disabled=nick.disabled=pendingNick
@@ -155,7 +180,7 @@ export function createUserPop({api,state,avatar,server,closeOthers,openSettings,
     closeOthers?.()
     const p=self()
     awayMsg.value=p?.isAway?p.awayMessage:''
-    hideNick(); say('')
+    hideNick(); say(''); refused.replaceChildren()
     copy.disabled=!uid
     render()
     pop.showPopover(); place()
@@ -286,6 +311,6 @@ export function createUserPop({api,state,avatar,server,closeOthers,openSettings,
       tip(me,{name:`${p.name} · ${p.isAway?'Away':'Online'}`,what:'Status, nickname and identity.'})
       me.setAttribute('aria-label',`${p.name}, ${now}. Open your profile`)
     },
-    reset(){ hide(); pendingAway=pendingNick=false; uid=''; infoTurn++; say('') },
+    reset(){ hide(); changing=null; pendingAway=pendingNick=false; uid=''; infoTurn++; say('') },
   }
 }

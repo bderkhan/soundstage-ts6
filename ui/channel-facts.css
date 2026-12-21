@@ -1,0 +1,16 @@
+/* Room info, beside the channel row. The card scrolls, not the window. */
+.cf{position:fixed;inset:auto;margin:0;border:0;width:300px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;background:var(--oa-s1);color:var(--oa-ink);border-radius:var(--oa-r-pop);box-shadow:0 0 0 1px var(--oa-edge);padding:12px 14px;gap:8px}
+.cf:popover-open{display:grid}
+.cf>header{display:grid;gap:2px;min-height:0;padding:0;box-shadow:none;font-weight:400;white-space:normal}
+.cf>header b{font-stretch:var(--oa-w-cnd);font-weight:700;font-size:17px;line-height:1.15}
+.cf small{text-align:start}
+.cf>header small{font-size:12.5px;color:var(--oa-ink2)}
+.cf dl{display:grid;grid-template-columns:auto minmax(0,1fr);margin:0;gap:0}
+.cf dt,.cf dd{font-size:12.5px;padding:5px 0;border-top:1px solid var(--oa-rule);margin:0;line-height:1.35}
+.cf dt{color:var(--oa-ink3);padding-right:12px;white-space:nowrap}
+.cf dd{color:var(--oa-ink)}
+.cf dd small,.cf dd.is-unknown{display:block;color:var(--oa-ink3);font-size:12px}
+.cf dd.is-attn{color:var(--oa-attn-text);font-weight:600}
+.cf>p{font-size:12px;color:var(--oa-ink3);margin:0;line-height:1.4}
+.cf .act{display:flex;gap:6px;flex-wrap:wrap}
+.cf .oa-btn{height:28px;padding:0 10px;font-size:13px}

@@ -107,13 +107,31 @@ input.ss-size:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outl
 #catalog button.pending strong{color:var(--oa-attn-text)}
 #catalog button:hover{background:var(--oa-s3)}
 /* Red only because you are broadcasting (D2). */
-#liveCount,#stopShare,#callBar #share.live{background:var(--oa-rec);color:var(--oa-rec-ink)}
+#liveCount,#stopShare,.stopShareMore,#callBar #share.live{background:var(--oa-rec);color:var(--oa-rec-ink)}
 #liveCount{padding:0 6px;height:var(--oa-bug-rack);font-size:12.5px;font-stretch:var(--oa-w-cnd);font-weight:700;letter-spacing:.04em;text-transform:uppercase;border-radius:var(--oa-r-bug)}
-#stopShare{width:calc(100% - 16px);margin:8px 8px 0;font-size:13px}
-#liveCount:hover,#stopShare:hover,#callBar #share.live:hover{background:var(--oa-rec);color:var(--oa-rec-ink)}
+#stopShare,.stopShareMore{width:calc(100% - 16px);margin:8px 8px 0;font-size:13px}
+#liveCount:hover,#stopShare:hover,.stopShareMore:hover,#callBar #share.live:hover{background:var(--oa-rec);color:var(--oa-rec-ink)}
 .viewerRequest bdi,.viewerRequest code{display:block;overflow-wrap:anywhere}
 .viewerRequest bdi{margin:14px 0 5px;font-size:var(--oa-t-17);font-stretch:var(--oa-w-cnd);font-weight:700}
 .viewerRequest code{font:12px var(--oa-mono);color:var(--oa-ink2);margin-bottom:16px}
 .viewerRequest button+button{margin-left:10px}
 @media(max-width:1020px),(max-height:640px){#callBar{gap:6px;padding:6px 10px 8px}
 }
+
+/* Your streams (w031 SPEC §3, ui/your-streams.js): each live stream, its Stop, add a second. */
+.ys{position:fixed;z-index:60;width:320px;max-width:calc(100vw - 16px);background:var(--oa-s1);color:var(--oa-ink);border-radius:var(--oa-r-pop);box-shadow:0 0 0 1px var(--oa-edge);padding:6px;display:grid;gap:2px}
+.ys>h5{font-size:12px;font-weight:600;color:var(--oa-ink3);padding:6px 8px 4px;margin:0}
+.ys__s{display:grid;grid-template-columns:56px minmax(0,1fr) auto;gap:2px 10px;align-items:center;padding:6px 8px;border-radius:var(--oa-r-ctl)}
+.ys__s i{grid-row:span 2;display:block;width:56px;aspect-ratio:16/9;border-radius:var(--oa-r-bug);background:var(--oa-wall-tile);overflow:hidden;position:relative}
+.ys__s i video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.ys__s b{font-size:13.5px;font-weight:600;display:flex;gap:6px;align-items:center;min-width:0}
+.ys__s small{font-size:12px;color:var(--oa-ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ys__s .oa-btn{grid-column:3;grid-row:1/span 2}
+.ys__add{display:flex;align-items:center;gap:8px;min-height:34px;padding:0 10px;border-radius:var(--oa-r-ctl);font-size:13.5px;color:var(--oa-ink)}
+.ys__add .icon{width:16px;height:16px;color:var(--oa-ink2)}
+.ys__add:hover,.ys__add:focus-visible{background:var(--oa-s3)}
+.ys>p{font-size:12px;color:var(--oa-ink3);padding:4px 8px 6px;margin:0;line-height:1.4}
+.ys>hr{border:0;border-top:1px solid var(--oa-rule);margin:2px 0}
+
+.ys__add{width:100%;border:0;background:none;text-align:start;font:inherit;font-size:13.5px;cursor:pointer}
+.ys__add[aria-disabled=true]{color:var(--oa-ink3);cursor:default}

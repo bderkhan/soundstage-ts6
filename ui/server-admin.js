@@ -7,8 +7,10 @@
 // server announced even when its details are refused; deep links
 // (openServerTools(tab)) go straight to their tab. Each list is asked for
 // when its tab is first shown in an open dialog or on Refresh, never on
-// roster updates or in the background. Every tab is always offered: the
-// server decides what you may see or change, and its refusal is shown as it comes.
+// roster updates or in the background. Only admins see People.
+import {directoryPage,personAvatar,lastSeen,leaveMessage,queuedRead} from './offline-messages.js'
+import {denialFrom} from './denial.js'
+import {icon} from './icons.js'
 import {mountClipAccess} from './clip-access.js'
 import {openIconPicker,openGroupIcons} from './ts-icons.js'
 import {openComplaints} from './profile-depth.js'
@@ -57,6 +59,9 @@ export function createServerAdmin({api}){
   const main=document.querySelector('main')
   let server='', serverIcon=0, tab='info', gen=0, timer=null, returnTo=null
   const data={bans:null,groups:null}
+  let state=null, admin=false
+  const refused=r=>denialFrom(r,{server})
+  const refuse=(out,r)=>out.replaceChildren(refused(r))
   const request=arg=>api.request('serverAdmin',arg).then(r=>r && typeof r==='object' ? r : {error:typeof r==='string'?r:'Request failed.'},()=>({error:'Request failed.'}))
 
   // ---- Dialog shell with tabs. No header button: the server menu opens it
@@ -67,14 +72,14 @@ export function createServerAdmin({api}){
   close.onclick=()=>dialog.close()
   const tabs={}, panels={}
   const tablist=el('div',{role:'tablist','aria-label':'Server tools'})
-  for(const [id,label] of [['info','Server info'],['groups','Groups'],['bans','Bans'],['keys','Privilege keys'],['invites','Invite passwords'],['key','Redeem key'],['clips','Clips and files']]){
+  for(const [id,label] of [['info','Server info'],['people','People'],['groups','Groups'],['bans','Bans'],['keys','Privilege keys'],['invites','Invite passwords'],['key','Redeem key'],['clips','Clips and files']]){
     tabs[id]=el('button',{type:'button',role:'tab',id:'adminTab-'+id,'aria-controls':'adminPanel-'+id,text:label})
     panels[id]=el('section',{role:'tabpanel',id:'adminPanel-'+id,'aria-labelledby':'adminTab-'+id,tabindex:'0',class:'adminPanel'})
     tabs[id].onclick=()=>select(id,true)
-    tablist.append(tabs[id])
+    if(id!=='people') tablist.append(tabs[id])
   }
   tablist.onkeydown=e=>{
-    const order=Object.keys(tabs), i=order.indexOf(tab)
+    const order=Object.keys(tabs).filter(k=>tabs[k].isConnected), i=order.indexOf(tab)
     const next=e.key==='ArrowRight'?order[(i+1)%order.length]:e.key==='ArrowLeft'?order[(i-1+order.length)%order.length]:e.key==='Home'?order[0]:e.key==='End'?order.at(-1):null
     if(!next) return
     e.preventDefault();select(next,true)
@@ -84,6 +89,7 @@ export function createServerAdmin({api}){
   const clips=mountClipAccess(panels.clips,api)
 
   function select(id,focus){
+    if(id==='people' && !admin) id='info'
     tab=id
     for(const [k,t] of Object.entries(tabs)){
       const on=k===id
@@ -94,6 +100,10 @@ export function createServerAdmin({api}){
     if(!dialog.open) return
     // Refresh stays disabled while a list is loading: never ask twice.
     if(id==='bans' && !data.bans && !banRefresh.disabled) loadBans()
+    if(id==='people'){
+      if(!directory) searchPeople()
+      else if(person) showPerson(person)
+    }
     if(id==='groups' && !data.groups && !groupRefresh.disabled) loadGroups()
     if(id==='keys' && !data.keys && !keys.refresh.disabled) loadKeys()
     if(id==='invites' && !data.invites && !invites.refresh.disabled) loadInvites()
@@ -127,11 +137,145 @@ export function createServerAdmin({api}){
     gen++;clearInterval(timer)
     if(confirm.open) confirm.close()
     // Keys and passwords shown in this dialog are dropped with it.
-    resetKey();resetPro();clips.reset()
+    resetKey();resetPro();clips.reset();resetPeople()
+    data.groups=null; renderGroups()
     const back=returnTo; returnTo=null
-    if(!main.dataset.live) return
+    if(!main.dataset.live || document.activeElement!==document.body) return
     if(back?.isConnected && back.checkVisibility?.()) back.focus()
     else $('server')?.focus()
+  }
+
+  // ---- People. Keep the result list (including scroll) when drilling in.
+  const narrow=matchMedia('(max-width:1000px),(max-height:640px)')
+  const query=el('input',{class:'oa-input',type:'search','data-sensitive':'uid',maxLength:64,autocomplete:'off',spellcheck:false,placeholder:'Name, unique ID or database ID','aria-label':'Search people'})
+  const search=el('form',{class:'dir__q'},query,el('button',{text:'Search'}))
+  const caption=el('span'), count=el('span',{role:'status'}), hint=el('div',{class:'dir__cap'})
+  const results=el('div',{class:'dir__list'}), detail=el('div',{class:'pd'})
+  const more=el('button',{type:'button',text:'Show more',hidden:true}), issue=el('div')
+  const listing=el('div',{class:'dir'},search,el('div',{class:'dir__cap'},caption,count),results,hint,issue,more)
+  panels.people.append(listing,detail)
+  let directory=null, person=null, selectedRow=null, presence=null
+  function resetPeople(){
+    directory=person=selectedRow=presence=null
+    results.replaceChildren(); detail.replaceChildren(); hint.replaceChildren(); issue.replaceChildren()
+    query.value=''; count.textContent=''; more.hidden=true; panels.people.classList.remove('drilled')
+  }
+  function updatePresence(){
+    if(!directory) return
+    caption.textContent=`Everyone who has ever joined ${server} · name, unique ID or database ID`
+    const rooms=new Map(state.channels.map(c=>[c.id,c.name])), here=new Map(state.people.map(p=>[p.uid,rooms.get(p.channel)]))
+    const partial=state.channels.some(c=>c.roster==='unknown' || c.roster==='hidden')
+    for(const {p,where} of directory.rows.values()){
+      const live=here.has(p.uid), title=live?'Here now':partial?'Presence unknown':'Not here now'
+      const note=live?here.get(p.uid) || '':`last seen ${lastSeen(p.lastSeen)}`
+      const text=title+' · '+note
+      if(where.title!==text){
+        where.title=text; where.classList.toggle('is-here',live)
+        where.replaceChildren(title,el('br'),el('bdi',{text:note}))
+      }
+      if(p===person && presence && presence.textContent!==text) presence.textContent=text
+    }
+  }
+  async function searchPeople(append=false){
+    if(!append){
+      const q=query.value.trim()
+      resetPeople(); query.value=q
+      directory={query:q,start:0,rows:new Map(),names:new Map()}
+    }
+    const d=directory, current=()=>dialog.open && admin && d===directory
+    more.disabled=true; issue.replaceChildren(); count.textContent='Searching…'; updatePresence()
+    const page=await directoryPage(api,d.query,d.start,current)
+    if(!page) return
+    d.start=page.start; more.disabled=false; more.hidden=!page.more; more.textContent=page.error?'Try again':'Show more'
+    if(page.error) refuse(issue,page.error)
+    let firstNew
+    for(const p of page.entries){
+      if(d.rows.has(p.dbid)) continue
+      const where=el('span',{class:'wh'})
+      const row=el('button',{type:'button',class:'dir__r','aria-pressed':'false'},personAvatar(p),el('b',{},el('span',{text:p.name,dir:'auto'})),
+        el('small',{'data-sensitive':'uid',text:`Unique ID …${p.uid.slice(-4)} · database ${p.dbid}`}),where)
+      row.onclick=()=>showPerson(p,true)
+      d.rows.set(p.dbid,{p,row,where}); results.append(row); firstNew??=row
+      d.names.set(p.name,(d.names.get(p.name) ?? 0)+1)
+    }
+    count.textContent=page.error && !d.rows.size?'':`${d.rows.size} ${page.more?'shown':'found'}`
+    const dup=[...d.names].find(([,n])=>n>1)
+    if(dup) hint.replaceChildren(dup[1]===2?'Two':String(dup[1]),' people are called ',el('bdi',{text:dup[0]}),'. The unique ID is what tells them apart.')
+    if(!person && firstNew && tab==='people' && !narrow.matches) showPerson(d.rows.values().next().value.p)
+    else updatePresence()
+    if(append && firstNew) firstNew.focus()
+  }
+  search.onsubmit=e=>{e.preventDefault(); searchPeople()}
+  more.onclick=()=>searchPeople(true)
+  const back=el('button',{type:'button',class:'pd__back'},icon('arrowLeft'),'People')
+  back.onclick=()=>{ panels.people.classList.remove('drilled'); selectedRow?.focus() }
+  panels.people.onkeydown=e=>{
+    if(e.key==='Escape' && narrow.matches && panels.people.classList.contains('drilled')){
+      e.preventDefault(); e.stopPropagation(); back.click()
+    }
+  }
+  function showPerson(p,drill=false){
+    person=p
+    selectedRow?.setAttribute('aria-pressed','false')
+    selectedRow=directory.rows.get(p.dbid).row; selectedRow.setAttribute('aria-pressed','true')
+    presence=el('small')
+    const groups=el('div',{class:'pd__grp',text:'Loading…'}), actions=el('div',{class:'pd__act'})
+    const mail=el('button',{type:'button'},icon('mail'),'Leave a message'), ban=el('button',{type:'button'},icon('ban'),'Ban…')
+    mail.onclick=()=>leaveMessage(p)
+    ban.onclick=()=>{ select('bans',true); uid.value=p.uid; reason.value=''; length.value='3600'; toggleAdd(true) }
+    if(!state.people.some(x=>x.id===state.self && x.uid===p.uid)) actions.append(mail,ban)
+    const facts=[['Unique ID',el('code',{'data-sensitive':'uid',text:p.uid,dir:'ltr'}),copyButton(p.uid,'Copy unique ID')],['Database ID',p.dbid],
+      ['First joined',p.created?new Date(p.created).toLocaleDateString([],{dateStyle:'medium'}):'Unknown'],['Visits',String(p.connections)]]
+    detail.replaceChildren(back,el('div',{class:'pd__who'},personAvatar(p),el('b',{text:p.name,dir:'auto'}),presence),
+      el('dl',{},...facts.flatMap(([k,...v])=>[el('dt',{text:k}),el('dd',{},...v)])),el('h5',{text:'Server groups'}),groups,actions)
+    updatePresence(); detail.scrollTop=0
+    if(drill && narrow.matches){ panels.people.classList.add('drilled'); back.focus() }
+    personGroups(p,groups)
+  }
+  // The same membership change from a person's chips or a group's list.
+  // Leaving your own group may also give up the right to rejoin it.
+  async function membership({group,dbid,uid,member},from,box,error,reload){
+    const run=()=>request({op:'groupMember',group:group.id,dbid,uid,member})
+    const after=async()=>{
+      data.groups=null
+      if(admin && dialog.open && box.isConnected) await reload()
+    }
+    if(!member && state.people.some(p=>p.id===state.self && p.uid===uid)){
+      askDelete({title:'Leave this group?',detail:[el('bdi',{text:group.name})],label:'Leave group',from,run,after,
+        effect:'You lose its permissions. You may need another admin to add you back.'})
+      return
+    }
+    box.inert=true; error.replaceChildren()
+    const result=await run()
+    if(result.error) refuse(error,result)
+    else await after()
+    box.inert=false
+  }
+  async function personGroups({dbid,uid},box){
+    const current=()=>admin && dialog.open && box.isConnected
+    const r=await queuedRead(api,{op:'personGroups',dbid,uid},current,'serverAdmin')
+    if(!current()) return
+    if(r.error) return refuse(box,r)
+    const {groups,available}=r.value, error=el('div')
+    const change=(group,member,from)=>membership({group,dbid,uid,member},from,box,error,()=>personGroups({dbid,uid},box))
+    box.replaceChildren()
+    for(const g of groups){
+      const remove=el('button',{type:'button',class:'pd__remove','aria-label':`Remove from ${g.name}`},icon('close'))
+      remove.onclick=()=>change(g,false,remove)
+      box.append(el('span',{class:'chip'},el('bdi',{text:g.name}),remove))
+    }
+    if(!groups.length) box.append(el('span',{class:'adminMeta',text:'No server groups'}))
+    const choices=available.filter(g=>!groups.some(x=>x.id===g.id))
+    if(choices.length){
+      const add=el('button',{type:'button',class:'add'},icon('plus'),'Add')
+      const pick=el('select',{'aria-label':'Server group',hidden:true},...choices.map(g=>new Option(g.name,g.id)))
+      add.onclick=()=>{
+        if(!pick.hidden) return change(choices[pick.selectedIndex],true,add)
+        pick.hidden=false; pick.focus()
+      }
+      box.append(pick,add)
+    }
+    box.append(error)
   }
 
   // ---- Bans
@@ -164,7 +308,7 @@ export function createServerAdmin({api}){
     const r=await request({op:'banUID',uid:uid.value,seconds:Number(length.value),reason:reason.value})
     if(mine!==gen) return
     addSend.disabled=false;addSend.textContent='Add ban'
-    if(r.error){addError.textContent=r.error;return}
+    if(r.error){refuse(addError,r);return}
     uid.value='';reason.value='';toggleAdd(false)
     await loadBans(`Banned ${r.value.uid}.`)
   }
@@ -181,14 +325,14 @@ export function createServerAdmin({api}){
     const r=await request({op:'bans'})
     if(mine!==gen) return
     banRefresh.disabled=false;panels.bans.removeAttribute('aria-busy')
-    data.bans=r.error?{error:r.error}:r.value
+    data.bans=r.error?r:r.value
     renderBans(done)
   }
   function renderBans(done){
     const d=data.bans
     banList.replaceChildren()
     if(!d){banStatus.textContent='';banError.textContent='';return}
-    if(d.error){banStatus.textContent='';banError.textContent=d.error;return}
+    if(d.error){banStatus.textContent='';refuse(banError,d);return}
     banError.textContent=''
     banStatus.textContent=(done?done+' ':'')+(d.bans.length?`${d.bans.length} active ban${d.bans.length>1?'s':''}`:'No active bans')+` · checked ${new Date(d.at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'})}`
     if(!d.bans.length) return banList.append(el('li',{class:'adminEmpty',text:'Nobody is banned on this server.'}))
@@ -224,7 +368,7 @@ export function createServerAdmin({api}){
       go.disabled=true;go.textContent='Removing…';error.textContent=''
       const r=await request({op:'unban',id:b.id,uid:b.uid,ip:b.ip,name:b.name})
       if(mine!==gen || pending!==mineAsk || !confirm.open) return
-      if(r.error){go.disabled=false;go.textContent='Unban';error.textContent=r.error;return}
+      if(r.error){go.disabled=false;go.textContent='Unban';refuse(error,r);return}
       pending={from:null};confirm.close()
       await loadBans('Ban removed.')
       banRefresh.focus()
@@ -252,24 +396,96 @@ export function createServerAdmin({api}){
     const r=await request({op:'groups'})
     if(mine!==gen) return
     groupRefresh.disabled=false;panels.groups.removeAttribute('aria-busy')
-    data.groups=r.error?{error:r.error}:r.value
+    data.groups=r.error?r:r.value
     renderGroups()
+  }
+  function groupActions(g){
+    const controls=el('div',{class:'adminGroupTools'}), body=el('div')
+    const action=(text,run)=>{
+      const button=el('button',{type:'button',text})
+      button.onclick=()=>run(button); controls.append(button)
+    }
+    const refresh=async()=>{
+      keyTargets=null
+      if(!newKeyForm.hidden) keys.open(false,false)
+      await loadGroups()
+      groupRefresh.focus()
+    }
+    function edit(copy){
+      const input=el('input',{required:true,maxLength:30,autocomplete:'off',value:copy?'':g.name})
+      const error=el('div'), cancel=el('button',{type:'button',text:'Cancel'}), save=el('button',{class:'primary',text:copy?'Copy group':'Rename'})
+      const form=el('form',{class:'adminForm'},el('label',{},copy?'New group name':'Group name',input),
+        copy && el('p',{class:'adminHint',text:'Copies its permissions. Members aren’t copied: add them after.'}),error,el('div',{class:'adminButtons'},cancel,save))
+      cancel.onclick=()=>body.replaceChildren()
+      form.onkeydown=e=>{ if(e.key==='Escape'){e.preventDefault(); e.stopPropagation(); cancel.click()} }
+      form.onsubmit=async e=>{
+        e.preventDefault()
+        if(save.disabled) return
+        const mine=gen, name=input.value.trim()
+        save.disabled=true; error.replaceChildren()
+        const r=await request(copy?{op:'copyGroup',from:g.id,name}:{op:'renameGroup',group:g.id,name})
+        if(mine!==gen || !dialog.open) return
+        save.disabled=false
+        if(r.error) return refuse(error,r)
+        await refresh()
+      }
+      body.replaceChildren(form); input.select(); input.focus()
+    }
+    async function members(){
+      const box=el('div',{text:'Loading members…'})
+      body.replaceChildren(box)
+      const current=()=>box.isConnected && admin && dialog.open
+      const r=await queuedRead(api,{op:'groupMembers',group:g.id},current,'serverAdmin')
+      if(!current()) return
+      if(r.error) return refuse(box,r)
+      const {members:list,total}=r.value
+      const add=el('button',{type:'button',text:'Add via People…'})
+      add.onclick=()=>{ select('people',true); back.click(); query.focus() }
+      box.replaceChildren(el('div',{class:'adminMeta',text:`${total} member${total===1?'':'s'}`}),add)
+      for(const {name,dbid,uid} of list){
+        const remove=el('button',{type:'button',text:'Remove',disabled:!uid}), error=el('div')
+        remove.onclick=()=>membership({group:g,dbid,uid,member:false},remove,box,error,members)
+        box.append(el('div',{class:'adminGroupMember'},el('div',{},el('bdi',{text:name}),el('div',{class:'adminMeta','data-sensitive':'uid',text:`…${uid.slice(-4)} · database ${dbid}`})),remove),error)
+      }
+    }
+    function remove(from){
+      // Never force on the first confirmation. 2567 is the server's check,
+      // not an assumption based on a potentially stale member list.
+      let force=false
+      askDelete({title:'Delete this group?',detail:[el('bdi',{text:g.name})],effect:'This can’t be undone.',label:'Delete',from,after:refresh,
+        run:async()=>{
+          const confirmed=force, mine=pending
+          force=false // A failed force attempt needs a fresh warning on retry.
+          const result=await request({op:'deleteGroup',group:g.id,name:g.name,force:confirmed})
+          if(result.detail?.code!==2567 || confirmed) return result
+          const current=()=>dialog.open && confirm.open && pending===mine
+          const r=await queuedRead(api,{op:'groupMembers',group:g.id},current,'serverAdmin')
+          if(!current()) return result
+          if(r.error) return r
+          force=true
+          const n=r.value.total
+          return {error:`${g.name} has ${n} member${n===1?'':'s'}. They lose its permissions.`,detail:result.detail,confirm:'Delete anyway'}
+        }})
+    }
+    action('Members',members); action('Copy group…',()=>edit(true)); action('Rename',()=>edit(false)); action('Delete',remove)
+    return el('div',{class:'adminGroupEdit'},controls,body)
   }
   const TYPE={regular:'',template:'Template',query:'ServerQuery',other:'Other'}
   function groupList(label,list,error){
     const head=el('h3',{text:label})
-    if(error) return [head,el('p',{class:'adminError',role:'alert',text:error})]
+    if(error) return [head,refused({error})]
     if(!list?.length) return [head,el('p',{class:'adminEmpty',text:'None reported.'})]
     const regular=list.filter(g=>g.type==='regular'), other=list.filter(g=>g.type!=='regular')
-    const row=g=>el('li',{},el('bdi',{class:'adminGroupName',text:g.name}),el('span',{class:'adminMeta',text:[TYPE[g.type],`ID ${g.id}`,g.saved?'':'membership not saved'].filter(Boolean).join(' · ')}))
+    const row=g=>el('li',{},el('bdi',{class:'adminGroupName',text:g.name}),el('span',{class:'adminMeta',text:[TYPE[g.type],`ID ${g.id}`,g.saved?'':'membership not saved'].filter(Boolean).join(' · ')}),
+      admin && label==='Server groups' && g.type==='regular' && groupActions(g))
     return [head,el('ul',{class:'adminGroupList','aria-label':label},...regular.map(row)),
-      other.length && el('details',{},el('summary',{text:`${other.length} template and ServerQuery group${other.length>1?'s':''}`}),el('ul',{class:'adminGroupList'},...other.map(row)))]
+      ...other.length?[el('details',{},el('summary',{text:`${other.length} template and ServerQuery group${other.length>1?'s':''}`}),el('ul',{class:'adminGroupList'},...other.map(row)))]:[]]
   }
   function renderGroups(){
     const d=data.groups
     groupBody.replaceChildren()
     if(!d){groupStatus.textContent='';return}
-    if(d.error){groupStatus.textContent='';return groupBody.append(el('p',{class:'adminError',role:'alert',text:d.error}))}
+    if(d.error){groupStatus.textContent='';return refuse(groupBody,d)}
     groupStatus.textContent=`${d.members.length} ${d.members.length===1?'person':'people'} online · checked ${new Date(d.at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'})}`
     const people=el('ul',{class:'adminPeople','aria-label':'People online and their groups'},...d.members.map(m=>el('li',{},
       el('div',{class:'adminPerson'},el('bdi',{text:m.name}),m.self && el('span',{class:'adminYou',text:'You'})),
@@ -277,7 +493,7 @@ export function createServerAdmin({api}){
       el('div',{class:'adminMeta'},m.channelGroup?`${m.channelGroup} in `:'In ',el('bdi',{text:m.channel||'an unknown channel'}),m.source==='announced'?' · as announced on join':''))))
     groupBody.append(
       el('div',{class:'adminColumns'},el('div',{},...groupList('Server groups',d.serverGroups,d.errors.serverGroups)),el('div',{},...groupList('Channel groups',d.channelGroups,d.errors.channelGroups))),
-      el('h3',{text:'People online'}),...d.notes.map(n=>el('p',{class:'adminHint',text:n})),people)
+      el('h3',{text:'People online'}),...d.notes.map(n=>n.startsWith('Showing the first ')?el('p',{class:'adminHint',text:n}):refused({error:n})),people)
   }
 
   // ---- Privilege key: typed, used once, never stored. The field is emptied
@@ -303,7 +519,7 @@ export function createServerAdmin({api}){
     const r=await request({op:'redeem',token})
     if(mine!==gen) return
     keySend.disabled=false;keySend.textContent='Use key'
-    if(r.error){keyError.textContent=r.error;key.focus();return}
+    if(r.error){refuse(keyError,r);key.focus();return}
     data.bans=null;data.groups=null
     keyDone.textContent='Key accepted.'+(r.value.groups?.length?` Your server groups: ${r.value.groups.join(', ')}.`:'')
   }
@@ -341,10 +557,14 @@ export function createServerAdmin({api}){
     go.onclick=async()=>{
       if(go.disabled) return
       const mine=gen, mineAsk=pending
-      go.disabled=true;go.textContent='Deleting…';error.textContent=''
+      go.disabled=true;go.textContent=label==='Leave group'?'Leaving…':'Deleting…';error.textContent=''
       const r=await run()
       if(mine!==gen || pending!==mineAsk || !confirm.open) return
-      if(r.error){go.disabled=false;go.textContent=label;error.textContent=r.error;return}
+      if(r.error){
+        go.disabled=false; go.textContent=r.confirm || label; refuse(error,r)
+        if(r.confirm) cancel.focus()
+        return
+      }
       pending={from:null};confirm.close()
       await after()
     }
@@ -372,8 +592,8 @@ export function createServerAdmin({api}){
     const r=await request({op})
     if(mine!==gen) return
     t.refresh.disabled=false;panels[id].removeAttribute('aria-busy')
-    data[id]=r.error?{error:r.error}:r.value
-    if(r.error){t.status.textContent='';t.body.replaceChildren();t.error.textContent=r.error;return}
+    data[id]=r.error?r:r.value
+    if(r.error){t.status.textContent='';t.body.replaceChildren();refuse(t.error,r);return}
     render()
   }
 
@@ -398,7 +618,8 @@ export function createServerAdmin({api}){
     keyChannelRow.hidden=keyKind.value!=='channel'
     keyGroup.disabled=!list.length
     const missing=keyTargets?.errors?.[keyKind.value==='server'?'serverGroups':'channelGroups']
-    keyFormError.textContent=missing ?? (keyTargets && !list.length?'No regular groups of this kind are available.':'')
+    if(missing) refuse(keyFormError,{error:missing})
+    else keyFormError.textContent=keyTargets && !list.length?'No regular groups of this kind are available.':''
   }
   keyKind.onchange=fillKeyGroups
   keys.toggle.addEventListener('click',async()=>{
@@ -408,7 +629,7 @@ export function createServerAdmin({api}){
     const r=await request({op:'keyTargets'})
     if(mine!==gen) return
     keyCreate.disabled=false
-    if(r.error){keyFormError.textContent=r.error;return}
+    if(r.error){refuse(keyFormError,r);return}
     keyTargets=r.value
     keyChannel.replaceChildren(...r.value.channels.map(c=>new Option('\u2003'.repeat(Math.min(c.depth,6))+c.name,c.id)))
     fillKeyGroups()
@@ -424,7 +645,7 @@ export function createServerAdmin({api}){
     const r=await request(arg)
     if(mine!==gen) return
     keyCreate.disabled=false;keyCreate.textContent='Create key'
-    if(r.error){keyFormError.textContent=r.error;return}
+    if(r.error){refuse(keyFormError,r);return}
     keys.open(false)
     keys.done.replaceChildren(secretBox('New privilege key',r.value.token,'Shown until you close Server tools.'))
     await loadKeys()
@@ -479,7 +700,7 @@ export function createServerAdmin({api}){
     const r=await request(arg)
     if(mine!==gen) return
     inviteCreate.disabled=false;inviteCreate.textContent='Create password'
-    if(r.error){inviteFormError.textContent=r.error;return}
+    if(r.error){refuse(inviteFormError,r);return}
     invites.open(false)
     invites.done.replaceChildren(secretBox('New invite password',r.value.password,`Works until ${clock(r.value.ends)}. Shown until you close Server tools.`))
     await loadInvites()
@@ -538,7 +759,7 @@ export function createServerAdmin({api}){
       el('h3',{text:'Welcome message'}),el('p',{class:'adminWelcome',text:plain(d.welcome)||'No welcome message.'}),
       plain(d.hostMessage) && el('h3',{text:'Host message'}),plain(d.hostMessage) && el('p',{class:'adminWelcome',text:plain(d.hostMessage)}),
       // What the server refused, in its own words, after what it did say.
-      ...d.notes.map(n=>el('p',{class:'adminHint',text:n}))].filter(Boolean))
+      ...d.notes.map(n=>refused({error:n}))].filter(Boolean))
     if(infoForm.hidden){ infoName.value=d.name ?? ''; infoWelcome.value=d.welcome ?? '' }
   }
   const loadInfo=()=>load('info',info,'serverInfo',renderInfo,'Loading server info…')
@@ -556,7 +777,7 @@ export function createServerAdmin({api}){
     const r=await request(arg)
     if(mine!==gen) return
     infoSave.disabled=false;infoSave.textContent='Save changes'
-    if(r.error){infoError.textContent=r.error;return}
+    if(r.error){refuse(infoError,r);return}
     await loadInfo()
     infoDone.textContent=`Saved: ${r.value.changed.map(c=>c==='name'?'server name':'welcome message').join(' and ')}.`
   }
@@ -572,8 +793,25 @@ export function createServerAdmin({api}){
   document.body.append(dialog,confirm,copyLive)
   new MutationObserver(()=>{if(!main.dataset.live){if(confirm.open) confirm.close();if(dialog.open) dialog.close()}}).observe(main,{attributes:true,attributeFilter:['data-live']})
   api.listen((kind,value)=>{
-    if(kind==='state'){server=value.server;serverIcon=value.serverIcon ?? 0;if(dialog.open) where.textContent=server}
-    else if(kind==='ended'){if(confirm.open) confirm.close();if(dialog.open) dialog.close()}
+    if(kind==='state'){
+      state=value; server=value.server; serverIcon=value.serverIcon ?? 0
+      if(dialog.open) where.textContent=server
+      const allowed=value.rights?.admin===true
+      if(admin!==allowed){
+        admin=allowed
+        if(admin) tabs.info.after(tabs.people)
+        else {
+          tabs.people.remove(); resetPeople()
+          if(confirm.open && (tab==='groups' || tab==='people')) confirm.close()
+          if(tab==='people') select('info',true)
+        }
+        if(dialog.open) renderGroups()
+      }
+      if(dialog.open && tab==='people') updatePresence()
+    } else if(kind==='ended'){
+      state=null; admin=false; tabs.people.remove(); resetPeople()
+      if(confirm.open) confirm.close();if(dialog.open) dialog.close()
+    }
   })
   select('info',false)
   // open(): Server info. openTab(id): that tab (deep links, e.g. 'clips').
