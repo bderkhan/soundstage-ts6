@@ -13,13 +13,15 @@ import {extname} from 'node:path'
 // Presses always run in the app page, because the voice connection lives
 // there. Gestures are checked in the preloads; everything else is checked here.
 const APP_ONLY=new Set(['answer','live','migrate','delete'])
+// Controls that are held down (ui/deck/controls.js).
+const HOLDS=new Set(['ptw','whisperSet'])
 const STRIP=new Set(['stopAll','unmute','undeafen','back','joinVoice'])
 const PICTURES=new Set(['.png','.jpg','.jpeg','.jfif','.webp','.gif','.svg'])
 const SOUND=/^[0-9a-f]{16}$/, PAD=/^p[0-9a-f]{12}$/
 const no={error:'Unavailable'}
 
 export function installDeckHub({win,store,soundboard,art,deckWindow,hotkeys,recordPressed=()=>{},wayland=false}) {
-  let live=null, seq=0
+  let live=null, seq=0, holding=false
   const asks=new Map()
   const page=()=>!win.isDestroyed() && !win.webContents.isDestroyed() ? win.webContents : null
   // systemEdge: Windows 11 rounds and outlines the window itself.
@@ -56,6 +58,7 @@ export function installDeckHub({win,store,soundboard,art,deckWindow,hotkeys,reco
     // The app page has no click of its own to start a recording with. live is
     // set by the deck window's preload, on a trusted press only.
     if (fromWindow && arg.down && arg.live===true && target.pad?.action==='recToggle') recordPressed()
+    if (fromWindow && HOLDS.has(target.pad?.action ?? '')) holding=arg.down
     const {forward:needed,...result}=await ask('press',{pad:arg.pad,...target,down:arg.down})
     // A picker or a password: that needs the app itself.
     if (needed) {
@@ -64,6 +67,12 @@ export function installDeckHub({win,store,soundboard,art,deckWindow,hotkeys,reco
     }
     if (popup && arg.down && target.sound && result.value) deckWindow.played()
     return result
+  }
+  // Nothing is pressed in the deck window any more, whatever its page says.
+  function windowReleased() {
+    if (!holding) return
+    holding=false
+    void ask('release')
   }
   // hotkeys.mjs: a bound sound or square, or 'open' for the opening key.
   // A square removed while its key is held still gets its release.
@@ -169,6 +178,7 @@ export function installDeckHub({win,store,soundboard,art,deckWindow,hotkeys,reco
     ask, key,
     // hotkeys.mjs: a key was accepted, refused or stopped working.
     keysChanged:()=>broadcast({keys:hotkeys()?.keyStates() ?? null}),
+    windowReleased,
     // deck-window.mjs reports a new mode, pin, theme or motion setting.
     // A recorder that was open in it is gone when it closes.
     windowChanged:()=>{ if (deckWindow.state().mode==='closed') hotkeys()?.recorder('deck-window',false); broadcast({window:windowView()}) },

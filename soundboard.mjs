@@ -181,10 +181,11 @@ async function patient(job) {
     }
   }
 }
-// {data} | {missing} | {unreadable}. Never treats an unreadable file as empty.
+// {data} | {missing} | {unreadable, locked?}. Never treats an unreadable file
+// as empty. locked: it is there but can't be opened now, so perhaps later.
 export async function readJson(file) {
   let raw
-  try { raw=await patient(()=>readFile(file)) } catch (err) { return err?.code==='ENOENT' ? {missing:true} : {unreadable:true} }
+  try { raw=await patient(()=>readFile(file)) } catch (err) { return err?.code==='ENOENT' ? {missing:true} : {unreadable:true,locked:true} }
   if (raw.length>LIMITS.jsonBytes) return {unreadable:true}
   try { const data=JSON.parse(raw.toString('utf8')); return data && typeof data==='object' ? {data} : {unreadable:true} } catch { return {unreadable:true} }
 }
@@ -274,7 +275,7 @@ export function installSoundboard({win,userData}) {
   // Files that are there but no longer hold the sound we stored.
   const broken=new Set()
   // lib is replaced as a whole after each save and never changed in place.
-  let lib=null, opening=null, files=new Set(), touched=0, oldIds=[], recovered=false, backupDue=false
+  let lib=null, opening=null, files=new Set(), touched=0, oldIds=[], oldLocked=false, recovered=false, backupDue=false
   let queue=Promise.resolve(), dialogOpen=false
   // One library change at a time (imports, edits, deletes never interleave).
   const serial=job=>{ const next=queue.then(job,job); queue=next.catch(()=>{}); return next }
@@ -332,6 +333,7 @@ export function installSoundboard({win,userData}) {
       recovered=lostList || found.length>0
     }
     const ids=new Set(next.clips.map(c=>c.id))
+    oldLocked=!!old.locked
     oldIds=old.unreadable && recovered ? [...ids] : before.clips.map(c=>c.id).filter(id=>ids.has(id))
     const opened={categories:next.categories, clips:next.clips}
     if (recovered) await writeSafe(root,'library.json',jsonBytes({v:2,...opened})).catch(()=>{})
@@ -616,7 +618,7 @@ export function installSoundboard({win,userData}) {
     // order), and whether the list itself had to be put together again.
     async sounds() {
       const {clips,categories}=await load()
-      return {clips:clips.map(({id,name,category,color,hotkey,analyzed})=>({id,name,category,color,hotkey,checked:analyzed})), categories:[...categories], old:[...oldIds], recovered}
+      return {clips:clips.map(({id,name,category,color,hotkey,analyzed})=>({id,name,category,color,hotkey,checked:analyzed})), categories:[...categories], old:[...oldIds], oldLocked, recovered}
     },
     handle:(_e,op,arg)=>safely(async()=>{
       if (op==='list') { await load(); return {value:view()} }
