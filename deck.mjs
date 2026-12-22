@@ -11,7 +11,7 @@ import {COLORS, categoryName as tabName, jsonBytes, readJson, setAside, writeSaf
 //   { v:2, rev, grid:{cols,rows}, popup:{closeAfterPlay, key}, soundKeys,
 //     tabs:[{id,name,pads:[{id,col,row,kind:'sound',sound} | {id,col,row,kind:'action',action,args?,key?}]}],
 //     sounds:{<soundId>:{color,key?,art?}},
-//     migrated?:{at,sounds,keys,orphanKeys,seen}, rebuilt?:{at,kind:'deck'|'library',seen} }
+//     migrated?:{at,sounds,keys,orphanKeys,seen}, rebuilt?:{at,kind:'deck'|'library',then?:'deck',seen} }
 //
 // edit({op,...}) answers {value:{rev,...}} or {error}. A cell is {tab,col,row}.
 //   put         {tab, col?, row?, sound | action, args?}  empty cell, else the tab's next one -> pad
@@ -27,7 +27,7 @@ import {COLORS, categoryName as tabName, jsonBytes, readJson, setAside, writeSaf
 //   look        {sound, color?, fit?}
 //   popup       {closeAfterPlay?, key?}
 //   soundKeys   {on}
-//   seen        {}                                        both notes: migrated and rebuilt
+//   seen        {}                                        both notes: migrated and rebuilt (then: the second one follows)
 //   undo        {rev?}                                    only if that was the last change
 // A tab holds a sound once: put, replace and move answer here:[{sound,pad}]
 // with the square it already has there, and change nothing.
@@ -100,7 +100,7 @@ function deckOf(data) {
   }
   const migrated=noteOf(data.migrated,v=>({sounds:whole(v.sounds,0,1e6) ? v.sounds : 0, keys:whole(v.keys,0,1e6) ? v.keys : 0,
     orphanKeys:Array.isArray(v.orphanKeys) ? v.orphanKeys.filter(k=>typeof k==='string').slice(0,24).map(k=>k.slice(0,64)) : []}))
-  const rebuilt=noteOf(data.rebuilt,v=>({kind:v.kind==='library' ? 'library' : 'deck'}))
+  const rebuilt=noteOf(data.rebuilt,v=>({kind:v.kind==='library' ? 'library' : 'deck', ...(v.kind==='library' && v.then==='deck' ? {then:'deck'} : {})}))
   if (migrated) deck.migrated=migrated
   if (rebuilt) deck.rebuilt=rebuilt
   return {deck,lost}
@@ -174,7 +174,7 @@ export function installDeck({userData,soundboard}) {
     if (!read && !found.missing) {
       await setAside(file)
       layOut(next,clips,categories)
-      next.rebuilt={at:Date.now(),kind:'deck',seen:false}
+      next.rebuilt={at:Date.now(),...(recovered ? {kind:'library',then:'deck'} : {kind:'deck'}),seen:false}
       // The old library is on this deck now. Its keys follow from the page.
       if (old.length) next.migrated={at:Date.now(),sounds:old.length,keys:0,orphanKeys:[],seen:true}
       relink=true; changed=true
@@ -372,7 +372,9 @@ export function installDeck({userData,soundboard}) {
     },
     soundKeys(d,a) { d.soundKeys=a.on===true },
   }
-  const noted=d=>{ const out={...d}; for (const k of ['migrated','rebuilt']) if (d[k]) out[k]={...d[k],seen:true}; return out }
+  const noted=d=>{ const out={...d}; for (const k of ['migrated','rebuilt']) if (d[k]) out[k]={...d[k],seen:true}
+    if (d.rebuilt?.then && !d.rebuilt.seen) out.rebuilt={at:d.rebuilt.at,kind:d.rebuilt.then,seen:false}
+    return out }
   function edit(arg) {
     const op=arg?.op
     if (op==='undo') return serial(async()=>{
