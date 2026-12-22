@@ -1197,23 +1197,24 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
       return void pause(inst, 'offline', sentence(`${p} stopped answering, so ${inst.agent.name} paused`, 'Your settings are fine'), {details: 'unanswered'})
     }
     inst.rotating = true
+    // The old call answers after all while the new one opens (live: 18 s
+    // after the question): keep the old call so that answer plays whole, and
+    // drop the new one. No notice, no second ask. (agentAudio resets
+    // silentRecoveries, so an answer that came and already ended counts too.)
+    const answered = () => !adapter.closed && (adapter.busy || inst.outActive || inst.silentRecoveries === 0)
+    let opened
     try {
       billMinutes(inst)
-      await openVoice(inst, {keepAudio: true})
+      opened = await openVoice(inst, {keepAudio: true, unless: answered})
     } catch (error) {
       inst.rotating = false
       if (inst.left || inst.paused) return
       return transient(error?.kind) ? void reconnect(inst, 'unanswered') : void stopFor(inst, error)
     }
     inst.rotating = false
-    // The old call answered after all while the new one opened: let that
-    // count (no notice, no second ask) and end its cut reply cleanly.
-    // (agentAudio resets silentRecoveries: an answer came and maybe ended.)
-    const late = adapter.busy || inst.outActive || inst.silentRecoveries === 0
+    if (opened === 'kept') { inst.silentRecoveries = 0; return }
     if (inst.adapter !== adapter) { try { adapter.close() } catch {} }
-    if (inst.outActive) inst.audio?.finish()
     if (inst.left || inst.paused || !inst.adapter) return
-    if (late) { inst.silentRecoveries = 0; if (!speakingNow(inst)) status(inst, inst.floor ? 'listening' : 'live'); return }
     notice(inst, 'unanswered', {who: q ? q.who : null})
     if (!speakingNow(inst)) status(inst, inst.floor ? 'listening' : 'live')
     if (q) { q.reasked = true; inst.adapter.reask?.(q.text, q.who) }
@@ -1253,7 +1254,9 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
   }
 
   // fresh: no conversation carried in (after a content-filter refusal).
-  async function startVoice(inst, {keepAudio = false, fresh = false} = {}) {
+  // unless(): checked once the new session is open, before it replaces the
+  // current one; true keeps the current one (the new one closes): 'kept'.
+  async function startVoice(inst, {keepAudio = false, fresh = false, unless = null} = {}) {
     const a = inst.agent
     const kind = a.voice.provider
     const lend = id => store.withKey(id, (cred, key) => ({cred, key}))
@@ -1290,6 +1293,7 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
     })
     // Paused, changed or restarted while it opened: the newer one counts.
     if (inst.paused || inst.left || inst.voiceGen !== gen) { adapter.close(); return }
+    if (unless?.()) { adapter.close(); return 'kept' }
     inst.adapter = adapter
     inst.caps = {native: adapter.native, proactive: adapter.proactive, hears: adapter.hears}
     for (const v of early) voiceEvent(inst, adapter, 'resume', v)
