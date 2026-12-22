@@ -87,7 +87,6 @@ export const fold=text=>String(text ?? '').normalize('NFD').replace(/\p{M}+/gu,'
 export const keyLabel=bind=>bind ? bindLabel(bind) : ''
 
 // ---------- pictures ----------
-export const presets=()=>PRESETS
 const presetOf=ref=>PRESETS.find(p=>p.id===ref)
 // Fills a node with what a sound looks like: its picture or its waveform.
 // Pictures are read when first shown, and the newest 200 are kept.
@@ -235,7 +234,7 @@ function longList({label,make,paint,enter,move}){
 
 // ---------- the library ----------
 const byName=new Intl.Collator(undefined,{sensitivity:'base',numeric:true})
-export function createLibrary({port,controls,argsOf=()=>undefined,pictures,keyOf,addButton,open,place,use,play,emptyAdd}){
+export function createLibrary({port,controls,argsOf=()=>undefined,pictures,keyOf,addButton,open,place,use,play}){
   let mode='sounds', query='', index=[], stale=true, frame=0, on=false
   const search=h('input',{type:'search',id:'sbLibSearch',autocomplete:'off',spellcheck:'false',maxlength:'60'})
   const tabs=seg([['sounds','Sounds'],['controls','Controls'],['pictures','Pictures']],{value:mode,pick:m=>show(m),'aria-label':'What to show'})
@@ -290,6 +289,7 @@ export function createLibrary({port,controls,argsOf=()=>undefined,pictures,keyOf
   }
 
   // Sounds that are on no tab first, by name; then the rest, in deck order.
+  // Which tab is only worth a line when there are several.
   function build(){
     const {deck,lib}=port.state, on=new Map()
     deck?.tabs.forEach((t,ti)=>{ for(const p of t.pads) if(p.kind==='sound'){
@@ -299,7 +299,7 @@ export function createLibrary({port,controls,argsOf=()=>undefined,pictures,keyOf
     } })
     index=Object.entries(lib).map(([sound,s])=>{
       const w=on.get(sound), key=keyLabel(deck?.sounds[sound]?.key), names=w?.names ?? []
-      const where=!w ? '' : names.length<3 ? `On ${names.join(' and ')}` : `On ${names.length} tabs`
+      const where=!w || deck.tabs.length<2 ? '' : names.length<3 ? `On ${names.join(' and ')}` : `On ${names.length} tabs`
       return {id:sound,sound,name:s.name,key,missing:!!s.missing,sub:s.missing ? 'File missing' : where || clock(s.durationMs),said:[s.missing ? 'file missing' : spoken(s.durationMs),where && where.replace(/^On/,'on')].filter(Boolean).join(', '),
         order:w?.order ?? -1,find:fold(s.name),keyFind:fold(key),look:deck?.sounds[sound],peaks:s.peaks}
     })
@@ -331,12 +331,14 @@ export function createLibrary({port,controls,argsOf=()=>undefined,pictures,keyOf
     const first=mode==='sounds' && !n
     pics.hidden=mode!=='pictures' || !found; sounds.root.hidden=mode==='pictures' || !found
     none.hidden=!!found
-    addButton.hidden=first
+    // One Add button: in the empty library's text, else at the foot.
+    addButton.classList.toggle('oa-btn--primary',first)
+    if(!first && addButton.parentNode!==root) root.append(addButton)
     if(!found){
       const kind=first ? 'first' : `${mode}|${q}`
       if(none.dataset.kind!==kind){
         none.dataset.kind=kind
-        none.replaceChildren(...first ? [h('b',{text:'No sounds yet'}),h('span',{text:'Drop sound files anywhere on this page, or pick some from your PC. WAV, MP3, OGG, Opus, FLAC or M4A.'}),emptyAdd]
+        none.replaceChildren(...first ? [h('b',{text:'No sounds yet'}),h('span',{text:'Drop sound files anywhere on this page, or pick some from your PC. WAV, MP3, OGG, Opus, FLAC or M4A.'}),addButton]
           : [h('span',{role:'status',text:`No ${mode} match “${q}”.`}),btn('Clear search','oa-btn--sm',clear)])
       }
     }else delete none.dataset.kind

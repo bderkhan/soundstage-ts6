@@ -83,11 +83,13 @@ export function createSoundboard({api=window.stage,$=id=>document.getElementById
     const soundKeys=toggle('sbSetKeys',()=>deck()?.soundKeys,on=>told(port.do('soundKeys',{on})))
     const auto=toggle('sbSetAuto',()=>engine.settings.autoLevel,on=>engine.set({autoLevel:on}))
     const options=h('div',{class:'sbOpts'},
-      h('div',{class:'sbSetRow'},h('span',{class:'sbName',text:'Open the deck over games'}),openKey.root),
-      level('broadcast','Channel hears','sbSet-broadcast','How loud sounds are for everyone in the channel'),
-      h('div',{class:'sbSetRow'},h('span',{class:'sbName',id:'sbSetCloseName',text:'Close after each sound'}),closeAfter.b),
-      level('monitor','I hear','sbSet-monitor','How loud you hear sounds yourself'),
-      h('div',{class:'sbSetRow'},h('span',{class:'sbName',id:'sbSetKeysName',text:'Sound keys'}),soundKeys.b))
+      h('div',{},
+        h('div',{class:'sbSetRow'},h('span',{class:'sbName',text:'Open the deck over games'}),openKey.root),
+        h('div',{class:'sbSetRow'},h('span',{class:'sbName',id:'sbSetCloseName',text:'Close after each sound'}),closeAfter.b),
+        h('div',{class:'sbSetRow'},h('span',{class:'sbName',id:'sbSetKeysName',text:'Sound keys'}),soundKeys.b)),
+      h('div',{},
+        level('broadcast','Channel hears','sbSet-broadcast','How loud sounds are for everyone in the channel'),
+        level('monitor','I hear','sbSet-monitor','How loud you hear sounds yourself')))
     const row=(name,small,control,id)=>h('div',{class:'sbSetRow'},h('div',{class:'sbName'},typeof name==='string' ? h('span',{id,text:name}) : name,h('small',{text:small})),control)
     const wait=seg([[0,'Off'],[1000,'1 s'],[3000,'3 s'],[5000,'5 s']],{id:'sbSetCooldown','aria-labelledby':'sbSetCooldownName',pick:v=>engine.set({cooldownMs:v})})
     const many=seg([[1,'1'],[2,'2'],[3,'3'],[4,'4']],{id:'sbSetOverlap','aria-labelledby':'sbSetOverlapName',pick:v=>engine.set({maxOverlap:v})})
@@ -103,8 +105,7 @@ export function createSoundboard({api=window.stage,$=id=>document.getElementById
     // Opened by hand, its last rows would stay below the fold.
     more.addEventListener('toggle',()=>{ if(more.open && more.contains(document.activeElement)) more.scrollIntoView({block:'end'}) })
     const addButton=btn('Add sounds','sbAdd',null,{ic:'plus',id:'sbSetAdd'})
-    const setup=createSetup({slot,head:pane.querySelector('.settingsPageHead'),api,port,engine,controls,addButton,
-      emptyAdd:btn('Add sounds','oa-btn--primary',null,{ic:'plus',id:'sbEmptyAdd'}),options,more,openKeybinds})
+    const setup=createSetup({slot,head:pane.querySelector('.settingsPageHead'),api,port,engine,controls,addButton,options,more,openKeybinds})
     // Enter in a field must not submit the Settings form, which closes it.
     pane.addEventListener('keydown',e=>{ if(e.key==='Enter' && e.target.matches('input')) e.preventDefault() })
 
@@ -148,7 +149,9 @@ export function createSoundboard({api=window.stage,$=id=>document.getElementById
   })
   // Files dropped beside the squares go to the open tab too.
   const files=e=>[...(e.dataTransfer?.types ?? [])].includes('Files')
-  wall?.addEventListener('dragover',e=>{ if(files(e) && !e.defaultPrevented){ e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect='copy' } })
+  // (media-library.js takes files for the channel on the document.)
+  for(const type of ['dragenter','dragover','dragleave']) wall?.addEventListener(type,e=>{ if(files(e)) e.stopPropagation() })
+  wall?.addEventListener('dragover',e=>{ if(files(e) && !e.defaultPrevented){ e.preventDefault(); e.dataTransfer.dropEffect='copy' } })
   wall?.addEventListener('drop',e=>{
     if(!files(e) || e.defaultPrevented) return
     e.preventDefault(); e.stopPropagation()

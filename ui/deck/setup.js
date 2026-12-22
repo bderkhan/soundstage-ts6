@@ -4,7 +4,7 @@
 // ui/soundboard.js uses both.
 //
 //   const setup=createSetup({slot, head, api, port, engine, controls,
-//     addButton, emptyAdd, options, more, openKeybinds})
+//     addButton, options, more, openKeybinds})
 //   setup.visible(on)   the page shows or goes; the deck is only built while it shows
 //   setup.open({sound?, pad?, cell?, field?})   what the deck window asks for
 //
@@ -14,7 +14,7 @@
 import {hotkeys,bindFromEvent} from '../hotkeys.js'
 import {desktopPrefs} from '../tray-hotkeys.js'
 import {createDeckView} from './view.js'
-import {h,svg,btn,seg,setText,setAttr,arrange,clock,count,keyLabel,createPictures,pictureGrid,builtIn,createLibrary} from './library.js'
+import {h,svg,btn,seg,setText,setAttr,arrange,clock,keyLabel,createPictures,pictureGrid,builtIn,createLibrary} from './library.js'
 
 const COLORS={id1:'Peach',id2:'Sky',id3:'Lilac',id4:'Aqua',id5:'Rose',id6:'Bone'}
 const FIVE=['airhorn','party','skull','crown','bolt']
@@ -53,7 +53,6 @@ addEventListener('mousedown',e=>{
 // The back and forward buttons must not also go back or forward.
 for(const type of ['mouseup','auxclick']) addEventListener(type,e=>{ if(e.button>=1 && e.button!==2 && performance.now()-buttonAt<1500){ e.preventDefault(); e.stopImmediatePropagation() } },true)
 addEventListener('blur',()=>rec?.stop())
-export const recording=()=>!!rec
 
 // The Key field (contract §9). save(bind,move) answers {error, conflict?} or
 // a value; line(bind) says what to know about a key that is set.
@@ -89,6 +88,8 @@ export function keyField({api,port,name,compact=false,movable=false,hint='',curr
     const had=acts.contains(document.activeElement)
     acts.replaceChildren(...(say.acts ?? []).map(([text,run],i)=>btn(text,'oa-btn--sm'+(i?' oa-btn--quiet':''),run)))
     if(had) field.focus()
+    // What it says about the key must be in view, also at the foot of a list.
+    if(say.text && root.contains(document.activeElement)) root.scrollIntoView({block:'nearest'})
   }
   async function done(request){
     const my=++turn, r=await request
@@ -203,7 +204,8 @@ function openMenu(anchor,items,label){
   const box=m.getBoundingClientRect(), r=anchor.getBoundingClientRect()
   let y=r.bottom+4
   if(y+box.height>innerHeight-8) y=Math.max(8,r.top-box.height-4)
-  m.style.left=`${Math.max(8,Math.round(Math.min(r.left,innerWidth-box.width-8)))}px`; m.style.top=`${Math.round(y)}px`
+  const edge=anchor.closest('dialog')?.getBoundingClientRect().right ?? innerWidth
+  m.style.left=`${Math.max(8,Math.round(Math.min(r.left,edge-box.width-8)))}px`; m.style.top=`${Math.round(y)}px`
   buttons[0]?.focus()
 }
 function ask({title,text,no,yes,run}){
@@ -283,7 +285,7 @@ function trimField(save){
 // =======================================================================
 // The page
 // =======================================================================
-export function createSetup({slot,head,api,port,engine,controls=()=>[],addButton,emptyAdd,options,more,openKeybinds}){
+export function createSetup({slot,head,api,port,engine,controls=()=>[],addButton,options,more,openKeybinds}){
   const pictures=createPictures(port)
   const note=movedNote(port)
   const deckHost=h('div',{class:'sbDeck','data-ss-skip':true})
@@ -319,7 +321,7 @@ export function createSetup({slot,head,api,port,engine,controls=()=>[],addButton
   const quietly=request=>request.then(r=>{ if(r?.error) say({text:r.error,tone:'attn'}); return r })
 
   // ---------- library ----------
-  const library=createLibrary({port,controls,argsOf:c=>firstArgs(c),pictures,addButton,emptyAdd,
+  const library=createLibrary({port,controls,argsOf:c=>firstArgs(c),pictures,addButton,
     keyOf:id=>controlKey(id),
     open:item=>{
       if(picked && item.sound) return give(item.sound,picked)
@@ -368,7 +370,8 @@ export function createSetup({slot,head,api,port,engine,controls=()=>[],addButton
     if(added.length) say({text,undo:deck()?.rev ?? null})
   }
   function paintAdd(){
-    for(const b of [addButton,emptyAdd]){ setText(b.querySelector('span'),adding ? 'Adding…' : 'Add sounds'); setAttr(b,'aria-busy',adding ? 'true' : null); setAttr(b,'aria-disabled',adding ? 'true' : null) }
+    setText(addButton.querySelector('span'),adding ? 'Adding…' : 'Add sounds')
+    for(const name of ['aria-busy','aria-disabled']) setAttr(addButton,name,adding ? 'true' : null)
   }
   function add(){
     if(adding) return
@@ -376,11 +379,14 @@ export function createSetup({slot,head,api,port,engine,controls=()=>[],addButton
     void bring(port.import(cell))
     dropTarget()
   }
-  addButton.addEventListener('click',add); emptyAdd.addEventListener('click',add)
+  addButton.addEventListener('click',add)
   // Files dropped beside the squares. The deck handles its own squares and
   // cancels the event; a picture dropped on open details dresses that sound.
   const files=e=>[...(e.dataTransfer?.types ?? [])].includes('Files')
   const page=slot.closest('.settingsPane') ?? slot
+  // The whole gesture stays here: media-library.js takes files for the
+  // channel on the document, and would refuse these.
+  for(const type of ['dragenter','dragover','dragleave']) page.addEventListener(type,e=>{ if(files(e)) e.stopPropagation() })
   let over=0
   const dropping=yes=>{ if(!yes) over=0; side.classList.toggle('is-drop',yes) }
   page.addEventListener('dragenter',e=>{ if(files(e) && !deckHost.contains(e.target)){ e.preventDefault(); over++; dropping(true) } })
@@ -709,6 +715,9 @@ export function createSetup({slot,head,api,port,engine,controls=()=>[],addButton
   })
   dialog?.addEventListener('cancel',e=>{ if(e.target===dialog && on && (rec || nearest())) e.preventDefault() })
 
+  // Settings search lands on things in the library: have it there.
+  document.getElementById('ssInput')?.addEventListener('input',()=>{ if(on && panel) back({focus:false}) })
+
   // ---------- painting ----------
   engine.on('clips',value=>{ clips=new Map(value.clips.map(c=>[c.id,c])); if(on) panel?.paint() })
   port.on((s,changed)=>{
@@ -716,7 +725,7 @@ export function createSetup({slot,head,api,port,engine,controls=()=>[],addButton
     if(changed.deck || changed.lib) library.changed()
     if(changed.deck){
       // Undo covers the last change only.
-      if(stripRev!==null && s.deck.rev!==stripRev && s.deck.rev>stripRev) { stripRev=null; [...strip.querySelectorAll('button')].forEach(b=>b.remove()) }
+      if(stripRev!==null && s.deck.rev>stripRev) hush()
       if(target && deck().tabs.find(t=>t.id===target.tab)?.pads.some(p=>p.col===target.col && p.row===target.row)){ target=null; library.hint(null) }
     }
     if(on) panel?.paint()
