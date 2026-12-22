@@ -29,6 +29,8 @@ import {COLORS, categoryName as tabName, jsonBytes, readJson, setAside, writeSaf
 //   soundKeys   {on}
 //   seen        {}                                        both notes: migrated and rebuilt
 //   undo        {rev?}                                    only if that was the last change
+// A tab holds a sound once: put, replace and move answer here:[{sound,pad}]
+// with the square it already has there, and change nothing.
 // An edit that changes nothing answers same:true and leaves undo alone. One
 // that could not be saved answers {error, unsaved:true}.
 const SOUND=/^[0-9a-f]{16}$/, TAB=/^t[0-9a-f]{12}$/, PAD=/^p[0-9a-f]{12}$/, ACTION=/^[a-zA-Z][a-zA-Z0-9-]{0,31}$/
@@ -247,11 +249,15 @@ export function installDeck({userData,soundboard}) {
     return null
   }
   const anyKey=draft=>Object.values(draft.sounds).some(s=>s.key) || allPads(draft).some(x=>x.pad.key)
+  // The square, other than pad, where this tab already has the sound.
+  const already=(tab,sound,pad)=>{ const p=sound && tab.pads.find(p=>p!==pad && p.sound===sound); return p ? {here:[{sound,pad:p.id}]} : null }
   const EDITS={
     put(d,a) {
       const tab=tabOf(d,a.tab), {content,error}=wanted(d,a), at=cellOf(a)
       if (error) return {error}
       if (!tab) return NO_TAB
+      const had=already(tab,content.sound)
+      if (had) return had
       if (at && padAt(tab,at)) return {error:'That square was just filled. Pick another one.'}
       const pad={id:newId('p'),...(at ?? empties(d,tab).next().value),...content}
       tab.pads.push(pad)
@@ -261,6 +267,9 @@ export function installDeck({userData,soundboard}) {
       const was=padOf(d,a.pad), {content,error}=wanted(d,a)
       if (error) return {error}
       if (!was) return GONE
+      const had=already(was.tab,content.sound,was.pad)
+      if (had) return had
+      if (content.sound && content.sound===was.pad.sound) return {pad:was.pad.id}
       // Another channel for the same control: the square's key stays.
       const key=content.args && content.action===was.pad.action && was.pad.key
       const pad={id:newId('p'),col:was.pad.col,row:was.pad.row,...content,...(key ? {key} : {})}
@@ -273,9 +282,19 @@ export function installDeck({userData,soundboard}) {
       if (!to) return NO_TAB
       const {pad}=from, at=cellOf(a)
       if (!at && to===from.tab) return bad
+      const had=to===from.tab ? null : already(to,pad.sound)
+      if (had) return had
       const cell=at ?? empties(d,to).next().value, there=padAt(to,cell)
       if (there===pad) return {}
-      if (there && to!==from.tab) { to.pads.splice(to.pads.indexOf(there),1); from.tab.pads.push(there) }
+      if (there && to!==from.tab) {
+        // Its sound is on the other tab too: it makes room and stays on this one.
+        if (already(from.tab,there.sound)) {
+          Object.assign(there,empties(d,to).next().value)
+          from.tab.pads.splice(from.tab.pads.indexOf(pad),1); to.pads.push(Object.assign(pad,cell))
+          return {}
+        }
+        to.pads.splice(to.pads.indexOf(there),1); from.tab.pads.push(there)
+      }
       if (there) Object.assign(there,{col:pad.col,row:pad.row})
       if (to!==from.tab) { from.tab.pads.splice(from.tab.pads.indexOf(pad),1); to.pads.push(pad) }
       Object.assign(pad,cell)

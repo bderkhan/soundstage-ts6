@@ -225,7 +225,8 @@ export function mountKeybinds({whisperKey=()=>null,desktop=null,port=createPort(
     const bind=bindOf(r)
     const view=r.kind==='acc' ? desktop?.view?.hotkeys?.[r.action] : s?.binds?.[r.action]
     const recording=rec?.row===r
-    const on=masterOn(), live=on && storeOn(r)
+    // Stop all sounds also works with Sound keys.
+    const stop=r.action==='sbStop', on=masterOn() || (stop && !!s?.deck?.on), live=on && (storeOn(r) || (stop && !!s?.deck?.on))
     r.record.setAttribute('aria-pressed',String(recording))
     r.record.classList.toggle('oa-btn--primary',recording)
     r.record.textContent=recording?'Listening…':bind?'Change':'Record'
@@ -248,6 +249,7 @@ export function mountKeybinds({whisperKey=()=>null,desktop=null,port=createPort(
     if(r.kind==='set') return line(r.msg,...setState(r,bind,view,on))
     if(!bind) return line(r.msg,'','')
     if(!live && recordingAction(r.action)) return line(r.msg,'hint','Works while Soundstage has focus. Turn on Global keys to use it in games.')
+    if(stop && !live) return line(r.msg,'hint','Turn on Sound keys or Global keys to use it.')
     if(!on) return line(r.msg,'hint',STATE_TEXT.off)
     if(!live) return line(r.msg,'hint',STORE_OFF)
     if(!view) return line(r.msg,'hint','')
@@ -256,6 +258,7 @@ export function mountKeybinds({whisperKey=()=>null,desktop=null,port=createPort(
       if(view.state==='error') return line(r.msg,'err',view.error)
       return line(r.msg,'hint',STATE_TEXT[view.state] ?? '')
     }
+    if(view.state==='refused') return line(r.msg,'err',`Your desktop didn’t accept ${labelOf(r)}.`,[['Try again',()=>void hotkeys.retry()]])
     if(view.state==='error') return line(r.msg,'err',errorText(view))
     if(view.state==='active') return line(r.msg,'ok','Active'+(view.note?'. '+view.note:'.'))
     line(r.msg,'hint',(STATE_TEXT[view.state] ?? '')+(view.note?' '+view.note:''))
@@ -324,7 +327,7 @@ export function mountKeybinds({whisperKey=()=>null,desktop=null,port=createPort(
     soundSwitch.setAttribute('aria-checked',String(on))
     soundSwitch.disabled=!port.state.deck
     if(!soundState.dataset.sticky) line(soundState,...(!on ? ['','']
-      : list.every(k=>k.id==='open') ? ['hint','No sound has a key yet. Pick a sound in Soundboard, then choose Set key.']
+      : list.every(k=>k.id==='open') ? ['hint','No sound has a key yet. Click a sound in Soundboard, then press a key.']
         : state?.state==='active' ? ['ok','Active in other apps and games.'] : state?.state==='error' ? ['err',state.error]
           : state?.state==='unsupported' ? ['err',STATE_TEXT.unsupported] : state?.state==='paused' ? ['hint',STATE_TEXT.paused] : ['hint','Works once you’re in a server.']))
     const focus=document.activeElement, gone=[...soundRows].filter(([id])=>!list.some(k=>k.id===id))

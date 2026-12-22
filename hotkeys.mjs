@@ -19,7 +19,9 @@ import {createPortalShortcuts, portalTrigger} from './portal-shortcuts.mjs'
 //
 // Two switches: "Global keys" (the page's config) for the actions here, and
 // "Sound keys" (deck.keys().on) for sounds and squares. Neither wakes the
-// other's keys. The opening key works whenever it is set.
+// other's keys, except Stop all sounds, which works with either: whoever can
+// start a sound with a key can stop it with one. The opening key works
+// whenever it is set.
 //
 // The page gets {action, down} for bound actions only (plus forced:true on
 // a release the engine made itself: worker gone, lock, suspend, recorder,
@@ -321,7 +323,7 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
       const p = physical(bind), me = {bind, hold: hold && !exact}, other = used.get(p)?.find(u => clash(u, me))
       if (other) { errors[id] = own ? `Already used by ${other.name}.` : `${label} ${other.sound ? 'plays' : 'is'} ${other.name}.`; return }
       if (!used.has(p)) used.set(p, [])
-      used.get(p).push({...me, name, sound: !own && id !== OPEN && id[0] !== 'p'})
+      used.get(p).push({...me, name, sound: !ACTIONS.includes(id) && id !== OPEN && id[0] !== 'p'})
       if (wayland && bind.type === 'key') keys[id] = {bind, name, own}
       else if (wayland && !own) errors[id] = 'Mouse buttons don’t work on Wayland. Use a key.'
       else if (wayland && !config.xwaylandMouse) errors[id] = 'Mouse buttons need “Also listen in X11/Proton games” on Wayland.'
@@ -333,6 +335,8 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
       if (recordClash(action)) errors[action] = `${bindLabel(bind)} conflicts with another shortcut. Choose a different key.`
       else use(action, bind, {name: actionName(action), hold: HOLDS.includes(action), own: true})
     }
+    // Asked for on Wayland the way deck keys are (own: false), not with the actions.
+    else if (d.on && config.binds.sbStop) use('sbStop', config.binds.sbStop, {name: NAMES.sbStop})
     if (d.open) use(OPEN, d.open, {name: OPEN_NAME, hold: true, exact: true})
     if (d.on) for (const k of d.list) use(k.id, k.bind, k)
     return {errors, hook, keys, d}
@@ -529,7 +533,18 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
   }
   const ownTriggers = () => Object.fromEntries(Object.entries(triggers).filter(([id]) => ACTIONS.includes(id)))
 
-  function retry() {
+  async function retry() {
+    while (binding) await binding
+    // KDE asks about a refused key again only after a session without it. If
+    // the one that asked is still open, that session has to come first.
+    if (session && [...refused].some(pid => session.has(pid))) {
+      clearTimeout(batch?.timer); batch = null
+      closePortal()
+      cleanup = true
+      sync()
+      if (!portal) void openPortal()
+      await opening
+    }
     refused.clear()
     if (portalState === 'error') portalState = 'closed'
     sync()
@@ -585,18 +600,21 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
     for (const action of ACTIONS) {
       const bind = config.binds[action]
       if (!bind && !(wayland && DESKTOP.includes(action) && desktopWanted[action])) continue
+      // Stop all sounds with only Sound keys on: a deck key to the desktop.
+      const withDeck = !config.global && action === 'sbStop' && planned.d.on, pid = withDeck && bind.type === 'key' ? pidOf(action, bind) : action
       const portalBound = wayland && (keys[action] || (DESKTOP.includes(action) && desktopWanted[action]))
       let state
       if (!supported) state = 'unsupported'
-      else if (!config.global && !(portalBound && DESKTOP.includes(action))) state = 'off'
+      else if (!config.global && !withDeck && !(portalBound && DESKTOP.includes(action))) state = 'off'
       else if (errors[action]) state = 'error'
       else if (!live) state = 'waiting'
       else if (recorderOpen() || locked) state = 'paused'
-      else if (portalBound) state = portalState === 'open' && bound && session?.has(action) ? 'active' : portalState === 'error' ? 'error' : 'waiting'
+      else if (withDeck && wayland && (refused.has(pid) || bound && session?.has(pid) && !triggers[pid])) state = 'refused'
+      else if (portalBound) state = portalState === 'open' && bound && session?.has(pid) ? 'active' : portalState === 'error' ? 'error' : 'waiting'
       else state = workerError ? 'error' : workerReady ? 'active' : 'waiting'
       const error = errors[action] ?? (state === 'error' ? (portalBound ? portalError : workerError) : '')
       binds[action] = {state, label: bind ? bindLabel(bind) : desktopWanted[action] ?? '', error,
-        ...(portalBound && triggers[action] ? {trigger: triggers[action]} : {}),
+        ...(portalBound && triggers[pid] ? {trigger: triggers[pid]} : {}),
         ...(recordClash(action) ? {conflict: true} : {}),
         ...(bind && plainTyping(bind) ? {note: HOLDS.includes(action) ? 'This key also types in other apps while you hold it.' : `${bindLabel(bind)} also does this while you type.`} : {})}
     }
@@ -646,12 +664,13 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
       if (!wayland) return {error: 'System shortcut setup is only needed on Wayland.'}
       if (!isLive()) return {error: 'Connect to a server first.'}
       // Only the deck keys the desktop turned down: ask again.
-      if (arg?.retry === true) { retry(); return {value: true} }
+      if (arg?.retry === true) { await retry(); return {value: true} }
       // The desktop's current question comes first.
       while (binding) await binding
+      await retry()
       setupAsked = true
       actionsRefused = false
-      retry()
+      sync()
       // Bind now, in the open session if it has bound nothing yet.
       clearTimeout(batch?.timer); batch = null
       if (portal && portalState === 'opening') return opening
