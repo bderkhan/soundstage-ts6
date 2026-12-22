@@ -550,7 +550,7 @@ async function openWindow() {
   // [lane-deck] No deck file, window or key hook until the deck is used.
   const deckStore=installDeck({userData:app.getPath('userData'),soundboard})
   hotkeys=installHotkeys({win,isLive:()=>!!active?.live,desktop,overlayHotkey:()=>overlay.hotkey(),
-    deck:{keys:()=>deckStore.keys(),press:(id,down,forced)=>deckHub?.key(id,down,forced)},
+    deck:{keys:()=>deckStore.keys(),press:(id,down,forced)=>deckHub?.key(id,down,forced),find:id=>deckStore.find(id)},
     onPress:action=>{ if (action==='aiToggle') void aiRuntime?.toggleAll(); else if (action==='recToggle') recording?.pressed() }}) // [lane-ai] "Pause/Play my AI agents"
   provide('hotkeys',hotkeys.handle)
   const deckArt=installDeckArt({win,userData:app.getPath('userData'),remake:arg=>deckHub.ask('remake',arg,60000)})

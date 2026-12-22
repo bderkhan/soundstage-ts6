@@ -55,9 +55,12 @@ export function installDeckHub({win,store,soundboard,art,deckWindow,hotkeys,wayl
     return result
   }
   // hotkeys.mjs: a bound sound or square, or 'open' for the opening key.
+  // A square removed while its key is held still gets its release.
+  const held=new Map()
   function key(id,down,forced=false) {
     if (id==='open') return deckWindow.key(down,forced)
-    const target=store.find(id)
+    const target=store.find(id) ?? (down ? null : held.get(id))
+    if (down && target?.pad) held.set(id,target); else held.delete(id)
     if (target) void ask('press',{...target,down,forced,key:true})
   }
   // New files are decoded by the page first; one it can't play is withdrawn.
@@ -66,8 +69,10 @@ export function installDeckHub({win,store,soundboard,art,deckWindow,hotkeys,wayl
     const checked=got.value.added.length ? await ask('analyse',{sounds:got.value.added},30*60000) : {value:{ok:[],refused:[]}}
     if (checked.error) return checked
     const refused=[...got.value.refused,...checked.value.refused]
-    if (!checked.value.ok.length) return {value:{added:[],refused,outOfSight:0}}
-    const placed=await store.place(cell,checked.value.ok)
+    // Files the library already has go on the deck too, in the order they came.
+    const usable=new Set([...checked.value.ok,...(got.value.known ?? []).map(k=>k.id)]), sounds=(got.value.order ?? got.value.added).filter(id=>usable.has(id))
+    if (!sounds.length) return {value:{added:[],refused,outOfSight:0}}
+    const placed=await store.place(cell,sounds)
     return placed.error ? placed : {value:{...placed.value,refused}}
   }
   const cellOf=arg=>({tab:typeof arg?.tab==='string' ? arg.tab : null,
@@ -115,12 +120,19 @@ export function installDeckHub({win,store,soundboard,art,deckWindow,hotkeys,wayl
       case 'drop': {
         const paths=Array.isArray(arg?.paths) ? arg.paths.filter(p=>typeof p==='string') : []
         const pictures=paths.filter(p=>PICTURES.has(extname(p).toLowerCase())), sounds=paths.filter(p=>!pictures.includes(p))
-        const out=sounds.length ? await added(cellOf(arg),await soundboard.addPaths(sounds)) : {value:{added:[],refused:[],outOfSight:0}}
+        const out=sounds.length ? await added({...cellOf(arg),one:sounds.length===1},await soundboard.addPaths(sounds)) : {value:{added:[],refused:[],outOfSight:0}}
         return out.value ? {value:{...out.value,pictures:pictures.length}} : out
       }
       case 'art': return setArt(arg)
       case 'read': return typeof arg?.ref==='string' && /^[0-9a-f]{64}$/.test(arg.ref) ? art.read(arg.ref) : no
-      case 'locate': return SOUND.test(arg?.sound ?? '') ? soundboard.locate(arg.sound) : no
+      case 'locate': {
+        if (!SOUND.test(arg?.sound ?? '')) return no
+        const got=await soundboard.locate(arg.sound)
+        if (got.error || !got.value) return got
+        // Another recording: one the page can't play leaves the sound missing.
+        const checked=await ask('analyse',{sounds:[arg.sound]},30*60000), bad=checked.value?.refused[0]
+        return checked.error ? checked : bad ? {error:bad.reason} : got
+      }
       case 'conflict': return {value:hotkeys()?.conflictOf(arg?.bind,arg?.except) ?? null}
       case 'recording': hotkeys()?.recorder(fromWindow ? 'deck-window' : 'deck',arg?.on===true); return {value:true}
       case 'answer': answer(arg?.req,arg?.value); return {value:true}
@@ -145,6 +157,7 @@ export function installDeckHub({win,store,soundboard,art,deckWindow,hotkeys,wayl
     handle:(_e,op,arg)=>safely(op,arg,false),
     ask, key,
     // deck-window.mjs reports a new mode, pin, theme or motion setting.
-    windowChanged:()=>broadcast({window:windowView()}),
+    // A recorder that was open in it is gone when it closes.
+    windowChanged:()=>{ if (deckWindow.state().mode==='closed') hotkeys()?.recorder('deck-window',false); broadcast({window:windowView()}) },
   }
 }

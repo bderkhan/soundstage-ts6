@@ -31,9 +31,18 @@ function droppedPaths(max) {
   return paths.length ? {paths} : {error:'Drop files saved on this computer.'}
 }
 // Link handoff: only the address shown in the open confirmation dialog when
-// the user (a trusted click or key press) activated its Open button.
+// the user (a trusted click or key press) activated its Open button, or the
+// address of the https pin they pressed (its tooltip shows it in full).
 let confirmed
 if (main) window.addEventListener('click',e=>{
+  const pin=e.isTrusted && e.target?.closest?.('#pinBar .pn-key[data-href], #pinDrawer .pn-item[data-href]')
+  if (pin) {
+    const href=pin.dataset.href
+    let url
+    try { url=new URL(href) } catch { return }
+    if (url.protocol==='https:' && url.href===href && !/(^|\.)xn--/i.test(url.hostname)) confirmed={href,at:performance.now()}
+    return
+  }
   if (!e.isTrusted || e.target?.id!=='linkOpen' || !document.getElementById('linkConfirm')?.open) return
   confirmed={href:document.getElementById('linkHref')?.textContent,at:performance.now()}
 },true)

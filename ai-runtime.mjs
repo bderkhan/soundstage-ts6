@@ -1181,9 +1181,22 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
     }
     return null
   }
+  // Stage 2 again as soon as nobody talks, unless an answer started meanwhile.
+  function whenQuiet(inst, adapter, speechMs) {
+    const since = Date.now()
+    clearInterval(inst.quietTimer)
+    const timer = inst.quietTimer = setInterval(() => {
+      if (inst.adapter !== adapter || inst.paused || inst.left || adapter.busy || (inst.answerSince ?? 0) >= since) return clearInterval(timer)
+      if (inst.rotating || speakingNow(inst) || inst.floor) return
+      clearInterval(timer)
+      void unanswered(inst, adapter, {stage: 2, speechMs})
+    }, 50)
+  }
   async function unanswered(inst, adapter, {stage, speechMs = 0} = {}) {
-    // Never over someone who is talking: their own turn re-arms the stages.
-    if (inst.adapter !== adapter || inst.paused || inst.left || inst.rotating || !expectsAnswer(inst) || speakingNow(inst) || inst.floor) return
+    if (inst.adapter !== adapter || inst.paused || inst.left || inst.rotating || !expectsAnswer(inst)) return
+    // Never over someone who is talking. Stage 2 waits for the first quiet
+    // moment: in a lively room every 15 s check could land on a voice (QA H1-c).
+    if (speakingNow(inst) || inst.floor) { if (stage === 2) whenQuiet(inst, adapter, speechMs); return }
     const q = lastQuestion(inst)
     if (stage === 1) {
       if (q && !q.reasked && adapter.reask?.(q.text, q.who)) q.reasked = true
