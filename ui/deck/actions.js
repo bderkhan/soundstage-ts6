@@ -1,21 +1,371 @@
 // The deck's controls and sounds, run in the app page.
 //   app: {$, api, state, voice, inVoice, whisper, clipThat, recorder, userPop,
-//         aiAgents, server, choose, joinVoice, unmute, undeafen, back}
+//         server, choose, joinVoice}
+//
+// A control square has no logic of its own: it presses what the app already
+// has (#mic, #ears, the Record key's action, a channel row ...) and shows what
+// that shows. live() is worked out again after anything that can change it;
+// the watchers hear about it only when it really changed.
+//
+// live().actions: a control's id, or the pad's id for one with args ->
+//   {tone:'off'|'live'|'attn'|'rec', on, text, icon?, value?, disabled?, why?}
+//   value goes where the icon would be: a clip's length, a channel's people.
+//   why is the tooltip; it can be there without disabled.
+import {AWAY_MESSAGE} from '../idle.js'
+import {clock} from '../rec-prefs.js'
+import {resolveRoom,roomRef,withPaths} from '../rooms.js'
+import {PEAKS} from '../soundboard-engine.js'
+import {input} from '../voice.js'
+import {setAction} from '../whisper-sets.js'
+import {CONTROLS} from './controls.js'
+
+const CONNECT='Connect to a server first.', JOIN='Join voice first.', NOT_ALLOWED='This server doesn’t let you do that.'
+const CLIP_OFF='Clip That is off. Press to turn it on. This may open Soundstage.'
+// The engine's reasons as the deck names them.
+const REASON={talkPower:'talkpower',micOff:'starting'}
+// Moving the mouse ends Auto-Away by itself. A press on "You're away" this
+// soon after belongs to that return and doesn't set Away again (ui/idle.js).
+const RETURN_MS=1500
+// How long a channel press waits to see whether the app asks for a password.
+const ASK_MS=3000
+const HOLDS=new Set(CONTROLS.filter(c=>c.hold).map(c=>c.id)), CHOICES=new Set(CONTROLS.filter(c=>c.choice).map(c=>c.id))
+// An AI agent paused for one of these isn't waiting for you to fix anything.
+const QUIET_PAUSE=new Set(['owner','empty'])
+
 export function createDeckActions({engine,app}){
+  const {$,api,whisper,clipThat,recorder,userPop}=app
   const watchers=new Set()
+  let deck=null, lib={}, windowMode='closed', tab=null, ai={agents:[],live:[]}, aiAsked=false, aiTimer=0
+  let sent='', queued=false, connected=false, autoAway=false, returned=-Infinity
+  const me=()=>{ const s=app.state(); return s?.people.find(p=>p.id===s.self) }
+  const pads=()=>deck?.tabs.flatMap(t=>t.pads) ?? []
+
+  // ---------- what every control shows ----------
+  const shows=(tone,on,text,more)=>({tone,on,text,...more})
+  const blocked=(text,why,on=false)=>({tone:'off',on,text,disabled:true,why})
+  const needs=voice=>!app.state() ? CONNECT : voice && !app.inVoice() ? JOIN : ''
+  const lostMic=()=>input.ready ? '' : `Microphone lost: ${input.chosen.label}. You are muted.`
+  const look={
+    mute(){
+      const no=needs(true), v=app.voice()
+      if(no || !v) return blocked('Mute mic',no || CONNECT)
+      if(v.deaf) return shows('attn',true,'Muted',{icon:'mute',disabled:true,why:'Undeafen to use your microphone.'})
+      return v.muted ? shows('attn',true,'Muted',{icon:'mute',why:lostMic()}) : shows('off',false,'Mute mic')
+    },
+    deafen(){
+      const no=needs(true), v=app.voice()
+      if(no || !v) return blocked('Deafen',no || CONNECT)
+      return v.deaf ? shows('attn',true,'Deafened',{icon:'headphoneOff'}) : shows('off',false,'Deafen')
+    },
+    away(){
+      if(needs()) return blocked('Away',CONNECT)
+      return me()?.isAway ? shows('attn',true,'You’re away') : shows('off',false,'Away')
+    },
+    sbStop(){ const air=engine.playing.some(p=>p.tx && !p.stopping); return shows(air?'rec':'off',air,'Stop all') },
+    clip(){
+      const st=clipThat.status
+      if(st.on) return shows('off',true,'Clip That',{value:st.length})
+      const no=needs(st.voice)
+      return no ? blocked('Clip is off',no) : shows('off',false,'Clip is off',{why:st.note || CLIP_OFF})
+    },
+    clipKeep(){ return clipThat.status.posting ? shows('attn',true,'Keep on my PC') : blocked('Keep on my PC',needs() || 'No clip is waiting.') },
+    aiToggle(){
+      const mine=ai.live ?? []
+      if(needs() || !mine.length) return blocked('Pause AI',needs() || 'You have no AI agent here.')
+      const name=l=>ai.agents?.find(a=>a.id===l.agentId)?.name || 'AI'
+      const hears=mine.filter(l=>l.voice && l.recording && !l.paused && l.state!=='joining' && l.state!=='error')
+      const paused=mine.filter(l=>l.paused), waits=paused.find(l=>!QUIET_PAUSE.has(l.paused.why)), one=mine.length===1 && name(mine[0])
+      if(hears.length) return shows('rec',true,one ? `${one} hears` : hears.length===1 ? '1 AI hears' : `${hears.length} AI hear`)
+      if(paused.length===mine.length) return shows(waits?'attn':'off',false,one ? `${one} paused` : 'AI paused',{icon:'circle-pause',why:waits?.paused.message ?? ''})
+      return shows('off',false,one ? `Pause ${one}` : 'Pause AI')
+    },
+    recToggle(){
+      const r=recorder.status
+      if(r.on) return shows('rec',true,clock(r.ms),r.stopping ? {disabled:true,why:'Saving the recording.'} : {})
+      return needs(true) ? blocked('Record',needs(true)) : shows('off',false,'Record')
+    },
+    recPause(){
+      const r=recorder.status
+      if(!r.on || r.stopping) return blocked('Pause rec','Nothing is recording.')
+      return r.paused ? shows('attn',true,'Rec paused') : shows('off',false,'Pause rec')
+    },
+    channel(args){
+      const s=app.state(), {error,room}=roomOf(args)
+      if(error) return blocked(args?.path?.at?.(-1) || 'Channel',error)
+      const ch=s.channels.find(c=>c.id===room.id), here=s.channel===room.id && app.inVoice()
+      // The people the channel list shows there; no number while they're hidden.
+      const count=s.people.filter(p=>p.channel===room.id && (p.id===s.self ? app.inVoice() : p.ai || !(p.inputHardware===false && p.outputHardware===false))).length
+      return shows(here?'live':'off',here,ch.name,count || ch.roster==='known' ? {value:String(count)} : {})
+    },
+    ptw:()=>whispers('list','Hold to whisper'),
+    whisperSet(args){
+      const {error,set}=setOf(args), name=set?.name || args?.name || 'Whisper set'
+      return error ? blocked(name,error) : whispers(setAction(set.slot),name)
+    },
+    commander(){
+      const s=app.state(), on=!!me()?.isChannelCommander
+      if(!s) return blocked('Commander',CONNECT)
+      if(s.rights?.commander!==true) return {...blocked('Commander',NOT_ALLOWED,on),tone:on?'live':'off'}
+      return shows(on?'live':'off',on,'Commander')
+    },
+  }
+  function whispers(key,text){
+    const no=needs(true), h=whisper.held
+    if(h?.key!==key) return no ? blocked(text,no) : shows('off',false,text)
+    // Held, but nothing goes out (muted, or nobody to hear it): the app's words.
+    return h.phase==='blocked' ? shows('attn',false,'Not sending',{why:h.why && h.why+'.'}) : shows('live',true,'Whispering')
+  }
+  // The room a square means now: by its id, also after a rename or a move, or
+  // the one that stands at its exact place in the list (made again).
+  function roomOf(args){
+    const s=app.state(), server=app.server()?.key
+    if(!s || !server) return {error:CONNECT}
+    if(args?.server!==server) return {error:'That channel is on another server.'}
+    const byId=s.channels.find(c=>c.id===args.id), found=byId ? null : resolveRoom(s.channels,{ref:args})
+    const room=byId ?? (found.status==='replaced' ? found.room : null)
+    return room ? {room} : {error:'That channel is gone. Pick another in its details.'}
+  }
+  function setOf(args){
+    const server=app.server()?.key
+    if(!app.state() || !server || !whisper.sets.ready) return {error:CONNECT}
+    const set=whisper.sets.list.find(x=>x.id===args?.set)
+    return set ? {set} : {error:args?.server!==server ? 'That whisper set is on another server.' : 'That whisper set is gone. Pick another in its details.'}
+  }
+
+  function live(){
+    const actions={}
+    for(const c of CONTROLS) if(!c.choice) actions[c.id]=look[c.id]()
+    for(const p of pads()) if(p.kind==='action' && CHOICES.has(p.action)) actions[p.id]=look[p.action](p.args)
+    for(const a of Object.values(actions)) if(!a.why) delete a.why
+    const why=engine.blockedReason, until=engine.cooldownUntil, {broadcast,monitor}=engine.settings
+    return {connected:!!app.state(), reason:why && (REASON[why] ?? why),
+      playing:engine.playing.filter(p=>!p.stopping).map(p=>({...(p.pad ? {pad:p.pad} : {}),sound:p.id,tx:p.tx,startedAt:p.startedAt,durationMs:p.durationMs})),
+      ...(until ? {cooldownUntil:until} : {}), levels:{channel:broadcast,mine:monitor}, actions}
+  }
+  function check(){
+    queued=false
+    const away=me(), auto=!!away?.isAway && away.awayMessage===AWAY_MESSAGE
+    if(autoAway && !away?.isAway) returned=performance.now()
+    autoAway=auto
+    // The end of a wait between sounds is no news: views count it down.
+    const {cooldownUntil,...value}=live(), now=JSON.stringify(value)
+    if(now===sent) return
+    sent=now
+    for(const fn of [...watchers]) { try { fn() } catch(err){ console.error('Deck',err) } }
+  }
+  // Many changes in one turn are one check.
+  const changed=()=>{ if(!queued){ queued=true; queueMicrotask(check) } }
+
+  // ---------- holds ----------
+  // pad id -> {key, from:'page'|'window'|'key', what}. A hold ends when its
+  // pointer, key or window does. whisper.js ends it itself on screen lock,
+  // mute, deafen and disconnect.
+  const held=new Map()
+  let touching=false
+  function letGo(which,forced=true){
+    for(const [id,h] of [...held]) if(which(h,id)){
+      held.delete(id)
+      // The same control may be held on another square too.
+      if(![...held.values()].some(x=>x.key===h.key)) whisper.hold('deck',false,h.key,forced)
+    }
+  }
+  function hold(id,key,what,byKey){
+    if(held.has(id)) return
+    held.set(id,{key,what,from:byKey ? 'key' : touching ? 'page' : 'window'})
+    whisper.hold('deck',true,key)
+  }
+  whisper.onhold(()=>{ if(!whisper.held) held.clear(); changed() })
+  // A square in this page (Settings, the docked column): its pointer or key is
+  // this window's, whatever happened to the square meanwhile.
+  const fromPage=h=>h.from==='page', presses=e=>e.key===' ' || e.key==='Enter'
+  const down=()=>{ touching=true }, up=()=>{ touching=false; letGo(fromPage,false) }, away=()=>{ touching=false; letGo(fromPage) }
+  addEventListener('pointerdown',down,true)
+  addEventListener('keydown',e=>{ if(presses(e)) down() },true)
+  for(const type of ['pointerup','pointercancel']) addEventListener(type,up,true)
+  addEventListener('keyup',e=>{ if(presses(e)) up() },true)
+  addEventListener('blur',away)
+  document.addEventListener('visibilitychange',()=>{ if(document.hidden) away() })
+
+  // ---------- presses ----------
+  const done={value:true}, refuse=why=>({refused:'disabled',...(why ? {why} : {})})
+  const act={
+    // As #mic does: a press while an unmute is on its way cancels it, and one
+    // with the microphone lost says so in the app.
+    mute(){
+      if($('mic').disabled) return refuse()
+      const why=app.voice()?.muted ? lostMic() : ''
+      $('mic').click()
+      return why ? refuse(why) : done
+    },
+    deafen(){ if($('ears').disabled) return refuse(); $('ears').click(); return done },
+    away(){ if(me()?.isAway || performance.now()-returned>RETURN_MS) void userPop.setAway(!me()?.isAway,''); return done },
+    sbStop(){ void engine.stopAll(); return done },
+    // forward: the app is needed in front, for its game or screen picker.
+    clip(){
+      const st=clipThat.status
+      if(st.on){ void clipThat.save(); return done }
+      void clipThat.arm()
+      return st.picks ? {...done,forward:true} : done
+    },
+    clipKeep(){ clipThat.keep(); return done },
+    async aiToggle(){ const r=await api.ai('control',{all:true,action:'toggle'}).catch(()=>null); askAi(); return r && !r.error ? done : refuse(r?.error) },
+    recToggle(){ recorder.toggle(); return done },
+    recPause(){ recorder.pause(); return done },
+    async channel(args){
+      const id=roomOf(args).room.id, s=app.state()
+      if(s.channel===id && app.inVoice()) return done
+      const here=s.channel===id
+      app.choose(s.channels.find(c=>c.id===id))
+      return !here && await asked($('locked'),()=>app.state()?.channel===id || !app.state()) ? {...done,forward:true} : done
+    },
+    commander(){ void userPop.toggleCommander(); return done },
+  }
+  // Whether the dialog opens before settled() is true (or nothing happens).
+  function asked(dialog,settled){
+    return new Promise(resolve=>{
+      const end=answer=>{ clearTimeout(timer); seen.disconnect(); watchers.delete(step); resolve(answer) }
+      const step=()=>{ if(settled()) end(false) }, seen=new MutationObserver(()=>{ if(dialog.open) end(true) })
+      const timer=setTimeout(()=>end(dialog.open),ASK_MS)
+      seen.observe(dialog,{attributes:true,attributeFilter:['open']})
+      watchers.add(step)
+    })
+  }
+  async function sound(id,pad){
+    const at=pad && deck?.tabs.find(t=>t.pads.some(p=>p.id===pad))?.id
+    if(at && at!==tab){ tab=at; prepare() }
+    const r=await engine.play(id,{pad})
+    if(!r.error) return done
+    if(r.reason==='cooldown') return {refused:'cooldown',retryInMs:r.retryInMs}
+    if(r.reason) return {refused:REASON[r.reason] ?? r.reason}
+    return r.missing ? {refused:'missing'} : {error:r.error}
+  }
+  async function press(arg){
+    const pad=typeof arg?.pad==='string' ? {id:arg.pad,action:arg.action,args:arg.args} : arg?.pad
+    if(arg?.sound) return arg.down ? sound(arg.sound,pad?.id) : done
+    if(!Object.hasOwn(look,pad?.action ?? '')) return {refused:'gone'}
+    const {action,args}=pad
+    if(!arg.down){
+      // Letting go always works, whatever changed while it was held.
+      if(HOLDS.has(action)) letGo((_,id)=>id===pad.id,arg.forced===true)
+      return done
+    }
+    const now=look[action](args)
+    if(now.disabled) return refuse(now.why)
+    if(!HOLDS.has(action)) return act[action](args)
+    hold(pad.id,action==='ptw' ? 'list' : setAction(setOf(args).set.slot),JSON.stringify([action,args]),arg.key===true)
+    return done
+  }
+  // The buttons in the bar and the strip: each does what it says, never the reverse.
+  const strip={
+    stopAll:act.sbStop,
+    unmute(){ const v=app.voice(); return v?.muted && !v.deaf ? act.mute() : done },
+    undeafen(){ return app.voice()?.deaf ? act.deafen() : done },
+    back(){ if(me()?.isAway) void userPop.setAway(false); return done },
+    joinVoice(){ void app.joinVoice(); return done },
+  }
+
+  // ---------- AI agents ----------
+  // Main's own list: which are here, paused or listening.
+  function askAi(){
+    aiAsked=true
+    clearTimeout(aiTimer)
+    aiTimer=setTimeout(async()=>{ const r=await api.ai('state').catch(()=>null); if(r?.live){ ai=r; changed() } },80)
+  }
+  api.aiEvents?.((kind,value)=>{
+    if(kind==='agents' && value?.live){ ai=value; changed() }
+    else if(kind==='status') askAi()
+  })
+
+  // ---------- the deck and its sounds ----------
+  let timer=0, measuring=false
+  const measured=new Set()
+  // Soon after a change: sounds of the open tab ready to play, then the ones
+  // with a key and the other tabs. Not connected, the open tab is enough.
+  // No view says which tab is open, so it is the one last pressed in.
+  function prepare(){ clearTimeout(timer); timer=setTimeout(()=>void ready(),300) }
+  async function ready(){
+    if(!deck) return
+    const first=deck.tabs.find(t=>t.id===tab) ?? deck.tabs[0]
+    const of=t=>t.pads.filter(p=>p.kind==='sound').sort((a,b)=>a.row-b.row || a.col-b.col).map(p=>p.sound)
+    const keyed=Object.entries(deck.sounds).filter(([,x])=>x.key).map(([id])=>id)
+    const ids=new Set([...(first ? of(first) : []),...(connected ? [...keyed,...deck.tabs.flatMap(of)] : [])])
+    await engine.warm([...ids])
+    if(measuring) return
+    // Sounds from before waveforms were kept get theirs, one at a time.
+    measuring=true
+    try {
+      for(const id of new Set([...ids,...Object.keys(lib)])){
+        if(!lib[id] || lib[id].missing || lib[id].peaks?.length===PEAKS || measured.has(id)) continue
+        measured.add(id)
+        await engine.measure(id)
+      }
+    } finally { measuring=false }
+  }
+  // Sounds main added, removed, renamed or replaced: the engine reads the list again.
+  function library(next){
+    lib=next
+    const known=new Map(engine.clips.map(c=>[c.id,c])), ids=Object.keys(lib)
+    if(ids.length!==known.size || ids.some(id=>known.get(id)?.name!==lib[id].name || known.get(id)?.durationMs!==lib[id].durationMs)) void engine.refresh()
+    // Not measured, or its file was replaced (Find it).
+    for(const id of ids) if(lib[id].durationMs===null) measured.delete(id)
+  }
+  function take(value){
+    if(value?.deck && !(value.deck.rev<deck?.rev)){
+      deck=value.deck
+      const now=new Map(pads().map(p=>[p.id,JSON.stringify([p.action,p.args])]))
+      // Taken off or changed while held.
+      letGo((h,id)=>now.get(id)!==h.what)
+      if(!aiAsked && pads().some(p=>p.action==='aiToggle')) askAi()
+    }
+    if(value?.lib) library(value.lib)
+    if(value?.window){
+      // The deck window closed, or became the other one, with a square held.
+      if(value.window.mode!==windowMode) letGo(h=>h.from==='window')
+      windowMode=value.window.mode
+    }
+    if(value?.deck || value?.lib){ prepare(); changed() }
+  }
+  api.deckEvents(value=>{ if(value && !value.ask) take(value) })
+  void api.deck('state').then(r=>take(r?.value))
+
+  for(const name of ['playing','reason','settings']) engine.on(name,changed)
+  whisper.watch(changed); recorder.watch(changed); clipThat.watch(changed)
+  // Mute, deafen, joining and leaving voice, a lost microphone (app.js controls()).
+  document.addEventListener('soundstage:voice',changed)
+
+  // What a channel or whisper set square can be set to here and now:
+  // [{name, detail, args}], for its details.
+  const choices={
+    channel(){
+      const s=app.state(), server=app.server()?.key
+      return !s || !server ? [] : withPaths(s.channels).flatMap(c=>{ const ref=roomRef(s.channels,c.id); return ref ? [{name:c.name,detail:c.path.slice(0,-1).join(' › '),args:{server,...ref}}] : [] })
+    },
+    set(){ const server=app.server()?.key; return server ? whisper.sets.list.map(x=>({name:x.name,detail:'',args:{server,set:x.id,name:x.name}})) : [] },
+  }
+
   return {
-    // Every control: [{id, name, line, icon, hold?, choice?:'channel'|'set'}].
-    list:[],
-    live:()=>({connected:!!app.state(),reason:null,playing:[],levels:{channel:engine.settings.broadcast,mine:engine.settings.monitor},actions:{}}),
+    // Every control: [{id, name, line, text, icon, hold?, choice?:'channel'|'set', choices?()}].
+    list:CONTROLS.map(c=>c.choice ? {...c,choices:choices[c.choice]} : c),
+    live,
     on(fn){ watchers.add(fn); return ()=>watchers.delete(fn) },
-    // After every roster update.
-    update(){},
-    // {pad?, sound} | {pad, action, args}, down, forced?, key?
-    async press(){ return {refused:'gone'} },
-    async strip(){ return {error:'Unavailable'} },
-    async preview(){ return {error:'Unavailable'} },
-    async level(){ return {error:'Unavailable'} },
+    // After every roster update, and after a disconnect.
+    update(){
+      const now=!!app.state()
+      if(!now) letGo(()=>true)
+      if(now!==connected){ connected=now; if(!now) ai={...ai,live:[]}; prepare() }
+      changed()
+    },
+    // {pad?, sound} | {pad:{id,action,args}}, down, forced?, key?
+    press,
+    async strip(action){ return Object.hasOwn(strip,action) ? strip[action]() : {error:'Unavailable'} },
+    async preview(id){ const r=await engine.play(id,{local:true}); return r.error ? {error:r.error} : done },
+    async level({channel,mine}={}){
+      const to={}
+      for(const [name,v] of [['broadcast',channel],['monitor',mine]]) if(Number.isFinite(v)) to[name]=Math.min(100,Math.max(0,Math.round(v)))
+      engine.set(to)
+      return done
+    },
     // Decode-checks new sounds: {value:{ok:[id], refused:[{name,reason}]}}.
-    async analyse(){ return {error:'Unavailable'} },
+    async analyse(ids){ return {value:await engine.analyse(ids)} },
   }
 }
