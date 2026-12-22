@@ -876,8 +876,15 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
   let stripTall=0, stripRoom=0, roomTimer=0        // its height as main has it, and the room it takes here
   function note(next){
     shown=next
-    if(setup) return onnote({words:next.words,icon:next.icon,tone:next.info ? 'info' : 'attn',...(next.button ? {button:next.button,run:next.run} : {})})
     stop(noteTimer)
+    if(setup){
+      // The page takes it down after the same time. From then on it is not
+      // ours to take back: a late null would remove the sticky one behind it.
+      noteTimer=after(NOTE_MS,()=>{ shown=null })
+      return onnote({words:next.words,icon:next.icon,tone:next.info ? 'info' : 'attn',
+        // Pressed: the page still had it up.
+        ...(next.button ? {button:next.button,run(){ shown=next; next.run() }} : {})})
+    }
     // Nothing disappears from under the keyboard, or while its list is open.
     const end=()=>{ if(strip.contains(document.activeElement) || layers[0]?.where===strip) noteTimer=after(1000,end); else clearNote() }
     noteTimer=after(NOTE_MS,end)
@@ -905,7 +912,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
     if(!deck || destroyed) return
     if(setup){
       const old=rebuilt()
-      if(!!old!==kept){ kept=!!old; onnote(old && {...old,tone:'attn',sticky:true}) }
+      if(!!old!==kept){ kept=!!old; if(!old) clearNote(); onnote(old && {...old,tone:'attn',sticky:true}) }
       return
     }
     const now=stripNow(), sig=now ? JSON.stringify([now.first,now.icon,now.words,now.button,now.info]) : ''
