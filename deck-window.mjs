@@ -12,6 +12,7 @@ import {app, BrowserWindow, screen, systemPreferences} from 'electron'
 import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {pathToFileURL} from 'node:url'
+import {comeForward} from './hotkeys.mjs'
 import {clamp, createPlacement, findDisplay, matching, writePlaces} from './popout-placement.mjs'
 
 export const DECK_PAGE=pathToFileURL(join(import.meta.dirname,'ui/deck/deck.html')).href
@@ -68,6 +69,9 @@ export function installDeckWindow({win,userData,deck,isLive,onChange,onRelease=(
   // Keys and buttons pressed in this window and not let go yet.
   const down=new Set()
   let leaving=null, leaveTimer
+  // Windows: isFocused() also says true when the system kept the game in front.
+  // Ours for certain after a hotkey, a click in it or a focus we didn't ask for.
+  let front=false, doubtUntil=0, appHad=false
   // Where we put the window, and a move or resize by hand.
   let target=null, ownUntil=0, glide=null, drag=null, gripped=false, restTimer, displayTimer
 
@@ -77,6 +81,7 @@ export function installDeckWindow({win,userData,deck,isLive,onChange,onRelease=(
   const alive=()=>!!w && !w.isDestroyed()
   const showing=()=>alive() && mode!=='closed' && w.isVisible()
   const changed=()=>{ if (!over) onChange?.() }
+  const inFront=()=>alive() && (windows ? front : w.isFocused())
   const keep=()=>isLive() && !!deck.keys().open
 
   // ---------- remembered places ----------
@@ -217,14 +222,28 @@ export function installDeckWindow({win,userData,deck,isLive,onChange,onRelease=(
   }
 
   // ---------- focus, per system ----------
+  // Runs show() where it may put a window in front of another app's. On
+  // Windows that takes a moment, and show() may run twice: once without being
+  // sure, and again when it is. byKey: nobody clicked in the app for this.
+  function arrive(show,byKey) {
+    return new Promise(resolve=>{
+      const go=sure=>{
+        if (!sure) { front=!byKey; doubtUntil=byKey ? Date.now()+300 : 0 }
+        show()
+        if (sure) { front=alive() && w.isVisible(); doubtUntil=0 }
+        resolve()
+      }
+      if (inFront()) go(true); else comeForward(go)
+    })
+  }
   // The pop-up comes up in front of the game with the keyboard and mouse.
   function take() {
+    if (w.isVisible() && !w.isMinimized()) return w.focus()
+    appHad=win.isFocused()
     if (windows) {
-      // Every opening starts from where giveBack() leaves it, minimised and
-      // unseen: restoring a window also makes it the active one.
+      // giveBack() leaves it minimised and unseen.
       w.setOpacity(0)
-      if (!w.isMinimized()) w.minimize()
-      w.restore()
+      if (w.isMinimized()) w.restore()
       popupPlace()
       w.show()
       w.setOpacity(1)
@@ -250,8 +269,19 @@ export function installDeckWindow({win,userData,deck,isLive,onChange,onRelease=(
         w.restore()
         w.setAlwaysOnTop(false)
         w.blur()
+        // Nothing there, or only the app: the game is always on top itself.
+        // Then the next one down in that layer, with the app's own overlay
+        // moved above this window.
+        const ours=BrowserWindow.getFocusedWindow()
+        if (ours && !(appHad && ours===win)) {
+          w.setAlwaysOnTop(true,'screen-saver')
+          w.focus()
+          for (const x of BrowserWindow.getAllWindows()) if (x!==w && x.isVisible() && x.isAlwaysOnTop()) x.moveTop()
+          w.blur()
+        }
       }
       w.hide()
+      front=false
     } else {
       // X11 window managers and Wayland compositors activate the last one.
       w.hide()
@@ -266,7 +296,7 @@ export function installDeckWindow({win,userData,deck,isLive,onChange,onRelease=(
       alwaysOnTop:popup && canPlace,skipTaskbar:popup,backgroundColor:SURFACE[theme] ?? DARK,
       webPreferences:{preload:join(import.meta.dirname,'deck-preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false,
         webSecurity:true,webviewTag:false,spellcheck:false,devTools:false}})
-    w=x; kind=next; loaded=false; target=size=drag=null; grown=strip=0
+    w=x; kind=next; loaded=front=false; target=size=drag=null; grown=strip=0
     const contents=x.webContents
     x.setMenu(null)
     contents.setAudioMuted(true)
@@ -293,13 +323,14 @@ export function installDeckWindow({win,userData,deck,isLive,onChange,onRelease=(
     }
     // Main tells the hub itself, so a hung page can't keep a whisper open.
     const up=()=>{ if (!down.size) onRelease(); left() }
-    x.on('blur',()=>{ down.clear(); up() })
+    x.on('focus',()=>{ if (Date.now()>=doubtUntil) front=true })
+    x.on('blur',()=>{ front=false; down.clear(); up() })
     contents.on('before-input-event',(_e,input)=>{
       if (input.type==='keyDown') down.add(input.code)
       else if (input.type==='keyUp') { down.delete(input.code); up() }
     })
     contents.on('before-mouse-event',(_e,mouse)=>{
-      if (mouse.type==='mouseDown') { down.add('mouse-'+mouse.button); pressedAt=Date.now() }
+      if (mouse.type==='mouseDown') { front=true; down.add('mouse-'+mouse.button); pressedAt=Date.now() }
       else if (mouse.type==='mouseUp') { down.delete('mouse-'+mouse.button); up() }
       else if (drag && !gripped && /^mouse(Move|Enter)$/.test(mouse.type) && !mouse.modifiers?.some(m=>/button/i.test(m))) {
         clearTimeout(restTimer)
@@ -352,10 +383,10 @@ export function installDeckWindow({win,userData,deck,isLive,onChange,onRelease=(
     relay(true)
     changed()
   }
-  async function open(next) {
+  async function open(next,byKey=false) {
     if (over || win.isDestroyed()) return
     left(true)
-    if (mode===next && showing()) return front()
+    if (mode===next && showing()) return bring(byKey)
     const mine=++turn
     if (alive() && kind!==next) drop()
     mode=next
@@ -366,20 +397,29 @@ export function installDeckWindow({win,userData,deck,isLive,onChange,onRelease=(
     const x=w
     await painted
     if (mine!==turn || w!==x || !alive()) return
-    if (next==='popup') { take(); shownAt=Date.now() }
-    else {
-      const at=x.getBounds()
-      x.show()
-      lay(displayOf(at),at)
-      x.focus()
-    }
-    changed()
+    let shown=false
+    await arrive(()=>{
+      if (mine!==turn || w!==x || !alive()) return
+      if (shown) return x.focus()
+      shown=true
+      if (next==='popup') { take(); shownAt=Date.now() }
+      else {
+        const at=x.getBounds()
+        x.show()
+        lay(displayOf(at),at)
+        x.focus()
+      }
+      changed()
+    },byKey)
   }
   // In front with the keyboard, wherever it already is.
-  function front() {
-    if (!alive()) return
-    if (w.isMinimized()) w.restore()
-    w.show(); w.focus()
+  function bring(byKey=false) {
+    const x=w, mine=turn
+    return arrive(()=>{
+      if (mine!==turn || w!==x || !alive()) return
+      if (w.isMinimized()) w.restore()
+      w.show(); w.focus()
+    },byKey)
   }
   // A key or button still down (Esc, a click, the opening key) is waited for:
   // its repeats would land in the game.
@@ -398,12 +438,19 @@ export function installDeckWindow({win,userData,deck,isLive,onChange,onRelease=(
       if (!give) {
         // The app comes forward first: hiding the active window before that
         // could make the game active, and the app would open behind it.
-        if (!win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.show(); win.focus() }
-        w.hide()
-      } else if (w.isVisible()) giveBack()
+        const x=w, mine=turn
+        return arrive(()=>{
+          if (mine!==turn) return
+          if (!win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.show(); win.focus() }
+          if (w!==x || !alive()) return
+          w.hide()
+          if (!keep()) drop()
+        })
+      }
+      if (w.isVisible()) giveBack()
       if (!keep()) drop()
     }
-    if (!give || !w.isFocused() || !held.length) return left(true)
+    if (!give || !inFront() || !held.length) return left(true)
     for (const key of held) down.add(key)
     if (windows) w.setOpacity(0)
     leaveTimer=setTimeout(()=>left(true),LET_GO)
@@ -413,7 +460,7 @@ export function installDeckWindow({win,userData,deck,isLive,onChange,onRelease=(
     const go=leaving
     leaving=null
     clearTimeout(leaveTimer)
-    go()
+    return go()
   }
   // 250 ms after the last press, wherever in the window it was.
   function closeSoon() {
@@ -447,10 +494,10 @@ export function installDeckWindow({win,userData,deck,isLive,onChange,onRelease=(
     async to(where,arg) {
       switch (where) {
         // One window: with the pop-out open, asking for the deck shows that.
-        case 'popup': if (mode==='popout') front(); else await open('popup'); break
+        case 'popup': if (mode==='popout') await bring(); else await open('popup'); break
         case 'popout': await open('popout'); break
-        case 'closed': shut(arg?.giveBack!==false); break
-        case 'toggle': if (mode==='popup') shut(); else if (mode==='popout') front(); else await open('popup'); break
+        case 'closed': await shut(arg?.giveBack!==false); break
+        case 'toggle': if (mode==='popup') shut(); else if (mode==='popout') await bring(); else await open('popup'); break
         case 'pin': setPin(typeof arg?.on==='boolean' ? arg.on : !pinned); break
         // A size to show without changing the deck; without one, the deck's own.
         case 'grid':
@@ -477,10 +524,10 @@ export function installDeckWindow({win,userData,deck,isLive,onChange,onRelease=(
         keyAt=Date.now(); keyOpened=keyCloses=false
         // On screen while the game has the mouse (a pinned pop-up, a pop-out):
         // the key hands it to the deck.
-        if (mode==='closed') { keyOpened=true; void open('popup') }
-        else if (mode==='popup' && (!showing() || w.isFocused())) keyCloses=true
-        else if (mode==='popout' && showing() && w.isFocused()) w.blur()
-        else front()
+        if (mode==='closed') { keyOpened=true; void open('popup',true) }
+        else if (mode==='popup' && (!showing() || inFront())) keyCloses=true
+        else if (mode==='popout' && showing() && inFront()) w.blur()
+        else void bring(true)
         return
       }
       if (!keyAt) return

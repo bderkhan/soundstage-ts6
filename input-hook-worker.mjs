@@ -7,8 +7,10 @@
 // process keeps an allowlist of bound key codes and mouse buttons; every
 // other event (all typing, moves, wheel) returns at the first line, before
 // anything is stored or sent. It never logs, keeps no history, and posts
-// only {id, down} for a bound action. Messages in: {op:'bind', binds} and
-// {op:'stop'}; out: {ready} | {error} | {id, down}.
+// only {id, down} for a bound action. Messages in: {op:'bind', binds},
+// {op:'spare', code, down} and {op:'stop'}; out: {ready} | {error} | {id, down}.
+// spare (Windows): presses one of F13 to F24, which main has registered as a
+// hotkey for that moment (hotkeys.mjs comeForward). No other key can be sent.
 import {createHash} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import {sep} from 'node:path'
@@ -25,6 +27,8 @@ const KEY_DOWN = 4, KEY_UP = 5, MOUSE_DOWN = 7, MOUSE_UP = 8
 // count as its own extra modifier.
 const FAMILY = {0x1d: 'ctrl', 0xe1d: 'ctrl', 0x38: 'alt', 0xe38: 'alt', 0x2a: 'shift', 0x36: 'shift', 0xe5b: 'meta', 0xe5c: 'meta'}
 const MODS = ['ctrl', 'shift', 'alt', 'meta']
+// F13 to F24.
+const SPARE = new Set([0x5b, 0x5c, 0x5d, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6a, 0x6b])
 
 // One code per numpad key, NumLock on or off. Off, libuiohook adds 0xee00;
 // only 5 on Windows arrives as Clear (0xe04c).
@@ -111,6 +115,11 @@ port.on('message', ({data}) => {
   if (data?.op === 'stop') {
     try { if (started) lib.stop() } catch { /* exiting anyway */ }
     process.exit(0)
+  }
+  if (data?.op === 'spare') {
+    // libuiohook: 1 presses, 2 lets go.
+    if (started && process.platform === 'win32' && SPARE.has(data.code)) { try { lib.keyTap(data.code, data.down === true ? 1 : 2) } catch { /* main goes on without it */ } }
+    return
   }
   if (data?.op !== 'bind') return
   setBinds(data.binds)
