@@ -155,7 +155,7 @@ const deckBW = () => BrowserWindow.getAllWindows().find(w => w.getTitle() === 'S
 const page = code => deckBW().webContents.executeJavaScript(code)
 const inDeck = async () => !!deckBW()?.isVisible() && await io.active() === 'Sound Deck'
 const focused = () => until(inDeck)
-let openedAt = 0
+let openedAt = 0, crashedAt = 0
 const wayland = process.env.FAKE_WAYLAND === '1'
 if (wayland) process.env.XDG_SESSION_TYPE = 'wayland'
 // The hook only listens, so the game sees the press that opens the deck.
@@ -356,7 +356,7 @@ const cases = {
     ok('works with the app in the tray', played.length - n === 1 && !win.isVisible() && await inGame())
   },
   async crash() {
-    await openByKey()
+    await openByKey(); crashedAt = Date.now()
     deckBW().webContents.forcefullyCrashRenderer(); await until(() => deckWindow.state().mode === 'closed')
     ok('page crash: pop-up gone, game active', await until(inGame) && await gone())
     await sleep(600); const n = played.length
@@ -460,6 +460,8 @@ const cases = {
     ok('the key brings the mouse to the pop-out', await focused())
     const t = Date.now(); await tap()
     ok('and the next tap hands it back to the game', await until(inGame, 1500) && w.isVisible(), {active: await io.active(), leaked: leaks(t)})
+    // Two within a minute would close it: the pop-up's crash above doesn't count here.
+    await sleep(Math.max(0, crashedAt + 61000 - Date.now()))
     w.webContents.forcefullyCrashRenderer(); await sleep(1500)
     const m = played.length; if (!await inDeck()) await tap(); await focused(); await over(2); await io.click(); await sleep(300)
     ok('page crash: the pop-out loads again', deckBW() === w && played.length - m === 1 && deckWindow.state().mode === 'popout')
