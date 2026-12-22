@@ -104,6 +104,7 @@ export function createUserPop({api,state,avatar,server,closeOthers,openSettings,
     changing=null; render()
     if(error && isOpen()) refused.replaceChildren(denial({title:'Channel commander didn’t change.',text:error}))
     else if(error) warn?.(error)
+    return error
   }
   commander.onclick=toggleCommander
   const refused=el('div')
@@ -215,7 +216,7 @@ export function createUserPop({api,state,avatar,server,closeOthers,openSettings,
     try{ error=await api.request('away',{away:on,message:on?message:''}) }
     catch{ error='Could not change your status.' }
     pendingAway=false; render()
-    if(error){ say(error); warn?.(error); return }
+    if(error){ say(error); warn?.(error); return error }
     if(!on) awayMsg.value=''
     say(on?'Status set to Away.':'Status set to Online.')
   }
@@ -303,7 +304,8 @@ export function createUserPop({api,state,avatar,server,closeOthers,openSettings,
     openNickname(){ if(!state()) return; if(!isOpen()) open(); showNick() },
     get isOpen(){return isOpen()},
     update(){ if(isOpen()) render() },
-    // For the Sound Deck's squares: the same switches as on the card.
+    // For the Sound Deck's squares: the same switches as on the card. Each
+    // resolves to the sentence shown when the server refused, else nothing.
     toggleCommander, setAway,
     // The dock button itself: name and status for pointer and screen reader.
     me(p){
