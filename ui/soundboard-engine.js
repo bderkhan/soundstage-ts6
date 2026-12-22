@@ -1,15 +1,20 @@
-// Local soundboard engine (no UI): the clip library (soundboard.mjs over the
+// Local soundboard engine (no UI): the sound library (soundboard.mjs over the
 // preload 'soundboard' namespace), decoding/caching, playback into the call
-// and the local monitor, spam/panic controls and gating. The On Air Cart Wall
-// UI mounts on this API; it renders nothing itself.
+// and the local monitor, spam/panic controls and gating. The Sound Deck
+// (ui/deck/actions.js) and ui/soundboard.js mount on this API; it renders
+// nothing itself.
 //
 //   const board=createSoundboardEngine({api:window.stage, voice:()=>voice,
 //     state:()=>state, whisper:()=>whisper})
-//   board.on('clips'|'playing'|'progress'|'blockedReason'|'settings'|'error', fn) -> off()
-//   board.refresh() · board.clips · board.categories · board.play(id[, {local}])
-//   board.playSlot(n) · board.stop(playId|clipId) · board.stopAll()
+//   board.on('clips'|'playing'|'progress'|'reason'|'blockedReason'|'settings'|'error', fn) -> off()
+//     'reason' tells the same as 'blockedReason' without its 250 ms check.
+//   board.refresh() · board.clips · board.categories
+//   board.play(id[, {pad}])      to the channel, or only here when it can't
+//   board.play(id, {local:true}) Play for me: never sent, one at a time
+//   board.stop(playId|clipId) · board.stopAll()
 //   board.settings · board.set({broadcast, monitor, cooldownMs, maxOverlap, autoLevel})
-//   board.blockedReason · board.playing · board.stats
+//   board.blockedReason · board.playing · board.cooldownUntil · board.stats
+//   board.analyse(ids) · board.measure(id) · board.warm(ids)
 //   Library (call these synchronously from the click / drop handler, the
 //   preload needs the live user gesture): import() · drop() · update(id, fields)
 //   · reorder(ids) · setCategories(names) · remove(id) · export(id) · reveal(id)
@@ -26,10 +31,14 @@
 // (only the clip is sent, never the idle microphone) and closes with one
 // end-of-speech packet when the last clip ends. Blocked (muted, away, no
 // talk power, non-Opus channel, microphone starting): clips play locally
-// only, nothing is sent. Deafened, whispering or disconnected: nothing plays.
+// only, nothing is sent. Deafened or whispering: nothing plays. Without a
+// connection there is no voice context: a small context of our own on the
+// chosen speakers plays the sound here, and closes when it has been quiet.
 import {limit, LIMIT_RANGE} from './noise-filter.js'
 import {hotkeys} from './hotkeys.js'
-import {LoudnessMeter, analyze, gainFor} from './loudness.js'
+import {output} from './output.js'
+import {LoudnessMeter, gainFor} from './loudness.js'
+import {PEAKS, barsOf} from './sound-measure.js'
 
 export const STORE='soundstage.soundboard.v1'
 export const DEFAULTS=Object.freeze({broadcast:70, monitor:50, cooldownMs:1000, maxOverlap:2, autoLevel:true})
@@ -37,19 +46,23 @@ export const COOLDOWNS=Object.freeze([0,1000,3000,5000])
 export const SHORT_MS=60000
 export const CACHE_BYTES=96*1024*1024
 export const RAMP_MS=15
-export const SLOTS=24
+// In the order they are shown when several apply (Design's words).
 export const REASONS=Object.freeze({
-  disconnected:'Connect to a server to play clips.',
-  deafened:'Undeafen to play clips.',
-  whispering:'Clips stop while you whisper.',
-  muted:'Unmute to play to the channel. Clips play only for you.',
-  micOff:'Your microphone is starting. Clips play only for you.',
-  away:'You are away, so the server does not relay your audio. Clips play only for you.',
-  codec:'This channel does not use Opus voice. Clips play only for you.',
-  talkPower:'This channel needs talk power. Others won’t hear clips; they play only for you.',
+  deafened:'Deafened. Sounds are paused.',
+  whispering:'Whispering. Sounds are paused.',
+  disconnected:'Not connected. Only you hear sounds.',
+  lost:'Lost the connection. Only you hear sounds.',
+  novoice:'Not in voice. Only you hear sounds.',
+  muted:'Muted. Only you hear sounds.',
+  away:'Away. Only you hear sounds.',
+  talkPower:'You can’t talk in this channel. Only you hear sounds.',
+  micOff:'Your mic is starting. Only you hear sounds.',
+  codec:'This channel can’t carry sounds. Only you hear them.',
 })
-// Reasons that still allow a local preview (monitor only, 0 packets).
-const PREVIEW=new Set(['muted','micOff','away','codec','talkPower'])
+// These two stop every sound; with any other reason it plays only here.
+const PAUSED=new Set(['deafened','whispering'])
+// How long our own context (no connection) waits for the next sound.
+const OWN_IDLE_MS=3000
 // Longest part of a long clip measured for auto-level (4x speed pass).
 const LONG_MEASURE_MS=5*60000
 const MONO={channelCount:1,channelCountMode:'explicit',channelInterpretation:'speakers'}
@@ -76,6 +89,25 @@ function limiterCurve(){
   return curve
 }
 const wait=ms=>new Promise(r=>setTimeout(r,ms))
+// Between sounds decoded ahead of time: everything else goes first.
+const rest=()=>scheduler.postTask(()=>{},{priority:'background'})
+// The worker that measures new sounds (sound-measure-worker.js). It goes away
+// when it has had nothing to do for a while.
+let measurer=null, measurerIdle=0, jobs=new Map(), job=0
+function measureIn(message,transfer=[]){
+  clearTimeout(measurerIdle)
+  if(!measurer){
+    const worker=measurer=new Worker(new URL('./sound-measure-worker.js',import.meta.url),{type:'module',name:'Sound measuring'})
+    const answer=(id,value)=>{ const done=jobs.get(id); jobs.delete(id); done?.(value); if(!jobs.size) measurerIdle=setTimeout(close,5000) }
+    const close=()=>{ worker.terminate(); if(measurer===worker) measurer=null }
+    worker.onmessage=({data})=>answer(data.id,data.value)
+    // It could not start or died: nothing waits for it.
+    worker.onerror=()=>{ close(); for(const id of [...jobs.keys()]) answer(id,null) }
+  }
+  return new Promise(resolve=>{ jobs.set(++job,resolve); measurer.postMessage({id:job,...message},transfer) })
+}
+const measure=buffer=>{ const samples=buffer.getChannelData(0).slice(); return measureIn({samples,rate:buffer.sampleRate},[samples.buffer]) }
+const NOT_MEASURED={lufs:null,peak:null}
 
 // Decode to one 48 kHz channel (what the soundboard sends).
 export async function decodeMono(bytes){
@@ -126,7 +158,7 @@ async function measureLong(url){
     node.port.postMessage('flush')
     await wait(150)
     const lufs=LoudnessMeter.integrate(subs)
-    return {lufs:lufs===null ? null : Math.round(lufs*100)/100, peak}
+    return {lufs:lufs===null ? null : Math.round(lufs*100)/100, peak, peaks:barsOf(subs)}
   } finally {
     el.pause(); el.removeAttribute('src'); el.load()
     await ctx.close().catch(()=>{})
@@ -142,16 +174,19 @@ export function createSoundboardEngine({api=globalThis.stage, voice=()=>null, st
   const cache=new Map()
   let cacheBytes=0
   const plays=new Map()
-  let seq=0, lastStart=-Infinity, graph=null, board=null, snap=null, timer=null, period=0, ticks=0, reason, destroyed=false
-  let liveState=null, ended=true
+  let seq=0, lastStart=-Infinity, startedAt=0, graph=null, board=null, snap=null, timer=null, period=0, ticks=0, reason, destroyed=false
+  let liveState=null, ended=true, lost=false
+  // Our own context while there is no connection: {ctx, sink}.
+  let own=null, ownIdle=0, refreshing=null, again=false, warming=0
   const stats={plays:0, sent:0, local:0, refused:0, cooldown:0, replaced:0, stopped:0, autoStops:{}}
   const unsubs=[]
 
   // ---------- state ----------
   api?.listen?.((kind,value)=>{
     if(destroyed) return
-    if(kind==='state'){ liveState=value; ended=false; queueMicrotask(watch) }
-    else if(kind==='ended'){ liveState=null; ended=true; queueMicrotask(watch) }
+    if(kind==='state'){ liveState=value; ended=lost=false; queueMicrotask(watch) }
+    // A cause other than 'left' means it dropped by itself.
+    else if(kind==='ended'){ liveState=null; ended=true; lost=!!value?.cause && value.cause!=='left'; queueMicrotask(watch) }
   })
   const now=()=>{
     let v=null, s=null
@@ -167,26 +202,30 @@ export function createSoundboardEngine({api=globalThis.stage, voice=()=>null, st
     return !!globalThis.document?.body?.classList.contains('whispering')
   }
   function reasonOf(v,s){
-    if(!v || v.closed || !s || ended && !state) return 'disconnected'
+    if(!v || v.closed || !s || ended && !state) return lost ? 'lost' : 'disconnected'
     if(v.deaf) return 'deafened'
     if(isWhispering()) return 'whispering'
-    if(v.muted) return 'muted'
-    if(!v.capture || !v.encoder || !v.live) return 'micOff'
+    if(v.muted) return s.browsing ? 'novoice' : 'muted'
     const ch=s.channels?.find(c=>c.id===s.channel), me=s.people?.find(p=>p.id===s.self)
     if(me?.isAway) return 'away'
+    if(needsTalkPower(s,ch,me)) return 'talkPower'
+    if(!v.capture || !v.encoder || !v.live) return 'micOff'
     if(!ch || (ch.codec!==4 && ch.codec!==5)) return 'codec'
-    const needed=Number(ch.neededTalkPower) || 0
-    if(needed>0 && !me?.isTalker){
-      let ok=Number.isFinite(me?.talkPower) && me.talkPower>=needed
-      if(typeof canTalk==='function') { try { ok=canTalk(s)===true } catch { ok=false } }
-      if(!ok) return 'talkPower'
-    }
     return null
+  }
+  function needsTalkPower(s,ch,me){
+    const needed=Number(ch?.neededTalkPower) || 0
+    if(!(needed>0) || me?.isTalker) return false
+    if(typeof canTalk==='function') { try { return canTalk(s)!==true } catch { return true } }
+    return !(Number.isFinite(me?.talkPower) && me.talkPower>=needed)
   }
   function setReason(next){
     if(next===reason) return
     reason=next
-    emit('blockedReason',{reason:next ?? null, message:next ? REASONS[next] : '', preview:!!next && PREVIEW.has(next)})
+    const value={reason:next ?? null, message:next ? REASONS[next] : '', preview:!!next && !PAUSED.has(next)}
+    emit('blockedReason',value); emit('reason',value)
+    // Away, say, holds a sound back without stopping it: it isn't on air then.
+    if(plays.size) emit('playing',playingView())
   }
 
   // ---------- graph ----------
@@ -199,9 +238,9 @@ export function createSoundboardEngine({api=globalThis.stage, voice=()=>null, st
     v?.taps?.add(tap)
   }
   function graphFor(v){
-    if(graph?.voice===v && graph.ctx===v.ctx && v.ctx.state!=='closed') return graph
+    const ctx=v ? v.ctx : ownContext()
+    if(graph?.voice===v && graph.ctx===ctx && ctx.state!=='closed') return graph
     dropGraph()
-    const ctx=v.ctx
     const bus=new GainNode(ctx,{...MONO,gain:settings.broadcast/100})
     const monitor=new GainNode(ctx,{...MONO,gain:settings.monitor/100})
     const range=new GainNode(ctx,{...MONO,gain:1/LIMIT_RANGE})
@@ -218,6 +257,30 @@ export function createSoundboardEngine({api=globalThis.stage, voice=()=>null, st
     if(!g) return
     for(const n of [g.bus,g.monitor,g.range,g.shaper]) { try { n.disconnect() } catch { /* closed context */ } }
   }
+  // Not connected: the chosen speakers, opened for the sound and let go after.
+  function ownContext(){
+    clearTimeout(ownIdle)
+    const sink=output.chosen.id
+    if(own && (own.sink!==sink || own.ctx.state==='closed')) closeOwn()
+    if(!own){
+      const ctx=new AudioContext({sampleRate:48000,latencyHint:'interactive',...(sink ? {sinkId:sink} : {})})
+      own={ctx,sink}
+      // Never moved to other speakers: an unusable device ends the sound.
+      ctx.onerror=()=>{ if(own?.ctx===ctx) closeOwn() }
+    }
+    if(own.ctx.state==='suspended') own.ctx.resume().catch(()=>{})
+    return own.ctx
+  }
+  function closeOwn(){
+    clearTimeout(ownIdle)
+    const o=own
+    own=null
+    if(!o) return
+    for(const p of [...plays.values()]) if(p.ctx===o.ctx) finish(p,'device')
+    if(graph?.ctx===o.ctx) dropGraph()
+    o.ctx.close().catch(()=>{})
+  }
+  unsubs.push(output.watch(()=>{ if(own && (output.paused || output.chosen.id!==own.sink)) closeOwn() }))
   // The Voice.board seam: set while a transmitted clip plays, null when idle.
   // Voice.frame reads `active` once per 20 ms frame. It follows the audio
   // render clock, not a timer: a stopping clip stops counting as soon as the
@@ -265,35 +328,34 @@ export function createSoundboardEngine({api=globalThis.stage, voice=()=>null, st
   }
   async function readBytes(id){
     const r=await api.soundboard('read',id)
-    if(r?.error || !(r?.value?.bytes instanceof Uint8Array)) throw new Error(r?.error || 'That clip could not be read.')
+    if(r?.error || !(r?.value?.bytes instanceof Uint8Array)) throw Object.assign(new Error(r?.error || 'That sound could not be read.'),{missing:true})
     return r.value
   }
-  // Decode metadata of one clip: {buffer?, report}. Throws when it does not decode.
-  async function inspect(clip,{bytes,mime}){
-    const url=URL.createObjectURL(new Blob([bytes],{type:mime}))
+  // What one sound is: {buffer?, report}. Throws when it does not decode.
+  async function inspect({bytes,mime}){
+    const blob=new Blob([bytes],{type:mime}), url=URL.createObjectURL(blob)
     try {
       const seconds=await probeDuration(url)
       if(seconds===false) throw new Error('undecodable')
-      if(seconds===null ? bytes.length<=8*1024*1024 : seconds*1000<=SHORT_MS+250){
-        const buffer=await decodeMono(bytes)
-        const a=analyze(buffer)
-        return {buffer, report:{durationMs:a.durationMs, loudness:a.lufs, peak:Math.round(a.peak*1000)/1000, lufsGain:a.gainDb}}
-      }
-      if(seconds===null) throw new Error('unknown length')
-      const m=await measureLong(url).catch(()=>({lufs:null,peak:null}))
-      return {report:{durationMs:Math.round(seconds*1000), loudness:m.lufs, peak:m.peak===null ? null : Math.round(m.peak*1000)/1000, lufsGain:gainFor(m.lufs)}}
+      let buffer=null, m
+      if(seconds===null ? bytes.length<=8*1024*1024 : seconds*1000<=SHORT_MS+250){ buffer=await decodeMono(bytes); m=await measure(buffer) ?? NOT_MEASURED }
+      else if(seconds===null) throw new Error('unknown length')
+      else m=await measureIn({blob}) ?? await measureLong(url).catch(()=>NOT_MEASURED)
+      return {buffer, report:{durationMs:Math.max(1,Math.round((buffer ? buffer.duration : seconds)*1000)), loudness:m.lufs,
+        peak:m.peak===null ? null : Math.round(m.peak*1000)/1000, lufsGain:gainFor(m.lufs), ...(m.peaks ? {peaks:m.peaks} : {})}}
     } finally { URL.revokeObjectURL(url) }
   }
   function setClip(view){
     const i=lib.clips.findIndex(c=>c.id===view.id)
     if(i>=0){ lib.clips[i]=view; emit('clips',library()) }
   }
-  // Analyse a clip main has not analysed yet; reject it (withdrawn) if fresh and undecodable.
+  // Measures a sound main has no figures for yet; a new one that does not
+  // decode is withdrawn.
   async function analyseNew(clip,{reject=false}={}){
     let got
-    try { got=await readBytes(clip.id) } catch (e) { return {error:e.message} }
+    try { got=await readBytes(clip.id) } catch (e) { return {error:e.message, missing:true} }
     let result
-    try { result=await inspect(clip,got) }
+    try { result=await inspect(got) }
     catch {
       if(reject){ const r=await api.soundboard('read',{id:clip.id,reject:true}); if(r?.value) setLib(r.value) }
       return {error:'That file is not a playable sound.'}
@@ -303,6 +365,41 @@ export function createSoundboardEngine({api=globalThis.stage, voice=()=>null, st
     setClip(view)
     if(result.buffer && view.durationMs<=SHORT_MS) cachePut(clip.id,{kind:'buffer',buffer:result.buffer,size:result.buffer.length*4,uses:0})
     return {clip:view}
+  }
+  // New files the deck just stored: {ok:[id], refused:[{name,reason}]}.
+  async function analyse(ids){
+    await refresh()
+    const ok=[], refused=[]
+    for(const id of ids){
+      const clip=find(id)
+      if(!clip){ refused.push({name:'Sound',reason:'That sound could not be read.'}); continue }
+      const a=clip.analyzed ? {clip} : await analyseNew(clip,{reject:true})
+      if(a.error) refused.push({name:clip.name,reason:a.error}); else ok.push(id)
+    }
+    return {ok,refused}
+  }
+  // A sound from before waveforms were kept, or one whose file was replaced.
+  async function measureOld(id){
+    const clip=find(id)
+    if(!clip || clip.analyzed && clip.peaks?.length===PEAKS) return true
+    const a=await analyseNew(clip)
+    return !a.error && find(id)?.peaks?.length===PEAKS
+  }
+  // Decodes short sounds before they are pressed, most wanted first, one at a
+  // time, and leaves a quarter of the cache for the ones that are played.
+  async function warm(ids){
+    const turn=++warming
+    for(const id of ids){
+      const clip=find(id)
+      if(!clip?.analyzed || clip.durationMs>SHORT_MS || cache.has(id)) continue
+      if(cacheBytes+clip.durationMs*192>CACHE_BYTES*0.75) continue
+      await rest()
+      if(destroyed || turn!==warming) return
+      await mediaFor(clip).catch(()=>{})
+    }
+    if(turn!==warming) return
+    // The most wanted are the last to make room.
+    for(const id of [...ids].reverse()){ const m=cache.get(id); if(m){ cache.delete(id); cache.set(id,m) } }
   }
   async function mediaFor(clip){
     const hit=cache.get(clip.id)
@@ -324,35 +421,53 @@ export function createSoundboardEngine({api=globalThis.stage, voice=()=>null, st
 
   // ---------- playback ----------
   const levelOf=clip=>(clip.volume ?? 100)/100*(settings.autoLevel && Number.isFinite(clip.lufsGain) ? 10**(clip.lufsGain/20) : 1)
-  const playingView=()=>[...plays.values()].map(p=>({playId:p.playId, id:p.id, name:p.name, tx:p.tx, startedAt:p.startedAt, durationMs:p.lengthMs, stopping:p.stopping}))
+  const playingView=()=>[...plays.values()].map(p=>({playId:p.playId, id:p.id, pad:p.pad, name:p.name, tx:p.tx && reason===null, local:p.local, startedAt:p.startedAt, durationMs:p.lengthMs, stopping:p.stopping}))
   function position(p){
     const ms=p.el ? p.el.currentTime*1000-p.offsetMs : (p.ctx.currentTime-p.startCtx)*1000
     return Math.max(0,Math.min(p.lengthMs ?? Infinity,ms))
   }
-  async function play(id,{local=false}={}){
+  const find=id=>lib.clips.find(c=>c.id===id)
+  async function play(id,{local=false,pad=null}={}){
     if(destroyed) return {error:'Unavailable'}
-    const clip=lib.clips.find(c=>c.id===id)
-    if(!clip) return {error:'That clip is no longer in your soundboard.'}
+    // The deck may name a sound that arrived a moment ago.
+    if(!find(id)) await refresh()
+    const clip=find(id)
+    if(!clip) return {error:'That sound is no longer in your soundboard.', missing:true}
     let {v,s}=now(), why=reasonOf(v,s)
     setReason(why)
-    if(why && !PREVIEW.has(why)){ stats.refused++; return {error:REASONS[why], reason:why} }
-    const t=performance.now()
-    if(settings.cooldownMs && t-lastStart<settings.cooldownMs){ stats.cooldown++; return {error:'Wait a moment before the next clip.', reason:'cooldown', retryInMs:Math.ceil(settings.cooldownMs-(t-lastStart))} }
-    lastStart=t
+    if(PAUSED.has(why)){ stats.refused++; return {error:REASONS[why], reason:why} }
+    // The wait between sounds is for the channel; Play for me has none.
+    const t=performance.now(), before=lastStart
+    if(!local){
+      if(settings.cooldownMs && t-lastStart<settings.cooldownMs){ stats.cooldown++; return {error:'Wait a moment before the next sound.', reason:'cooldown', retryInMs:Math.ceil(settings.cooldownMs-(t-lastStart))} }
+      lastStart=t; startedAt=Date.now()
+    }
     let media
-    try { media=await mediaFor(clip) }
-    catch (e) { emit('error',{id, message:e.message}); return {error:e.message} }
+    try {
+      if(!v || v.closed){ await output.check(); if(output.paused) throw new Error('Your speakers are not available. Choose speakers in Voice settings.') }
+      media=await mediaFor(clip)
+    } catch (e) {
+      if(!local && lastStart===t) lastStart=before
+      emit('error',{id, message:e.message})
+      return {error:e.message, missing:!!e.missing}
+    }
     // Decoding may take a moment: decide with the state as it is now.
     ;({v,s}=now()); why=reasonOf(v,s)
     setReason(why)
-    if(destroyed || why && !PREVIEW.has(why)){ stats.refused++; return {error:REASONS[why] ?? 'Unavailable', reason:why} }
-    const latest=lib.clips.find(c=>c.id===id) ?? clip
+    if(destroyed || PAUSED.has(why)){ stats.refused++; return {error:REASONS[why] ?? 'Unavailable', reason:why} }
+    if(v?.closed) v=null
+    const latest=find(id) ?? clip
     const tx=!local && why===null
-    // Don't overlap itself: a retrigger replaces the running instance.
-    if(latest.noOverlap) for(const p of plays.values()) if(p.id===id && !p.stopping) stop(p,'retrigger')
-    // Overlap cap: the oldest running clips make room.
-    const running=[...plays.values()].filter(p=>!p.stopping)
-    for(let i=0;i<=running.length-settings.maxOverlap;i++){ stats.replaced++; stop(running[i],'replaced') }
+    const running=[...plays.values()].filter(p=>!p.stopping && p.local===local)
+    // Play for me: one at a time, and never in the way of what others hear.
+    if(local) for(const p of running) stop(p,'replaced')
+    else {
+      // Start over when pressed again: the new one replaces the running one.
+      if(latest.noOverlap) for(const p of running) if(p.id===id) stop(p,'retrigger')
+      // Overlap cap: the oldest running sounds make room.
+      const left=running.filter(p=>!p.stopping)
+      for(let i=0;i<=left.length-settings.maxOverlap;i++){ stats.replaced++; stop(left[i],'replaced') }
+    }
     const g=graphFor(v), ctx=g.ctx
     if(!snap) snap=keyOf(v,s)
     const gain=new GainNode(ctx,{...MONO,gain:levelOf(latest)}), fade=new GainNode(ctx,{...MONO,gain:1})
@@ -361,7 +476,7 @@ export function createSoundboardEngine({api=globalThis.stage, voice=()=>null, st
     const startMs=latest.trim?.startMs ?? 0, endMs=latest.trim?.endMs ?? null
     const total=latest.durationMs ?? (media.buffer ? media.buffer.duration*1000 : null)
     const lengthMs=total===null ? null : Math.max(0,(endMs ?? total)-startMs)
-    const p={playId:++seq, id, name:latest.name, tx, media, gain, fade, ctx, offsetMs:startMs, lengthMs, startedAt:Date.now(), stopping:false, done:false}
+    const p={playId:++seq, id, pad, name:latest.name, tx, local, media, gain, fade, ctx, offsetMs:startMs, lengthMs, startedAt:Date.now(), stopping:false, done:false}
     media.uses++
     plays.set(p.playId,p)
     try {
@@ -385,8 +500,8 @@ export function createSoundboardEngine({api=globalThis.stage, voice=()=>null, st
       }
     } catch {
       finish(p,'error')
-      emit('error',{id, message:'That clip could not be played.'})
-      return {error:'That clip could not be played.'}
+      emit('error',{id, message:'That sound could not be played.'})
+      return {error:'That sound could not be played.', missing:true}
     }
     stats.plays++; if(tx) stats.sent++; else stats.local++
     if(tx) boardOn(v,g)
@@ -419,9 +534,9 @@ export function createSoundboardEngine({api=globalThis.stage, voice=()=>null, st
     if(p.el){ p.el.onended=p.el.onerror=null; p.el.pause(); p.el.removeAttribute('src'); p.el.load() }
     release(p.media)
     if(![...plays.values()].some(x=>x.tx && !x.done)) boardOff()
-    if(!plays.size) snap=null
+    if(!plays.size){ snap=null; if(own){ clearTimeout(ownIdle); ownIdle=setTimeout(closeOwn,OWN_IDLE_MS) } }
     emit('playing',playingView())
-    if(why==='error') emit('error',{id:p.id, message:'That clip stopped unexpectedly.'})
+    if(why==='error') emit('error',{id:p.id, message:'That sound stopped unexpectedly.'})
     schedule()
   }
   function stopAll(why='user'){
@@ -434,7 +549,7 @@ export function createSoundboardEngine({api=globalThis.stage, voice=()=>null, st
   // ---------- watch: gating, auto-stop, progress ----------
   const keyOf=(v,s)=>({v, ctx:v?.ctx, muted:!!v?.muted, deaf:!!v?.deaf, channel:s?.channel ?? null, whisper:isWhispering(), closed:!v || !!v.closed || (ended && !state)})
   function causeOf(a,b){
-    if(a.v!==b.v || b.closed) return 'disconnect'
+    if(a.v!==b.v || b.closed && !a.closed) return 'disconnect'
     if(b.deaf && !a.deaf) return 'deafen'
     if(b.whisper && !a.whisper) return 'whisper'
     if(a.muted!==b.muted) return b.muted ? 'mute' : 'unmute'
@@ -451,7 +566,9 @@ export function createSoundboardEngine({api=globalThis.stage, voice=()=>null, st
       if(cause){ snap=null; void stopAll(cause) }
     }
     if(board) board.allowed=why===null
-    if(graph && (graph.voice!==v || graph.ctx!==v?.ctx || graph.ctx.state==='closed') && !plays.size) dropGraph()
+    // Connected again: the voice context takes over from our own.
+    if(own && v && !v.closed && !plays.size) closeOwn()
+    if(graph?.voice && (graph.voice!==v || graph.ctx!==v?.ctx || graph.ctx.state==='closed') && !plays.size) dropGraph()
     if(tapped && tapped!==v && !plays.size){ tapped.taps?.delete(tap); tapped=null }
   }
   function schedule(){
@@ -469,15 +586,26 @@ export function createSoundboardEngine({api=globalThis.stage, voice=()=>null, st
   function setLib(value){
     if(!value || !Array.isArray(value.clips)) return
     lib={clips:value.clips, categories:value.categories ?? [], usage:value.usage ?? {clips:value.clips.length,bytes:0}, limits:value.limits ?? null}
-    const ids=new Set(lib.clips.map(c=>c.id))
-    for(const id of [...cache.keys()]) if(!ids.has(id)) cacheDrop(id)
+    // Gone, or its file was replaced (Find it) and not measured yet.
+    const known=new Set(lib.clips.filter(c=>c.analyzed).map(c=>c.id))
+    for(const id of [...cache.keys()]) if(!known.has(id)) cacheDrop(id)
     emit('clips',library())
   }
-  async function refresh(){
-    const r=await api.soundboard('list')
-    const value=r?.value ?? (Array.isArray(r?.clips) ? r : null)
-    if(value) setLib(value)
-    return r?.error ? r : {value:library()}
+  // One at a time; asked again meanwhile, it reads once more and both get that.
+  function refresh(){
+    if(refreshing){ again=true; return refreshing }
+    return refreshing=(async()=>{
+      try {
+        for(;;){
+          again=false
+          const r=await api.soundboard('list')
+          if(again) continue
+          const value=r?.value ?? (Array.isArray(r?.clips) ? r : null)
+          if(value) setLib(value)
+          return r?.error ? r : {value:library()}
+        }
+      } finally { refreshing=null }
+    })()
   }
   // After import/drop: decode-check every new clip (withdrawn if it fails).
   async function added(request){
@@ -495,7 +623,6 @@ export function createSoundboardEngine({api=globalThis.stage, voice=()=>null, st
   }
   const libraryOp=(op,arg)=>api.soundboard(op,arg).then(r=>{ if(r?.value?.clips) setLib(r.value); return r })
 
-  for(let n=1;n<=SLOTS;n++) unsubs.push(hotkeys.on(`sb:${n}`,()=>void engine.playSlot(n)))
   unsubs.push(hotkeys.on('sbStop',()=>void stopAll('user')))
 
   const engine={
@@ -511,10 +638,7 @@ export function createSoundboardEngine({api=globalThis.stage, voice=()=>null, st
     get categories(){ return [...lib.categories] },
     get library(){ return library() },
     play,
-    playSlot(n){
-      const clip=lib.clips.find(c=>c.hotkey===`sb:${n}`)
-      return clip ? play(clip.id) : Promise.resolve({error:`Soundboard slot ${n} is empty.`})
-    },
+    analyse, warm, measure:measureOld,
     stop(ref){
       for(const p of [...plays.values()]) if(p.playId===ref || p.id===ref) stop(p,'user')
       return wait(RAMP_MS+5)
@@ -522,6 +646,8 @@ export function createSoundboardEngine({api=globalThis.stage, voice=()=>null, st
     stopAll:()=>stopAll('user'),
     get playing(){ return playingView() },
     get blockedReason(){ const {v,s}=now(), why=reasonOf(v,s); setReason(why); return why ?? null },
+    // Date.now() when the next sound may start, 0 when it may start now.
+    get cooldownUntil(){ return performance.now()-lastStart<settings.cooldownMs ? startedAt+settings.cooldownMs : 0 },
     get settings(){ return {...settings} },
     set(changes={}){
       const next=cleanSettings({...settings,...changes},settings)
@@ -561,7 +687,7 @@ export function createSoundboardEngine({api=globalThis.stage, voice=()=>null, st
       destroyed=true
       for(const off of unsubs) off()
       clearInterval(timer); timer=null; period=0
-      setTimeout(()=>{ dropGraph(); if(tapped) tapped.taps?.delete(tap); tapped=null; for(const id of [...cache.keys()]) cacheDrop(id) },RAMP_MS+10)
+      setTimeout(()=>{ closeOwn(); dropGraph(); if(tapped) tapped.taps?.delete(tap); tapped=null; for(const id of [...cache.keys()]) cacheDrop(id) },RAMP_MS+10)
       listeners.clear()
     },
   }
