@@ -77,6 +77,8 @@ const CANCEL_MS = 3000
 //  SILENT_MS still none: stage 2 (the runtime opens a fresh session).
 // While a reply is playing, the stage waits for it.
 const KEEP_MS = 5000, NUDGE_MS = 8000, SILENT_MS = 15000
+// How long after a reply's last audio (once its done came) the reply ends.
+const DRAIN_MS = 1500
 // The output rate the server says it uses (session.updated), or null.
 export const sessionRate = session => rateOf(session?.audio?.output?.format?.rate)
 
@@ -131,8 +133,18 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
   const begin = () => { if (!responding) { responding = true; pending = false; transcript = ''; spoke = false; carry.reset(); clearTimeout(unanswered); stopKeeper(); awaiting = false; if (reasked === 1) reasked = 2 } alive() }
   // A new reply that would be the second answer to one re-asked question.
   const duplicate = () => { if (responding || reasked !== 2) return false; muted = true; reasked = 0; return true }
+  // spicy-live-2 (autoTurns) often sends response.done BEFORE most of the
+  // reply's audio (live: 9.5-12 s of audio after it, QA alpha.12 H1-b). Its
+  // done only arms the end: the reply ends when no audio came for DRAIN_MS.
+  // Ending at the done made that audio a new reply with no done of its own:
+  // busy for STALL_MS (30 s), the room locked, the next questions unheard.
+  let drain = null
+  const drained = () => { if (!drain) return; const {status} = drain; clearTimeout(drain.timer); drain = null; if (responding) end(status) }
+  // Audio while it drains: still speaking, so nothing waits for an answer now.
+  const holdDrain = () => { if (drain) { clearTimeout(drain.timer); drain.timer = setTimeout(drained, DRAIN_MS); clearTimeout(unanswered); stopKeeper(); awaiting = false } }
   // The reply is over: what was handed up is played out whatever the server calls it.
   const end = status => {
+    if (drain) { clearTimeout(drain.timer); drain = null }
     responding = false; pending = false
     clearTimeout(stall); carry.reset()
     const played = spoke
@@ -151,7 +163,7 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
   const close = (code = 1000) => {
     if (closed) return
     closed = true; closedByUs = true
-    clearTimeout(stall); clearTimeout(unanswered); stopKeeper(); settled()
+    clearTimeout(stall); clearTimeout(unanswered); clearTimeout(drain?.timer); drain = null; stopKeeper(); settled()
     try { ws.close(code) } catch {}
   }
   let settle
@@ -168,7 +180,7 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
     // not a Pause: one fresh session), then the close code.
     const kind = fatal && !closedByUs ? fatal : expired && !closedByUs ? 'down' : closeKind(event.code)
     closed = true
-    clearTimeout(stall); clearTimeout(unanswered); clearTimeout(fatalTimer); stopKeeper(); settled()
+    clearTimeout(stall); clearTimeout(unanswered); clearTimeout(fatalTimer); clearTimeout(drain?.timer); drain = null; stopKeeper(); settled()
     // Closed before the session was configured: refused (bad model, key or
     // quota), else a dropped connection (transient; the runtime retries).
     settle(new ProviderError(t.provider, kind === 'refused' || kind === 'rate' || kind === 'screened' || kind === 'balance' ? kind : 'down'))
@@ -209,6 +221,11 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
       case 'response.created':
         if (stale && !stale.created) { stale.created = true; break }
         if (stale) settled()
+        // The next reply while the last one drains: one continuous reply on
+        // our side (its audio may already be flowing), with its own transcript.
+        // (The second answer to one re-asked question ends the first and is muted.)
+        if (drain && !muted && reasked === 2) drained()
+        if (drain && !muted) { clearTimeout(drain.timer); drain = null; transcript = ''; created = true; clearTimeout(unanswered); stopKeeper(); awaiting = false; if (reasked === 1) reasked = 2; alive(); break }
         duplicate()
         if (!muted) { created = true; begin() }
         break
@@ -218,7 +235,7 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
       case 'response.output_item.added': if (typeof event.item?.id === 'string' && !dropped()) { itemId = event.item.id; itemSeconds = 0 } break
       case 'response.output_audio.delta': case 'response.audio.delta':
         duplicate()
-        if (!dropped() && typeof event.delta === 'string') { begin(); play(carry.base64(event.delta)) }
+        if (!dropped() && typeof event.delta === 'string') { begin(); holdDrain(); play(carry.base64(event.delta)) }
         break
       // One audio part is over: the next starts on a whole sample.
       case 'response.output_audio.done': case 'response.audio.done': if (!dropped()) carry.reset(); break
@@ -261,7 +278,11 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
         if (dropped()) { settled(); if (!pending) transcript = ''; break }
         if (transcript) onText(transcript, true)
         if (status === 'failed') onEvent('error', new ProviderError(t.provider, errorKind(String(event.response?.status_details?.error?.code ?? event.response?.status_details?.error?.type ?? ''))).message)
-        if (responding || (pending && status === 'failed')) end(status)
+        if (responding && desc.autoTurns && status !== 'failed') {
+          // Its transcript is final now; the next reply's starts empty.
+          transcript = ''
+          clearTimeout(drain?.timer); drain = {status, timer: setTimeout(drained, DRAIN_MS)}
+        } else if (responding || (pending && status === 'failed')) end(status)
         else pending = false
         break
       }
@@ -384,8 +405,10 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
           const speechMs = Math.round(turnSamples * 1000 / desc.rateIn)
           turnSamples = 0
           tail()
+          // A question already waiting keeps its clock: in a lively room new
+          // turns every few seconds must not push the 8 s / 15 s stages away (QA H1-c).
+          if (!awaiting) arm(1, NUDGE_MS, speechMs)
           awaiting = true
-          arm(1, NUDGE_MS, speechMs)
         }
         return
       }
@@ -418,7 +441,7 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
         muted = true
         if (!desc.autoTurns) { settled(); stale = {created, timer: setTimeout(settled, CANCEL_MS)} }
       }
-      responding = false; pending = false; spoke = false
+      responding = false; pending = false; spoke = false; clearTimeout(drain?.timer); drain = null
       clearTimeout(stall); clearTimeout(unanswered); awaiting = false; carry.reset()
       if (!desc.autoTurns) send({type: 'response.cancel'})
       // Past its own length the server refuses the cut (nothing to cut then).
