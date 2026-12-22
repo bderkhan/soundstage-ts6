@@ -24,6 +24,8 @@ const QUIET=250, HOLD=350
 const PENDING=400
 // A lost key-up never keeps the pop-up around longer than this.
 const LET_GO=2000
+// Resizing or moving by hand counts as over after this long without a change.
+const REST=process.platform==='win32' ? 1000 : 350
 const GLIDE=120, SPOTS=16
 const DISPLAY_EVENTS=['display-added','display-removed','display-metrics-changed']
 // What shows before the page's first paint: --oa-s0 of each theme.
@@ -59,8 +61,9 @@ export function installDeckWindow({win,userData,deck,isLive,onChange}) {
   let painted=null, loaded=false, turn=0, crashes=[]
   // Closing after a sound.
   let closing=false, closeTimer, pressedAt=-Infinity, pendingUntil=0
-  // The opening key: when it went down, and what letting go does.
-  let keyAt=0, keyOpened=false, keyCloses=false, playedInHold=false
+  // The opening key: when it went down, when the pop-up was up, and what
+  // letting go does.
+  let keyAt=0, shownAt=0, keyOpened=false, keyCloses=false, playedInHold=false
   // Keys and buttons pressed in this window and not let go yet.
   const down=new Set()
   let leaving=null, leaveTimer
@@ -157,13 +160,13 @@ export function installDeckWindow({win,userData,deck,isLive,onChange}) {
   }
   // A move or resize by hand. Windows says when it ends. Elsewhere the window
   // manager holds the pointer, so it is over once the page sees the pointer
-  // again with no button down (or after a second without any change).
+  // again with no button down, or once nothing has changed for a moment.
   function handled(sized) {
     if (!showing() || Date.now()<ownUntil) return
     drag??={from:target ?? w.getBounds(),sized:false}
     if (sized && !drag.sized) { drag.sized=true; changed() }
     clearTimeout(restTimer)
-    restTimer=setTimeout(settle,1000)
+    restTimer=setTimeout(settle,REST)
   }
   function settle() {
     clearTimeout(restTimer)
@@ -223,10 +226,19 @@ export function installDeckWindow({win,userData,deck,isLive,onChange}) {
   // The pop-up goes, and the window behind it (the game) is active again.
   function giveBack() {
     if (windows) {
-      // hide() alone can leave no window active (electron#10023). Minimising
-      // activates the next one; unseen first, so nothing animates.
+      // hide() alone can leave this window active, unseen (electron#10023).
+      // Minimising activates the next window down and skips overlays; unseen
+      // first, so nothing animates.
       w.setOpacity(0)
       w.minimize()
+      if (w.isFocused()) {
+        // Still ours: hand it over. blur() activates the window right below,
+        // which is the game once this one has left the always-on-top layer
+        // (other apps' overlays live there).
+        w.restore()
+        w.setAlwaysOnTop(false)
+        w.blur()
+      }
       w.hide()
     } else {
       // X11 window managers and Wayland compositors activate the last one.
@@ -337,7 +349,7 @@ export function installDeckWindow({win,userData,deck,isLive,onChange}) {
     const x=w
     await painted
     if (mine!==turn || w!==x || !alive()) return
-    if (next==='popup') take()
+    if (next==='popup') { take(); shownAt=Date.now() }
     else {
       const at=x.getBounds()
       x.show()
@@ -452,7 +464,9 @@ export function installDeckWindow({win,userData,deck,isLive,onChange}) {
         return
       }
       if (!keyAt) return
-      const held=Date.now()-keyAt>HOLD, played=playedInHold
+      // Counted from when it was up: opening can take a while, and a tap that
+      // was waited out must not close the pop-up under the pointer.
+      const held=shownAt>=keyAt && Date.now()-shownAt>HOLD, played=playedInHold
       keyAt=0; playedInHold=false
       if (mode!=='popup') return
       if (keyCloses || (keyOpened && (held || forced))) { if (Date.now()<pressedAt+QUIET) closeSoon(); else shut() }
