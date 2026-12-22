@@ -259,6 +259,8 @@ export function createSoundboardEngine({api=globalThis.stage, voice=()=>null, st
     reason=next
     const value={reason:next ?? null, message:next ? REASONS[next] : '', preview:!!next && !PAUSED.has(next)}
     emit('blockedReason',value); emit('reason',value)
+    // Away, say, holds a sound back without stopping it: it isn't on air then.
+    if(plays.size) emit('playing',playingView())
   }
 
   // ---------- graph ----------
@@ -454,7 +456,7 @@ export function createSoundboardEngine({api=globalThis.stage, voice=()=>null, st
 
   // ---------- playback ----------
   const levelOf=clip=>(clip.volume ?? 100)/100*(settings.autoLevel && Number.isFinite(clip.lufsGain) ? 10**(clip.lufsGain/20) : 1)
-  const playingView=()=>[...plays.values()].map(p=>({playId:p.playId, id:p.id, pad:p.pad, name:p.name, tx:p.tx, local:p.local, startedAt:p.startedAt, durationMs:p.lengthMs, stopping:p.stopping}))
+  const playingView=()=>[...plays.values()].map(p=>({playId:p.playId, id:p.id, pad:p.pad, name:p.name, tx:p.tx && reason===null, local:p.local, startedAt:p.startedAt, durationMs:p.lengthMs, stopping:p.stopping}))
   function position(p){
     const ms=p.el ? p.el.currentTime*1000-p.offsetMs : (p.ctx.currentTime-p.startCtx)*1000
     return Math.max(0,Math.min(p.lengthMs ?? Infinity,ms))
