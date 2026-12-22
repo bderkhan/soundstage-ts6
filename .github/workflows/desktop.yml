@@ -173,9 +173,17 @@ jobs:
           $env:OUT = "$env:RUNNER_TEMP\deck-window.json"
           $p = Start-Process node_modules\electron\dist\electron.exe -ArgumentList 'scripts/deck-window/deck-focus.cjs' -PassThru -Wait
           Get-Content "$env:RUNNER_TEMP\deck-window.txt"
+          $bad = $p.ExitCode -ne 0
+          # Its size at the usual scales of laptop screens.
+          foreach ($scale in '1.25', '1.5', '1.75') {
+            $env:OUT = "$env:RUNNER_TEMP\deck-scale.json"
+            $s = Start-Process node_modules\electron\dist\electron.exe -ArgumentList 'scripts/deck-window/deck-focus.cjs', 'size', "--force-device-scale-factor=$scale" -PassThru -Wait
+            Get-Content "$env:RUNNER_TEMP\deck-scale.txt"
+            $bad = $bad -or $s.ExitCode -ne 0
+          }
           # Which way of leaving hands the game its focus on this Windows.
           $env:OUT = "$env:RUNNER_TEMP\deck-leave.json"
           $q = Start-Process node_modules\electron\dist\electron.exe -ArgumentList 'scripts/deck-window/leave-probe.cjs' -PassThru
           if (-not $q.WaitForExit(180000)) { $q.Kill($true); 'Leave probe: stopped after 180 s' }
           Get-Content "$env:RUNNER_TEMP\deck-leave.txt" -ErrorAction SilentlyContinue
-          if ($p.ExitCode -ne 0) { throw 'Deck window check failed' }
+          if ($bad) { throw 'Deck window check failed' }

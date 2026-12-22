@@ -28,6 +28,9 @@ const LET_GO=2000
 // Resizing or moving by hand counts as over after this long without a change,
 // where the system doesn't say.
 const REST=350
+// A size read back on a scaled Windows screen can be a few pixels off. Less
+// than this isn't a resize by hand.
+const SLACK=4
 const GLIDE=120, SPOTS=16
 const DISPLAY_EVENTS=['display-added','display-removed','display-metrics-changed']
 // What shows before the page's first paint: --oa-s0 of each theme.
@@ -152,24 +155,38 @@ export function installDeckWindow({win,userData,deck,isLive,onChange,onRelease=(
     const spot=spotOn(display) ?? {x:0.5,y:0.5}, f=fit(grid,area)
     lay(display,{x:area.x+spot.x*(area.width-f.width),y:area.y+spot.y*(area.height-f.height)})
   }
+  // Where the window stands, at the size we gave it. Setting a size that was
+  // read back adds a pixel or two each time on a scaled Windows screen
+  // (electron#55245), and X11 reports a new size late.
+  function standing() {
+    if (glide) return glide.goal
+    const b=w.getBounds()
+    if (target && (Date.now()<ownUntil || near(b,target))) return target
+    return {x:b.x,y:b.y,width:size.width,height:size.height+grown}
+  }
   // The line under the squares, with its measured height: the window grows down
   // for it, and only down, so no square moves under the pointer. No room below:
   // the squares scroll.
   function setStrip(tall) {
     if (tall===strip) return
     strip=tall
-    if (!showing() || drag || !size) return
-    // X11 reports a new size late: count from where we last put the window.
-    const b=glide?.goal ?? (Date.now()<ownUntil ? target : w.getBounds()), base={...b,height:b.height-grown}
+    // Dragged by hand: settle() makes the room.
+    if (showing() && !drag && size) makeRoom()
+  }
+  function makeRoom() {
+    const b=standing(), base={...b,height:b.height-grown}
     grown=stripRoom(base,displayOf(b).workArea)
     stopGlide()
-    if (base.height+grown!==b.height || !near(b,w.getBounds())) put({...base,height:base.height+grown})
+    const next={...base,height:base.height+grown}
+    if (next.height!==b.height || !near(next,w.getBounds())) put(next); else target=next
   }
   // A move or resize by hand. Windows says when it starts and ends (gripped).
   // Elsewhere the window manager holds the pointer, so it is over once the page sees the pointer
   // again with no button down, or once nothing has changed for a moment.
   function handled(sized) {
     if (!showing()) return
+    // Reported again without a change.
+    if (!drag && !gripped && target && near(w.getBounds(),target)) return
     clearTimeout(restTimer)
     const own=ownUntil-Date.now()
     if (own>0 && !gripped) {
@@ -177,7 +194,7 @@ export function installDeckWindow({win,userData,deck,isLive,onChange,onRelease=(
       // then, someone took the edge right after it.
       restTimer=setTimeout(()=>{
         const b=alive() && w.getBounds()
-        if (b && target && (Math.abs(b.width-target.width)>2 || Math.abs(b.height-target.height)>2)) handled(true)
+        if (b && target && (Math.abs(b.width-target.width)>SLACK || Math.abs(b.height-target.height)>SLACK)) handled(true)
       },own+50)
       return
     }
@@ -189,7 +206,7 @@ export function installDeckWindow({win,userData,deck,isLive,onChange,onRelease=(
     clearTimeout(restTimer)
     if (!drag || !showing() || !size) { drag=null; return }
     const {from,sized}=drag, b=w.getBounds(), display=displayOf(b), was=grid
-    const wide=sized && Math.abs(b.width-from.width)>2, tall=sized && Math.abs(b.height-from.height)>2
+    const wide=sized && Math.abs(b.width-from.width)>SLACK, tall=sized && Math.abs(b.height-from.height)>SLACK
     drag=null
     if (wide || tall) {
       grid={cols:wide ? squares(b.width-2*PAD,size.k,size.g,MIN.cols) : was.cols,
@@ -204,7 +221,7 @@ export function installDeckWindow({win,userData,deck,isLive,onChange,onRelease=(
         if (!r?.value) { grid=was; relay(true); changed() }
       })
     } else if (fit(grid,display.workArea).k!==size.k) lay(display,b,true) // another display, other squares
-    else target=b
+    else { target=null; makeRoom() }
     if (kind==='popup') rememberSpot()
     changed()
   }

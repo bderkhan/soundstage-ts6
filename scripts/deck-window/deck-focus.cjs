@@ -365,27 +365,33 @@ const cases = {
   },
   async size() {
     await openByKey()
-    const w = deckBW(), inner = () => page('[innerWidth,innerHeight]'), base = w.getBounds()
-    ok('5 x 3 at 96 px is 536 x 360, as in the contract', (await inner()).join() === '536,360' && base.width === 536 && base.height === 360, {inner: await inner(), base})
+    // At 125 or 150 % Windows can't give every size exactly.
+    const scale = screen.getPrimaryDisplay().scaleFactor, off = scale % 1 ? 2 : 0, is = (a, b) => Math.abs(a - b) <= off
+    const w = deckBW(), inner = () => page('[innerWidth,innerHeight]'), base = w.getBounds(), [iw, ih] = await inner()
+    ok('5 x 3 at 96 px is 536 x 360, as in the contract', is(iw, 536) && is(ih, 360) && is(base.width, 536) && is(base.height, 360), {inner: [iw, ih], base})
     await deckWindow.to('strip', {on: true, height: 40}); await sleep(250)
     const grown = w.getBounds()
-    ok('the strip grows the window down by 52', grown.height === 412 && grown.y === base.y && grown.x === base.x, grown)
+    ok('the strip grows the window down by 52', is(grown.height, 412) && is(grown.y, base.y) && is(grown.x, base.x), grown)
     for (const height of [63, 40, 63, 40]) await deckWindow.to('strip', {on: true, height})
     await deckWindow.to('strip', {on: true, height: 63}); await sleep(250)
-    ok('three lines: 75, from the same base however often it is sent', w.getBounds().height === 435 && w.getBounds().y === base.y, w.getBounds())
-    ok('a nonsense height is refused', (await deckWindow.to('strip', {on: true, height: 4000})).error && (await deckWindow.to('strip', {on: true, height: '9'})).error && (await deckWindow.to('strip', {on: true})).error && w.getBounds().height === 435)
+    ok('three lines: 75, from the same base however often it is sent', is(w.getBounds().height, 435) && is(w.getBounds().y, base.y), w.getBounds())
+    ok('a nonsense height is refused', (await deckWindow.to('strip', {on: true, height: 4000})).error && (await deckWindow.to('strip', {on: true, height: '9'})).error && (await deckWindow.to('strip', {on: true})).error && is(w.getBounds().height, 435))
     await deckWindow.to('strip', {on: false}); await sleep(250)
-    ok('and back', JSON.stringify(w.getBounds()) === JSON.stringify(base), w.getBounds())
+    const same = b => ['x', 'y', 'width', 'height'].every(n => is(b[n], base[n]))
+    ok('and back', same(w.getBounds()), w.getBounds())
+    for (let i = 0; i < 20; i++) { await deckWindow.to('strip', {on: i % 2 === 0, height: 40}); await sleep(i % 4 ? 30 : 450) }
+    await sleep(500); ok('ten more messages: still the same size and place', same(w.getBounds()), w.getBounds())
     const area = screen.getPrimaryDisplay().workArea
-    w.setBounds({...base, y: area.y + area.height - 380}); await sleep(1500)
+    w.setBounds({x: base.x, y: area.y + area.height - 380, width: 536, height: 360}); await sleep(1500)
     const low = w.getBounds(); await deckWindow.to('strip', {on: true, height: 40}); await sleep(250)
-    ok('no room below: same size, the squares scroll', w.getBounds().height === 360 && w.getBounds().y === low.y, w.getBounds())
+    ok('no room below: same size, the squares scroll', is(w.getBounds().height, 360) && is(w.getBounds().y, low.y), w.getBounds())
     await deckWindow.to('strip', {on: false})
     for (const [grid, name] of [[{cols: 10, rows: 10}, '10 x 10'], [{cols: 20, rows: 30}, '20 x 30'], [{cols: 5, rows: 3}, '5 x 3']]) {
       await deck.edit({op: 'grid', ...grid}); await sleep(600)
       const b = w.getBounds(), {k} = deckWindow.state()
-      ok(`${name} fits the screen`, b.x >= area.x && b.y >= area.y && b.x + b.width <= area.x + area.width && b.y + b.height <= area.y + area.height && k >= 56 && k <= 96, {k, b})
+      ok(`${name} fits the screen`, b.x >= area.x && b.y >= area.y && b.x + b.width <= area.x + area.width + off && b.y + b.height <= area.y + area.height + off && k >= 56 && k <= 96, {k, b})
     }
+    w.setBounds({x: base.x, y: base.y, width: 536, height: 360}); await sleep(1200) // the next case opens here
     await deckWindow.to('closed'); await calm()
   },
   async drag() {
@@ -441,6 +447,19 @@ const cases = {
     await io.button('up'); await sleep(60); await io.move(b.x + 100, b.y + 60); await sleep(1300)
     const moved = w.getBounds()
     ok('the bar moves it', Math.abs(moved.x - b.x + 160) <= 25 && Math.abs(moved.y - b.y + 120) <= 25 && moved.width === 536, {b, moved})
+    // A message that goes while the window is being moved takes its room with it.
+    await deckWindow.to('strip', {on: true, height: 40}); await sleep(600)
+    const s = w.getBounds()
+    if (!await inDeck()) { await tap(); await focused() }
+    await io.move(s.x + 200, s.y + 20); await sleep(80); await io.button('down'); await sleep(80)
+    for (let i = 1; i <= 8; i++) { await io.move(s.x + 200 + i * 5, s.y + 20 + i * 5); if (i === 5) await deckWindow.to('strip', {on: false}); await sleep(25) }
+    await io.button('up'); await sleep(60); await io.move(s.x + 140, s.y + 100); await sleep(1300)
+    const e = w.getBounds()
+    ok('a message that ends during a move leaves no gap', s.height === 412 && e.height === 360 && e.x - s.x > 15, {s, e})
+    await io.move(e.x + 200, e.y + 20); await sleep(80); await io.button('down'); await sleep(80)
+    for (let i = 1; i <= 8; i++) { await io.move(e.x + 200 - i * 5, e.y + 20 - i * 5); await sleep(25) }
+    await io.button('up'); await sleep(60); await io.move(e.x + 100, e.y + 60); await sleep(1300)
+    Object.assign(moved, w.getBounds())
     await page('port.window("pin")'); await deckWindow.to('closed'); await calm()
     deckWindow.close(); await sleep(200); await install(); deckWindow.sync(); await sleep(500)
     await openByKey(); const again = deckBW().getBounds()
