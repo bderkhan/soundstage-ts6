@@ -127,7 +127,7 @@ const nextColor=deck=>colorAfter(Object.values(deck.sounds).at(-1)?.color)
 const soundIn=(deck,id)=>deck.sounds[id] ??= {color:nextColor(deck)}
 // Squares for sounds, one tab per category in order, the rest in "My sounds".
 function layOut(deck,clips,categories) {
-  const used=tab=>tab.pads.length>0
+  const used=tab=>tab.pads.length>0, first=!deck.tabs.some(used)
   // The first tab nobody has used yet gives way, but keeps its id if needed.
   const blank=deck.tabs.length===1 && !used(deck.tabs[0]) && deck.tabs[0].name===FIRST_TAB ? deck.tabs.pop() : null
   const tabFor=name=>{
@@ -144,6 +144,9 @@ function layOut(deck,clips,categories) {
     tab.pads.push(...pads)
   }
   if (!deck.tabs.length) deck.tabs.push(blank ?? {id:newId('t'),name:FIRST_TAB,pads:[]})
+  // A deck that starts full shows its fullest tab, up to 5 x 5: squares out of
+  // sight right after an update look like lost sounds.
+  if (first && deck.grid.cols===5 && deck.grid.rows===3) deck.grid.rows=Math.min(5,Math.max(3,Math.ceil(Math.max(...deck.tabs.map(t=>t.pads.length))/5)))
 }
 // A whisper set's square is held down; everything else is pressed.
 const holds=pad=>/whisper|^ws/i.test(pad.action)
@@ -377,25 +380,32 @@ export function installDeck({userData,soundboard}) {
   }
 
   // Sounds into empty squares from the drop point on. One sound dropped on a
-  // square replaces it (cell.one===false: it was one of several files).
+  // square replaces it (cell.one===false: it was one of several files). One
+  // that already has a square on this tab gets no second one (here).
   function place(cell,ids) {
     return change(d=>{
       const list=(Array.isArray(ids) ? ids : []).filter(id=>names.has(id))
       if (!list.length) return NO_SOUND
-      const tab=tabOf(d,cell?.tab) ?? d.tabs[0], at=cellOf(cell), there=at && padAt(tab,at), added=[]
+      const tab=tabOf(d,cell?.tab) ?? d.tabs[0], at=cellOf(cell), there=at && padAt(tab,at), added=[], here=[]
+      for (const sound of new Set(list)) {
+        const pad=tab.pads.find(p=>p.sound===sound)
+        if (pad) here.push({sound,pad:pad.id})
+      }
+      const news=[...new Set(list)].filter(id=>!here.some(h=>h.sound===id))
+      if (!news.length) return {tab:tab.id, added:[], outOfSight:0, here}
       let replaced
       if (there && list.length===1 && cell.one!==false) {
         replaced=there.kind==='sound' ? {sound:there.sound} : {action:there.action}
         tab.pads.splice(tab.pads.indexOf(there),1)
       }
       const cells=empties(d,tab,at)
-      for (const sound of list) {
+      for (const sound of news) {
         soundIn(d,sound)
         const pad={id:newId('p'),...cells.next().value,kind:'sound',sound}
         tab.pads.push(pad); added.push({sound,pad:pad.id,col:pad.col,row:pad.row})
       }
       return {tab:tab.id, added:added.map(({sound,pad})=>({sound,pad})), outOfSight:added.filter(p=>p.col>=d.grid.cols || p.row>=d.grid.rows).length,
-        ...(replaced ? {replaced} : {})}
+        ...(here.length ? {here} : {}), ...(replaced ? {replaced} : {})}
     })
   }
   // The file is gone for good, so this can't be undone.
@@ -456,7 +466,7 @@ export function installDeck({userData,soundboard}) {
     async state() { await load(); return deck },
     // One edit {op,...}: {value:{rev}} or {error}.
     edit,
-    // Sounds into the next empty squares: {value:{added:[{sound,pad}],outOfSight,tab,replaced?}}.
+    // Sounds into the next empty squares: {value:{added:[{sound,pad}],outOfSight,tab,here?:[{sound,pad}],replaced?}}.
     place,
     // A picture for a sound (null: its waveform).
     setArt,

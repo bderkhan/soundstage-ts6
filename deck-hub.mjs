@@ -66,8 +66,10 @@ export function installDeckHub({win,store,soundboard,art,deckWindow,hotkeys,wayl
     const checked=got.value.added.length ? await ask('analyse',{sounds:got.value.added},30*60000) : {value:{ok:[],refused:[]}}
     if (checked.error) return checked
     const refused=[...got.value.refused,...checked.value.refused]
-    if (!checked.value.ok.length) return {value:{added:[],refused,outOfSight:0}}
-    const placed=await store.place(cell,checked.value.ok)
+    // Files the library already has go on the deck too, in the order they came.
+    const usable=new Set([...checked.value.ok,...(got.value.known ?? []).map(k=>k.id)]), sounds=(got.value.order ?? got.value.added).filter(id=>usable.has(id))
+    if (!sounds.length) return {value:{added:[],refused,outOfSight:0}}
+    const placed=await store.place(cell,sounds)
     return placed.error ? placed : {value:{...placed.value,refused}}
   }
   const cellOf=arg=>({tab:typeof arg?.tab==='string' ? arg.tab : null,

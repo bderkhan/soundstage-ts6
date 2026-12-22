@@ -370,16 +370,27 @@ export function installSoundboard({win,userData}) {
   const GONE={error:'That sound is no longer in your soundboard.'}
 
   // ---------- new files ----------
-  // {added:[id], refused:[{name,reason}]}
+  // {added:[id], known:[{id,file}], refused:[{name,reason}], order:[id]}
+  // known: files the library already has; order: all of them as they came.
   async function addFiles(paths) {
-    const added=[], refused=[], stored=[]
+    const added=[], known=[], refused=[], stored=[], order=[]
+    let back=false
     try {
       await change(async draft=>{
         const bySha=new Map(draft.clips.map(c=>[c.sha256,c])), short=new Set(draft.clips.map(c=>c.id.slice(0,14)))
         let free=await freeSpace(clipsDir)
         for (const path of paths) {
           const got=await readChosen(path)
-          if (!got.error && bySha.has(got.sha256)) got.error=`Already in your soundboard as “${bySha.get(got.sha256).name}”.`
+          const had=got.error ? null : bySha.get(got.sha256)
+          if (had) {
+            // Its own file was gone: this is the same one, so it is whole again.
+            if (missing(had) && got.bytes.length+LIMITS.spareBytes<=free) {
+              try { await folder(root); await writeSafe(clipsDir,nameOf(had),got.bytes); there(had); broken.delete(had.id); free-=got.bytes.length; back=true }
+              catch (err) { console.error('Soundboard',err?.code ?? err?.message) }
+            }
+            if (!order.includes(had.id)) { known.push({id:had.id, file:got.display}); order.push(had.id) }
+            continue
+          }
           if (!got.error && got.bytes.length+LIMITS.spareBytes>free) got.error=DISK_FULL
           if (got.error) { refused.push({name:got.display, reason:got.error}); continue }
           // The first 14 digits name the sound's key (deck.mjs), so they differ too.
@@ -391,7 +402,7 @@ export function installSoundboard({win,userData}) {
           free-=got.bytes.length
           stored.push(clip); there(clip); fresh.set(id,{at:Date.now()})
           bySha.set(got.sha256,clip); short.add(id.slice(0,14))
-          draft.clips.push(clip); added.push(id)
+          draft.clips.push(clip); added.push(id); order.push(id)
         }
         return added.length ? {value:true} : {unchanged:true}
       })
@@ -400,7 +411,8 @@ export function installSoundboard({win,userData}) {
       for (const c of stored) { there(c,false); fresh.delete(c.id); await unlink(fileOf(c)).catch(()=>{}) }
       throw err
     }
-    return {added,refused}
+    if (back && !added.length) emit()
+    return {added,known,refused,order}
   }
   async function choose(options) {
     if (dialogOpen) return {error:'A file chooser is already open.'}
@@ -419,9 +431,10 @@ export function installSoundboard({win,userData}) {
   // The page's own import and drop: the same files, with the whole library back.
   async function importView(got) {
     if (got.error) return got
-    const {added,refused}=got.value
+    const {added,known,refused}=got.value
     await load()
-    return {value:{added:added.map(id=>find(lib,id)).filter(Boolean).map(viewOf), refused:refused.map(r=>({name:r.name, error:r.reason})), ...view()}}
+    return {value:{added:added.map(id=>find(lib,id)).filter(Boolean).map(viewOf),
+      refused:[...refused.map(r=>({name:r.name, error:r.reason})), ...known.map(k=>({name:k.file, error:`Already in your soundboard as “${find(lib,k.id)?.name ?? 'Sound'}”.`}))], ...view()}}
   }
   async function drop(path) {
     if (typeof path!=='string' || !path || path.length>4096 || path.includes('\0') || !isAbsolute(path)) return {error:'Drop a sound file saved on this computer.'}
