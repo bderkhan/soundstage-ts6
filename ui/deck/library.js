@@ -3,7 +3,7 @@
 // ui/soundboard.js share with it.
 //
 //   const library=createLibrary({port, controls, pictures, keyOf, addButton,
-//     open({sound}|{control}), place(item), use(picture), play(sound)})
+//     open({sound}|{control}, clicked), place(item), use(picture), play(sound)})
 //   library.show('sounds'|'controls'|'pictures') · library.focus(id?)
 //   library.hint(text|null)   the line above the list ("Pick a sound for…")
 //
@@ -224,7 +224,7 @@ function longList({label,make,paint,enter,move}){
     if(e.key==='ArrowUp' && i===0) return move?.()
     go(next)
   })
-  root.addEventListener('click',e=>{ const row=e.target.closest('.sbLi'); if(row) enter(items[at.get(row.dataset.id)],e.target.closest('button')) })
+  root.addEventListener('click',e=>{ const row=e.target.closest('.sbLi'); if(row) enter(items[at.get(row.dataset.id)],e.target.closest('button'),e.detail>0) })
   return {root,go,
     itemAt:node=>items[at.get(node?.closest('.sbLi')?.dataset.id)],
     index:id=>at.get(id),
@@ -248,11 +248,11 @@ export function createLibrary({port,controls,argsOf=()=>undefined,pictures,keyOf
   const line=h('p',{class:'sbPick',role:'status',hidden:true})
   const none=h('div',{class:'sbNone',hidden:true})
   const sounds=longList({label:'Sounds',make,paint,move:()=>search.focus(),
-    enter:(item,button)=>{
+    enter:(item,button,clicked)=>{
       if(!button) return
       if(button.classList.contains('sbLiPlay')) return item.sound ? play(item.sound) : open(item)
       if(button.classList.contains('sbLiAdd')) return place(item,{plus:true})
-      open(item)
+      open(item,clicked)
     }})
   const own=h('p',{class:'sbOwn',text:'Yours'})
   const presetGrid=pictureGrid({label:'Built-in pictures',pictures,pick:use,drag:true}), ownGrid=pictureGrid({label:'Your pictures',pictures,pick:use,drag:true})

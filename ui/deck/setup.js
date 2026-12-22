@@ -28,6 +28,8 @@ const reducedTo=(text,max)=>[...text].slice(0,max).join('')
 let rec=null, swallow='', buttonAt=-Infinity
 const MODIFIER=/^(Control|Alt|Shift|Meta)(Left|Right)$/
 addEventListener('keydown',e=>{
+  // A key that was just taken and is still held does nothing more.
+  if(!rec && e.repeat && e.code===swallow){ e.preventDefault(); e.stopImmediatePropagation() }
   if(!rec) return
   // Tab still moves on, so nobody gets stuck in the field.
   if(e.code==='Tab' && !e.ctrlKey && !e.altKey && !e.metaKey) return rec.stop()
@@ -54,17 +56,26 @@ addEventListener('mousedown',e=>{
 for(const type of ['mouseup','auxclick']) addEventListener(type,e=>{ if(e.button>=1 && e.button!==2 && performance.now()-buttonAt<1500){ e.preventDefault(); e.stopImmediatePropagation() } },true)
 addEventListener('blur',()=>rec?.stop())
 
+// Safe to take from someone who may not know the field is listening.
+const PLAIN=/^(F\d+|Numpad\w+)$/
+const isPlain=bind=>bind.type==='mouse' || PLAIN.test(bind.code)
+
 // The Key field (contract §9). save(bind,move) answers {error, conflict?} or
-// a value; line(bind) says what to know about a key that is set.
-export function keyField({api,port,name,compact=false,movable=false,hint='',current,save,clear,line=()=>null,openKeybinds,id,label}){
+// a value; line(bind) says what to know about a key that is set; who is what
+// the key is for, as port.conflict takes it.
+export function keyField({api,port,name,compact=false,movable=false,hint='',who,current,save,clear,line=()=>null,openKeybinds,id,label}){
   const main=h('b'), side=h('small'), field=h('button',{type:'button',class:compact?'sbSet':'sbRec',id},main,compact?null:side)
   const wipe=compact ? btn('Clear','oa-btn--sm oa-btn--quiet',()=>void done(clear())) : null
   const note=h('div',{class:'sbKeyNote',role:'status'}), acts=h('div',{class:'sbKeyActs'})
-  const root=h('div',{class:'sbKeyField'+(compact?' is-compact':'')},compact?h('span',{class:'sbKeyRow'},wipe,field):field,note,acts)
+  const root=h('div',{class:'sbKeyField'+(compact?' is-compact':''),tabindex:'-1'},compact?h('span',{class:'sbKeyRow'},wipe,field):field,note,acts)
   let refused=null, saving=null, drawn='', turn=0
   const listening=()=>rec?.root===root
-  function refusal({bind,conflict,error}){
-    const again=['Try another key',start], kind=conflict?.kind
+  // refused: {bind, conflict?, error?} not saved and why, or ask:true, or
+  // neither yet (checking).
+  function refusal({bind,conflict,error,ask,checking}){
+    if(checking) return {}
+    const again=['Try another key',()=>start()], kind=conflict?.kind, key=keyLabel(bind)
+    if(ask) return {...(hotkeys.typingNote(bind) ? {text:`${key} would also play this while you type.`} : {tone:'hint',text:`Use ${key} for this sound?`}),acts:[[`Use ${key}`,()=>void take(bind)],again]}
     return {text:hotkeys.conflictText(bind,conflict) || error || 'Couldn’t save that key. Try again.',
       acts:[...(kind==='sound' && movable ? [['Move it here',()=>void take(bind,true)]] : []),again,...(kind==='action' ? [['Open Keybinds',openKeybinds]] : [])]}
   }
@@ -105,11 +116,26 @@ export function keyField({api,port,name,compact=false,movable=false,hint='',curr
     const my=turn+1, r=await done(request)
     if(r?.error && my===turn){ refused={bind,conflict:r.conflict,error:r.error}; paint() }
   }
-  function start(){
+  // It listened by itself, so this key may have been meant for something else.
+  async function offer(bind){
+    if(isPlain(bind)) return take(bind)
+    stop()
+    const mine=refused={bind,checking:true}
+    paint()
+    // Off the button, or the next Space or Enter typed would press it.
+    root.focus({preventScroll:true})
+    const conflict=await Promise.resolve(port.conflict(bind,who)).catch(()=>null)
+    if(refused!==mine) return
+    refused=conflict ? {bind,conflict} : {bind,ask:true}
+    paint()
+  }
+  root.addEventListener('keydown',e=>{ if(e.target===root && e.key!=='Tab' && e.key!=='Escape') e.preventDefault() })
+  // unasked: opened by a click on a sound without a key.
+  function start({unasked=false}={}){
     if(listening()) return stop()
     rec?.stop()
     refused=null
-    rec={root,take:bind=>void take(bind),stop}
+    rec={root,take:bind=>void (unasked ? offer(bind) : take(bind)),stop}
     port.recording(true); void api?.desktop?.('suspend',true)
     paint(); field.focus({preventScroll:true})
   }
@@ -119,7 +145,7 @@ export function keyField({api,port,name,compact=false,movable=false,hint='',curr
     port.recording(false); void api?.desktop?.('suspend',false)
     paint()
   }
-  field.addEventListener('click',start)
+  field.addEventListener('click',()=>start())
   field.addEventListener('keydown',e=>{ if((e.key==='Delete' || e.key==='Backspace') && current() && !listening()){ e.preventDefault(); void done(clear()) } })
   paint()
   return {root,field,paint,start,stop,
@@ -376,10 +402,10 @@ export function createSetup({slot,head,api,port,engine,controls=()=>[],addButton
   // ---------- library ----------
   const library=createLibrary({port,controls,argsOf:c=>firstArgs(c),pictures,addButton,
     keyOf:id=>controlKey(id),
-    open:item=>{
+    open:(item,clicked)=>{
       if(picked && item.sound) return give(item.sound,picked)
       if(target) return void place(item)
-      if(item.sound) openSound(item.sound,{listen:true}); else openControl(item.control)
+      if(item.sound) openSound(item.sound,{listen:clicked}); else openControl(item.control)
     },
     place:(item)=>void place(item,{plus:true}),
     play:sound=>void preview(sound),
@@ -529,7 +555,7 @@ export function createSetup({slot,head,api,port,engine,controls=()=>[],addButton
       if(e.key==='Enter'){ e.preventDefault(); saveName(); name.select() }
       if(e.key==='Escape' && name.value!==nameOf(sound)){ e.preventDefault(); e.stopPropagation(); clearTimeout(nameTimer); nameTimer=0; name.value=nameOf(sound); setText(plate,name.value) }
     })
-    const key=keyField({api,port,name:()=>nameOf(sound),hint:'One key, this sound.',movable:true,openKeybinds,
+    const key=keyField({api,port,name:()=>nameOf(sound),hint:'One key, this sound.',who:{sound},movable:true,openKeybinds,
       current:()=>look()?.key ?? null,
       clear:()=>quietly(port.do('key',{sound,bind:null})),
       save:async(bind,move)=>{
@@ -604,8 +630,8 @@ export function createSetup({slot,head,api,port,engine,controls=()=>[],addButton
         off.hidden=!pad; putOn.hidden=!!pad
       }},{keep})
     mark(pad)
-    // "Click the sound, press the key": a sound without one listens at once.
-    if(listen && !look()?.key && !lib()[sound].missing) key.start(); else key.field.focus({preventScroll:true})
+    // "Click the sound, press the key": a click on a sound without one.
+    if(listen && !look()?.key && !lib()[sound].missing) key.start({unasked:true}); else key.field.focus({preventScroll:true})
   }
   // What the key engine says about a saved key: a Wayland desktop still asks,
   // or something stopped it. null when there is nothing to add.
@@ -749,7 +775,7 @@ export function createSetup({slot,head,api,port,engine,controls=()=>[],addButton
       const p=padOf(id)
       if(!p) return
       if(target){ target=null; library.hint(null) }
-      if(p.kind==='sound') return picked ? give(p.sound,picked) : what.field==='picture' ? openPictures(p.sound,id,{keep:false}) : openSound(p.sound,{pad:id,listen:true})
+      if(p.kind==='sound') return picked ? give(p.sound,picked) : what.field==='picture' ? openPictures(p.sound,id,{keep:false}) : openSound(p.sound,{pad:id,listen:what.by==='click'})
       return openControl(p.action,{pad:id})
     }
     if(what?.cell) return aim(what.cell)
@@ -823,7 +849,7 @@ export function createSetup({slot,head,api,port,engine,controls=()=>[],addButton
       if(p) sound=p.sound
       if(sound){
         if(panel) back({focus:false})
-        return part==='picture' ? openPictures(sound,pad,{keep:false}) : openSound(sound,{pad,listen:true})
+        return part==='picture' ? openPictures(sound,pad,{keep:false}) : openSound(sound,{pad})
       }
       if(panel) back({focus:false})
       if(cell) aim(cell)
