@@ -1336,8 +1336,9 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{}}){
   // A new row or column counts once half of it shows, one that goes once half
   // of it is covered.
   const countIn=(w,tall)=>{
-    const g=gapOf(size.k), s=size.k+g
-    return {cols:Math.max(3,Math.round((w-2*PAD+g)/s)),rows:Math.max(2,Math.round((tall+g)/s))}
+    // The same sum as squares() in deck-window.mjs, or the two would disagree.
+    const {k}=size, squares=(room,least)=>Math.max(least,Math.floor((room-k/2)/(k+gapOf(k)))+1)
+    return {cols:squares(w-2*PAD,3),rows:squares(tall,2)}
   }
   const span=n=>n*(size.k+gapOf(size.k))-gapOf(size.k)
   const endStretch=()=>{ stretch=null; draw() }
