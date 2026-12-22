@@ -10,19 +10,23 @@
 //     rows are drawn by ui/whisper-sets-ui.js with keyRow() below, so they
 //     record, refuse and test like every other row; the key itself is saved
 //     with its set (ui/whisper-sets.js).
+//   - Sound keys: the keys on sounds and deck squares, with their own switch.
+//     They are saved in the deck (deck.mjs), so the same key shows here and
+//     in Soundboard. Neither switch wakes the other's keys.
 //   - Wayland: the desktop's own shortcut dialog, its trigger names, the
 //     keyboard-only note and the XWayland mouse option.
 // The master writes both stores' flags. Older profiles where only one was on
 // show the switch on; rows of the store that was off keep their keys and say
 // so until that store is turned on (Change on the row, or the master).
 // While a row records, the hook worker and the global shortcuts are paused,
-// so the pressed key reaches this page and nothing stays held. Nothing is
-// stored until the user changes something. Built from DOM nodes only.
+// so the pressed key reaches this page and nothing stays held. Main says who
+// already has a key (hotkeys.mjs conflictOf). Nothing is stored until the
+// user changes something. Built from DOM nodes only.
 import {hotkeys,bindFromEvent,recordingAction} from './hotkeys.js'
 import {ptt,keyName} from './diagnostics.js'
-import {desktopPrefs,accelLabel,acceleratorFromEvent,canonical} from './tray-hotkeys.js'
-import {overlayPrefs} from './prefs.js'
+import {desktopPrefs,accelLabel,acceleratorFromEvent,canonical,globalHotkey} from './tray-hotkeys.js'
 import {icon} from './icons.js'
+import {createPort} from './deck/port.js'
 
 const $=id=>document.getElementById(id)
 function h(tag,attrs={},...kids){
@@ -56,27 +60,10 @@ const GROUPS=[
 ]
 const ROWS=GROUPS.flatMap(g=>g.rows)
 const NAMES={ptt:'Push to talk',ptw:'Push to whisper',clip:'Clip That',sbStop:'Stop all sounds',mute:'Toggle mute',deafen:'Toggle deafen',away:'Toggle Away',recToggle:'Start or stop recording',recPause:'Pause or resume recording'}
-const nameOf=a=>NAMES[a] ?? (/^sb\d+$/.test(a)?`Soundboard slot ${a.slice(2)}`:/^ws\d$/.test(a)?hotkeys.whisperSetName(a):a)
-// Keys this window already uses; a set's key works here too, so not for sets.
-const OURS=new Set(['ctrl+KeyK','ctrl+KeyF','ctrl+KeyW','ctrl+Slash','ctrl+shift+KeyB','ctrl+alt+KeyS','Tab','Enter','NumpadEnter','Space','MetaLeft','MetaRight','ContextMenu'])
+const nameOf=a=>NAMES[a] ?? (/^ws\d$/.test(a)?hotkeys.whisperSetName(a):a)
 const ACC_ACTIONS=['mute','deafen','away']
-const MODS=['ctrl','alt','shift','meta']
 const FAMILY={ControlLeft:'ctrl',ControlRight:'ctrl',AltLeft:'alt',AltRight:'alt',ShiftLeft:'shift',ShiftRight:'shift',MetaLeft:'meta',MetaRight:'meta'}
-// Same rules as hotkeys.mjs plan(): checked here first so a refusal shows
-// at once, in the row, before anything is saved.
-const RESERVED=new Set(['ctrl+KeyA','ctrl+KeyC','ctrl+KeyV','ctrl+KeyX','ctrl+KeyY','ctrl+KeyZ','alt+F4','meta+KeyL','Escape'])
-const typing=code=>/^(Key[A-Z]|Digit\d|Numpad\d)$/.test(code) || ['Space','Enter','Tab','Backspace','Semicolon','Equal','Comma','Minus','Period','Slash','Backquote','BracketLeft','Backslash','BracketRight','Quote'].includes(code)
-const physical=b=>b.type==='mouse'?'m'+b.button:'k'+b.code
-const combo=b=>b.type==='mouse'?'m'+b.button:[...b.mods,b.code].join('+')
-// Electron accelerator (tray / overlay) -> {code, mods}, as hotkeys.mjs reads it.
-function accelerator(acc){
-  if(typeof acc!=='string' || !acc) return null
-  const parts=acc.split('+'), key=parts.pop()
-  const code=/^[A-Z]$/.test(key)?'Key'+key:/^\d$/.test(key)?'Digit'+key:/^F\d{1,2}$/.test(key)?key:null
-  if(!code) return null
-  const map={Control:'ctrl',CommandOrControl:'ctrl',Alt:'alt',Shift:'shift',Super:'meta'}
-  return {type:'key',code,mods:MODS.filter(m=>parts.some(p=>map[p]===m))}
-}
+const combo=b=>!b?'':b.type==='mouse'?'m'+b.button:[...b.mods,b.code].join('+')
 const isWindows=/Windows/.test(navigator.userAgent)
 const MODIFIER_CODES=new Set(Object.keys(FAMILY))
 
@@ -103,7 +90,7 @@ for(const type of ['mouseup','auxclick']) addEventListener(type,e=>{
 addEventListener('contextmenu',e=>{ if(rec){ e.preventDefault(); e.stopImmediatePropagation() } },true)
 addEventListener('blur',()=>{ if(rec) onCancel?.('Stopped listening: Soundstage lost focus.') })
 
-export function mountKeybinds({whisperKey=()=>null,desktop=null}={}){
+export function mountKeybinds({whisperKey=()=>null,desktop=null,port=createPort({call:(op,arg)=>window.stage.deck(op,arg),listen:fn=>window.stage.deckEvents(fn)})}={}){
   const tab=$('settingsTabKeybinds'), pane=$('settingsKeybinds'), slot=$('settingsSlotKeybinds')
   if(!tab || !pane || !slot || slot.dataset.mounted) return null
   slot.dataset.mounted='1'
@@ -151,14 +138,14 @@ export function mountKeybinds({whisperKey=()=>null,desktop=null}={}){
     const test=h('button',{type:'button',class:'oa-btn oa-btn--sm oa-btn--quiet',text:'Test'})
     const key=h('span',{class:'hk-key',id:id+'-key'})
     const detail=h('span',{class:'hk-sub'})
-    const msg=h('p',{class:'hk-msg',id:id+'-msg',role:'status'})
+    const msg=h('p',{class:'hk-msg',id:id+'-msg',role:'status'}), title=h('b',{id:id+'-name',text:r.name})
     const row=h('div',{class:'hk-row',role:'listitem',id,'data-action':r.action},
-      h('div',{class:'hk-what'},h('b',{id:id+'-name',text:r.name}),detail),
+      h('div',{class:'hk-what'},title,detail),
       key,h('div',{class:'hk-acts',role:'group','aria-labelledby':id+'-name'},record,clear,test),msg)
     record.setAttribute('aria-label',`Record a ${r.kind==='set'?'key':'global key'} for ${r.name}`)
     clear.setAttribute('aria-label',`Clear the ${r.kind==='set'?'key':'global key'} for ${r.name}`)
     test.setAttribute('aria-label',`Test the ${r.kind==='set'?'key':'global key'} for ${r.name}`)
-    return {...r,row,record,clear,test,key,detail,msg,note:null,testing:false}
+    return {...r,row,title,record,clear,test,key,detail,msg,note:null,testing:false}
   }
   const sections=GROUPS.map(g=>{
     const table=h('div',{class:'hk-table',role:'list','aria-labelledby':'hkGroup-'+g.id})
@@ -168,6 +155,15 @@ export function mountKeybinds({whisperKey=()=>null,desktop=null}={}){
     }
     return h('section',{class:'hk-section hk-group',id:'hkGroup-'+g.id+'-sect','aria-labelledby':'hkGroup-'+g.id},h('h4',{class:'hk-h',id:'hkGroup-'+g.id,text:g.name}),table)
   })
+  // ---------- sound keys ----------
+  const soundSwitch=h('button',{type:'button',role:'switch',class:'oa-switch',id:'hkSoundKeys','aria-checked':'false','aria-labelledby':'hkGroup-sounds','aria-describedby':'hkSoundHint hkSoundState'})
+  const soundState=h('p',{class:'hk-msg',id:'hkSoundState',role:'status'})
+  const soundTable=h('div',{class:'hk-table',id:'hkSoundRows',role:'list','aria-labelledby':'hkGroup-sounds'})
+  // Rows by id: 'open', a sound's id or a square's id.
+  const soundRows=new Map()
+  sections.splice(GROUPS.findIndex(g=>g.id==='clips')+1,0,h('section',{class:'hk-section hk-group',id:'hkGroup-sounds-sect','aria-labelledby':'hkGroup-sounds'},
+    h('div',{class:'hk-shead'},h('h4',{class:'hk-h',id:'hkGroup-sounds',text:'Sound keys'}),soundSwitch),
+    h('p',{class:'hk-sub',id:'hkSoundHint',text:'Keys you gave to sounds. They work in other apps and games.'}),soundState,soundTable))
   const notes=h('div',{class:'hk-notes',id:'hkNotes'})
   slot.replaceChildren(master,wayland,...sections,notes)
 
@@ -177,7 +173,7 @@ export function mountKeybinds({whisperKey=()=>null,desktop=null}={}){
   const dprefs=()=>desktopPrefs.get()
   // One switch over both stores: on when either is on.
   const masterOn=()=>prefs().global || dprefs().globalHotkeys
-  const all=()=>[...Object.values(rows),...setRows]
+  const all=()=>[...Object.values(rows),...setRows,...soundRows.values()]
   const storeOn=r=>r.kind==='acc' ? dprefs().globalHotkeys : prefs().global
   const bindOf=r=>r.kind==='set' ? r.bind() : r.kind==='acc' ? dprefs().hotkeys[r.action] || '' : prefs().binds[r.action]?.global ?? null
   const labelOf=r=>{ const b=bindOf(r); return !b ? '' : r.kind==='acc' ? accelLabel(b) : hotkeys.label(b) }
@@ -185,11 +181,12 @@ export function mountKeybinds({whisperKey=()=>null,desktop=null}={}){
     if(!label){ node.replaceChildren(h('span',{class:'hk-unset',text:'Not set'})); return }
     node.replaceChildren(...label.split('+').map(part=>h('kbd',{class:'oa-kbd',text:part})))
   }
-  function line(node,kind,text){
-    // kind: 'ok' | 'err' | 'hint' | ''
+  function line(node,kind,text,acts=[]){
+    // kind: 'ok' | 'err' | 'hint' | ''; acts: [[label, fn]]
     node.className='hk-msg'+(kind?' '+({ok:'oa-ok',err:'oa-err',hint:'oa-hint'}[kind]):'')
     if(!text){ node.replaceChildren(); return }
-    node.replaceChildren(...(kind==='ok'?[svg('circle-check')]:kind==='err'?[svg('circle-alert')]:[]),h('span',{text}))
+    node.replaceChildren(...(kind==='ok'?[svg('circle-check')]:kind==='err'?[svg('circle-alert')]:[]),h('span',{text}),...acts.map(([label,fn])=>{
+      const b=h('button',{type:'button',class:'oa-btn oa-btn--sm',text:label}); b.onclick=fn; return b }))
   }
   // Only voice-state keys (desktop store) are in use: say what they do.
   function voiceOnly(){
@@ -241,7 +238,7 @@ export function mountKeybinds({whisperKey=()=>null,desktop=null}={}){
     if(r.kind==='set') r.detail.textContent=r.text()+(view?.trigger?` Desktop: ${view.trigger}.`:'')
     else r.detail.textContent=r.detail0+(inApp?` In app: ${inApp}.`:'')+(r.kind!=='acc' && view?.trigger?` Desktop: ${view.trigger}.`:'')
     if(recording || r.testing) return
-    if(bind && recordingAction(r.action) && savedConflict(r.action,bind)){
+    if(bind && recordingAction(r.action) && view?.conflict){
       r.test.disabled=true
       r.test.title='Change this key first.'
       return line(r.msg,'err',`${hotkeys.label(bind)} conflicts with another shortcut. Choose a different key.`)
@@ -303,66 +300,82 @@ export function mountKeybinds({whisperKey=()=>null,desktop=null}={}){
       triggerList.replaceChildren(...triggers.map(([id,t])=>h('li',{},h('span',{text:nameOf(id)}),h('kbd',{class:'oa-kbd',text:t}))))
       toggleNote.hidden=!pt.toggle
     }
-    for(const r of all()) renderRow(r,p,s)
+    for(const r of [...Object.values(rows),...setRows]) renderRow(r,p,s)
+    renderSounds()
     const extra=(s?.notes ?? []).filter(n=>!/^On Wayland/.test(n))
     notes.replaceChildren(...extra.map(n=>h('div',{class:'oa-note'},svg('circle-alert'),h('span',{text:n}))))
   }
 
-  // ---------- validation ----------
-  // Platform availability (e.g. Wayland mouse support) is not a shortcut
-  // conflict and must not disable an already saved in-window binding.
-  const savedConflict=(action,bind)=>conflict(action,bind,true)
-  function conflict(action,bind,saved=false){
-    const p=prefs()
-    if(bind.type==='key'){
-      const set=/^ws\d$/.test(action), local=set || recordingAction(action)
-      const c=combo(bind), hold=set || ROWS.find(r=>r.action===action)?.kind==='hold', hasMod=bind.mods.some(m=>m!=='shift')
-      if(RESERVED.has(c)) return `${hotkeys.label(bind)} is reserved by your system or other apps. Press another key, or Esc to cancel.`
-      // The finder also accepts Ctrl+K with additional modifiers.
-      if(local && (OURS.has(c) || bind.code==='KeyK' && bind.mods.includes('ctrl'))) return `${hotkeys.label(bind)} is already used in Soundstage. Press another key, or Esc to cancel.`
-      if(!hold && typing(bind.code) && !hasMod) return `${hotkeys.label(bind)} would block typing in other apps. Add Ctrl, Alt or Super, or use an F-key or a mouse button.`
-      const ov=overlayPrefs.get()
-      if(ov.enabled && combo(accelerator(ov.hotkey.replace('CommandOrControl','Control')) ?? {type:'mouse',button:0})===c) return `${hotkeys.label(bind)} is the overlay lock hotkey. Press another key, or Esc to cancel.`
-      const d=dprefs()
-      for(const a of ACC_ACTIONS){
-        const t=accelerator(d.hotkeys[a])
-        if(t && combo(t)===c) return `${hotkeys.label(bind)} is already ${NAMES[a]}. Press another key, or Esc to cancel.`
-      }
-      // The window's own hold keys: a global key that is another action's
-      // in-app key would fire both while Soundstage has focus.
-      // The in-app hold keys also match when extra modifiers are held.
-      if(!bind.mods.length || local){
-        if(action!=='ptt' && bind.code===ptt.code) return `${hotkeys.label(bind)} is your in-app push-to-talk key. Press another key, or Esc to cancel.`
-        if(action!=='ptw' && bind.code===whisperKey()) return `${hotkeys.label(bind)} is your in-app push-to-whisper key. Press another key, or Esc to cancel.`
-      }
-    }
-    if(!saved && bind.type==='mouse' && status()?.wayland && !p.xwaylandMouse) return 'On Wayland, mouse buttons need “Allow XWayland mouse buttons” below. Press a key instead, or Esc to cancel.'
-    // One action per physical key or button (a hold matches with extra modifiers).
-    for(const [a,entry] of Object.entries(p.binds)){
-      const other=entry?.global
-      if(a===action || !other) continue
-      if(physical(other)===physical(bind)) return `${hotkeys.label(other)} is already ${nameOf(a)}. Clear it there first, or press another key.`
-    }
-    return ''
+  // What has a key in the deck: the opening key, sounds by name, then squares
+  // with a key of their own (main knows what those are called).
+  function deckKeys(){
+    const {deck,lib}=port.state, names=status()?.deck?.squares ?? {}
+    if(!deck) return []
+    const byName=(a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true})
+    return [...(deck.popup?.key?[{id:'open',who:{open:true},name:'Open the deck over games',bind:deck.popup.key}]:[]),
+      ...Object.entries(deck.sounds ?? {}).filter(([,v])=>v.key).map(([id,v])=>({id,who:{sound:id},name:lib?.[id]?.name ?? 'Sound',bind:v.key})).sort(byName),
+      ...(deck.tabs ?? []).flatMap(t=>t.pads).filter(p=>p.key).map(p=>({id:p.id,who:{pad:p.id},name:names[p.id] ?? 'Control',bind:p.key})).sort(byName)]
   }
-  // A voice-state accelerator against the hold-key binds (the other
-  // voice-state keys and the overlay are checked by acceleratorFromEvent).
-  function accConflict(action,acc){
-    const b=accelerator(acc), c=b && combo(b)
-    for(const [a,entry] of Object.entries(prefs().binds)){
-      const other=entry?.global
-      if(other?.type==='key' && combo(other)===c) return `${accelLabel(acc)} is already ${nameOf(a)}. Choose another or clear that one first.`
-    }
-    return ''
+  const saveDeckKey=(r,bind,take=false)=>r.who.open ? port.do('popup',{key:bind}) : port.do('key',{...r.who,bind,...(take?{take:true}:{})})
+  function renderSounds(){
+    if(pane.hidden) return
+    const list=deckKeys(), on=port.state.deck?.soundKeys===true, state=status()?.deck
+    soundSwitch.setAttribute('aria-checked',String(on))
+    soundSwitch.disabled=!port.state.deck
+    if(!soundState.dataset.sticky) line(soundState,...(!on ? ['','']
+      : list.every(k=>k.id==='open') ? ['hint','No sound has a key yet. Click a sound in Soundboard, then press a key.']
+        : state?.state==='active' ? ['ok','Active in other apps and games.'] : state?.state==='error' ? ['err',state.error]
+          : state?.state==='unsupported' ? ['err',STATE_TEXT.unsupported] : state?.state==='paused' ? ['hint',STATE_TEXT.paused] : ['hint','Works once you’re in a server.']))
+    const focus=document.activeElement, gone=[...soundRows].filter(([id])=>!list.some(k=>k.id===id))
+    for(const [id,r] of gone){ if(rec?.row===r) stopRec(); if(r.row.contains(focus)) soundSwitch.focus(); r.row.remove(); soundRows.delete(id) }
+    list.forEach((k,i)=>{
+      let r=soundRows.get(k.id)
+      if(!r){
+        r=build({action:k.id,name:k.name,kind:'sound'},'hkRow-'+k.id)
+        r.test.remove(); r.detail.remove(); wire(r); soundRows.set(k.id,r)
+      }
+      Object.assign(r,k)
+      if(r.title.textContent!==k.name) r.title.textContent=k.name
+      if(soundTable.children[i]!==r.row) soundTable.insertBefore(r.row,soundTable.children[i] ?? null)
+      renderSound(r)
+    })
+    if(focus!==document.activeElement && soundTable.contains(focus)) focus.focus()
+  }
+  function renderSound(r){
+    const recording=rec?.row===r, label=hotkeys.label(r.bind)
+    r.record.setAttribute('aria-pressed',String(recording))
+    r.record.classList.toggle('oa-btn--primary',recording)
+    r.record.textContent=recording?'Listening…':'Change'
+    r.record.setAttribute('aria-label',`Change the key for ${r.name}`)
+    r.clear.setAttribute('aria-label',`Clear the key for ${r.name}`)
+    r.clear.disabled=recording
+    if(recording) r.key.replaceChildren(h('span',{class:'hk-listen',text:rec.pending?hotkeys.label({type:'key',code:rec.pending,mods:[]})+'…':status()?.wayland?'Press any key':'Press any key or Mouse 3, 4, 5'}))
+    else if(r.shown!==label || !r.key.querySelector('kbd')) chips(r.key,label)
+    r.shown=recording?'':label
+    if(recording || r.note) return
+    // One line for the whole group says that the keys work; a row speaks up
+    // only when its own key differs.
+    const own=hotkeys.deckState(r.id), on=r.who.open || port.state.deck.soundKeys
+    if(on && own.state==='refused') return line(r.msg,'err',`Your desktop didn’t accept ${label}.`,[['Try again',()=>void hotkeys.retry()]])
+    if(on && own.state==='confirm') return line(r.msg,'hint','Waiting for you to confirm it on your desktop.')
+    if(on && own.state==='error' && own.error && own.error!==status()?.deck?.error) return line(r.msg,'err',own.error)
+    line(r.msg,'hint',hotkeys.typingNote(r.bind,r.who.sound?'plays this':'does this'))
   }
 
   // ---------- recording ----------
+  // A sentence that stays for a few seconds, then the row's own state again.
+  function say(r,kind,text,ms=6000){
+    r.note=null; render()
+    if(!text) return
+    r.note=text; line(r.msg,kind,text)
+    setTimeout(()=>{ if(r.note===text){ r.note=null; render() } },ms)
+  }
   function stopRec(text='',kind='hint'){
     const r=rec?.row
     rec=null; onKey=onButton=onCancel=null
     hotkeys.recording(false)
     desktop?.recording(false)
-    if(r){ r.note=null; render(); line(r.msg,kind,text); if(text){ r.note=text; setTimeout(()=>{ if(r.note===text){ r.note=null; render() } },6000) } }
+    if(r) say(r,kind,text)
   }
   function startRec(r){
     if(rec) stopRec()
@@ -377,12 +390,7 @@ export function mountKeybinds({whisperKey=()=>null,desktop=null}={}){
         if(e.type==='keyup') return
         if(e.code==='Escape' && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) return stopRec('Cancelled. Nothing changed.')
         if(['Control','Shift','Alt','Meta','OS','AltGraph'].includes(e.key)) return
-        const d=dprefs()
-        const others=Object.fromEntries(ACC_ACTIONS.filter(a=>a!==action).map(a=>[NAMES[a],d.hotkeys[a]]))
-        const out=acceleratorFromEvent(e,{others,overlay:overlayPrefs.get().hotkey})
-        const problem=out.error || accConflict(action,out.accelerator)
-        if(problem) return refuse(problem)
-        commitAcc(out.accelerator)
+        void commitAcc(bindFromEvent(e),acceleratorFromEvent(e).accelerator)
       }
       onButton=e=>{
         if(e.button===0){ if(!r.record.contains(e.target)) stopRec('Cancelled. Nothing changed.'); return }
@@ -408,7 +416,8 @@ export function mountKeybinds({whisperKey=()=>null,desktop=null}={}){
     onButton=e=>{
       if(e.button===0){
         // A click elsewhere ends recording; on Record itself, its click handler does.
-        if(!r.record.contains(e.target)) stopRec('Cancelled. Nothing changed.')
+        // The refusal's own buttons, such as Move it here, still work.
+        if(!r.record.contains(e.target) && !e.target.closest?.('button')?.closest('.hk-msg')) stopRec('Cancelled. Nothing changed.')
         return
       }
       e.preventDefault(); e.stopImmediatePropagation()
@@ -417,27 +426,47 @@ export function mountKeybinds({whisperKey=()=>null,desktop=null}={}){
       if(bind) commit(bind)
     }
     render()
-    line(r.msg,'hint','Press a key, a key with Ctrl, Alt, Shift or Super, or Mouse 3, 4 or 5. Esc cancels.')
+    line(r.msg,'hint',r.kind==='sound' && status()?.wayland ? 'Esc cancels.' : 'Press a key, a key with Ctrl, Alt, Shift or Super, or Mouse 3, 4 or 5. Esc cancels.')
   }
-  function refuse(text){
+  function refuse(text,acts=[]){
     const r=rec.row
     rec.pending=null
     render()
-    line(r.msg,'err',text)
+    line(r.msg,'err',text,acts)
+  }
+  // Main's answer about this key, while this same recorder is still open.
+  // undefined: another key or Esc came first.
+  async function ask(bind,who){
+    const mine=rec, turn=mine.turn=(mine.turn ?? 0)+1
+    const taken=await hotkeys.conflict(bind,who)
+    if(rec!==mine || mine.turn!==turn) return
+    const why=taken?.kind==='waylandMouse' && who.action ? 'On Wayland, mouse buttons need “Allow XWayland mouse buttons” above.' : hotkeys.conflictText(bind,taken)
+    if(taken) refuse(`${why} Press another key, or Esc to cancel.`,
+      taken.kind==='sound' && mine.row.who?.sound ? [['Move it here',()=>{ if(rec===mine) void keepDeckKey(mine.row,bind,true) }]] : [])
+    return taken
+  }
+  async function keepDeckKey(row,bind,take=false){
+    recordedAt=performance.now()
+    stopRec()
+    const out=await saveDeckKey(row,bind,take)
+    // Someone else took it in between: say who.
+    say(row,out?.error?'err':'ok',out?.error ? hotkeys.conflictText(bind,out.conflict) || out.error
+      : row.who.sound ? `${hotkeys.label(bind)} now plays ${row.name}.` : `${row.name} is now ${hotkeys.label(bind)}.`)
+    row.record.focus()
   }
   async function commit(raw){
     const {action,row}=rec
     // A modifier key carries its own flag in the event: not a combination.
     const bind=raw.type==='key'?{type:'key',code:raw.code,mods:raw.mods.filter(m=>m!==FAMILY[raw.code])}:raw
-    const problem=conflict(action,bind)
-    if(problem) return refuse(problem)
+    if(await ask(bind,row.who ?? {action})!==null) return
+    if(row.kind==='sound') return combo(bind)===combo(row.bind) ? stopRec(`Still ${hotkeys.label(bind)}.`,'ok') : keepDeckKey(row,bind)
     recordedAt=performance.now()
     if(row.kind==='set'){
       stopRec(); row.record.focus()
       await row.save(bind)
       return render()
     }
-    const same=physical(bind)===physical(prefs().binds[action]?.global ?? {type:'none'}) && combo(bind)===combo(prefs().binds[action].global)
+    const same=combo(bind)===combo(prefs().binds[action]?.global)
     // Save first (main handles requests in order), then resume the hook.
     // With Global keys on, a Change also turns this store on (migration).
     const saved=same && (prefs().global || !masterOn())?null:hotkeys.set({binds:{[action]:bind},...(masterOn()?{global:true}:{})})
@@ -446,8 +475,11 @@ export function mountKeybinds({whisperKey=()=>null,desktop=null}={}){
     await saved
     render()
   }
-  async function commitAcc(acc){
-    const action=rec.action
+  async function commitAcc(bind,acc){
+    const {action}=rec
+    if(!bind) return refuse('That key can’t be used. Press another key, or Esc to cancel.')
+    if(await ask(bind,{action})!==null) return
+    if(!globalHotkey(acc)) return refuse('Use an F-key, or add Ctrl or Alt. Press another key, or Esc to cancel.')
     recordedAt=performance.now()
     const same=canonical(dprefs().hotkeys[action])===canonical(acc)
     const saved=desktop?.apply({hotkeys:{[action]:acc},...(masterOn()?{globalHotkeys:true}:{})})
@@ -468,6 +500,13 @@ export function mountKeybinds({whisperKey=()=>null,desktop=null}={}){
     // Wayland, first time: the desktop's own dialog for the shortcuts.
     if(next && hotkeys.status?.wayland && !prefs().portalSetup && navigator.userActivation.isActive) void hotkeys.setupPortal()
   }
+  soundSwitch.onclick=async()=>{
+    if(rec) stopRec()
+    const out=await port.do('soundKeys',{on:port.state.deck?.soundKeys!==true})
+    if(!out?.error) return
+    soundState.dataset.sticky='1'; line(soundState,'err',out.error)
+    setTimeout(()=>{ delete soundState.dataset.sticky; render() },6000)
+  }
   xwSwitch.onclick=async()=>{ await hotkeys.set({xwaylandMouse:!prefs().xwaylandMouse}); render() }
   setupBtn.onclick=async()=>{
     setupBtn.disabled=true
@@ -481,6 +520,13 @@ export function mountKeybinds({whisperKey=()=>null,desktop=null}={}){
   function wire(r){
     r.record.onclick=()=>rec?.row===r?stopRec('Cancelled. Nothing changed.'):startRec(r)
     r.clear.onclick=async()=>{
+      if(r.kind==='sound'){
+        // Its row goes with the key; focus moves on to the next one.
+        const next=(r.row.nextElementSibling ?? r.row.previousElementSibling)?.querySelector('.hk-record')
+        const out=await saveDeckKey(r,null)
+        if(out?.error) return say(r,'err',out.error)
+        return (next?.isConnected ? next : soundSwitch).focus()
+      }
       if(r.kind==='set') await r.save(null)
       else if(r.kind==='acc') await desktop?.apply({hotkeys:{[r.action]:''}})
       else await hotkeys.set({binds:{[r.action]:null}})
@@ -517,10 +563,12 @@ export function mountKeybinds({whisperKey=()=>null,desktop=null}={}){
   new MutationObserver(()=>{ if(pane.hidden){ if(rec) stopRec() } else render() }).observe(pane,{attributes:true,attributeFilter:['hidden']})
   $('settings')?.addEventListener('close',()=>{ if(rec) stopRec() })
   $('settings')?.addEventListener('cancel',e=>{ if(rec) e.preventDefault() })
-  hotkeys.checkRecordingKeys(savedConflict)
+  // Main's conflict check also covers the keys this page keeps elsewhere.
+  hotkeys.others(()=>({desktop:dprefs().hotkeys,app:{ptt:ptt.code,ptw:whisperKey()}}))
   hotkeys.onStatus(render)
   desktop?.onView(render)
-  desktopPrefs.watch(render)
+  desktopPrefs.watch(()=>{ hotkeys.refresh(); render() })
+  port.on((_,changed)=>{ if(changed.deck || changed.lib) render() })
   render()
   return {render,get recording(){ return rec?.action ?? null },
     // A whisper set's key row. r: {action:'ws1'.., name, text(), bind(),
