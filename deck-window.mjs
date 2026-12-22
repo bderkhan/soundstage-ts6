@@ -24,8 +24,9 @@ const QUIET=250, HOLD=350
 const PENDING=400
 // A lost key-up never keeps the pop-up around longer than this.
 const LET_GO=2000
-// Resizing or moving by hand counts as over after this long without a change.
-const REST=process.platform==='win32' ? 1000 : 350
+// Resizing or moving by hand counts as over after this long without a change,
+// where the system doesn't say.
+const REST=350
 const GLIDE=120, SPOTS=16
 const DISPLAY_EVENTS=['display-added','display-removed','display-metrics-changed']
 // What shows before the page's first paint: --oa-s0 of each theme.
@@ -68,7 +69,7 @@ export function installDeckWindow({win,userData,deck,isLive,onChange}) {
   const down=new Set()
   let leaving=null, leaveTimer
   // Where we put the window, and a move or resize by hand.
-  let target=null, ownUntil=0, glide=null, drag=null, restTimer, displayTimer
+  let target=null, ownUntil=0, glide=null, drag=null, gripped=false, restTimer, displayTimer
 
   const reducedMotion=()=>{ try { return systemPreferences.getAnimationSettings().prefersReducedMotion } catch { return false } }
   // k: the square size, the same while an edge is dragged. sizing: one is.
@@ -159,15 +160,25 @@ export function installDeckWindow({win,userData,deck,isLive,onChange}) {
     stopGlide()
     if (base.height+grown!==b.height || !near(b,w.getBounds())) put({...base,height:base.height+grown})
   }
-  // A move or resize by hand. Windows says when it ends. Elsewhere the window
-  // manager holds the pointer, so it is over once the page sees the pointer
+  // A move or resize by hand. Windows says when it starts and ends (gripped).
+  // Elsewhere the window manager holds the pointer, so it is over once the page sees the pointer
   // again with no button down, or once nothing has changed for a moment.
   function handled(sized) {
-    if (!showing() || Date.now()<ownUntil) return
+    if (!showing()) return
+    clearTimeout(restTimer)
+    const own=ownUntil-Date.now()
+    if (own>0 && !gripped) {
+      // Most likely our own change arriving. If the size is another one by
+      // then, someone took the edge right after it.
+      restTimer=setTimeout(()=>{
+        const b=alive() && w.getBounds()
+        if (b && target && (Math.abs(b.width-target.width)>2 || Math.abs(b.height-target.height)>2)) handled(true)
+      },own+50)
+      return
+    }
     drag??={from:target ?? w.getBounds(),sized:false}
     if (sized && !drag.sized) { drag.sized=true; changed() }
-    clearTimeout(restTimer)
-    restTimer=setTimeout(settle,REST)
+    if (!gripped) restTimer=setTimeout(settle,REST)
   }
   function settle() {
     clearTimeout(restTimer)
@@ -276,7 +287,10 @@ export function installDeckWindow({win,userData,deck,isLive,onChange}) {
     for (const name of DISPLAY_EVENTS) screen.on(name,displaysChanged)
     x.on('move',()=>handled(false))
     x.on('resize',()=>handled(true))
-    if (windows) for (const name of ['resized','moved']) x.on(name,()=>{ if (drag) settle() })
+    if (windows) {
+      for (const name of ['will-resize','will-move']) x.on(name,()=>{ gripped=true })
+      for (const name of ['resized','moved']) x.on(name,()=>{ gripped=false; if (drag) settle() })
+    }
     x.on('blur',()=>{ down.clear(); left() })
     contents.on('before-input-event',(_e,input)=>{
       if (input.type==='keyDown') down.add(input.code)
@@ -285,7 +299,7 @@ export function installDeckWindow({win,userData,deck,isLive,onChange}) {
     contents.on('before-mouse-event',(_e,mouse)=>{
       if (mouse.type==='mouseDown') { down.add('mouse-'+mouse.button); pressedAt=Date.now() }
       else if (mouse.type==='mouseUp') { down.delete('mouse-'+mouse.button); left() }
-      else if (drag && /^mouse(Move|Enter)$/.test(mouse.type) && !mouse.modifiers?.some(m=>/button/i.test(m))) {
+      else if (drag && !gripped && /^mouse(Move|Enter)$/.test(mouse.type) && !mouse.modifiers?.some(m=>/button/i.test(m))) {
         clearTimeout(restTimer)
         restTimer=setTimeout(settle,60)
       }
@@ -314,7 +328,7 @@ export function installDeckWindow({win,userData,deck,isLive,onChange}) {
   function reset() {
     for (const timer of [closeTimer,restTimer,leaveTimer,displayTimer]) clearTimeout(timer)
     stopGlide()
-    closing=busy=playedInHold=false; drag=leaving=null; pendingUntil=0
+    closing=busy=playedInHold=gripped=false; drag=leaving=null; pendingUntil=0
     down.clear()
   }
   function drop() {
