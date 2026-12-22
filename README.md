@@ -23,19 +23,19 @@ Connect directly to any TeamSpeak 6 server you choose. No account, no hosted gat
 
 ## Download
 
-**[Get the latest release (`v0.1.2-alpha.12`)](https://github.com/bderkhan/soundstage-ts6/releases/latest)**
+**[Get the latest release (`v0.1.2-alpha.13`)](https://github.com/bderkhan/soundstage-ts6/releases/latest)**
 
 | Platform | File | What it is |
 | --- | --- | --- |
-| Windows x64 | `Soundstage-0.1.2-alpha.12-Setup-x64.exe` | Per-user installer with safe atomic upgrades, Start menu & desktop shortcuts, and automatic in-app updates |
-| Windows x64 | `Soundstage-0.1.2-alpha.12-Portable-x64.exe` | Standalone executable; no installer required |
+| Windows x64 | `Soundstage-0.1.2-alpha.13-Setup-x64.exe` | Per-user installer with safe atomic upgrades, Start menu & desktop shortcuts, and automatic in-app updates |
+| Windows x64 | `Soundstage-0.1.2-alpha.13-Portable-x64.exe` | Standalone executable; no installer required |
 | Debian / Ubuntu x64 | `soundstage-ts6_0.1.2~alpha.12_amd64.deb` | System package with the root-owned setuid Chromium sandbox helper and desktop entry |
-| Linux x64 | `Soundstage-0.1.2-alpha.12.AppImage` | Single-file package with atomic self-replacing in-app updates (needs FUSE 2 & sandbox) |
+| Linux x64 | `Soundstage-0.1.2-alpha.13.AppImage` | Single-file package with atomic self-replacing in-app updates (needs FUSE 2 & sandbox) |
 | All | `SHA256SUMS.txt` | SHA-256 checksums verified both manually and automatically by the in-app updater |
 
 Verify your download before running it:
 - **Linux:** `sha256sum -c SHA256SUMS.txt --ignore-missing`
-- **Windows (PowerShell):** `Get-FileHash .\Soundstage-0.1.2-alpha.12-Setup-x64.exe -Algorithm SHA256`
+- **Windows (PowerShell):** `Get-FileHash .\Soundstage-0.1.2-alpha.13-Setup-x64.exe -Algorithm SHA256`
 
 ### Upgrading & In-App Updates
 
