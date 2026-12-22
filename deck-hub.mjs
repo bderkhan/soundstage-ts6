@@ -1,4 +1,5 @@
 import {ipcMain} from 'electron'
+import {release} from 'node:os'
 import {extname} from 'node:path'
 
 // Sound Deck hub: the one place where the deck's views, its store and the
@@ -6,7 +7,7 @@ import {extname} from 'node:path'
 //
 //   app page  --'deck' (main.mjs seam)-->      ops below, plus APP_ONLY
 //   deck window  --'deck-window'-->            ops below
-//   hub --'deck-event'--> both                 {deck} {lib} {live} {window}
+//   hub --'deck-event'--> both                 {deck} {lib} {live} {window} {keys}
 //   hub --'deck-event'--> app page             {ask:{req,kind,arg}}, answered with op 'answer'
 //
 // Presses always run in the app page, because the voice connection lives
@@ -21,7 +22,9 @@ export function installDeckHub({win,store,soundboard,art,deckWindow,hotkeys,reco
   let live=null, seq=0
   const asks=new Map()
   const page=()=>!win.isDestroyed() && !win.webContents.isDestroyed() ? win.webContents : null
-  const windowView=()=>({...deckWindow.state(),wayland})
+  // systemEdge: Windows 11 rounds and outlines the window itself.
+  const systemEdge=process.platform==='win32' && Number(release().split('.')[2])>=22000
+  const windowView=()=>({...deckWindow.state(),wayland,systemEdge})
   function broadcast(value) {
     page()?.send('deck-event',value)
     deckWindow.send(value)
@@ -112,7 +115,7 @@ export function installDeckHub({win,store,soundboard,art,deckWindow,hotkeys,reco
   }
   async function run(op,arg,fromWindow) {
     switch (op) {
-      case 'state': return {value:{deck:await store.state(),lib:await soundboard.lib(),live,window:windowView()}}
+      case 'state': return {value:{deck:await store.state(),lib:await soundboard.lib(),live,window:windowView(),keys:hotkeys()?.keyStates() ?? null}}
       case 'do': return edit(arg)
       case 'press': return press(arg,fromWindow)
       case 'preview': return SOUND.test(arg?.sound ?? '') ? ask('preview',{sound:arg.sound}) : no
@@ -164,6 +167,8 @@ export function installDeckHub({win,store,soundboard,art,deckWindow,hotkeys,reco
   return {
     handle:(_e,op,arg)=>safely(op,arg,false),
     ask, key,
+    // hotkeys.mjs: a key was accepted, refused or stopped working.
+    keysChanged:()=>broadcast({keys:hotkeys()?.keyStates() ?? null}),
     // deck-window.mjs reports a new mode, pin, theme or motion setting.
     // A recorder that was open in it is gone when it closes.
     windowChanged:()=>{ if (deckWindow.state().mode==='closed') hotkeys()?.recorder('deck-window',false); broadcast({window:windowView()}) },

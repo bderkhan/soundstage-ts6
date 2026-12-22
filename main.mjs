@@ -551,7 +551,7 @@ async function openWindow() {
   // on Wayland it also carries the tray's Mute/Deafen/Away shortcuts.
   // [lane-deck] No deck file, window or key hook until the deck is used.
   const deckStore=installDeck({userData:app.getPath('userData'),soundboard})
-  hotkeys=installHotkeys({win,isLive:()=>!!active?.live,desktop,overlayHotkey:()=>overlay.hotkey(),
+  hotkeys=installHotkeys({win,onStatus:()=>deckHub?.keysChanged(),isLive:()=>!!active?.live,desktop,overlayHotkey:()=>overlay.hotkey(),
     deck:{keys:()=>deckStore.keys(),press:(id,down,forced)=>deckHub?.key(id,down,forced),find:id=>deckStore.find(id)},
     onPress:action=>{ if (action==='aiToggle') void aiRuntime?.toggleAll(); else if (action==='recToggle') recording?.pressed() }}) // [lane-ai] "Pause/Play my AI agents"
   provide('hotkeys',hotkeys.handle)

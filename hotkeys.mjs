@@ -154,7 +154,7 @@ export const activity = () => ({...totals})
 // deck: {keys():{on, open, keys}, press(id, down, forced), find?(id)} for the
 // Sound Deck (deck-hub.mjs): keys on sounds and squares, and the key that
 // opens the deck.
-export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () => '', onPress = null, deck = null}) {
+export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () => '', onPress = null, deck = null, onStatus = null}) {
   const wayland = waylandSession()
   const supported = process.platform === 'win32' || process.platform === 'linux'
   let config = cleanConfig({}), pageSuspended = false, desktopSuspended = false, desktopChanged = () => {}, locked = false, stopping = false
@@ -191,6 +191,7 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
     pushed = key
     send({status: next})
     desktopChanged()
+    onStatus?.()
   }
   // A shortcut recorder is open (reported by the page, a deck view, or
   // tray-hotkeys for its own recorders): every key must reach it, and nothing
@@ -724,6 +725,8 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
 
   return {
     handle, recorder,
+    // The deck's keys as they work now (deckView), for the deck window.
+    keyStates: () => view().deck,
     // Every view asks this when a key is set.
     conflictOf(value, except) {
       const taken = holder(value, except), bind = cleanBind(value)
