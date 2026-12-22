@@ -76,7 +76,7 @@ export function createDeckActions({engine,app}){
       const no=needs(st.voice)
       return no ? blocked('Clip is off',no) : shows('off',false,'Clip is off',{why:st.note || CLIP_OFF})
     },
-    clipKeep(){ return clipThat.status.posting ? shows('attn',true,'Keep on my PC') : blocked('Keep on my PC',needs() || 'No clip is waiting.') },
+    clipKeep(){ return clipThat.status.posting ? shows('attn',true,'Don’t post') : blocked('Don’t post',needs() || 'No clip is waiting.') },
     aiToggle(){
       const mine=ai.live ?? []
       if(needs() || !mine.length) return blocked('Pause AI',needs() || 'You have no AI agent here.')
@@ -105,7 +105,7 @@ export function createDeckActions({engine,app}){
       const count=s.people.filter(p=>p.channel===room.id && (p.id===s.self ? app.inVoice() : p.ai || !(p.inputHardware===false && p.outputHardware===false))).length
       return shows(here?'live':'off',here,ch.name,count || ch.roster==='known' ? {value:String(count)} : {})
     },
-    ptw:()=>whispers('list','Hold to whisper'),
+    ptw:()=>whispers('list','Whisper'),
     whisperSet(args){
       const {error,set}=setOf(args), name=set?.name || args?.name || 'Whisper set'
       return error ? blocked(name,error) : whispers(setAction(set.slot),name)
