@@ -22,7 +22,7 @@ const ways={
   giveBack:w=>{w.setOpacity(0);w.minimize();const still=w.isFocused();let layer=false
     if(still){w.restore();w.setAlwaysOnTop(false);w.blur()
       if(BrowserWindow.getFocusedWindow()){ layer=true; w.setAlwaysOnTop(true,'screen-saver'); w.focus()
-        for(let x=w,i=0;x&&x.getTitle()!=='APP'&&i<4;i++){ x.blur(); const next=BrowserWindow.getFocusedWindow(); if(next===x) break; x=next } }}
+        for(const x of BrowserWindow.getAllWindows()) if(x!==w&&x.isVisible()&&x.isAlwaysOnTop()) x.moveTop(); w.blur() }}
     w.hide();return layer?'through the top layer':still?'by blur':'by minimise'}, // as in deck-window.mjs,
 }
 app.whenReady().then(async()=>{

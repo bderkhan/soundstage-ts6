@@ -257,7 +257,9 @@ const cases = {
   // Some borderless games are always on top themselves.
   async ontop() {
     if (!WIN) return
-    game.kill(); await sleep(500); await startGame(true)
+    // The app is visible below, and its overlay is above the game.
+    game.kill(); await sleep(500); win.showInactive(); await startGame(true)
+    const overlay = BrowserWindow.getAllWindows().find(w => w.getTitle() === 'OVL'); overlay.moveTop()
     const out = {inFront: 0, above: 0, sounds: 0, gameActive: 0, instead: [], leaked: []}
     for (let i = 0; i < 5; i++) {
       await io.move(100, 100); const t = Date.now(), n = played.length
@@ -268,7 +270,7 @@ const cases = {
       out.leaked.push(...leaks(t))
     }
     ok('5 rounds over a game that is always on top itself', out.sounds === 5 && out.gameActive === 5 && !out.leaked.length, out)
-    game.kill(); await sleep(500); await startGame()
+    game.kill(); await sleep(500); win.hide(); await startGame()
   },
   async clicks() {
     for (const gap of [90, 130, 200, 300]) {

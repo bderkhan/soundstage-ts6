@@ -270,12 +270,14 @@ export function installDeckWindow({win,userData,deck,isLive,onChange}) {
         w.setAlwaysOnTop(false)
         w.blur()
         // Nothing there, or only the app: the game is always on top itself.
-        // Then down through that layer, past the app's own overlay.
+        // Then the next one down in that layer, with the app's own overlay
+        // moved above this window.
         const ours=BrowserWindow.getFocusedWindow()
         if (ours && !(appHad && ours===win)) {
           w.setAlwaysOnTop(true,'screen-saver')
           w.focus()
-          for (let x=w, i=0; x && x!==win && i<4; i++) { x.blur(); const next=BrowserWindow.getFocusedWindow(); if (next===x) break; x=next }
+          for (const x of BrowserWindow.getAllWindows()) if (x!==w && x.isVisible() && x.isAlwaysOnTop()) x.moveTop()
+          w.blur()
         }
       }
       w.hide()
