@@ -13,6 +13,7 @@ import {beginDrag,cancelDrag,dragging,dropZone,retarget} from './drag.js'
 import {PRESETS,waveform} from './art.js'
 import {icon} from '../icons.js'
 import {tip} from '../tooltip.js'
+import {bindFromEvent,bindLabel} from '../hotkeys.js'
 
 const BIG=96, FLOOR=56, FLOOR_SETUP=48, BAR=44, PAD=12, STRIP=52
 const NOTE_MS=6000, TAB_HOLD_MS=500, FLICK_MS=400, MOVING_MAX=25
@@ -70,26 +71,10 @@ function spoken(ms){
 }
 
 // ---------- keys ----------
-const MODS={ctrl:'Ctrl',alt:'Alt',shift:'Shift',meta:'Super'}
-const KEYS={Minus:'-',Equal:'=',BracketLeft:'[',BracketRight:']',Backslash:'\\',Semicolon:';',Quote:'’',Backquote:'`',Comma:',',Period:'.',Slash:'/',
-  ArrowUp:'Up',ArrowDown:'Down',ArrowLeft:'Left',ArrowRight:'Right',PageUp:'Page Up',PageDown:'Page Down',CapsLock:'Caps Lock',ScrollLock:'Scroll Lock',PrintScreen:'Print Screen',ContextMenu:'Menu',
-  NumpadAdd:'Num +',NumpadSubtract:'Num -',NumpadMultiply:'Num *',NumpadDivide:'Num /',NumpadDecimal:'Num .',NumpadEnter:'Num Enter',
-  ControlLeft:'Left Ctrl',ControlRight:'Right Ctrl',AltLeft:'Left Alt',AltRight:'Right Alt',ShiftLeft:'Left Shift',ShiftRight:'Right Shift',MetaLeft:'Left Super',MetaRight:'Right Super'}
-// "Num 9", "Ctrl+1", "Mouse 4".
-export function keyName(bind){
-  if(!bind) return ''
-  if(bind.type==='mouse') return `Mouse ${bind.button}`
-  const code=String(bind.code ?? '')
-  const key=KEYS[code] ?? code.replace(/^(Key|Digit)/,'').replace(/^Numpad/,'Num ')
-  return [...Object.keys(MODS).filter(m=>bind.mods?.includes(m)).map(m=>MODS[m]),key].join('+')
-}
-// A plain letter or digit also types.
-const typesToo=bind=>bind?.type==='key' && /^(Key|Digit)/.test(bind.code) && !bind.mods?.some(m=>m!=='shift')
-// The bind a recorder's event stands for, or null.
-export function bindOf(e){
-  if(e.type==='mousedown'){ const button={1:3,3:4,4:5}[e.button]; return button ? {type:'mouse',button} : null }
-  return e.code ? {type:'key',code:e.code,mods:[e.ctrlKey && 'ctrl',e.altKey && 'alt',e.shiftKey && 'shift',e.metaKey && 'meta'].filter(Boolean)} : null
-}
+const keyName=bind=>bind ? bindLabel(bind) : ''
+// Keys that also type something. The numpad is left out on purpose.
+const TYPES=/^(Key[A-Z]|Digit\d|Space|Enter|Tab|Backspace|Semicolon|Equal|Comma|Minus|Period|Slash|Backquote|BracketLeft|Backslash|BracketRight|Quote)$/
+const typesToo=bind=>bind?.type==='key' && TYPES.test(bind.code) && !bind.mods?.some(m=>m!=='shift')
 
 // ---------- sizes ----------
 // The largest square at which n of them, with their gaps, fit in `room`.
@@ -436,7 +421,8 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{}}){
     attr(btn,'aria-pressed',isOn===null ? null : String(isOn)); attr(btn,'aria-disabled',disabled ? 'true' : null)
     attr(btn,'aria-current',cls.includes('sel') ? 'true' : null)
     attr(btn,'aria-haspopup',!pad && !setup ? 'menu' : null)
-    hint(btn,tipText,tipMore)
+    // While it asks for a key, a tooltip would only cover its neighbours.
+    if(pad && recorder?.pad===pad.id) hint(btn,''); else hint(btn,tipText,tipMore)
   }
 
   // On air: one linear animation for the bar, and one shared clock for the times.
@@ -846,12 +832,17 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{}}){
     if(r.error) return void trouble(r)
     const got=r.value
     if(!got?.added) return
-    const n=got.added.length, no=got.refused?.length ?? 0, below=got.outOfSight ?? 0, one=got.added[0], extra=got.pictures ? ' '+PICTURES_ONE : ''
+    // here: sounds that already have a square on that tab. One of them alone
+    // gets its own sentence; otherwise they count as not added.
+    const here=got.here ?? [], alone=here.length===1 && !got.added.length && !got.refused?.length
+    if(alone) return note({icon:'info',info:true,words:`${soundName(here[0].sound)} is already on this tab.`,button:'Show',run:()=>{ const p=byId.get(here[0].pad); if(p) focusCell(p.col,p.row) }})
+    const refused=[...(got.refused ?? []),...here.map(x=>({name:soundName(x.sound),reason:'Already on this tab.'}))]
+    const n=got.added.length, no=refused.length, below=got.outOfSight ?? 0, one=got.added[0], extra=got.pictures ? ' '+PICTURES_ONE : ''
     if(!n && !no){ if(extra) note({icon:'image',words:PICTURES_ONE}); return }
     const start=!n ? '' : n>1 ? `Added ${n} sounds.` : got.replaced ? `Replaced ${got.replaced.sound ? soundName(got.replaced.sound) : listed().find(c=>c.id===got.replaced.action)?.name ?? 'a control'} with ${soundName(one.sound)}.` : `Added ${soundName(one.sound)}.`
     if(no){
-      const alone=!n && no===1
-      note({icon:'circle-alert',words:alone ? got.refused[0].reason : `${start} ${no===1 ? '1 wasn’t added.' : `${no} weren’t added.`}`.trim()+extra,...(alone ? {} : {button:'Show',run:()=>refusedPanel(got.refused)})})
+      const only=!n && no===1
+      note({icon:'circle-alert',words:only ? refused[0].reason : `${start} ${no===1 ? '1 wasn’t added.' : `${no} weren’t added.`}`.trim()+extra,...(only ? {} : {button:'Show',run:()=>refusedPanel(refused)})})
     }else if(below) note({icon:'circle-alert',info:true,words:`${start} ${below===1 ? '1 is' : `${below} are`} further down.${extra}`,button:'Show',run:()=>{
       const p=hidden().find(p=>got.added.some(a=>a.pad===p.id))
       if(p) focusCell(p.col,p.row)
@@ -1095,13 +1086,13 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{}}){
     if(e.repeat) return
     if(e.code==='Escape' && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) return stopRecording()
     if(MODIFIERS.test(e.code)){ recorder.pending??=e.code; return }
-    const bind=bindOf(e)
+    const bind=bindFromEvent(e)
     if(bind) void take(bind)
   }
   listen(window,'keydown',recordKey,true); listen(window,'keyup',recordKey,true)
   listen(window,'mousedown',e=>{
     if(recorder?.phase!=='listen') return
-    const bind=bindOf(e)
+    const bind=bindFromEvent(e)
     e.preventDefault(); e.stopImmediatePropagation()
     if(bind) void take(bind); else stopRecording()
   },true)
