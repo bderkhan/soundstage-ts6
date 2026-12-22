@@ -97,6 +97,10 @@ input.sbRange{display:block;flex:none;width:108px;height:16px;min-height:0;margi
 /* The name's ring goes around its whole row; play and plus have their own. */
 .sbLi:has(.sbLiMain:focus-visible),#settings .sbLi button:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:-2px}
 #settings .sbLi .sbLiMain:focus-visible{outline:none}
+/* What a control does, where its row shows only the name */
+.sbTip{inset:auto;margin:0;border:0}
+.sbTip:not(:popover-open){display:none}
+.sbTip .oa-kbd{font-size:12px}
 /* Pictures: four across */
 .sbPicList{flex:1;min-height:0;overflow-y:auto;margin:-2px;padding:2px;scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent}
 .sbPicList[hidden]{display:none}
@@ -255,6 +259,13 @@ dialog.sbAsk{width:min(400px,100vw - 32px);padding:20px 22px}
   .sbSq{width:72px;height:72px}
   .sbKeyField.is-compact{max-width:70%}
 }
+@media (max-width:1000px){
+  /* A control shows its whole name and nothing else (library.js has the
+     tooltip). The plus keeps its place, so the name never moves. */
+  #settings .sbLi:has(.sbTh.is-control) .sbLiMain{display:flex;align-items:center}
+  .sbLi:has(.sbTh.is-control) .sbLiMain>b{white-space:normal;overflow:visible}
+  .sbLi:has(.sbTh.is-control) :is(.sbLiMain>small,.sbKey){display:none}
+}
 @container sb-side (width<240px){
   #settings .sbFoot .oa-btn{padding-inline:8px}
   .sbFoot>span{gap:0}
@@ -276,8 +287,14 @@ dialog.sbAsk{width:min(400px,100vw - 32px);padding:20px 22px}
   .sbLi:has(.sbKey:not([hidden])) .sbLiMain>small:not(.is-attn){visibility:hidden}
   .sbLi:has(.sbLiMain>small.is-attn) .sbKey{display:none}
   #settings .sbLi .sbLiAdd{grid-area:auto;position:absolute;right:2px;top:9px;background:var(--oa-s4)}
-  /* What a control does: two short lines. */
-  .sbLi:has(.sbTh.is-control) .sbLiMain>small{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;font-stretch:75%;line-height:13px}
+  /* 64 px for the name: "Commander" is the longest word. */
+  .sbLi:has(.sbTh.is-control){grid-template-columns:28px minmax(0,1fr) 26px;gap:4px;padding-inline:4px 0}
+  .sbTh.is-control,#settings .sbLiPlay:has(.sbTh.is-control){width:28px;height:28px}
+  #settings .sbLi:has(.sbTh.is-control) .sbLiEnd{min-width:0}
+  .sbLi:has(.sbTh.is-control) .sbLiEnd{display:grid}
+  .sbLi:has(.sbTh.is-control) .sbLiMain>b{font-stretch:75%}
+  #settings .sbLi:has(.sbTh.is-control) .sbLiAdd{position:static;width:26px;background:none}
+  #settings .sbLi:has(.sbTh.is-control) .sbLiAdd:hover{background:var(--oa-s4)}
   .sbPicGrid{grid-template-columns:repeat(3,minmax(0,1fr))}
   /* Details: the deck beside it shows the square already. */
   .sbTop{grid-template-columns:minmax(0,1fr)}
