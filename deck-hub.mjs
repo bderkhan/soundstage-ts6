@@ -14,6 +14,8 @@ import {extname} from 'node:path'
 // there. Gestures are checked in the preloads; everything else is checked here.
 const APP_ONLY=new Set(['answer','live','migrate','delete'])
 // Controls that are held down (ui/deck/controls.js).
+// How long the page may take to report a release of its own.
+const PAGE_MS=150
 const HOLDS=new Set(['ptw','whisperSet'])
 const STRIP=new Set(['stopAll','unmute','undeafen','back','joinVoice'])
 const PICTURES=new Set(['.png','.jpg','.jpeg','.jfif','.webp','.gif','.svg'])
@@ -21,7 +23,7 @@ const SOUND=/^[0-9a-f]{16}$/, PAD=/^p[0-9a-f]{12}$/
 const no={error:'Unavailable'}
 
 export function installDeckHub({win,store,soundboard,art,deckWindow,hotkeys,recordPressed=()=>{},wayland=false}) {
-  let live=null, seq=0, holding=false
+  let live=null, seq=0, holding=false, holds=0
   const asks=new Map()
   const page=()=>!win.isDestroyed() && !win.webContents.isDestroyed() ? win.webContents : null
   // systemEdge: Windows 11 rounds and outlines the window itself.
@@ -58,7 +60,7 @@ export function installDeckHub({win,store,soundboard,art,deckWindow,hotkeys,reco
     // The app page has no click of its own to start a recording with. live is
     // set by the deck window's preload, on a trusted press only.
     if (fromWindow && arg.down && arg.live===true && target.pad?.action==='recToggle') recordPressed()
-    if (fromWindow && HOLDS.has(target.pad?.action ?? '')) holding=arg.down
+    if (fromWindow && HOLDS.has(target.pad?.action ?? '')) { holding=arg.down; if (arg.down) holds++ }
     const {forward:needed,...result}=await ask('press',{pad:arg.pad,...target,down:arg.down,forced:arg.cut===true})
     // A picker or a password: that needs the app itself.
     if (needed) {
@@ -69,12 +71,13 @@ export function installDeckHub({win,store,soundboard,art,deckWindow,hotkeys,reco
     return result
   }
   // Nothing is pressed in the deck window any more, whatever its page says.
-  // cut: it lost the focus with something still held. The whisper ends, and
-  // the room stays closed until a pause (whisper.js).
+  // Only the page knows which press ended, so it gets a moment to say that you
+  // let go. Without its word the end counts as a cut: the room stays closed
+  // until a pause (whisper.js). cut: another window took the focus.
   function windowReleased(cut=false) {
     if (!holding) return
-    holding=false
-    void ask('release',{forced:cut})
+    const mine=holds, end=()=>{ if (!holding || mine!==holds) return; holding=false; void ask('release',{forced:true}) }
+    if (cut) end(); else setTimeout(end,PAGE_MS)
   }
   // hotkeys.mjs: a bound sound or square, or 'open' for the opening key.
   // A square removed while its key is held still gets its release.

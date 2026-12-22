@@ -12,7 +12,7 @@ export const CONTROLS=Object.freeze([
   {id:'away',name:'Away',text:'Away',icon:'clock',line:'Sets or clears Away.'},
   {id:'sbStop',name:'Stop all',text:'Stop all',icon:'square',line:'Stops every sound.'},
   {id:'clip',name:'Clip That',text:'Clip That',icon:'history',line:'Saves the last moments.'},
-  {id:'clipKeep',name:'Keep clip',text:'Don’t post',icon:'hard-drive',line:'Doesn’t post the new clip.'},
+  {id:'clipKeep',name:'Keep clip',text:'Don’t post',icon:'hard-drive',line:'Keeps a hands-free clip off chat.'},
   {id:'aiToggle',name:'AI',text:'Pause AI',icon:'bot',line:'Pauses or plays your AI agents.'},
   {id:'recToggle',name:'Record',text:'Record',icon:'disc-3',line:'Starts or stops recording.'},
   {id:'recPause',name:'Pause recording',text:'Pause rec',icon:'pause',line:'Pauses or resumes recording.'},

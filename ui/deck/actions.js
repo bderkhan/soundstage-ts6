@@ -173,7 +173,7 @@ export function createDeckActions({engine,app}){
   // pointer, key or window does. whisper.js ends it itself on screen lock,
   // mute, deafen and disconnect.
   const held=new Map()
-  let touching=false
+  let touching=null       // the press in this page: its pointer id or key
   function letGo(which,forced=true){
     for(const [id,h] of [...held]) if(which(h,id)){
       held.delete(id)
@@ -183,18 +183,20 @@ export function createDeckActions({engine,app}){
   }
   function hold(id,key,what,byKey){
     if(held.has(id)) return
-    held.set(id,{key,what,from:byKey ? 'key' : touching ? 'page' : 'window'})
+    held.set(id,{key,what,from:byKey ? 'key' : touching!==null ? 'page' : 'window',by:touching})
     whisper.hold('deck',true,key)
   }
   whisper.onhold(()=>{ if(!whisper.held) held.clear(); changed() })
   // A square in this page (Settings, the docked column): its pointer or key is
   // this window's, whatever happened to the square meanwhile.
   const fromPage=h=>h.from==='page', presses=e=>e.key===' ' || e.key==='Enter'
-  const down=()=>{ touching=true }, up=()=>{ touching=false; letGo(fromPage,false) }, away=()=>{ touching=false; letGo(fromPage) }
-  addEventListener('pointerdown',down,true)
-  addEventListener('keydown',e=>{ if(presses(e)) down() },true)
-  for(const type of ['pointerup','pointercancel']) addEventListener(type,up,true)
-  addEventListener('keyup',e=>{ if(presses(e)) up() },true)
+  // Only the press that started a hold ends it here, not another button or key.
+  const up=(by,forced=false)=>{ if(touching===by) touching=null; letGo(h=>fromPage(h) && h.by===by,forced) }, away=()=>{ touching=null; letGo(fromPage) }
+  addEventListener('pointerdown',e=>{ touching=e.pointerId },true)
+  addEventListener('keydown',e=>{ if(presses(e) && !e.repeat) touching=e.key },true)
+  addEventListener('pointerup',e=>up(e.pointerId),true)
+  addEventListener('pointercancel',e=>up(e.pointerId,true),true)
+  addEventListener('keyup',e=>{ if(presses(e)) up(e.key) },true)
   addEventListener('blur',away)
   document.addEventListener('visibilitychange',()=>{ if(document.hidden) away() })
 

@@ -1046,12 +1046,12 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
     if(pressed.hold) void sent(pad.id,true).then(r=>answered(pad,r))
     repaint(pad.id)
   }
-  // cut: it ended without letting go, so what is still being said must not
-  // reach the room.
-  function release(cut=false){
+  // own: the press itself was let go. Any other end (a menu, a second press,
+  // another window) is a cut: what is still being said must not reach the room.
+  function release(own=false){
     const was=pressed
     pressed=null
-    if(was?.hold) void sent(was.pad,false,cut)
+    if(was?.hold) void sent(was.pad,false,!own)
     if(was?.pad) repaint(was.pad)
     return was
   }
@@ -1091,7 +1091,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
   // On the window: the release counts wherever the pointer or the square is.
   listen(window,'pointerup',e=>{
     if(!pressed || pressed.pointer!==e.pointerId) return
-    const was=release(), cell=was.cell ?? was.empty
+    const was=release(true), cell=was.cell ?? was.empty
     if(was.hold) return tooShort(was)
     const onIt=cell.btn.contains(document.elementFromPoint(e.clientX,e.clientY))
     if(was.empty){ if(onIt) use(null,cell); return }
@@ -1100,9 +1100,9 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
     const pad=anyPad(was.pad)
     if(pad && (onIt || !column)) use(pad,cellOfPad(pad.id) ?? cell,true)
   },true)
-  listen(window,'pointercancel',e=>{ if(pressed?.pointer===e.pointerId) release(true) },true)
-  listen(window,'blur',e=>{ if(e.target!==window) return; release(true); if(recorder?.phase==='listen') stopRecording(); closeLayers(false) })
-  listen(document,'visibilitychange',()=>{ if(document.hidden) release(true); moves() })
+  listen(window,'pointercancel',e=>{ if(pressed?.pointer===e.pointerId) release() },true)
+  listen(window,'blur',e=>{ if(e.target!==window) return; release(); if(recorder?.phase==='listen') stopRecording(); closeLayers(false) })
+  listen(document,'visibilitychange',()=>{ if(document.hidden) release(); moves() })
   // Screen readers click without a pointer or a key.
   listen(view,'click',e=>{ const cell=cellOf(e.target); if(cell && e.detail===0){ moveOn(); if(!recorder) use(cell.pad,cell) } })
   listen(view,'dragstart',e=>e.preventDefault())
@@ -1312,7 +1312,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
     }else done=false
     if(done){ e.preventDefault(); e.stopPropagation() }
   })
-  listen(window,'keyup',e=>{ if(pressed?.key && pressed.key===e.key){ e.preventDefault(); const was=release(); if(was.hold) tooShort(was) } },true)
+  listen(window,'keyup',e=>{ if(pressed?.key && pressed.key===e.key){ e.preventDefault(); const was=release(true); if(was.hold) tooShort(was) } },true)
   listen(root,'focusin',e=>{ const cell=cellOf(e.target); if(cell && !pressed){ at={col:cell.col,row:cell.row}; rove() } })
   // Opening the deck window puts the keyboard on the last square used.
   const takeFocus=()=>{ if(deck && (!document.activeElement || document.activeElement===document.body)) home()?.btn.focus({focusVisible:false}) }
@@ -1561,13 +1561,13 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
       if(selected?.pad && !byId.has(selected.pad)){ const gone=!anyPad(selected.pad); selected=null; if(gone) onselect(null) }
       if(selected?.cell && byCell.has(cellKey(selected.cell.col,selected.cell.row))) selected=null
       if(recorder && !anyPad(recorder.pad)) stopRecording()
-      if(pressed?.hold && !anyPad(pressed.pad)) release(true)
+      if(pressed?.hold && !anyPad(pressed.pad)) release()
     }
     if(changed.live) hear()
     if(asked.size && (changed.keys || changed.live || changed.deck)) keyAnswers()
     if(changed.window){
       closing=false
-      if(windowed && win.mode==='closed'){ closeLayers(false); release(true); stopRecording(); asked.clear() }
+      if(windowed && win.mode==='closed'){ closeLayers(false); release(); stopRecording(); asked.clear() }
     }
     if(windowed && changed.window && !!win.sizing!==!!stretch) windowResized(); else draw()
     if(changed.deck) retarget()
@@ -1596,7 +1596,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
     get tab(){ return tab()?.id ?? null },
     destroy(){
       if(destroyed) return
-      cancelDrag(); closeLayers(false); release(true); stopRecording(); editing=null; busy()
+      cancelDrag(); closeLayers(false); release(); stopRecording(); editing=null; busy()
       destroyed=true
       for(const fn of off) fn()
       for(const t of later) clearTimeout(t)
