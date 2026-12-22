@@ -159,7 +159,9 @@ export const activity = () => ({...totals})
 // and has the worker press it. fn(true) then runs inside the hotkey's handler,
 // where showing and focusing a window works. fn(false): not possible, or not
 // yet; fn(true) may still follow. Elsewhere fn(true) runs at once.
-const SPARE = [24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13].map(n => 'F' + n)
+// F22 first: Chromium borrows the same one for this. Last the ones most likely
+// in use: F24 (touchpad switch), F23 (Copilot key), F13 (first on macro keys).
+const SPARE = [22, 21, 20, 19, 18, 17, 16, 15, 14, 24, 23, 13].map(n => 'F' + n)
 const SPARE_MS = 150, SPARE_LATE_MS = 1000
 // A hotkey needs the exact modifiers, and those of the opening key may still be down.
 const ANY_MODS = Array.from({length: 16}, (_, i) => ['Control', 'Alt', 'Shift', 'Super'].filter((_, bit) => i & 1 << bit))
@@ -416,7 +418,7 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
     return new Set([...Object.values(config.binds), d.open, ...d.list.map(k => k.bind)].map(b => b?.code).concat(config.app.ptt, config.app.ptw))
   }
   function spareKey(fn) {
-    if (coming) { coming.fns.push(fn); if (coming.late) fn(false); return }
+    if (coming) { coming.fns.push(fn); if (coming.late) { pressHere(coming.code); fn(false) } return }
     const proc = worker
     if (!proc || !workerReady) return fn(false)
     // Never a key someone set here, so our own hook drops it like any other
@@ -438,8 +440,8 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
       return all
     })
     if (!key) return fn(false)
-    coming = me
-    me.timer = setTimeout(() => { me.late = true; pressHere(KEYCODES[key]); run(false); if (coming === me) me.timer = setTimeout(end, SPARE_LATE_MS) }, SPARE_MS)
+    coming = me; me.code = KEYCODES[key]
+    me.timer = setTimeout(() => { me.late = true; pressHere(me.code); run(false); if (coming === me) me.timer = setTimeout(end, SPARE_LATE_MS) }, SPARE_MS)
     // Let go only after the window is in front, so the release doesn't reach the game.
     post(true)
   }

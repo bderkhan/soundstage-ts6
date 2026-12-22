@@ -1,5 +1,5 @@
 // Ways for a Windows pop-up to leave: which window is active afterwards? (Wine and real Windows)
-const {app,BrowserWindow,globalShortcut}=require('electron'),fs=require('fs'),path=require('path'),os=require('os'),{spawn}=require('child_process')
+const {app,BaseWindow,BrowserWindow,globalShortcut}=require('electron'),fs=require('fs'),path=require('path'),os=require('os'),{spawn}=require('child_process')
 const txt=process.env.OUT.replace(/json$/,'txt'); const say=s=>{console.log(s);fs.appendFileSync(txt,s+'\n')}
 for(const f of [txt,process.env.OUT]) fs.rmSync(f,{force:true})
 app.setPath('userData',fs.mkdtempSync(path.join(os.tmpdir(),'leave-'))); app.on('window-all-closed',()=>{})
@@ -19,11 +19,9 @@ const ways={
   lowMinHide:w=>{w.setOpacity(0);w.setAlwaysOnTop(false);w.minimize();w.hide()},
   noFocusHide:w=>{w.setOpacity(0);w.setFocusable(false);w.hide();w.setFocusable(true)},
   destroy:w=>w.destroy(),
-  giveBack:w=>{w.setOpacity(0);w.minimize();const still=w.isFocused();let layer=false
-    if(still){w.restore();w.setAlwaysOnTop(false);w.blur()
-      if(BrowserWindow.getFocusedWindow()){ layer=true; w.setAlwaysOnTop(true,'screen-saver'); w.focus()
-        for(const x of BrowserWindow.getAllWindows()) if(x!==w&&x.isVisible()&&x.isAlwaysOnTop()) x.moveTop(); w.blur() }}
-    w.hide();return layer?'through the top layer':still?'by blur':'by minimise'}, // as in deck-window.mjs,
+  giveBack:w=>{const {x,y}=w.getBounds();w.setOpacity(0);if(!w.isFocused()){w.hide();return 'only hidden'}
+    const last=new BaseWindow({x,y,width:1,height:1,show:false,frame:false,resizable:false,skipTaskbar:true,alwaysOnTop:true,opacity:0})
+    last.setAlwaysOnTop(true,'screen-saver');last.show();last.focus();for(const o of BrowserWindow.getAllWindows()) if(o!==w&&o.isVisible()&&o.isAlwaysOnTop()) o.moveTop();w.hide();last.destroy()}, // as in deck-window.mjs
 }
 app.whenReady().then(async()=>{
   const log=path.join(os.tmpdir(),'leave-game.log'); fs.rmSync(log,{force:true})

@@ -142,10 +142,10 @@ async function install() {
     }
   }
   const first = !hub
-  // Push to talk sits on the first key the engine would borrow: it must take another one.
+  // Push to talk sits on the first key the engine would borrow (F22): it must take another one.
   if (first) {
     engine = modules[2].installHotkeys({win, isLive: () => live, deck: {keys: () => deck.keys(), find: id => deck.find(id), press: (id, down, forced) => { if (id === 'open') openKey.push([down ? 'down' : forced ? 'up (forced)' : 'up', Date.now()]); return hub.key(id, down, forced) }}})
-    await engine.handle(null, 'config', {global: true, binds: {ptt: {type: 'key', code: 'F24', mods: []}}})
+    await engine.handle(null, 'config', {global: true, binds: {ptt: {type: 'key', code: 'F22', mods: []}}})
   }
   deckWindow = modules[0].installDeckWindow({win, userData: DATA, deck, isLive: () => live, onChange: () => hub?.windowChanged()})
   if (first) hub = modules[1].installDeckHub({win, store: deck, soundboard: {onchange() {}, lib: async () => ({})}, art: {sweep() {}},
@@ -155,7 +155,7 @@ const deckBW = () => BrowserWindow.getAllWindows().find(w => w.getTitle() === 'S
 const page = code => deckBW().webContents.executeJavaScript(code)
 const inDeck = async () => !!deckBW()?.isVisible() && await io.active() === 'Sound Deck'
 const focused = () => until(inDeck)
-let openedAt = 0
+let openedAt = 0, crashedAt = 0
 const wayland = process.env.FAKE_WAYLAND === '1'
 if (wayland) process.env.XDG_SESSION_TYPE = 'wayland'
 // The hook only listens, so the game sees the press that opens the deck.
@@ -235,7 +235,7 @@ const cases = {
   // Windows: what happens where the borrowed hotkey can't work.
   async odd() {
     if (!WIN) return
-    const F = Array.from({length: 11}, (_, i) => 'F' + (i + 13))
+    const F = Array.from({length: 12}, (_, i) => 'F' + (i + 13)).filter(k => k !== 'F22')
     for (const k of F) globalShortcut.register(k, () => {})
     const t = Date.now(); await tap(); const shown = await until(() => deckBW()?.isVisible(), 1500), ms = Date.now() - t
     ok('every spare key taken by someone else: the pop-up still opens', shown && ms < 700, {ms, front: await io.active()})
@@ -356,7 +356,7 @@ const cases = {
     ok('works with the app in the tray', played.length - n === 1 && !win.isVisible() && await inGame())
   },
   async crash() {
-    await openByKey()
+    await openByKey(); crashedAt = Date.now()
     deckBW().webContents.forcefullyCrashRenderer(); await until(() => deckWindow.state().mode === 'closed')
     ok('page crash: pop-up gone, game active', await until(inGame) && await gone())
     await sleep(600); const n = played.length
@@ -389,6 +389,12 @@ const cases = {
     await deckWindow.to('closed'); await calm()
   },
   async drag() {
+    // Off, Windows draws only an outline until the edge is let go: no change to see on the way.
+    const was = WIN ? await windowsInput('content 1') : ''
+    if (WIN) note('show window contents while dragging: before, for this check', was)
+    try { await cases.edges() } finally { if (was[0] === '0') await windowsInput('content 0') }
+  },
+  async edges() {
     await openByKey(); await page('port.window("pin")')
     const w = deckBW(), pull = async (from, by) => {
       if (!await inDeck()) { await tap(); await focused() } // one drag that misses must not spoil the next
@@ -412,7 +418,7 @@ const cases = {
       note('edge border', edge)
     }
     let r = await pull('right', [170, 0])
-    ok('right edge +170 px: two more columns, whole squares', r.grid.cols === 7 && r.grid.rows === 3 && r.b.width === 744 && r.b.x === start.x && r.during.sizing && r.during.k === 96, r)
+    ok('right edge +170 px: two more columns, whole squares', r.grid.cols === 7 && r.grid.rows === 3 && r.b.width === 744 && r.b.x === start.x && r.during.sizing && r.during.w > start.width && r.during.k === 96, r)
     r = await pull('left', [60, 0])
     ok('left edge -60 px: one column less, right edge stays', r.grid.cols === 6 && r.b.width === 640 && Math.abs(r.b.x + r.b.width - start.x - 744) <= 1, r)
     r = await pull('corner', [30, 130])
@@ -454,6 +460,8 @@ const cases = {
     ok('the key brings the mouse to the pop-out', await focused())
     const t = Date.now(); await tap()
     ok('and the next tap hands it back to the game', await until(inGame, 1500) && w.isVisible(), {active: await io.active(), leaked: leaks(t)})
+    // Two within a minute would close it: the pop-up's crash above doesn't count here.
+    await sleep(Math.max(0, crashedAt + 61000 - Date.now()))
     w.webContents.forcefullyCrashRenderer(); await sleep(1500)
     const m = played.length; if (!await inDeck()) await tap(); await focused(); await over(2); await io.click(); await sleep(300)
     ok('page crash: the pop-out loads again', deckBW() === w && played.length - m === 1 && deckWindow.state().mode === 'popout')
@@ -531,8 +539,8 @@ const cases = {
   },
   async end() {
     await openByKey(); deckWindow.close(); await sleep(300)
-    // F23: F24 is push to talk here. The others in the log are the probe's own.
-    const keysSeen = [...new Set(log().filter(x => spare(x) && x.v === 0x86).map(x => `${x.k}:${x.v}`))]
+    // F21: F22 is push to talk here. The others in the log are the probe's own.
+    const keysSeen = [...new Set(log().filter(x => spare(x) && x.v === 0x84).map(x => `${x.k}:${x.v}`))]
     note('the borrowed key as the game saw it', keysSeen)
     ok('the borrowed key never reached the game as a press, and never set off a key of ours', !keysSeen.some(x => /^keydown/.test(x)) && !hotkeyEvents.length, {keysSeen, hotkeyEvents})
     ok('closing the app closes the deck, and nothing makes it again', !deckBW() && (deckWindow.sync(), deckWindow.key(true), await sleep(300), !deckBW()))
@@ -554,7 +562,7 @@ app.whenReady().then(async () => {
     const overlay = new BrowserWindow({x: 10, y: 10, width: 200, height: 60, show: false, frame: false, focusable: false, alwaysOnTop: true, skipTaskbar: true, title: 'OVL'})
     overlay.setIgnoreMouseEvents(true); overlay.showInactive(); overlay.setAlwaysOnTop(true, 'screen-saver'); await sleep(200)
     for (const [name, run] of Object.entries(cases)) {
-      if (only.length ? !only.includes(name) : name === 'keyboard') continue
+      if (only.length ? !only.includes(name) : /^(keyboard|edges)$/.test(name)) continue
       say('--', name)
       try { await run() } catch (e) { ok(`${name} ran to the end`, false, String(e?.stack ?? e)) }
       await Promise.all(whys.splice(0))
