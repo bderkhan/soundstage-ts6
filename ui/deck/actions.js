@@ -19,13 +19,17 @@ import {input} from '../voice.js'
 import {setAction} from '../whisper-sets.js'
 import {CONTROLS} from './controls.js'
 
-const CONNECT='Connect to a server first.', JOIN='Join voice first.', NOT_ALLOWED='This server doesn’t let you do that.'
+const CONNECT='Connect to a server first.', JOIN='Join voice first.', NOT_ALLOWED='This server doesn’t let you do that.', SWITCHING='Your microphone is still switching. Try again.'
 const CLIP_OFF='Clip That is off. Press to turn it on. This may open Soundstage.'
 // The engine's reasons as the deck names them.
 const REASON={talkPower:'talkpower',micOff:'starting'}
 // Moving the mouse ends Auto-Away by itself. A press on "You're away" this
 // soon after belongs to that return and doesn't set Away again (ui/idle.js).
 const RETURN_MS=1500
+// Pressed this soon after you were muted, Mute was still offering to mute.
+const JUST_MUTED_MS=300
+// How long Deafen waits for the microphone to finish switching.
+const BUSY_MS=3000
 // How long a channel press waits to see whether the app asks for a password.
 const ASK_MS=3000
 const HOLDS=new Set(CONTROLS.filter(c=>c.hold).map(c=>c.id)), CHOICES=new Set(CONTROLS.filter(c=>c.choice).map(c=>c.id))
@@ -36,7 +40,7 @@ export function createDeckActions({engine,app}){
   const {$,api,whisper,clipThat,recorder,userPop}=app
   const watchers=new Set()
   let deck=null, lib={}, windowMode='closed', tab=null, ai={agents:[],live:[]}, aiAsked=false, aiTimer=0
-  let sent='', queued=false, connected=false, autoAway=false, returned=-Infinity
+  let sent='', queued=false, connected=false, autoAway=false, returned=-Infinity, muted=true, mutedAt=-Infinity
   const me=()=>{ const s=app.state(); return s?.people.find(p=>p.id===s.self) }
   const pads=()=>deck?.tabs.flatMap(t=>t.pads) ?? []
 
@@ -129,6 +133,7 @@ export function createDeckActions({engine,app}){
     const server=app.server()?.key
     if(!app.state() || !server || !whisper.sets.ready) return {error:CONNECT}
     const set=whisper.sets.list.find(x=>x.id===args?.set)
+    if(!set && args?.server===server && !whisper.sets.list.length) return {error:'Make a whisper set first, in Keybinds.'}
     return set ? {set} : {error:args?.server!==server ? 'That whisper set is on another server.' : 'That whisper set is gone. Pick another in its details.'}
   }
 
@@ -147,6 +152,9 @@ export function createDeckActions({engine,app}){
     const away=me(), auto=!!away?.isAway && away.awayMessage===AWAY_MESSAGE
     if(autoAway && !away?.isAway) returned=performance.now()
     autoAway=auto
+    const quiet=app.voice()?.muted!==false
+    if(quiet && !muted) mutedAt=performance.now()
+    muted=quiet
     // The end of a wait between sounds is no news: views count it down.
     const {cooldownUntil,...value}=live(), now=JSON.stringify(value)
     if(now===sent) return
@@ -190,14 +198,25 @@ export function createDeckActions({engine,app}){
   const done={value:true}, refuse=why=>({refused:'disabled',...(why ? {why} : {})})
   const act={
     // As #mic does: a press while an unmute is on its way cancels it, and one
-    // with the microphone lost says so in the app.
+    // with the microphone lost says so in the app. It never unmutes someone
+    // who pressed Mute just as a key or the app muted them.
     mute(){
-      if($('mic').disabled) return refuse()
+      if($('mic').disabled) return {error:SWITCHING}
+      if(app.voice()?.muted && performance.now()-mutedAt<JUST_MUTED_MS) return done
       const why=app.voice()?.muted ? lostMic() : ''
       $('mic').click()
       return why ? refuse(why) : done
     },
-    deafen(){ if($('ears').disabled) return refuse(); $('ears').click(); return done },
+    // The app's button is off while the microphone switches. The press counts:
+    // it waits, unless something else did it meanwhile.
+    async deafen(){
+      const v=app.voice(), was=v?.deaf, end=performance.now()+BUSY_MS
+      while($('ears').disabled && performance.now()<end) await new Promise(r=>setTimeout(r,30))
+      if(app.voice()!==v || v?.deaf!==was) return done
+      if($('ears').disabled) return {error:SWITCHING}
+      $('ears').click()
+      return done
+    },
     away(){ if(me()?.isAway || performance.now()-returned>RETURN_MS) void userPop.setAway(!me()?.isAway,''); return done },
     sbStop(){ void engine.stopAll(); return done },
     // forward: the app is needed in front, for its game or screen picker.
