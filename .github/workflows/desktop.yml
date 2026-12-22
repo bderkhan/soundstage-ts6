@@ -159,3 +159,24 @@ jobs:
           xvfb-run -a -s "-screen 0 1280x800x24 -nolisten tcp" node scripts/smoke.cjs --app=/usr/bin/soundstage-ts6 --password-store=basic
           sudo apt-get remove -y soundstage-ts6
           test ! -e /usr/lib/soundstage-ts6 && test ! -e /usr/bin/soundstage-ts6
+      # The deck takes the mouse and keyboard from a game and gives them back.
+      # Last, and also after a failure above, so one run answers everything.
+      - name: Deck window over a stand-in game
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        timeout-minutes: 12
+        shell: pwsh
+        run: |
+          $env:GAME = "$env:RUNNER_TEMP\deck-game.exe"
+          gcc -std=c11 -O2 -municode -static -s -mwindows -DUNICODE -o $env:GAME scripts/deck-window/deck-game.c -lgdi32
+          if ($LASTEXITCODE -ne 0) { throw 'deck-game did not build' }
+          $env:TREE = "$env:GITHUB_WORKSPACE"
+          $env:OUT = "$env:RUNNER_TEMP\deck-window.json"
+          $p = Start-Process node_modules\electron\dist\electron.exe -ArgumentList 'scripts/deck-window/deck-focus.cjs' -PassThru -Wait
+          Get-Content "$env:RUNNER_TEMP\deck-window.txt"
+          if ($p.ExitCode -ne 0) {
+            # Which way of leaving hands the game its focus on this Windows.
+            $env:OUT = "$env:RUNNER_TEMP\deck-leave.json"
+            Start-Process node_modules\electron\dist\electron.exe -ArgumentList 'scripts/deck-window/leave-probe.cjs' -Wait
+            Get-Content "$env:RUNNER_TEMP\deck-leave.txt"
+            throw 'Deck window check failed'
+          }
