@@ -21,7 +21,7 @@ import {desktopPrefs} from './tray-hotkeys.js'
 import {createSoundboardEngine} from './soundboard-engine.js'
 import {createDeckView} from './deck/view.js'
 import {createSetup,keyField,keybindKey,keybindsOn,setKeybindKey,movedNote} from './deck/setup.js'
-import {h,svg,btn,seg,setText,setAttr,count} from './deck/library.js'
+import {h,svg,btn,seg,setText,setAttr,count,leftOut} from './deck/library.js'
 
 const SHORTCUT='Ctrl+Shift+B'
 function size(bytes){
@@ -156,8 +156,9 @@ export function createSoundboard({api=window.stage,$=id=>document.getElementById
     if(!files(e) || e.defaultPrevented) return
     e.preventDefault(); e.stopPropagation()
     void port.drop({tab:view?.tab ?? null}).then(r=>{
-      const bad=r?.value?.refused ?? []
+      const nameOf=id=>port.state.lib[id]?.name ?? 'Sound', {here,list:bad}=leftOut(r?.value ?? {},nameOf)
       if(r?.error) warn(r.error)
+      else if(here) warn(`${nameOf(here.sound)} is already on this tab.`)
       else if(bad.length) warn(`${bad.length===1 ? `${bad[0].name} wasn’t added.` : `${bad.length} sounds weren’t added. ${bad[0].name}:`} ${bad[0].reason}`)
       else if(r?.value?.pictures) warn('Drop pictures one at a time, on a sound.')
     })

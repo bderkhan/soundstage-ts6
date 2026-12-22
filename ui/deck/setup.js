@@ -14,7 +14,7 @@
 import {hotkeys,bindFromEvent} from '../hotkeys.js'
 import {desktopPrefs} from '../tray-hotkeys.js'
 import {createDeckView} from './view.js'
-import {h,svg,btn,seg,setText,setAttr,arrange,clock,keyLabel,createPictures,pictureGrid,builtIn,createLibrary} from './library.js'
+import {h,svg,btn,seg,setText,setAttr,arrange,clock,leftOut,keyLabel,createPictures,pictureGrid,builtIn,createLibrary} from './library.js'
 
 const COLORS={id1:'Peach',id2:'Sky',id3:'Lilac',id4:'Aqua',id5:'Rose',id6:'Bone'}
 const FIVE=['airhorn','party','skull','crown','bolt']
@@ -354,7 +354,15 @@ export function createSetup({slot,head,api,port,engine,controls=()=>[],addButton
   }
   const choices=control=>control?.choice ? control.choices?.() ?? [] : []
   const firstArgs=control=>choices(control)[0]?.args
-  const show=test=>{ const p=squareOf(test); if(p) view?.select(p.id) }
+  // Selects a square, scrolls to it and focuses it. Details of another sound
+  // would no longer match the selection.
+  function show(test){
+    const p=squareOf(test)
+    if(!p) return
+    if(panel) back({focus:false})
+    dropTarget(); mark(p.id)
+    deckHost.querySelector('[aria-current=true]')?.focus()
+  }
 
   // ---------- sounds from the PC ----------
   async function bring(request){
@@ -362,9 +370,10 @@ export function createSetup({slot,head,api,port,engine,controls=()=>[],addButton
     const r=await request.catch(()=>({error:'Couldn’t add those sounds. Try again.'}))
     adding--; paintAdd()
     if(r?.error) return say({text:r.error,tone:'attn'})
-    const {added=[],refused=[],outOfSight=0,pictures:pics=0}=r?.value ?? {}
+    const {added=[],outOfSight=0,pictures:pics=0}=r?.value ?? {}, {here,list:refused}=leftOut(r?.value ?? {},nameOf)
     const text=added.length===1 ? `Added ${nameOf(added[0].sound)}.` : added.length ? `Added ${added.length} sounds.` : ''
     if(refused.length) return say({text:[text,`${refused.length===1 ? added.length ? '1 wasn’t' : `${refused[0].name} wasn’t` : `${refused.length} weren’t`} added.`].filter(Boolean).join(' '),tone:'attn',act:'Show',run:()=>openRefused(refused),ms:12000})
+    if(here) return say({text:[`${nameOf(here.sound)} is already on this tab.`,pics && 'Drop pictures one at a time, on a sound.'].filter(Boolean).join(' '),act:'Show',run:()=>show(p=>p.id===here.pad)})
     if(pics) return say({text:[text,'Drop pictures one at a time, on a sound.'].filter(Boolean).join(' '),tone:'attn'})
     if(outOfSight){ const last=added.at(-1); return say({text:`${text} ${outOfSight===1 ? added.length===1 ? 'It’s' : '1 is' : `${outOfSight} are`} further down.`,act:'Show',run:()=>show(p=>p.id===last.pad)}) }
     if(added.length) say({text,undo:deck()?.rev ?? null})

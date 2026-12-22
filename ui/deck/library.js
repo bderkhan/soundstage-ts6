@@ -82,6 +82,13 @@ export function spoken(ms){
   return [m && n(m,'minute'),(s%60 || !m) && n(s%60,'second')].filter(Boolean).join(' ')
 }
 export const count=(n,word)=>`${n} ${word}${n===1?'':'s'}`
+// What an import or drop left out. here: sounds that already have a square on
+// that tab. One of them alone gets its own sentence; otherwise they count as
+// not added, like the refused ones.
+export function leftOut({added=[],refused=[],here=[]},nameOf){
+  if(here.length===1 && !added.length && !refused.length) return {here:here[0],list:[]}
+  return {here:null,list:[...refused,...here.map(x=>({name:nameOf(x.sound),reason:'Already on this tab.'}))]}
+}
 // Search ignores capitals and accents.
 export const fold=text=>String(text ?? '').normalize('NFD').replace(/\p{M}+/gu,'').toLowerCase().replace(/\s+/g,' ').trim()
 export const keyLabel=bind=>bind ? bindLabel(bind) : ''
