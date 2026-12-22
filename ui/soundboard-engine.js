@@ -38,6 +38,7 @@ import {limit, LIMIT_RANGE} from './noise-filter.js'
 import {hotkeys} from './hotkeys.js'
 import {output} from './output.js'
 import {LoudnessMeter, gainFor} from './loudness.js'
+import {PEAKS, barsOf} from './sound-measure.js'
 
 export const STORE='soundstage.soundboard.v1'
 export const DEFAULTS=Object.freeze({broadcast:70, monitor:50, cooldownMs:1000, maxOverlap:2, autoLevel:true})
@@ -45,8 +46,6 @@ export const COOLDOWNS=Object.freeze([0,1000,3000,5000])
 export const SHORT_MS=60000
 export const CACHE_BYTES=96*1024*1024
 export const RAMP_MS=15
-// Bars in a sound's stored waveform.
-export const PEAKS=22
 // In the order they are shown when several apply (Design's words).
 export const REASONS=Object.freeze({
   deafened:'Deafened. Sounds are paused.',
@@ -90,59 +89,25 @@ function limiterCurve(){
   return curve
 }
 const wait=ms=>new Promise(r=>setTimeout(r,ms))
-// Between slices of measuring: voice frames and everything else go first.
-const rest=()=>globalThis.scheduler?.postTask ? scheduler.postTask(()=>{},{priority:'background'}) : wait(0)
-const SLICE=24000
-// Mean squares in time order -> 22 bars, the loudest one 100.
-function barsOf(energy){
-  const n=energy.length, bars=[]
-  for(let b=0;b<PEAKS;b++){
-    const from=Math.min(Math.floor(b*n/PEAKS),Math.max(0,n-1)), to=Math.max(from+1,Math.floor((b+1)*n/PEAKS))
-    let sum=0, count=0
-    for(let i=from;i<to && i<n;i++){ sum+=energy[i]; count++ }
-    bars.push(count ? Math.sqrt(sum/count) : 0)
+// Between sounds decoded ahead of time: everything else goes first.
+const rest=()=>scheduler.postTask(()=>{},{priority:'background'})
+// The worker that measures new sounds (sound-measure-worker.js). It goes away
+// when it has had nothing to do for a while.
+let measurer=null, measurerIdle=0, jobs=new Map(), job=0
+function measureIn(message,transfer=[]){
+  clearTimeout(measurerIdle)
+  if(!measurer){
+    const worker=measurer=new Worker(new URL('./sound-measure-worker.js',import.meta.url),{type:'module',name:'Sound measuring'})
+    const answer=(id,value)=>{ const done=jobs.get(id); jobs.delete(id); done?.(value); if(!jobs.size) measurerIdle=setTimeout(close,5000) }
+    const close=()=>{ worker.terminate(); if(measurer===worker) measurer=null }
+    worker.onmessage=({data})=>answer(data.id,data.value)
+    // It could not start or died: nothing waits for it.
+    worker.onerror=()=>{ close(); for(const id of [...jobs.keys()]) answer(id,null) }
   }
-  const top=Math.max(...bars)
-  return bars.map(v=>top>0 ? Math.round(v/top*100) : 0)
+  return new Promise(resolve=>{ jobs.set(++job,resolve); measurer.postMessage({id:job,...message},transfer) })
 }
-// Loudness, peak and waveform of a decoded mono sound, in short slices.
-async function measure(buffer){
-  const data=buffer.getChannelData(0), meter=new LoudnessMeter(buffer.sampleRate), hop=Math.max(1,Math.ceil(data.length/(PEAKS*8))), energy=[]
-  let acc=0, n=0
-  for(let at=0;at<data.length;at+=SLICE){
-    const part=data.subarray(at,at+SLICE)
-    meter.push(part)
-    for(let i=0;i<part.length;i++){ acc+=part[i]*part[i]; if(++n===hop){ energy.push(acc/hop); acc=0; n=0 } }
-    if(at%(SLICE*8)===0) await rest()
-  }
-  if(n) energy.push(acc/n)
-  const {lufs,peak}=meter.result()
-  return {lufs, peak, peaks:barsOf(energy)}
-}
-// The same for a long sound, decoded piece by piece and never held whole.
-// null when this decoder can't read it (measureLong then listens to it).
-async function measureStream(blob){
-  const MB=await import('./vendor/mediabunny/mediabunny.min.mjs')
-  const input=new MB.Input({source:new MB.BlobSource(blob),formats:MB.ALL_FORMATS})
-  try {
-    const track=await input.getPrimaryAudioTrack()
-    if(!track || !await track.canDecode()) return null
-    let meter=null, energy=[], acc=0, n=0, hop=0, worked=performance.now()
-    for await (const piece of new MB.AudioSampleSink(track).samples()){
-      const mono=new Float32Array(piece.numberOfFrames), plane=new Float32Array(piece.numberOfFrames), channels=piece.numberOfChannels
-      for(let c=0;c<channels;c++){ piece.copyTo(plane,{planeIndex:c,format:'f32-planar'}); for(let i=0;i<mono.length;i++) mono[i]+=plane[i]/channels }
-      if(!meter){ meter=new LoudnessMeter(piece.sampleRate); hop=meter.hop }
-      piece.close()
-      meter.push(mono)
-      for(let i=0;i<mono.length;i++){ acc+=mono[i]*mono[i]; if(++n===hop){ energy.push(acc/hop); acc=0; n=0 } }
-      if(performance.now()-worked>4){ await rest(); worked=performance.now() }
-    }
-    if(!meter) return null
-    if(n) energy.push(acc/n)
-    const {lufs,peak}=meter.result()
-    return {lufs, peak, peaks:barsOf(energy)}
-  } finally { input.dispose?.() }
-}
+const measure=buffer=>{ const samples=buffer.getChannelData(0).slice(); return measureIn({samples,rate:buffer.sampleRate},[samples.buffer]) }
+const NOT_MEASURED={lufs:null,peak:null}
 
 // Decode to one 48 kHz channel (what the soundboard sends).
 export async function decodeMono(bytes){
@@ -373,9 +338,9 @@ export function createSoundboardEngine({api=globalThis.stage, voice=()=>null, st
       const seconds=await probeDuration(url)
       if(seconds===false) throw new Error('undecodable')
       let buffer=null, m
-      if(seconds===null ? bytes.length<=8*1024*1024 : seconds*1000<=SHORT_MS+250){ buffer=await decodeMono(bytes); m=await measure(buffer) }
+      if(seconds===null ? bytes.length<=8*1024*1024 : seconds*1000<=SHORT_MS+250){ buffer=await decodeMono(bytes); m=await measure(buffer) ?? NOT_MEASURED }
       else if(seconds===null) throw new Error('unknown length')
-      else m=await measureStream(blob).catch(()=>null) ?? await measureLong(url).catch(()=>({lufs:null,peak:null}))
+      else m=await measureIn({blob}) ?? await measureLong(url).catch(()=>NOT_MEASURED)
       return {buffer, report:{durationMs:Math.max(1,Math.round((buffer ? buffer.duration : seconds)*1000)), loudness:m.lufs,
         peak:m.peak===null ? null : Math.round(m.peak*1000)/1000, lufsGain:gainFor(m.lufs), ...(m.peaks ? {peaks:m.peaks} : {})}}
     } finally { URL.revokeObjectURL(url) }
