@@ -21,7 +21,7 @@ import {tip} from '../tooltip.js'
 import {bindFromEvent,bindLabel,conflictText,typingNote} from '../hotkeys.js'
 
 const BIG=96, FLOOR=56, FLOOR_SETUP=48, BAR=44, PAD=12
-const NOTE_MS=6000, TAB_HOLD_MS=500, FLICK_MS=400, MOVING_MAX=25
+const NOTE_MS=6000, TAB_HOLD_MS=500, FLICK_MS=400, TAP_MS=300, MOVING_MAX=25
 const gapOf=k=>k<72 ? 6 : 8
 
 // ---------- small helpers ----------
@@ -328,6 +328,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
     if(pad && lifted?.pad===pad.id) return {cls:'fresh'}
     if(pad && recorder?.pad===pad.id){ const taken=recorder.phase==='taken'; return {cls:taken ? 'err' : 'listen',icon:taken ? 'triangle-alert' : 'keyboard',words:recorder.words} }
     if(pad?.kind==='sound' && lib[pad.sound]?.missing) return {cls:'err',icon:'file-x',words:'File missing'}
+    if(pad && brief===pad.id) return {cls:'listen',icon:'ear',words:'Hold it down'}
     const wait=pad && size.k<72 ? waitWords(pad) : ''
     return wait ? {cls:'err',words:wait} : null
   }
@@ -401,7 +402,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
         if(disabled) cls.push('off')
         if(typeof now?.on==='boolean') isOn=now.on
         label=[name,value,key && `key ${key}`].filter(Boolean).join(', ')
-        tipText=name; tipMore={key,what:now?.why ?? ''}; tipReason=!!now?.why || disabled
+        tipText=base.hold && !pad.args ? base.name : name; tipMore={key,what:now?.why || (base.hold ? 'Hold it down to whisper.' : '')}; tipReason=!!now?.why || disabled
       }
       if(pressed?.pad===pad.id) cls.push('press')
       if(selected?.pad===pad.id) cls.push('sel')
@@ -1039,6 +1040,15 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
     return was
   }
 
+  // A whisper square that was only tapped says what it wants instead.
+  function tooShort(was){
+    if(performance.now()-was.since>=TAP_MS || !anyPad(was.pad) || stateOf(anyPad(was.pad))?.disabled) return
+    const id=brief=was.pad
+    repaint(id); say('Hold it down')
+    stop(briefTimer); briefTimer=after(1500,()=>{ if(brief===id){ brief=null; repaint(id) } })
+  }
+  let briefTimer=0
+
   let dismissed=null, skip=null
   listen(view,'pointerdown',e=>{
     const cell=cellOf(e.target)
@@ -1066,7 +1076,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
   listen(window,'pointerup',e=>{
     if(!pressed || pressed.pointer!==e.pointerId) return
     const was=release(), cell=was.cell ?? was.empty
-    if(was.hold) return
+    if(was.hold) return tooShort(was)
     const onIt=cell.btn.contains(document.elementFromPoint(e.clientX,e.clientY))
     if(was.empty){ if(onIt) use(null,cell); return }
     // Another view may have moved the square meanwhile. The press is for the
@@ -1286,7 +1296,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
     }else done=false
     if(done){ e.preventDefault(); e.stopPropagation() }
   })
-  listen(window,'keyup',e=>{ if(pressed?.key && pressed.key===e.key){ e.preventDefault(); release() } },true)
+  listen(window,'keyup',e=>{ if(pressed?.key && pressed.key===e.key){ e.preventDefault(); const was=release(); if(was.hold) tooShort(was) } },true)
   listen(root,'focusin',e=>{ const cell=cellOf(e.target); if(cell && !pressed){ at={col:cell.col,row:cell.row}; rove() } })
   // Opening the deck window puts the keyboard on the last square used.
   const takeFocus=()=>{ if(deck && (!document.activeElement || document.activeElement===document.body)) home()?.btn.focus({focusVisible:false}) }
