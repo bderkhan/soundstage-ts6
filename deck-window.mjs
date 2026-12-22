@@ -8,7 +8,7 @@
 //
 // The window's size always comes from the deck's grid (fit). Dragging an edge
 // changes the grid, and letting go settles on whole squares.
-import {app, BrowserWindow, screen, systemPreferences} from 'electron'
+import {app, BaseWindow, BrowserWindow, screen, systemPreferences} from 'electron'
 import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {pathToFileURL} from 'node:url'
@@ -71,7 +71,7 @@ export function installDeckWindow({win,userData,deck,isLive,onChange,onRelease=(
   let leaving=null, leaveTimer
   // Windows: isFocused() also says true when the system kept the game in front.
   // Ours for certain after a hotkey, a click in it or a focus we didn't ask for.
-  let front=false, doubtUntil=0, appHad=false
+  let front=false, doubtUntil=0
   // Where we put the window, and a move or resize by hand.
   let target=null, ownUntil=0, glide=null, drag=null, gripped=false, restTimer, displayTimer
 
@@ -239,9 +239,8 @@ export function installDeckWindow({win,userData,deck,isLive,onChange,onRelease=(
   // The pop-up comes up in front of the game with the keyboard and mouse.
   function take() {
     if (w.isVisible() && !w.isMinimized()) return w.focus()
-    appHad=win.isFocused()
     if (windows) {
-      // giveBack() leaves it minimised and unseen.
+      // giveBack() leaves it unseen.
       w.setOpacity(0)
       if (w.isMinimized()) w.restore()
       popupPlace()
@@ -257,30 +256,21 @@ export function installDeckWindow({win,userData,deck,isLive,onChange,onRelease=(
   // The pop-up goes, and the window behind it (the game) is active again.
   function giveBack() {
     if (windows) {
-      // hide() alone can leave this window active, unseen (electron#10023).
-      // Minimising activates the next window down and skips overlays; unseen
-      // first, so nothing animates.
+      // Hiding or minimising the active window can leave it active, unseen
+      // (electron#10023), or activate a window below a game that is always on
+      // top. Destroying it activates the next one down, whatever its layer. So
+      // an empty window takes over from this one, which keeps its page, and
+      // is destroyed, below the app's own overlay.
       w.setOpacity(0)
-      w.minimize()
       if (w.isFocused()) {
-        // Still ours: hand it over. blur() activates the window right below,
-        // which is the game once this one has left the always-on-top layer
-        // (other apps' overlays live there).
-        w.restore()
-        w.setAlwaysOnTop(false)
-        w.blur()
-        // Nothing there, or only the app: the game is always on top itself.
-        // Then the next one down in that layer, with the app's own overlay
-        // moved above this window.
-        const ours=BrowserWindow.getFocusedWindow()
-        if (ours && !(appHad && ours===win)) {
-          w.setAlwaysOnTop(true,'screen-saver')
-          w.focus()
-          for (const x of BrowserWindow.getAllWindows()) if (x!==w && x.isVisible() && x.isAlwaysOnTop()) x.moveTop()
-          w.blur()
-        }
-      }
-      w.hide()
+        const {x,y}=w.getBounds()
+        const last=new BaseWindow({x,y,width:1,height:1,show:false,frame:false,resizable:false,skipTaskbar:true,alwaysOnTop:true,opacity:0})
+        last.setAlwaysOnTop(true,'screen-saver')
+        last.show(); last.focus()
+        for (const other of BrowserWindow.getAllWindows()) if (other!==w && other.isVisible() && other.isAlwaysOnTop()) other.moveTop()
+        w.hide()
+        last.destroy()
+      } else w.hide()
       front=false
     } else {
       // X11 window managers and Wayland compositors activate the last one.
