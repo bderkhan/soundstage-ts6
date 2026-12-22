@@ -258,7 +258,9 @@ export function installDeck({userData,soundboard}) {
       const was=padOf(d,a.pad), {content,error}=wanted(d,a)
       if (error) return {error}
       if (!was) return GONE
-      const pad={id:newId('p'),col:was.pad.col,row:was.pad.row,...content}
+      // Another channel for the same control: the square's key stays.
+      const key=content.args && content.action===was.pad.action && was.pad.key
+      const pad={id:newId('p'),col:was.pad.col,row:was.pad.row,...content,...(key ? {key} : {})}
       was.tab.pads[was.tab.pads.indexOf(was.pad)]=pad
       return {pad:pad.id}
     },
@@ -353,7 +355,8 @@ export function installDeck({userData,soundboard}) {
     const op=arg?.op
     if (op==='undo') return serial(async()=>{
       await load()
-      if (!last || last.rev!==deck.rev || (arg.rev!==undefined && arg.rev!==last.rev)) return {error:'Something else changed since. That can’t be undone.'}
+      if (!last) return {error:'There is nothing to undo.'}
+      if (last.rev!==deck.rev || (arg.rev!==undefined && arg.rev!==last.rev)) return {error:'Something else changed since. That can’t be undone.'}
       const {before}=last
       // Sounds that came in since keep their colour.
       const sounds={...before.sounds}
