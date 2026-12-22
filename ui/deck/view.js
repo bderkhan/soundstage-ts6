@@ -103,18 +103,15 @@ export const squareSize=({cols,rows},width,height)=>clamp(Math.min(fit(cols,widt
 
 // ---------- pictures (shared by the views of one page) ----------
 const pictures=new Map()   // ref -> {anim?,still} | null (can't be read) | Promise
-function picture(port,ref,done){
-  const known=pictures.get(ref)
-  if(known instanceof Promise){ void known.then(done); return undefined }
-  if(known!==undefined) return known
+function picture(port,ref){
+  if(pictures.has(ref)) return pictures.get(ref)
   const job=port.read(ref).then(r=>r?.value?.still ? r.value : null,()=>null).then(value=>{
     pictures.set(ref,value)
     // A failed read is tried again when a square next asks, but not at once.
     if(!value) setTimeout(()=>{ if(pictures.get(ref)===null) pictures.delete(ref) },5000)
   })
   pictures.set(ref,job)
-  void job.then(done)
-  return undefined
+  return job
 }
 
 // ---------- controls ----------
@@ -174,7 +171,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{}}){
     close:tool('x','Close'),
   }
   const toolbar=h('div',{class:'sd-tools',role:'toolbar','aria-label':'Deck'},...Object.values(tools))
-  const bar=h('header',{class:'sd-bar'},tabArea,h('span',{class:'sp'}),toolbar)
+  const bar=h('div',{class:'sd-bar'},tabArea,h('span',{class:'sp'}),toolbar)
   const grid=h('div',{class:'sd-grid',role:'grid'})
   const view=h('div',{class:'sd-view'},grid)
   const strip=h('div',{class:'sd-nbar',hidden:true})
@@ -346,6 +343,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{}}){
     const left=(waits.get(pad.id) ?? 0)-Date.now()
     return left>0 ? `Wait ${Math.ceil(left/1000)} s` : ''
   }
+  const awaited=new Set()
   // {still, anim?, whole, color, moving} | {wait:true} | null (its waveform)
   function artOf(pad){
     const look=deck.sounds?.[pad.sound] ?? {}, art=look.art, color=look.color ?? 'id1'
@@ -354,8 +352,12 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{}}){
       const p=PRESETS.find(p=>p.id===art.ref)
       return p ? {still:p.src,whole:true,color:p.color ?? color} : null
     }
-    const got=picture(port,art.ref,()=>{ if(!destroyed) paintAll() })
-    if(got===undefined) return {wait:true,color}
+    const got=picture(port,art.ref)
+    if(got instanceof Promise){
+      // One repaint per picture, however often its square is painted meanwhile.
+      if(!awaited.has(art.ref)){ awaited.add(art.ref); void got.then(()=>{ awaited.delete(art.ref); paintAll() }) }
+      return {wait:true,color}
+    }
     return got ? {...got,whole:art.fit==='whole',color,moving:!!(art.animated && got.anim)} : null
   }
   const showKeys=()=>size.k>=72 && (setup || (column && !!deck.migrated && !deck.migrated.seen))
@@ -502,6 +504,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{}}){
   let barSig=''
   function paintBar(){
     const list=tabs().length ? tabs() : [{id:'',name:'My sounds'}], open=tab()?.id ?? ''
+    const focused=document.activeElement
     for(const [id,node] of tabNodes) if(!list.some(t=>t.id===id)){ node.remove(); tabNodes.delete(id) }
     list.forEach((t,i)=>{
       let node=tabNodes.get(t.id)
@@ -510,7 +513,9 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{}}){
       attr(node,'aria-selected',String(t.id===open))
       if(!tabDrag){ const there=tabRow()[i]; if(there!==node) tabList.insertBefore(node,there ?? null) }
     })
-    const name=tab()?.name ?? 'My sounds', n=hidden().length, dims=`${deck.grid.cols} × ${deck.grid.rows}`
+    // Moving a tab in the page takes the focus off it.
+    if(focused!==document.activeElement && tabList.contains(focused)) focused.focus()
+    const name=tab()?.name ?? 'My sounds', n=stretch ? 0 : hidden().length, now=stretch ?? deck.grid, dims=`${now.cols} × ${now.rows}`
     text(tabOne.firstChild,name); attr(tabOne,'aria-label',`Deck tabs, ${name} open`)
     attr(tools.more,'aria-label',`${n} more ${plural(n,'square','squares')} out of sight. Show next`); hint(tools.more,`${n} more ${plural(n,'square','squares')} out of sight`)
     attr(tools.size,'aria-label',`Deck size, ${dims}`); hint(tools.size,'Deck size')
@@ -932,9 +937,9 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{}}){
       count(); say(waitWords(pad))
     }
     if(r.refused==='missing'){ const cell=cellOfPad(pad.id); if(cell) missingMenu(pad,cell.btn) }
-    if(r.refused==='disabled') why(pad)
+    if(r.refused==='disabled') why(pad,r.why)
   }
-  const why=pad=>{ const words=stateOf(pad)?.why; if(words) note({icon:'circle-alert',words}) }
+  const why=(pad,words=stateOf(pad)?.why)=>{ if(words) note({icon:'circle-alert',words}) }
   // A click, Enter or Space on a square, or on an empty one.
   function use(pad,cell){
     if(!pad) return setup ? choose({cell:cellArg(cell)}) : emptyMenu(cell,cell.btn)
@@ -1181,7 +1186,8 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{}}){
   listen(window,'keyup',e=>{ if(pressed?.key && pressed.key===e.key){ e.preventDefault(); release() } },true)
   listen(root,'focusin',e=>{ const cell=cellOf(e.target); if(cell && !pressed){ at={col:cell.col,row:cell.row}; rove() } })
   // Opening the deck window puts the keyboard on the last square used.
-  if(windowed) listen(window,'focus',e=>{ if(e.target!==window) return; closing=false; if(deck && (!document.activeElement || document.activeElement===document.body)) home()?.btn.focus({focusVisible:false}) })
+  const takeFocus=()=>{ if(deck && (!document.activeElement || document.activeElement===document.body)) home()?.btn.focus({focusVisible:false}) }
+  if(windowed) listen(window,'focus',e=>{ if(e.target!==window) return; closing=false; takeFocus() })
 
   // ---------- the bar's buttons ----------
   const once=(node,fn)=>{ node.onclick=()=>{ if(skip!==node) fn(); skip=null } }
@@ -1438,6 +1444,8 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{}}){
   listen(matchMedia('(prefers-reduced-motion: reduce)'),'change',()=>draw())
   off.push(port.on(takeState))
   if(port.state.deck) takeState(port.state,{deck:true,lib:true,live:true,window:true})
+  // The first focus event can come before the deck does.
+  if(windowed && document.hasFocus()) takeFocus()
 
   return {
     // Shows a square as selected (Settings): a square's id, {cell:{tab,col,row}}, or null.

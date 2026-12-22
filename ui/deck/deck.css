@@ -8,6 +8,7 @@
 .sd-page #deck{position:fixed;inset:0}
 .sd-root{position:relative;min-width:0;font-family:var(--oa-font);font-size:14px;line-height:1.45;color:var(--oa-ink);-webkit-font-smoothing:antialiased;user-select:none}
 .sd-root,.sd-root *,.sd-chip,.sd-chip *{box-sizing:border-box}
+.sd-root [hidden]{display:none!important}
 .sd-root :is(p,ul){margin:0;padding:0}
 .sd-root button,.sd-menu button{font-family:inherit;border:0;cursor:pointer}
 .sd-say{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
@@ -134,7 +135,7 @@ input.sd-tab.name,input.sd-tab.name:hover{display:block;width:auto;min-width:64p
 .sd-sm .sd-k .art{inset:0}
 .sd-sm .sd-k>img{height:100%}
 .sd-sm .sd-k>img.pre{padding:3px}
-.sd-sm .sd-k .tx{position:absolute;inset:0;display:grid;place-items:center;align-content:center;padding:2px 4px;overflow:hidden;overflow-wrap:anywhere;background:var(--t);text-align:center;font-stretch:var(--oa-w-tc);font-size:12px;font-weight:700;line-height:1.05}
+.sd-sm .sd-k .tx{position:absolute;inset:0;display:grid;place-items:center;align-content:center;padding:2px;overflow:hidden;overflow-wrap:anywhere;background:var(--t);text-align:center;font-stretch:var(--oa-w-tc);font-size:12px;font-weight:700;line-height:1.05}
 .sd-sm .sd-k .tx:empty{display:none}
 .sd-sm .sd-k .art .sd-ic{width:24px;height:24px}.sd-sm .sd-k .art b{font-size:19px}
 .sd-sm .sd-k.empty .art .sd-ic{width:16px;height:16px;visibility:hidden}
