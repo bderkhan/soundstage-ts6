@@ -275,7 +275,8 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
     if (!saved) {
       if (DESKTOP.includes(action) && !fitsDesktop(bind)) return {kind: 'needsMods'}
       if (wayland && bind.type === 'mouse' && (forDeck || !config.xwaylandMouse)) return {kind: 'waylandMouse'}
-      if (wayland && plainTyping(bind)) return {kind: 'waylandLetter'}
+      // Held keys such as push to talk may take a letter: people choose that.
+      if (wayland && plainTyping(bind) && !HOLDS.includes(action)) return {kind: 'waylandLetter'}
       // The desktop has no name for this key (Right Ctrl alone, Caps Lock).
       if (wayland && forDeck && !portalTrigger(bind.code, bind.mods)) return {kind: 'system'}
     }

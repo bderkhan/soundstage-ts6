@@ -434,12 +434,15 @@ export function createWhisper({api,warn,activity,voice,state,pttCode=()=>'Contro
     if(e.repeat) return
     if(e.code==='Escape'){ rebinding=false; return keyState(`Kept ${keyName(code)}.`) }
     if(e.code===pttCode()) return keyState(`${keyName(e.code)} is push-to-talk. Choose another key.`)
-    const taken=hotkeys.whisperSetOn(e.code)
-    if(taken) return keyState(`${keyName(e.code)} is your whisper key for ${taken}. Choose another key.`)
     if(RESERVED.has(e.code) || !/^[A-Za-z0-9]{2,24}$/.test(e.code)) return keyState(`${keyName(e.code)||'That key'} can't be used. Choose another key.`)
-    code=e.code; rebinding=false
-    try { localStorage.setItem(STORE,code) } catch { /* this run only */ }
-    keyState(`Whisper key set to ${keyName(code)}.`); sync()
+    const next=e.code
+    void hotkeys.taken(next,'ptw').then(why=>{
+      if(!rebinding) return
+      if(why) return keyState(`${why} Choose another key.`)
+      code=next; rebinding=false
+      try { localStorage.setItem(STORE,code) } catch { /* this run only */ }
+      keyState(`Whisper key set to ${keyName(code)}.`); sync()
+    })
   }
 
   // ---------- keys in this window ----------

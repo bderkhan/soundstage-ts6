@@ -55,9 +55,12 @@ export function installDeckHub({win,store,soundboard,art,deckWindow,hotkeys,wayl
     return result
   }
   // hotkeys.mjs: a bound sound or square, or 'open' for the opening key.
+  // A square removed while its key is held still gets its release.
+  const held=new Map()
   function key(id,down,forced=false) {
     if (id==='open') return deckWindow.key(down,forced)
-    const target=store.find(id)
+    const target=store.find(id) ?? (down ? null : held.get(id))
+    if (down && target?.pad) held.set(id,target); else held.delete(id)
     if (target) void ask('press',{...target,down,forced,key:true})
   }
   // New files are decoded by the page first; one it can't play is withdrawn.
@@ -154,6 +157,7 @@ export function installDeckHub({win,store,soundboard,art,deckWindow,hotkeys,wayl
     handle:(_e,op,arg)=>safely(op,arg,false),
     ask, key,
     // deck-window.mjs reports a new mode, pin, theme or motion setting.
-    windowChanged:()=>broadcast({window:windowView()}),
+    // A recorder that was open in it is gone when it closes.
+    windowChanged:()=>{ if (deckWindow.state().mode==='closed') hotkeys()?.recorder('deck-window',false); broadcast({window:windowView()}) },
   }
 }
