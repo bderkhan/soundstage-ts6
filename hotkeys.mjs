@@ -109,7 +109,9 @@ export const waylandSession = (env = process.env, platform = process.platform) =
 const totals = {workersStarted: 0, workers: 0, workerMessages: 0, workerErrors: 0, portalSessions: 0, portalOpen: 0, delivered: 0}
 export const activity = () => ({...totals})
 
-export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () => '', onPress = null}) {
+// deck: {keys():{on, open, keys}, press(id, down, forced)} for the Sound Deck
+// (deck-hub.mjs): keys on sounds and squares, and the key that opens the deck.
+export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () => '', onPress = null, deck = null}) {
   const wayland = waylandSession()
   const supported = process.platform === 'win32' || process.platform === 'linux'
   let config = cleanConfig({}), pageSuspended = false, desktopSuspended = false, desktopChanged = () => {}, locked = false, stopping = false
@@ -463,6 +465,10 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
 
   return {
     handle,
+    // Who holds this key: null | {kind, id?, name?}. except: {sound} | {pad} | {open} | {action}.
+    conflictOf() { return null },
+    // A key recorder opened or closed in a deck view (source names it).
+    recorder() {},
     // Called on disconnect (main.mjs leave): release first, then stop.
     leave() {
       releaseHolds()

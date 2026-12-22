@@ -1,0 +1,150 @@
+import {ipcMain} from 'electron'
+import {extname} from 'node:path'
+
+// Sound Deck hub: the one place where the deck's views, its store and the
+// page that plays sound meet. It decides nothing about looks or storage.
+//
+//   app page  --'deck' (main.mjs seam)-->      ops below, plus APP_ONLY
+//   deck window  --'deck-window'-->            ops below
+//   hub --'deck-event'--> both                 {deck} {lib} {live} {window}
+//   hub --'deck-event'--> app page             {ask:{req,kind,arg}}, answered with op 'answer'
+//
+// Presses always run in the app page, because the voice connection lives
+// there. Gestures are checked in the preloads; everything else is checked here.
+const APP_ONLY=new Set(['answer','live','migrate','delete'])
+const STRIP=new Set(['stopAll','unmute','undeafen','back','joinVoice'])
+const PICTURES=new Set(['.png','.jpg','.jpeg','.webp','.gif','.svg'])
+const SOUND=/^[0-9a-f]{16}$/, PAD=/^p[0-9a-f]{12}$/
+const no={error:'Unavailable'}
+
+export function installDeckHub({win,store,soundboard,art,deckWindow,hotkeys,wayland=false}) {
+  let live=null, seq=0
+  const asks=new Map()
+  const page=()=>!win.isDestroyed() && !win.webContents.isDestroyed() ? win.webContents : null
+  const windowView=()=>({...deckWindow.state(),wayland})
+  function broadcast(value) {
+    page()?.send('deck-event',value)
+    deckWindow.send(value)
+  }
+  // A question to the app page; it settles even if the page goes away.
+  function ask(kind,arg,ms=15000) {
+    const contents=page()
+    if (!contents) return Promise.resolve(no)
+    const req=++seq
+    return new Promise(resolve=>{
+      const timer=setTimeout(()=>answer(req,{error:'That took too long. Try again.'}),ms)
+      asks.set(req,value=>{ clearTimeout(timer); resolve(value && typeof value==='object' ? value : no) })
+      contents.send('deck-event',{ask:{req,kind,arg}})
+    })
+  }
+  function answer(req,value) { const done=asks.get(req); asks.delete(req); done?.(value) }
+  win.webContents.on('did-start-navigation',()=>{ live=null; for (const req of [...asks.keys()]) answer(req,no) })
+
+  store.on(deck=>{ broadcast({deck}); hotkeys()?.sync(); deckWindow.sync() })
+  soundboard.onchange(lib=>broadcast({lib}))
+
+  async function press(arg,fromWindow) {
+    if (typeof arg?.action==='string') return STRIP.has(arg.action) ? ask('strip',{action:arg.action}) : no
+    if (!PAD.test(arg?.pad ?? '') || typeof arg.down!=='boolean') return no
+    const target=store.find(arg.pad)
+    if (!target) return {refused:'gone'}
+    const popup=fromWindow && deckWindow.state().mode==='popup'
+    if (popup && arg.down && target.sound && !deckWindow.pressing()) return {refused:'closing'}
+    const result=await ask('press',{pad:arg.pad,...target,down:arg.down})
+    if (popup && arg.down && target.sound && result.value) deckWindow.played()
+    return result
+  }
+  // hotkeys.mjs: a bound sound or square, or 'open' for the opening key.
+  function key(id,down,forced=false) {
+    if (id==='open') return deckWindow.key(down,forced)
+    const target=store.find(id)
+    if (target) void ask('press',{...target,down,forced,key:true})
+  }
+  // New files are decoded by the page first; one it can't play is withdrawn.
+  async function added(cell,got) {
+    if (got.error) return got
+    const checked=got.value.added.length ? await ask('analyse',{sounds:got.value.added},30*60000) : {value:{ok:[],refused:[]}}
+    if (checked.error) return checked
+    const refused=[...got.value.refused,...checked.value.refused]
+    if (!checked.value.ok.length) return {value:{added:[],refused,outOfSight:0}}
+    const placed=await store.place(cell,checked.value.ok)
+    return placed.error ? placed : {value:{...placed.value,refused}}
+  }
+  const cellOf=arg=>({tab:typeof arg?.tab==='string' ? arg.tab : null,
+    ...(Number.isInteger(arg?.col) && Number.isInteger(arg?.row) && arg.col>=0 && arg.row>=0 ? {col:arg.col,row:arg.row} : {})})
+  async function setArt(arg) {
+    if (!SOUND.test(arg?.sound ?? '')) return no
+    if (arg.from==='wave') return store.setArt(arg.sound,null)
+    if (arg.from==='preset') return typeof arg.ref==='string' && /^[a-z]{1,24}$/.test(arg.ref) ? store.setArt(arg.sound,{kind:'preset',ref:arg.ref,fit:'whole'}) : no
+    const got=await art.add(arg.from==='drop' ? {from:'drop',path:arg.path} : {from:'pick'})
+    if (got.error || !got.value) return got
+    const {ref,fit,animated,shortened}=got.value
+    const saved=await store.setArt(arg.sound,{kind:'file',ref,fit,animated,shortened})
+    void art.sweep(store.refs())
+    return saved.error ? saved : {value:{shortened}}
+  }
+  async function edit(arg) {
+    if (!arg || typeof arg!=='object' || typeof arg.op!=='string') return no
+    const bind=arg.op==='key' ? arg.bind : arg.op==='popup' ? arg.key : null
+    if (bind) {
+      const taken=hotkeys()?.conflictOf(bind,arg.sound ? {sound:arg.sound} : arg.pad ? {pad:arg.pad} : {open:true})
+      if (taken && !(taken.kind==='sound' && arg.take===true)) return {error:'That key is taken.',conflict:taken}
+    }
+    return store.edit(arg)
+  }
+  function forward() {
+    if (win.isDestroyed()) return
+    if (win.isMinimized()) win.restore()
+    win.show(); win.focus()
+  }
+  async function run(op,arg,fromWindow) {
+    switch (op) {
+      case 'state': return {value:{deck:await store.state(),lib:await soundboard.lib(),live,window:windowView()}}
+      case 'do': return edit(arg)
+      case 'press': return press(arg,fromWindow)
+      case 'preview': return SOUND.test(arg?.sound ?? '') ? ask('preview',{sound:arg.sound}) : no
+      case 'level': return ask('level',{channel:arg?.channel,mine:arg?.mine})
+      case 'window': return deckWindow.to(arg?.to,arg)
+      case 'open': {
+        if (arg?.to!=='setup' && arg?.to!=='keybinds') return no
+        if (deckWindow.state().mode==='popup') await deckWindow.to('closed',{giveBack:false})
+        forward()
+        return ask('open',{to:arg.to,sound:arg.sound,pad:arg.pad,cell:arg.cell,field:arg.field})
+      }
+      case 'import': return added(cellOf(arg),await soundboard.pick())
+      case 'drop': {
+        const paths=Array.isArray(arg?.paths) ? arg.paths.filter(p=>typeof p==='string') : []
+        const pictures=paths.filter(p=>PICTURES.has(extname(p).toLowerCase())), sounds=paths.filter(p=>!pictures.includes(p))
+        const out=sounds.length ? await added(cellOf(arg),await soundboard.addPaths(sounds)) : {value:{added:[],refused:[],outOfSight:0}}
+        return out.value ? {value:{...out.value,pictures:pictures.length}} : out
+      }
+      case 'art': return setArt(arg)
+      case 'read': return typeof arg?.ref==='string' && /^[0-9a-f]{64}$/.test(arg.ref) ? art.read(arg.ref) : no
+      case 'locate': return SOUND.test(arg?.sound ?? '') ? soundboard.locate(arg.sound) : no
+      case 'conflict': return {value:hotkeys()?.conflictOf(arg?.bind,arg?.except) ?? null}
+      case 'recording': hotkeys()?.recorder(fromWindow ? 'deck-window' : 'deck',arg?.on===true); return {value:true}
+      case 'answer': answer(arg?.req,arg?.value); return {value:true}
+      case 'live': live=arg && typeof arg==='object' ? arg : null; broadcast({live}); return {value:true}
+      case 'migrate': return store.migrate({global:arg?.global===true,binds:arg?.binds && typeof arg.binds==='object' ? arg.binds : {}})
+      case 'delete': {
+        if (!SOUND.test(arg?.sound ?? '')) return no
+        const r=await soundboard.remove(arg.sound)
+        if (r.error) return r
+        await store.forget(arg.sound)
+        void art.sweep(store.refs())
+        return {value:true}
+      }
+      default: return no
+    }
+  }
+  const safely=async(op,arg,fromWindow)=>{
+    try { return await run(op,arg,fromWindow) } catch (err) { console.error('Deck',op,err?.message); return {error:'Something went wrong. Try again.'} }
+  }
+  ipcMain.handle('deck-window',(e,op,arg)=>deckWindow.trusted(e) && !APP_ONLY.has(op) ? safely(op,arg,true) : no)
+  return {
+    handle:(_e,op,arg)=>safely(op,arg,false),
+    ask, key,
+    // deck-window.mjs reports a new mode, pin, theme or motion setting.
+    windowChanged:()=>broadcast({window:windowView()}),
+  }
+}

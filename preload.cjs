@@ -86,6 +86,27 @@ function gated(channel, ops, gesture) {
     return ipcRenderer.invoke(channel,op,arg)
   }
 }
+// Sound Deck (deck-hub.mjs). A long drag outlives navigator.userActivation, so
+// a trusted release or drop also counts, for one edit within the next second.
+let released=-Infinity
+if (main) for (const type of ['pointerup','drop']) window.addEventListener(type,e=>{ if (e.isTrusted) released=performance.now() },true)
+function liveClick() {
+  const ok=navigator.userActivation.isActive || performance.now()-released<1000
+  released=-Infinity
+  return ok
+}
+const DECK_FREE=['state','press','level','window','read','conflict','recording','answer','live','migrate']
+const DECK_CLICK=['do','preview','open','import','art','drop','locate','delete']
+function deck(op,arg) {
+  if (!DECK_FREE.includes(op) && !DECK_CLICK.includes(op)) return unavailable()
+  if ((DECK_CLICK.includes(op) || (op==='press' && arg?.action)) && !liveClick()) return Promise.resolve({error:GESTURE})
+  if (op==='drop' || (op==='art' && arg?.from==='drop')) {
+    const {paths,error}=droppedPaths(Infinity)
+    if (error) return Promise.resolve({error})
+    arg=op==='drop' ? {...arg,paths} : {...arg,path:paths[0]}
+  }
+  return ipcRenderer.invoke('deck',op,arg)
+}
 const desktop = gated('desktop', ['config','state','suspend','launch','startup','startup-set','quit-answer','quit','quit-stay','test'], ['startup-set','quit','test'])
 // Invites: copy actions run in main (clipboard), never echo secrets.
 const invite = gated('invite', ['state','copy','copyPassword','copyWithPassword','createTemp','join','dismiss'], ['copy','copyPassword','copyWithPassword','createTemp','join'])
@@ -250,6 +271,8 @@ if (main) contextBridge.exposeInMainWorld('stage', {
   streamAudio: (op,arg) => streamAudio(op,arg),
   streamAudioEvents: fn => { if (typeof fn==='function') { events('stream-audio-state',value => fn('state',value)); events('stream-pcm',value => fn('pcm',value)); events('stream-audio-apps',value => fn('apps',value)); events('stream-audio-levels',value => fn('levels',value)) } },
   soundboard: (op,arg) => soundboard(op,arg),
+  deck: (op,arg) => deck(op,arg),
+  deckEvents: fn => events('deck-event',fn),
   clips: (op,arg) => clips(op,arg),
   clipEars: (op,arg) => clipEars(op,arg),
   clipEarsEvents: fn => events('clip-ears-event',fn),

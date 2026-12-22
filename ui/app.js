@@ -52,6 +52,9 @@ import './soundpack.js'
 import {tally} from './tally.js'
 import {createAiAgents} from './ai-agents.js'
 import {createSoundboard} from './soundboard.js'
+import {createPort} from './deck/port.js'
+import {createDeckActions} from './deck/actions.js'
+import {mountDeck} from './deck/index.js'
 // Wave 026 native TS6 platform UI: badges/icons, invites, branding, profile, Streamer Mode.
 import {decorate as tsBadges,serverHeader,mountIconCache} from './ts-icons.js'
 import {mountInvites,mountProtocolSetting} from './invites.js'
@@ -536,6 +539,7 @@ function reset({keepForms=false}={}){
   avatars.reset()
   // Clip That: the replay worker (and its RAM ring) ends here; no flag request.
   clipThat.reset()
+  deck.update()
   lockedChannel=null
   reader.check()
   $('notice').hidden=true
@@ -836,7 +840,8 @@ const aiAgents=createAiAgents({api,warn,state:()=>state,voice:()=>voice,whisperK
 // Local soundboard (ui/soundboard.js): the Sounds right column, the rack's
 // Board bug, Ctrl+Shift+B and Settings > Soundboard. It asks for the column
 // through setPanel, so Sounds is one of the four panels like the others.
-const board=createSoundboard({api,$,warn,state:()=>state,voice:()=>voice,whisper:()=>whisper,
+const deckPort=createPort({call:(op,arg)=>api.deck(op,arg),listen:fn=>api.deckEvents(fn)})
+const board=createSoundboard({api,$,warn,state:()=>state,voice:()=>voice,whisper:()=>whisper,port:deckPort,controls:()=>deckActions.list,
   layout:{show:on=>{
     if(!on){ if(panel==='sounds') setPanel(null); return }
     if(view==='editor'){ leaveEditorTab() }
@@ -854,6 +859,15 @@ $('micClickPreview').onclick=()=>{ $('micClickState').textContent=chimes.preview
 const clipThat=createClipThat({api,voice:()=>voice,state:()=>state,call:()=>call,hotkeys,tally,warn,
   openSettings:()=>{ if(!$('settings').open) $('prefs').click(); settingsTab($('settingsTabClip')) },
   openKeybinds:()=>settingsTab($('settingsTabKeybinds')),soundboard:()=>board.engine})
+// Sound Deck (ui/deck/): its controls press this page's own, and its sounds
+// play here, whichever view or key asked.
+const deckActions=createDeckActions({engine:board.engine,app:{$,api,state:()=>state,voice:()=>voice,inVoice:()=>inVoice,whisper,clipThat,recorder,userPop,aiAgents,
+  server:()=>servers.current,choose:c=>choose(c),joinVoice:()=>joinVoice()}})
+const deck=mountDeck({api,actions:deckActions,open:arg=>{
+  if(!$('settings').open) $('prefs').click()
+  settingsTab($(arg.to==='keybinds'?'settingsTabKeybinds':'settingsTabSoundboard'))
+  if(arg.to==='setup') board.setup?.(arg)
+}})
 // A member dropped on a channel in the tree: yourself switches channel
 // (password prompt included); anyone else is a server move, which the
 // server allows or refuses.
@@ -2128,6 +2142,7 @@ api.listen((kind,value)=>{
     idle.update()
     // Clip That: a channel change wipes the replay ring at once.
     clipThat.update()
+    deck.update()
     if(changed){
       micTest.moved() // [lane-audio]
       call?.destroy()

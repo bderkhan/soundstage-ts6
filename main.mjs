@@ -29,7 +29,7 @@ import {installSoundboard} from './soundboard.mjs' // [lane-soundboard]
 import {installStreamAudio, stopStreamAudio} from './stream-audio.mjs' // [lane-stream-audio]
 // [lane-hotkeys] Global hold keys: input hook worker (Windows/X11) or the
 // Wayland GlobalShortcuts portal; started per connection by desktop.sync().
-import {installHotkeys} from './hotkeys.mjs'
+import {installHotkeys, waylandSession} from './hotkeys.mjs'
 let hotkeys
 import {createInvites} from './invites.mjs'
 import {installProtocolHandler, requestInstanceLock} from './protocol-handler.mjs'
@@ -71,6 +71,12 @@ function holdDropped(next=null) {
 }
 import {installEditorWindow} from './editor-window.mjs' // [lane-editor-window]
 let editorWindow // [lane-editor-window]
+// [lane-deck] Sound Deck: store, pictures, its window, and the hub between them.
+import {installDeck} from './deck.mjs'
+import {installDeckArt} from './deck-art.mjs'
+import {installDeckWindow} from './deck-window.mjs'
+import {installDeckHub} from './deck-hub.mjs'
+let deckHub, deckWindow
 
 // [lane-A] One Soundstage per profile (userData; set --user-data-dir or
 // app.setPath('userData') before this module loads to run another). A second
@@ -105,6 +111,7 @@ const SEAMS={
   hotkeys:{status:{backend:'none',live:false}},
   'stream-audio':{},
   soundboard:{list:{clips:[]}},
+  deck:{}, // [lane-deck]
   clips:{state:{armed:false}},
   'clip-ears':{state:{state:'off',reason:'',running:false,testing:false}},
   ai:{state:{agents:[],credentials:[]}},
@@ -161,6 +168,7 @@ async function leave() {
   stopStreamAudio() // [lane-stream-audio] audio helper/worker end with the call
   // [lane-hotkeys] Release every held key, stop the input worker / portal session.
   hotkeys?.leave()
+  deckWindow?.sync() // [lane-deck] the hidden pop-up is kept ready only while connected
   // [lane-clips] Clip That uploads stop, fetched clips are forgotten, the
   // per-connection "posting paused" state resets (the RAM ring is the page's).
   clips?.reset()
@@ -531,16 +539,25 @@ async function openWindow() {
   // nothing may start a process, open a window, write a file or reach the
   // network on a fresh profile.
   // [lane-soundboard] Local clip library in <userData>/soundboard/ (created on the first import only).
-  provide('soundboard',installSoundboard({win,userData:app.getPath('userData')}).handle) // [lane-soundboard]
+  const soundboard=installSoundboard({win,userData:app.getPath('userData')})
+  provide('soundboard',soundboard.handle) // [lane-soundboard]
   // [lane-stream-audio] Per-app stream audio: nothing starts until a share
   // picker asks for app sound; capture-policy owns each grant's lifetime.
   capture.audio=installStreamAudio({win,isLive:()=>!!active?.live,picker:id=>capture.picker(id)})
   provide('stream-audio',capture.audio.handle)
   // [lane-hotkeys] Off until the page enables global keys and you connect;
   // on Wayland it also carries the tray's Mute/Deafen/Away shortcuts.
+  // [lane-deck] No deck file, window or key hook until the deck is used.
+  const deckStore=installDeck({userData:app.getPath('userData'),soundboard})
   hotkeys=installHotkeys({win,isLive:()=>!!active?.live,desktop,overlayHotkey:()=>overlay.hotkey(),
+    deck:{keys:()=>deckStore.keys(),press:(id,down,forced)=>deckHub?.key(id,down,forced)},
     onPress:action=>{ if (action==='aiToggle') void aiRuntime?.toggleAll(); else if (action==='recToggle') recording?.pressed() }}) // [lane-ai] "Pause/Play my AI agents"
   provide('hotkeys',hotkeys.handle)
+  const deckArt=installDeckArt({win,userData:app.getPath('userData'),remake:arg=>deckHub.ask('remake',arg,60000)})
+  deckWindow=installDeckWindow({win,userData:app.getPath('userData'),deck:deckStore,isLive:()=>!!active?.live,onChange:()=>deckHub?.windowChanged()})
+  deckHub=installDeckHub({win,store:deckStore,soundboard,art:deckArt,deckWindow,hotkeys:()=>hotkeys,wayland:waylandSession()})
+  provide('deck',deckHub.handle)
+  win.on('closed',()=>deckWindow.close())
   const userData=app.getPath('userData')
   // [lane-E] Streamer-Safe Mode: content protection on every window (the
   // ones open now and each new one) while armed; streamer.json only once

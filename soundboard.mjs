@@ -387,6 +387,15 @@ export function installSoundboard({win,userData}) {
 
   return {
     root,
+    // For deck-hub.mjs. lib: {<id>:{name,durationMs,missing?,peaks}}.
+    async lib() { return {} },
+    onchange() { return ()=>{} },
+    // New files, not yet decoded: {value:{added:[id], refused:[{name,reason}]}}.
+    async pick() { return {error:'Unavailable'} },
+    async addPaths() { return {error:'Unavailable'} },
+    // Point a sound whose file is missing at the file the person chooses.
+    async locate() { return {error:'Unavailable'} },
+    async remove() { return {error:'Unavailable'} },
     async handle(_e,op,arg) {
       try {
         if (op==='list') return {value:view(await load())}
