@@ -71,8 +71,9 @@ const DRAG_THRESHOLD=6
 
 // join(c): join voice in that channel (moving there first when needed);
 // browsing(): connected with voice off, so voice rows offer Join on hover
-// and focus (shell-nav-ux-027 V1).
-export function createChannelTree({api,choose,renderPeer,openChat,drop,say,quiet,join=null,browsing=()=>false,listed=()=>true}){
+// and focus (shell-nav-ux-027 V1). press: ui/press-hold.js. A redraw during
+// a press waits for its click; the owner draws everything again afterwards.
+export function createChannelTree({api,choose,renderPeer,openChat,drop,say,quiet,join=null,browsing=()=>false,listed=()=>true,press=null}){
   const category=document.getElementById('category'), channels=document.getElementById('channels')
   const filter=document.getElementById('filter'), collapsed=new Set()
   let current, byId=new Map(), people=new Map(), last=null
@@ -328,6 +329,9 @@ export function createChannelTree({api,choose,renderPeer,openChat,drop,say,quiet
     if(!d || e.pointerId!==d.pointer) return
     if(!d.active){
       if(Math.hypot(e.clientX-d.startX,e.clientY-d.startY)<DRAG_THRESHOLD) return
+      // A drag, not a click: the list may change under it again.
+      press?.end()
+      if(drag!==d) return
       d.active=true
       d.ghost=el('div','treeDragGhost'); d.ghost.setAttribute('aria-hidden','true')
       document.body.append(d.ghost)
@@ -580,6 +584,7 @@ export function createChannelTree({api,choose,renderPeer,openChat,drop,say,quiet
   }
 
   function render(state,room,unread){
+    if(press?.hold()) return
     const tree=branches(state,unread,listed), moved=current!==state.channel
     const checking=document.activeElement.matches('#channels .channelGroup>button.st')
     const focused=document.activeElement.closest?.('#channels .channelGroup>button:is(.item,.st)')?.parentElement.dataset.channel

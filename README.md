@@ -23,19 +23,19 @@ Connect directly to any TeamSpeak 6 server you choose. No account, no hosted gat
 
 ## Download
 
-**[Get the latest release (`v0.1.2-alpha.12`)](https://github.com/bderkhan/soundstage-ts6/releases/latest)**
+**[Get the latest release (`v0.1.2-alpha.13`)](https://github.com/bderkhan/soundstage-ts6/releases/latest)**
 
 | Platform | File | What it is |
 | --- | --- | --- |
-| Windows x64 | `Soundstage-0.1.2-alpha.12-Setup-x64.exe` | Per-user installer with safe atomic upgrades, Start menu & desktop shortcuts, and automatic in-app updates |
-| Windows x64 | `Soundstage-0.1.2-alpha.12-Portable-x64.exe` | Standalone executable; no installer required |
+| Windows x64 | `Soundstage-0.1.2-alpha.13-Setup-x64.exe` | Per-user installer with safe atomic upgrades, Start menu & desktop shortcuts, and automatic in-app updates |
+| Windows x64 | `Soundstage-0.1.2-alpha.13-Portable-x64.exe` | Standalone executable; no installer required |
 | Debian / Ubuntu x64 | `soundstage-ts6_0.1.2~alpha.12_amd64.deb` | System package with the root-owned setuid Chromium sandbox helper and desktop entry |
-| Linux x64 | `Soundstage-0.1.2-alpha.12.AppImage` | Single-file package with atomic self-replacing in-app updates (needs FUSE 2 & sandbox) |
+| Linux x64 | `Soundstage-0.1.2-alpha.13.AppImage` | Single-file package with atomic self-replacing in-app updates (needs FUSE 2 & sandbox) |
 | All | `SHA256SUMS.txt` | SHA-256 checksums verified both manually and automatically by the in-app updater |
 
 Verify your download before running it:
 - **Linux:** `sha256sum -c SHA256SUMS.txt --ignore-missing`
-- **Windows (PowerShell):** `Get-FileHash .\Soundstage-0.1.2-alpha.12-Setup-x64.exe -Algorithm SHA256`
+- **Windows (PowerShell):** `Get-FileHash .\Soundstage-0.1.2-alpha.13-Setup-x64.exe -Algorithm SHA256`
 
 ### Upgrading & In-App Updates
 
@@ -133,7 +133,7 @@ All screenshots come from the real packaged app on Linux connected to a disposab
 
 ### Local Soundboard Cart Wall
 - **Broadcast-style side panel (`Sounds ×`):** Opens in the right-side column alongside Chat, People, and Files (`Ctrl+Shift+B`, top bar, or header `Board` tally) with its own close button and live drag-to-reorder slots.
-- **Up to 256 local sounds (2 GB total) on your PC:** Import `.wav`, `.ogg`, `.opus`, `.mp3`, `.flac`, or `.m4a` via picker or drag-and-drop, organize by colour-coded categories, trim start/end, set per-clip volume, and bind global slot hotkeys (`sb:1`..`sb:24` + **Stop all**).
+- **Your sounds, on your PC:** Add as many .wav, .ogg, .opus, .mp3, .flac or .m4a files as your disk holds, up to 24 MB each, by picker or drag and drop. Give each one its own key, colour, volume and trim.
 - **Clean audio & honest gating:** Automatic `-16 LUFS` (BS.1770-4) loudness levelling, mixed *after* AI noise suppression so sound clips are never distorted by voice denoisers, separate Channel & Just me faders, and automatic local-only preview while muted or lacking channel talk power.
 
 ### Bring-Your-Own-Key (BYOK) AI Agents
