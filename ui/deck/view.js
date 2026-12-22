@@ -872,7 +872,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
   }
 
   // ---------- the strip ----------
-  let shown=null, noteTimer=0, stripSig='', stripRun=null, kept=false
+  let shown=null, noteTimer=0, stripSig='', stripRun=null, kept=''
   let stripTall=0, stripRoom=0, roomTimer=0        // its height as main has it, and the room it takes here
   function note(next){
     shown=next
@@ -911,8 +911,9 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
   function paintStrip(){
     if(!deck || destroyed) return
     if(setup){
-      const old=rebuilt()
-      if(!!old!==kept){ kept=!!old; if(!old) clearNote(); onnote(old && {...old,tone:'attn',sticky:true}) }
+      // Two files can have been unreadable: the second notice follows the first.
+      const old=rebuilt(), words=old?.words ?? ''
+      if(words!==kept){ kept=words; if(!old) clearNote(); onnote(old && {...old,tone:'attn',sticky:true}) }
       return
     }
     const now=stripNow(), sig=now ? JSON.stringify([now.first,now.icon,now.words,now.button,now.info]) : ''
