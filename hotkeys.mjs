@@ -534,11 +534,12 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
   }
   const ownTriggers = () => Object.fromEntries(Object.entries(triggers).filter(([id]) => ACTIONS.includes(id)))
 
-  async function retry() {
+  // With a key's id only that one is asked about again.
+  async function retry(pid) {
     while (binding) await binding
     // KDE asks about a refused key again only after a session without it. If
     // the one that asked is still open, that session has to come first.
-    if (session && [...refused].some(pid => session.has(pid))) {
+    if (session && [...refused].some(r => session.has(r))) {
       clearTimeout(batch?.timer); batch = null
       closePortal()
       cleanup = true
@@ -546,7 +547,8 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
       if (!portal) void openPortal()
       await opening
     }
-    refused.clear()
+    if (pid) refused.delete(pid)
+    else refused.clear()
     if (portalState === 'error') portalState = 'closed'
     sync()
   }
@@ -734,7 +736,10 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
       recorded = {key: bind.type === 'mouse' ? 'm' + bind.button : 'k' + KEYCODES[bind.code], until: Date.now() + RECORDED_MS}
       // Set again after the desktop turned it down: it is asked again.
       const again = deckKeys().list.find(k => mine(k, except))?.id ?? (except?.open ? OPEN : null)
-      if (!taken && again && bind.type === 'key' && refused.delete(pidOf(again, bind))) queueMicrotask(sync)
+      const pid = !taken && again && bind.type === 'key' ? pidOf(again, bind) : ''
+      // In the session that asked, it needs one without it first (retry).
+      if (refused.has(pid) && session?.has(pid)) queueMicrotask(() => retry(pid))
+      else if (refused.delete(pid)) queueMicrotask(sync)
       return taken
     },
     // Called on disconnect (main.mjs leave): release first, then stop.
