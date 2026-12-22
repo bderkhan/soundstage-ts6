@@ -557,7 +557,7 @@ async function openWindow() {
   provide('hotkeys',hotkeys.handle)
   const deckArt=installDeckArt({win,userData:app.getPath('userData'),remake:arg=>deckHub.ask('remake',arg,60000)})
   deckWindow=installDeckWindow({win,userData:app.getPath('userData'),deck:deckStore,isLive:()=>!!active?.live,onChange:()=>deckHub?.windowChanged()})
-  deckHub=installDeckHub({win,store:deckStore,soundboard,art:deckArt,deckWindow,hotkeys:()=>hotkeys,wayland:waylandSession()})
+  deckHub=installDeckHub({win,store:deckStore,soundboard,art:deckArt,deckWindow,hotkeys:()=>hotkeys,recordPressed:()=>recording?.pressed(),wayland:waylandSession()})
   provide('deck',deckHub.handle)
   win.on('closed',()=>deckWindow.close())
   const userData=app.getPath('userData')

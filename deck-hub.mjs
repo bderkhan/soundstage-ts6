@@ -17,7 +17,7 @@ const PICTURES=new Set(['.png','.jpg','.jpeg','.jfif','.webp','.gif','.svg'])
 const SOUND=/^[0-9a-f]{16}$/, PAD=/^p[0-9a-f]{12}$/
 const no={error:'Unavailable'}
 
-export function installDeckHub({win,store,soundboard,art,deckWindow,hotkeys,wayland=false}) {
+export function installDeckHub({win,store,soundboard,art,deckWindow,hotkeys,recordPressed=()=>{},wayland=false}) {
   let live=null, seq=0
   const asks=new Map()
   const page=()=>!win.isDestroyed() && !win.webContents.isDestroyed() ? win.webContents : null
@@ -50,7 +50,15 @@ export function installDeckHub({win,store,soundboard,art,deckWindow,hotkeys,wayl
     if (!target) return {refused:'gone'}
     const popup=fromWindow && deckWindow.state().mode==='popup'
     if (popup && arg.down && target.sound && !deckWindow.pressing()) return {refused:'closing'}
-    const result=await ask('press',{pad:arg.pad,...target,down:arg.down})
+    // The app page has no click of its own to start a recording with. live is
+    // set by the deck window's preload, on a trusted press only.
+    if (fromWindow && arg.down && arg.live===true && target.pad?.action==='recToggle') recordPressed()
+    const {forward:needed,...result}=await ask('press',{pad:arg.pad,...target,down:arg.down})
+    // A picker or a password: that needs the app itself.
+    if (needed) {
+      if (fromWindow && deckWindow.state().mode==='popup') await deckWindow.to('closed',{giveBack:false})
+      forward()
+    }
     if (popup && arg.down && target.sound && result.value) deckWindow.played()
     return result
   }
