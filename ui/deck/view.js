@@ -77,6 +77,9 @@ function spoken(ms){
 
 // ---------- keys ----------
 const keyName=bind=>bind ? bindLabel(bind) : ''
+// On a square. A long one is narrow; if it still doesn't fit it loses its front
+// (deck.css), so the key itself stays. bdi keeps its own order.
+const keyChip=name=>name ? h('span',{class:name.length>8 ? 'kc long' : 'kc'},h('bdi',{text:name})) : null
 
 // ---------- sizes ----------
 // The largest square at which n of them, with their gaps, fit in `room`.
@@ -250,12 +253,26 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
     const o=offset(), s=size.see
     return pads.filter(p=>p.col<o.x || p.col>=o.x+s.cols || p.row<o.y || p.row>=o.y+s.rows)
   }
-  // Page by page through the squares out of sight, then back to the start.
+  // What the button in the bar says is out of sight: squares with something on
+  // them, or else the empty rest of a deck that is larger than what shows.
+  function unseen(){
+    const n=stretch ? 0 : hidden().length, cols=deck.grid.cols-size.see.cols, rows=deck.grid.rows-size.see.rows
+    if(n) return {n,short:`${n} more`,words:`${n} more ${plural(n,'square','squares')}`}
+    if(stretch || column || (cols<=0 && rows<=0)) return {n:0}
+    const words=cols>0 ? `${cols} more ${plural(cols,'column','columns')}` : `${rows} more ${plural(rows,'row','rows')}`
+    return {n:cols>0 ? cols : rows,short:words,words,empty:true}
+  }
+  // Page by page through what is out of sight, then back to the start.
   function nextHidden(){
     const s=size.see, max=limits(), o=offset()
     const pages=new Map([['0,0',{x:0,y:0}]])
     for(const p of pads){
       const page={x:Math.min(Math.floor(p.col/s.cols)*s.cols,max.x),y:Math.min(Math.floor(p.row/s.rows)*s.rows,max.y)}
+      pages.set(page.x+','+page.y,page)
+    }
+    // Nothing on the hidden squares: go through the places themselves.
+    if(unseen().empty) for(let y=0;y<deck.grid.rows;y+=s.rows) for(let x=0;x<deck.grid.cols;x+=s.cols){
+      const page={x:Math.min(x,max.x),y:Math.min(y,max.y)}
       pages.set(page.x+','+page.y,page)
     }
     const order=[...pages.values()].sort((a,b)=>a.y-b.y || a.x-b.x)
@@ -319,7 +336,6 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
   let pressed=null      // {pad, cell, pointer?, key?, hold} | {empty:cell, pointer}
   let expected=null     // a press sent and not answered yet: its pad id
   let closing=false     // the pop-up played its one sound
-  let reading=false     // the pop-up stays open while a refusal shows
   let brief=null        // a whisper square let go at once: its pad id
   const waits=new Map() // pad id -> when it can play again
   function message(cell){
@@ -381,7 +397,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
           if(img) img.src=art.still
           return [img ?? h('span',{class:'art'},art?.wait ? null : waveform(info?.peaks ?? [])),
             h('span',{class:'tx',text:art ? '' : name}), cell.nm=h('span',{class:'nm'},h('span')),
-            cell.chip=chip ? h('span',{class:'kc',text:chip}) : null, gif && h('span',{class:'gif',text:'GIF'})]
+            cell.chip=keyChip(chip), gif && h('span',{class:'gif',text:'GIF'})]
         }
         plate=waitWords(pad) || name
         disabled=!setup && !play && PAUSED.has(live?.reason)
@@ -395,7 +411,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
         cls.push('util')
         if(TONES[now?.tone]) cls.push(TONES[now.tone])
         sig=JSON.stringify(['control',mark,value,name,chip])
-        build=()=>[h('span',{class:'art'},value ? h('b',{text:value}) : glyph(mark)),cell.nm=h('span',{class:'nm'},h('span')),chip && h('span',{class:'kc',text:chip})]
+        build=()=>[h('span',{class:'art'},value ? h('b',{text:value}) : glyph(mark)),cell.nm=h('span',{class:'nm'},h('span')),keyChip(chip)]
         plate=name
         // In Settings a control is set up, not used, so it never looks switched off.
         disabled=!setup && !!now?.disabled
@@ -533,27 +549,27 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
     })
     // Moving a tab in the page takes the focus off it.
     if(focused!==document.activeElement && tabList.contains(focused)) focused.focus()
-    const name=tab()?.name ?? 'My sounds', n=stretch ? 0 : hidden().length, now=stretch ?? deck.grid, dims=`${now.cols} × ${now.rows}`
+    const name=tab()?.name ?? 'My sounds', more=unseen(), now=stretch ?? deck.grid, dims=`${now.cols} × ${now.rows}`
     text(tabOne.firstChild,name); attr(tabOne,'aria-label',`Deck tabs, ${name} open`)
-    attr(tools.more,'aria-label',`${n} more ${plural(n,'square','squares')} out of sight. Show next`); hint(tools.more,`${n} more ${plural(n,'square','squares')} out of sight`)
+    attr(tools.more,'aria-label',`${more.words} out of sight. Show next`); hint(tools.more,`${more.words} out of sight`)
     attr(tools.size,'aria-label',`Deck size, ${dims}`); hint(tools.size,'Deck size')
     attr(tools.pin,'aria-pressed',String(!!win.pinned)); tools.pin.classList.toggle('on',!!win.pinned)
     const out=windowed && !popup()
-    const show={more:n>0,stop:windowed && !!live?.playing?.length,size:setup || out,volume:out,setup:out,pin:popup(),close:windowed}
-    const sig=JSON.stringify([list.map(t=>[t.id,t.name]),open,n,show,dims,root.clientWidth,size.see.cols,size.k,editing ? editing.id ?? '+' : null])
-    if(sig!==barSig){ barSig=sig; fitBar({show,list,open,n,dims}) }
+    const show={more:more.n>0,stop:windowed && !!live?.playing?.length,size:setup || out,volume:out,setup:out,pin:popup(),close:windowed}
+    const sig=JSON.stringify([list.map(t=>[t.id,t.name]),open,more,show,dims,root.clientWidth,size.see.cols,size.k,editing ? editing.id ?? '+' : null])
+    if(sig!==barSig){ barSig=sig; fitBar({show,list,open,more,dims}) }
     roveIn(tabButtons()); roveIn(toolButtons())
   }
   // Everything that fits is shown. What doesn't goes into menus, the least
   // needed first: tabs, then New tab and the panels, then words.
-  function fitBar({show,list,open,n,dims}){
+  function fitBar({show,list,open,more,dims}){
     const cols=size.see.cols, out=windowed && !popup()
     const word=(name,value)=>{ const node=tools[name].lastChild; node.hidden=!value; text(node,value) }
     const fold=on=>{
       for(const name of Object.keys(show)) tools[name].hidden=!show[name] || (on && (name==='volume' || name==='setup'))
       tools.rest.hidden=!on
       tabAdd.hidden=on || !(setup || out)
-      word('stop',on ? '' : 'Stop'); word('size',on ? '' : dims); word('more',`${n} more`)
+      word('stop',on ? '' : 'Stop'); word('size',on ? '' : dims); word('more',more.short ?? '')
     }
     const one=on=>{ tabOne.hidden=!on; tabList.classList.toggle('none',on && !editing); if(on) tabMore.hidden=true }
     const full=()=>bar.scrollWidth>bar.clientWidth+1
@@ -569,7 +585,8 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
     if(full() && out) fold(true)
     if(full() && !column) one(true)
     if(full()){ word('stop',''); word('size','') }
-    if(full()) word('more',String(n))
+    if(full()) word('more',`${more.n} more`)
+    if(full()) word('more',String(more.n))
   }
   const seen=node=>!node.hidden && !node.closest('.none') && !node.classList.contains('gone')
   const tabButtons=()=>[...tabRow(),tabOne,tabMore,tabAdd].filter(seen)
@@ -669,7 +686,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
   const layers=[]
   let told=false
   function busy(){
-    const on=!!(layers.length || recorder || lifted || editing || reading)
+    const on=!!(layers.length || recorder || lifted || editing)
     if(!windowed || on===told) return
     told=on
     void port.window('busy',{on})
@@ -906,7 +923,6 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
   let stripTall=0, stripRoom=0, roomTimer=0        // its height as main has it, and the room it takes here
   function note(next){
     shown=next
-    stopReading()
     stop(noteTimer)
     if(setup){
       // The page takes it down after the same time. From then on it is not
@@ -923,7 +939,6 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
     paintStrip()
   }
   function clearNote(){
-    stopReading()
     stop(noteTimer)
     if(!shown) return
     shown=null
@@ -1003,15 +1018,12 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
     if(r.refused==='missing'){ const cell=cellOfPad(pad.id); if(cell) missingMenu(pad,cell.btn) }
     if(r.why || r.refused==='disabled') refusal(pad,r.why)
   }
-  // Pressed and then refused: say why. A pop-up that was about to close stays
-  // open for it; one that has closed stays closed, and the app says it.
+  // Pressed and then refused: say why. Once the pop-up has closed, the app does.
   function refusal(pad,words=stateOf(pad)?.why){
     if(brief===pad.id){ brief=null; repaint(pad.id) }
     if(!words || (windowed && win.mode==='closed')) return
     note({icon:'circle-alert',words})
-    if(popup()){ reading=true; closing=false; busy() }
   }
-  const stopReading=()=>{ if(reading){ reading=false; busy() } }
   // A click, Enter or Space on a square, or on an empty one.
   function use(pad,cell,clicked=false){
     if(!pad) return setup ? choose({cell:cellArg(cell)}) : emptyMenu(cell,cell.btn)
@@ -1026,8 +1038,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
   function begin(cell,how){
     const pad=cell.pad
     moveOn(); release()
-    // The next press is one like any other again.
-    stopReading(); brief=null
+    brief=null
     pressed={pad:pad.id,cell,since:performance.now(),hold:!setup && holds(pad) && !stateOf(pad)?.disabled,...how}
     if(pressed.hold) void sent(pad.id,true).then(r=>answered(pad,r))
     repaint(pad.id)
@@ -1551,7 +1562,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
     if(asked.size && (changed.keys || changed.live || changed.deck)) keyAnswers()
     if(changed.window){
       closing=false
-      if(windowed && win.mode==='closed'){ closeLayers(false); release(); stopRecording(); stopReading(); asked.clear() }
+      if(windowed && win.mode==='closed'){ closeLayers(false); release(); stopRecording(); asked.clear() }
     }
     if(windowed && changed.window && !!win.sizing!==!!stretch) windowResized(); else draw()
     if(changed.deck) retarget()

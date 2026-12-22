@@ -80,6 +80,8 @@ input.sd-tab.name,input.sd-tab.name:hover{display:block;width:auto;min-width:64p
 .sd-k .nm>span{overflow:hidden;text-overflow:ellipsis;min-width:0}
 .sd-k.util .nm{background:none;color:var(--oa-ink2)}
 .sd-k .kc{position:absolute;right:6px;top:6px;max-width:calc(100% - 12px);height:18px;padding:0 6px;overflow:hidden;text-overflow:ellipsis;border-radius:5px;background:var(--oa-wall);color:var(--oa-wall-ink);font-size:12px;font-weight:650;line-height:18px;white-space:nowrap}
+/* Long keys are narrow. One that still doesn't fit is cut from the front. */
+.sd-k .kc.long{font-stretch:62%;padding:0 4px;direction:rtl}
 /* The time left takes the key label's place while a sound plays. */
 .sd-k time.kc{font-stretch:var(--oa-w-cnd);font-weight:700;font-size:15px;font-variant-numeric:tabular-nums}
 .sd-k.air time.kc{background:var(--oa-rec);color:var(--oa-rec-ink)}
