@@ -26,7 +26,8 @@ export function createPort({call,listen}){
     // fn(state, {deck?,lib?,live?,window?,keys?}); returns an unsubscribe function.
     on(fn){ watchers.add(fn); return ()=>watchers.delete(fn) },
     do:(op,arg={})=>call('do',{...arg,op}),
-    press:(pad,down)=>call('press',{pad,down}),
+    // cut: the press ended without letting go (another window took over).
+    press:(pad,down,cut=false)=>call('press',{pad,down,cut}),
     strip:action=>call('press',{action}),
     preview:sound=>call('preview',{sound}),
     level:levels=>call('level',levels),

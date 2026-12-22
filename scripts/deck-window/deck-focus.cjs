@@ -393,6 +393,18 @@ const cases = {
     }
     w.setBounds({x: base.x, y: base.y, width: 536, height: 360}); await sleep(1200) // the next case opens here
     await deckWindow.to('closed'); await calm()
+    // Windows can report a move as the window appears, before the deck has set its size.
+    const {show} = BrowserWindow.prototype
+    BrowserWindow.prototype.show = function () { show.call(this); if (this === deckBW()) this.emit('move') }
+    try {
+      const opening = deckWindow.to('popout'); await sleep(30); await deckWindow.to('strip', {on: true, height: 40}); await opening; await sleep(700)
+      const p = deckBW(), tall = p.getBounds()
+      await deckWindow.to('strip', {on: false}); await sleep(700)
+      const low = p.getBounds()
+      await deck.edit({op: 'grid', cols: 4, rows: 3}); await sleep(700)
+      ok('a move reported while it opens: still follows the message and the grid', is(tall.height, 412) && is(low.height, 360) && is(p.getBounds().width, 432), {tall, low, now: p.getBounds()})
+    } finally { BrowserWindow.prototype.show = show }
+    await deck.edit({op: 'grid', cols: 5, rows: 3}); await deckWindow.to('closed'); await calm()
   },
   async drag() {
     // Off, Windows draws only an outline until the edge is let go: no change to see on the way.

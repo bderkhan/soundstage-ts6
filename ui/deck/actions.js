@@ -412,7 +412,7 @@ export function createDeckActions({engine,app}){
     // {pad?, sound} | {pad:{id,action,args}}, down, forced?, key?
     press,
     // Nothing is pressed in the deck window any more.
-    release:()=>letGo(h=>h.from==='window',false),
+    release:(forced=false)=>letGo(h=>h.from==='window',forced),
     async strip(action){ return Object.hasOwn(strip,action) ? strip[action]() : {error:'Unavailable'} },
     async preview(id){ const r=await engine.play(id,{local:true}); return r.error ? {error:r.error} : done },
     async level({channel,mine}={}){

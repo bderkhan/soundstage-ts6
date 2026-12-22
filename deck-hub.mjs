@@ -59,7 +59,7 @@ export function installDeckHub({win,store,soundboard,art,deckWindow,hotkeys,reco
     // set by the deck window's preload, on a trusted press only.
     if (fromWindow && arg.down && arg.live===true && target.pad?.action==='recToggle') recordPressed()
     if (fromWindow && HOLDS.has(target.pad?.action ?? '')) holding=arg.down
-    const {forward:needed,...result}=await ask('press',{pad:arg.pad,...target,down:arg.down})
+    const {forward:needed,...result}=await ask('press',{pad:arg.pad,...target,down:arg.down,forced:arg.cut===true})
     // A picker or a password: that needs the app itself.
     if (needed) {
       if (fromWindow && deckWindow.state().mode==='popup') await deckWindow.to('closed',{giveBack:false})
@@ -69,10 +69,12 @@ export function installDeckHub({win,store,soundboard,art,deckWindow,hotkeys,reco
     return result
   }
   // Nothing is pressed in the deck window any more, whatever its page says.
-  function windowReleased() {
+  // cut: it lost the focus with something still held. The whisper ends, and
+  // the room stays closed until a pause (whisper.js).
+  function windowReleased(cut=false) {
     if (!holding) return
     holding=false
-    void ask('release')
+    void ask('release',{forced:cut})
   }
   // hotkeys.mjs: a bound sound or square, or 'open' for the opening key.
   // A square removed while its key is held still gets its release.

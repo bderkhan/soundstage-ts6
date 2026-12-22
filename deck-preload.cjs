@@ -32,7 +32,7 @@ function deck(op,arg) {
   if (!FREE.includes(op) && !CLICK.includes(op)) return Promise.resolve({error:'Unavailable'})
   if ((CLICK.includes(op) || (op==='press' && arg?.action)) && !liveClick()) return Promise.resolve({error:'Select the button again to continue.'})
   // Letting go leaves the click for the edit that ends a drag.
-  if (op==='press' && arg?.pad) arg={pad:arg.pad,down:arg.down,live:arg.down===true && liveClick()}
+  if (op==='press' && arg?.pad) arg={pad:arg.pad,down:arg.down,cut:arg.cut===true,live:arg.down===true && liveClick()}
   if (op==='drop' || (op==='art' && arg?.from==='drop')) {
     const paths=droppedPaths()
     if (!paths.length) return Promise.resolve({error:'Drop files saved on this computer.'})

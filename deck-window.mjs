@@ -135,6 +135,8 @@ export function installDeckWindow({win,userData,deck,isLive,onChange,onRelease=(
     const b=clamp({x:at.x,y:at.y,width:size.width,height:size.height},area,least)
     grown=stripRoom(b,area); b.height+=grown
     stopGlide()
+    // Windows can report a move as the window appears: not one by hand.
+    clearTimeout(restTimer); drag=null
     w.setMinimumSize(least.width,least.height)
     const from=w.getBounds()
     if (near(from,b)) { target=b; return }
@@ -189,7 +191,7 @@ export function installDeckWindow({win,userData,deck,isLive,onChange,onRelease=(
     if (!drag && !gripped && target && near(w.getBounds(),target)) return
     clearTimeout(restTimer)
     const own=ownUntil-Date.now()
-    if (own>0 && !gripped) {
+    if (own>0 && !gripped && !drag) {
       // Most likely our own change arriving. If the size is another one by
       // then, someone took the edge right after it.
       restTimer=setTimeout(()=>{
@@ -329,9 +331,10 @@ export function installDeckWindow({win,userData,deck,isLive,onChange,onRelease=(
       for (const name of ['resized','moved']) x.on(name,()=>{ gripped=false; if (drag) settle() })
     }
     // Main tells the hub itself, so a hung page can't keep a whisper open.
-    const up=()=>{ if (!down.size) onRelease(); left() }
+    // cut: another window took over, which isn't letting go.
+    const up=(cut=false)=>{ if (!down.size) onRelease(cut); left() }
     x.on('focus',()=>{ if (Date.now()>=doubtUntil) front=true })
-    x.on('blur',()=>{ front=false; down.clear(); up() })
+    x.on('blur',()=>{ front=false; down.clear(); up(true) })
     contents.on('before-input-event',(_e,input)=>{
       if (input.type==='keyDown') down.add(input.code)
       else if (input.type==='keyUp') { down.delete(input.code); up() }
