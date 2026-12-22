@@ -1,189 +1,248 @@
-/* Local Soundboard (ui/soundboard.js, contract-026 §6.7, §7.2): the Cart Wall
-   as the right column's Sounds panel, its menus and dialogs, Settings >
-   Soundboard, and the top bar's Sounds button. Layout only: colours, type, radii and the
-   cart, stop-all, note, empty and load components come from onair-tokens.css
-   and onair.css. Flat boxes only: no soft shadows, no looping motion (§8). */
+/* Local Soundboard: Settings > Soundboard (ui/deck/setup.js, library.js) and
+   the docked Sounds column (ui/soundboard.js). The squares themselves are
+   ui/deck/deck.css. Values from Design's deck-a.css; every colour is an
+   --oa-* token. Flat boxes only: no soft shadows, no looping motion. */
 
-/* ---------- Sounds: the right column (shell-nav-ux-027 §3.4) ----------
-   One of Chat, People, Files, Sounds at a time, same head as the others:
-   Sounds, #channel, Stop all (red while playing), ×. Then search, category
-   chips, two-column carts that scroll, and the two faders at the bottom.
-   The column frame (.sn-col, --side, grid area) is in shell-nav.css. */
-#soundboard{container:sb / inline-size;color:var(--oa-ink)}
-#soundboard.is-dropping{box-shadow:inset 0 0 0 2px var(--oa-focus)}
-#soundboard .sbTitle{margin:0;flex:none;color:var(--oa-ink)}
-#soundboard .sbContext{flex:0 1 auto}
-#soundboard .sbClose .icon{width:18px;height:18px}
-
-/* Category chips: one row; the ones that wrap out of view go to More (§7.2). */
-#soundboard .sbTabRow{display:flex;align-items:center;gap:4px;min-width:0;flex:none}
-#soundboard .sbTabs{display:flex;flex-wrap:wrap;gap:4px;height:28px;overflow:hidden;min-width:0;flex:0 1 auto}
-#soundboard .sbTab{flex:none;height:28px;padding:0 10px;gap:4px;border-radius:var(--oa-r-ctl);background:none;color:var(--oa-ink2);font-size:var(--oa-t-13);font-weight:500;white-space:nowrap;font-variant-numeric:tabular-nums}
-#soundboard .sbTab:hover{background:var(--oa-s3);color:var(--oa-ink)}
-#soundboard .sbTab[aria-selected=true],#soundboard .sbMore.is-sel{background:var(--oa-s3);color:var(--oa-ink);font-weight:700}
-:root[data-theme=onyx] #soundboard :is(.sbTab[aria-selected=true],.sbMore.is-sel){box-shadow:inset 0 0 0 1px var(--oa-rule)}
-#soundboard .sbMore .icon{width:14px;height:14px}
-#soundboard .sbSearch{flex:none;width:auto;height:32px;margin:0;padding:0 10px;gap:8px;font-weight:400;cursor:text}
-#soundboard .sbSearch .icon{width:16px;height:16px;color:var(--oa-ink3)}
-#soundboard .sbSearch input{flex:1;width:auto;min-width:0;height:100%;min-height:0;margin:0;padding:0;background:none;box-shadow:none;font-size:var(--oa-t-13);color:var(--oa-ink)}
-#soundboard .sbSearch input:focus{box-shadow:none}
-#soundboard .sbStopAll{flex:none}
-#soundboard .sbStopAll .icon{width:12px;height:12px;fill:currentColor;stroke:none}
-#soundboard .sbStopAll:hover{background:color-mix(in srgb,var(--oa-plate) 86%,var(--oa-s4));color:var(--oa-plate-ink)}
-#soundboard .sbStopAll.is-onair,#soundboard .sbStopAll.is-onair:hover{background:var(--oa-rec);color:var(--oa-rec-ink)}
-/* Nothing plays: a quiet outlined key, not the white primary (VIS L3). */
-#soundboard .sbStopAll.is-idle,#soundboard .sbStopAll.is-idle:hover{background:transparent;color:var(--oa-ink3);box-shadow:inset 0 0 0 1px var(--oa-edge);cursor:default}
-#soundboard .sbStopAll:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
-
-/* Carts: two columns, the grid scrolls. Padding keeps focus rings in view. */
-#soundboard .sbGrid{box-sizing:border-box;padding:4px;margin:-4px;scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent;overscroll-behavior:contain;scroll-padding:4px}
-#soundboard .oa-cart{align-items:stretch;justify-content:space-between;text-align:start;width:auto;padding:8px 9px 7px;border-radius:var(--oa-r-bug);font-weight:400;touch-action:none}
-#soundboard .oa-cart:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
-#soundboard .oa-cart .sbName{display:block;min-width:0}
-#soundboard .oa-cart.is-local .t small{color:var(--oa-ink2)}
-#soundboard .oa-cart:is(.is-checking,.is-err) .sbTime{font-size:var(--oa-t-13);font-stretch:100%;font-weight:500;line-height:1.3}
-#soundboard .oa-cart.is-checking .sbTime{color:var(--oa-ink3)}
-#soundboard .oa-cart.is-err .sbTime{color:var(--oa-attn-text);font-weight:600}
-#soundboard .oa-cart .sbRule{position:absolute;left:0;right:0;bottom:0}
-#soundboard .oa-cart.is-add{flex-direction:row;align-items:center;justify-content:center;gap:8px;font-size:var(--oa-t-14);font-weight:600}
-#soundboard .oa-cart.is-add .icon{flex:none;width:16px;height:16px}
-#soundboard .oa-cart.is-add[aria-busy=true]{color:var(--oa-ink3)}
-/* Drag to reorder: the moving cart dims; where it lands is a dashed slot and
-   the carts reflow around it (S1: no bar on one edge). */
-#soundboard .oa-cart.is-drag{opacity:.55}
-#soundboard .oa-cart.is-slot{background:none;box-shadow:none;outline:1.5px dashed var(--oa-focus);outline-offset:-1.5px;pointer-events:auto}
-#soundboard .oa-cart.is-slot::before{display:none}
-
-/* Empty state: text, then Add sounds, in the column's width. */
-#soundboard .sbEmpty{display:grid;justify-items:start;gap:6px;max-width:none;padding:14px 4px;text-align:start}
-#soundboard .sbEmpty h3{margin:0}
-#soundboard .sbEmpty p{margin:0}
-#soundboard .sbEmpty .sbFormats{font-size:12.5px;color:var(--oa-ink3)}
-#soundboard .sbNoMatch{margin:0;font-size:var(--oa-t-13);color:var(--oa-ink3)}
-#soundboard .sbNote{align-items:center;flex:none}
-#soundboard .sbNote .icon{flex:none;width:16px;height:16px;margin:0;color:var(--oa-attn-text)}
-
-/* Mix: Channel and Just me faders stacked, then the status / storage line. */
-#soundboard .sbFader{display:flex;align-items:center;gap:8px;margin:0;font-size:var(--oa-t-13);font-weight:500;color:var(--oa-ink2);white-space:nowrap}
-#soundboard .sbFader>span{flex:1;min-width:0}
-input.sbRange{display:block;flex:none;width:112px;height:16px;min-height:0;margin:0;padding:0;background:none;box-shadow:none;accent-color:var(--oa-ink);cursor:pointer}
-#soundboard input.sbRange{width:120px}
-.sbOut{min-width:38px;font-weight:600;color:var(--oa-ink);font-variant-numeric:tabular-nums}
-#soundboard .sbMixLine{display:flex;min-width:0}
-#soundboard .sbStatus{margin:0;min-width:0;font-size:12.5px;line-height:1.4;color:var(--oa-ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#soundboard .sbStatus:empty{display:none}
-#soundboard .sbStatus:not(:empty)+.sbUsage{display:none}
-#soundboard .sbUsage{min-width:0;font-size:12.5px;color:var(--oa-ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-@container sb (width < 300px){
-  #soundboard input.sbRange{width:84px}
-  #soundboard .sbStopAll span{display:none}
-}
-/* Compact height (contract §5): 58 px carts. */
-@media (max-height:640px){
-  #soundboard .sn-carts{grid-auto-rows:58px}
-  #soundboard .oa-cart{height:58px;padding:6px 8px 5px}
-  #soundboard .oa-cart .t span{font-size:17px}
-  #soundboard .sbEmpty h3{font-size:var(--oa-t-14)}
-}
-
-/* ---------- The top bar's Sounds button while a sound is on air ---------- */
-.sn-panels #snSounds.is-onair,.sn-panels #snSounds.is-onair:hover{background:var(--oa-rec);color:var(--oa-rec-ink)}
-
-/* ---------- Menus (popover, role=menu): s1 + edge ring, no elevation ---------- */
-.sbMenu{position:fixed;inset:auto;margin:0;min-width:200px;max-width:min(320px,100vw - 16px);padding:4px;border:0;border-radius:var(--oa-r-pop);background:var(--oa-s1);color:var(--oa-ink);box-shadow:inset 0 0 0 1px var(--oa-edge);font:400 var(--oa-t-14)/1.3 var(--oa-font)}
-.sbMenu:popover-open{display:grid;gap:1px}
-.sbMenu .sbMenuItem{display:flex;align-items:center;justify-content:space-between;gap:16px;height:32px;padding:0 10px;border-radius:var(--oa-r-ctl);background:none;color:var(--oa-ink);font-size:var(--oa-t-13);font-weight:500;text-align:start;white-space:nowrap}
-.sbMenu .sbMenuItem:hover{background:var(--oa-s3)}
-.sbMenu .sbMenuItem:focus-visible{background:var(--oa-s3);outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:-2px}
-.sbMenu .sbMenuItem[aria-checked=true]{background:var(--oa-plate);color:var(--oa-plate-ink)}
-.sbMenu .sbMenuItem small{display:inline;text-align:end;font-size:var(--oa-t-12);font-weight:400;color:var(--oa-ink3)}
-.sbMenu .sbMenuItem span{overflow:hidden;text-overflow:ellipsis}
-@media (prefers-reduced-motion:no-preference){.sbMenu:popover-open{animation:oa-in var(--oa-dur-ui) var(--oa-ease) both}}
-
-/* ---------- Edit and Categories dialogs ---------- */
-/* Head and footer stay put; only the form scrolls when the window is short. */
-dialog.sbDialog{width:min(600px,100vw - 32px);max-height:min(700px,100vh - 32px);padding:18px 22px 20px;overflow:hidden}
-dialog.sbDialog[open]{display:flex;flex-direction:column}
-.sbDialog>*{flex:none}
-.sbDialog>.sbForm,.sbCats>.sbCatList{flex:0 1 auto;min-height:0;overflow-y:auto;margin-inline:-4px;padding:2px 4px 4px;scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent}
-dialog.sbCats{width:min(440px,100vw - 32px)}
-.sbDialog .sbDialogHead{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.sbDialog .sbDialogHead h2{margin:0;min-width:0;font-size:var(--oa-t-20);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sbDialog .sbX .icon{width:18px;height:18px}
-.sbDialog .sbMeta{margin:2px 0 12px;font-size:12.5px;color:var(--oa-ink3);font-variant-numeric:tabular-nums}
-.sbDialog .sbForm{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px 16px}
-.sbDialog .sbWide{grid-column:1/-1}
-.sbDialog .sbField{display:grid;gap:6px;align-content:start;margin:0;min-width:0;font-size:12.5px;font-weight:600;color:var(--oa-ink2)}
-.sbDialog .sbField>label,.sbDialog .sbLabel{margin:0;font-size:12.5px;font-weight:600;color:var(--oa-ink2)}
-.sbDialog .sbField :is(input:not([type]),input[type=number],select){margin:0;min-height:36px;padding:0 10px;font-size:var(--oa-t-14);font-weight:400;color:var(--oa-ink)}
-.sbDialog .sbForm>.oa-err{grid-column:1/-1;margin:-6px 0 0}
-.sbDialog .oa-err{margin:0}
-.sbDialog .oa-err .icon{flex:none;width:14px;height:14px;margin-top:1px}
-.sbDialog .sbInline{display:flex;align-items:center;gap:10px}
-.sbDialog .sbVol input.sbRange{width:min(280px,60%)}
-.sbDialog .sbTrim{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap}
-.sbDialog .sbMini{display:grid;gap:4px;width:112px;margin:0;font-size:var(--oa-t-12);font-weight:500;color:var(--oa-ink3)}
-.sbDialog .sbSlotRow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
-.sbDialog .sbSlotRow select{width:180px;flex:none}
-.sbKeyRow{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
-.sbKbd{font-variant-numeric:tabular-nums}
-.sbKbd.is-none{color:var(--oa-ink3)}
-.sbHint{margin:0;font-size:12.5px;font-weight:400;line-height:1.4;color:var(--oa-ink3)}
-.sbHint.is-attn{color:var(--oa-attn-text)}
-.sbHint:empty{display:none}
-.sbDialog .sbCheck{display:flex;align-items:flex-start;gap:10px;margin:0;font-size:13.5px;font-weight:500;color:var(--oa-ink)}
-.sbDialog .sbCheck input{flex:none;width:16px;height:16px;min-height:0;margin:2px 0 0;padding:0}
-.sbDialog .sbCheck>span{display:grid;gap:2px}
-.sbDialog .sbCheck small{text-align:start;font-size:12.5px;font-weight:400;color:var(--oa-ink3)}
-/* Colour band: six identity tints (never user hex), plus Auto (from the category). */
-.sbDialog .sbSwatches{display:flex;flex-wrap:wrap;gap:5px}
-.sbDialog .sbSwatch{width:26px;height:28px;padding:0;border-radius:var(--oa-r-bug);background:var(--sw);color:var(--oa-id-ink)}
-.sbDialog .sbSwatch:hover{background:var(--sw)}
-.sbDialog .sbSwatch.is-auto{display:inline-flex;align-items:center;gap:6px;width:auto;padding:0 10px;background:none;box-shadow:inset 0 0 0 1.5px var(--oa-edge);color:var(--oa-ink2);font-size:var(--oa-t-12);font-weight:600}
-.sbDialog .sbSwatch.is-auto::before{content:"";width:10px;height:10px;border-radius:2px;background:var(--sw,var(--oa-s4))}
-.sbDialog .sbSwatch.is-auto:hover{background:var(--oa-s3)}
-.sbDialog .sbSwatch[aria-checked=true]{box-shadow:inset 0 0 0 2px var(--oa-plate),inset 0 0 0 4px var(--oa-s1)}
-.sbDialog .sbSwatch.is-auto[aria-checked=true]{box-shadow:inset 0 0 0 2px var(--oa-plate);color:var(--oa-ink)}
-.sbDialog .sbDialogStatus{margin:12px 0 0;font-size:12.5px;color:var(--oa-ink2)}
-.sbDialog .sbDialogStatus:empty{display:none}
-.sbDialog .sbConfirm{display:grid;gap:8px;margin-top:14px;padding:10px 12px;border-radius:var(--oa-r-bug);background:var(--oa-s2);box-shadow:inset 0 0 0 1px var(--oa-rule)}
-.sbDialog .sbConfirm p{margin:0;font-size:13.5px;color:var(--oa-ink)}
-.sbRowBtns{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.sbDialog .sbDialogFoot{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:16px}
-.sbDialog .oa-btn .icon{width:16px;height:16px}
-.sbCats .sbCatList{display:grid;align-content:start;gap:6px;max-height:300px;margin-block:0 10px;list-style:none}
-.sbCats .sbCatList li{display:flex;align-items:center;gap:4px}
-.sbCats :is(.sbCatList,.sbCatAddRow) input{flex:1;min-width:0;min-height:34px;margin:0;padding:0 10px;font-size:var(--oa-t-14)}
-.sbCats .sbCatAddRow{display:flex;gap:6px}
-.sbCats .sbUp{transform:rotate(180deg)}
-.sbCats .oa-icbtn .icon{width:16px;height:16px}
+/* ---------- shared pieces ---------- */
+.sbSr{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+/* A sound's look: its picture or its waveform, on its colour. */
+:is(.sbTh,.sbSqArt,.sbPic){background:var(--t,var(--oa-s3));color:var(--oa-id-ink);display:grid;place-items:center;overflow:hidden}
+:is(.sbTh,.sbSqArt,.sbPic)>img{display:block;width:100%;height:100%;min-height:0;object-fit:cover;object-position:50% 40%}
+:is(.sbTh,.sbSqArt,.sbPic)>img.is-whole{object-fit:contain;object-position:50% 50%}
+.sbTh{width:36px;height:36px;border-radius:6px;flex:none}
+.sbTh>img.is-whole{padding:3px}
+.sbTh>svg:not(.icon){width:28px;height:20px}
+.sbTh.is-control{background:var(--oa-s3);color:var(--oa-ink)}
+.sbTh .icon{width:18px;height:18px}
+input.sbRange{display:block;flex:none;width:108px;height:16px;min-height:0;margin:0;padding:0;background:none;box-shadow:none;accent-color:var(--oa-ink);cursor:pointer}
 
 /* ---------- Settings > Soundboard ---------- */
-#sbSettings h4{margin:0 0 4px;padding:0;font-size:var(--oa-t-12);font-weight:600;color:var(--oa-ink3)}
-/* Label left, control right; when the pane is narrow the control drops under its label. */
-#sbSettings .sbSetRow{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;min-width:0;padding:8px 0}
-#sbSettings .sbSetLabel{flex:1 1 280px;display:grid;gap:2px;margin:0;min-width:0;font-size:13.5px;font-weight:600;color:var(--oa-ink)}
-#sbSettings .sbSetLabel small{max-width:62ch;text-align:start;font-size:12.5px;font-weight:400;color:var(--oa-ink3)}
-#sbSettings .sbSetUsage{margin:0;font-size:13.5px;font-weight:600;color:var(--oa-ink);font-variant-numeric:tabular-nums}
-#sbSettings .sbInline{display:flex;align-items:center;gap:10px;flex:none}
-#sbSettings input.sbRange{width:180px}
-#sbSettings .sbRowBtns{flex:none;justify-content:flex-end;margin-inline-start:auto}
-#sbSettings .oa-btn .icon{width:16px;height:16px}
-#sbSettings .oa-switch{flex:none;padding:0;border:0}
-#sbSettings .oa-switch:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
-:where(#sbSettings) .oa-seg>button{border:0;line-height:1.3;min-height:0}
-:where(#sbSettings) .oa-seg>button:where(:not([aria-checked=true]):not(:hover)){background:none}
-#sbSettings .oa-seg>button:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:1px}
-#sbSettings .sbSeg{flex:none}
-#sbSettings .sbHint{margin:2px 0 0}
-#sbSettings .sbSlotKey .sbRowBtns{max-width:62%}
-@media (max-height:640px){
-  dialog.sbDialog{padding:14px 18px 16px}
-  .sbDialog .sbMeta{margin-bottom:8px}
-  .sbDialog .sbForm{row-gap:10px}
-  .sbDialog .sbDialogFoot{margin-top:12px}
-}
+/* The page fills the pane; the deck side and the list scroll by themselves. */
+#settingsSoundboard:not([hidden]){display:flex;flex-direction:column;height:100%;min-height:0}
+#settingsSoundboard .settingsPageHead{position:relative;flex:none;padding-inline-end:170px}
+#settingsSoundboard .sbPopOut{position:absolute;right:64px;top:-2px}
+#settingsSlotSoundboard{flex:1;min-height:0;display:flex;flex-direction:column;gap:12px}
+#settingsSoundboard .oa-btn .icon{width:16px;height:16px;flex:none}
+#settingsSoundboard .oa-btn[hidden]{display:none}
+.sbSplit{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 284px;gap:20px}
+.sbLeft{display:flex;flex-direction:column;gap:14px;min-width:0;min-height:0;overflow-y:auto;margin:-4px;padding:4px;scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent}
+.sbLeft>*{flex:none}
+.sbDeck{min-width:0}
+
+/* Rows under the deck */
+.sbSetRow{display:flex;align-items:center;justify-content:space-between;gap:4px 12px;min-width:0;min-height:28px;font-size:13.5px;font-weight:600;color:var(--oa-ink)}
+.sbSetRow>:is(label,.sbName){flex:1;min-width:0;margin:0;font-size:13.5px;font-weight:600;line-height:1.35;color:var(--oa-ink)}
+.sbSetRow small{display:block;text-align:start;font-size:12.5px;font-weight:400;color:var(--oa-ink3)}
+.sbOpts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 28px;align-items:start}
+.sbMore>summary{display:flex;align-items:center;gap:6px;width:fit-content;height:32px;padding-inline:0 8px;border-radius:var(--oa-r-ctl);font-size:13.5px;font-weight:600;color:var(--oa-ink2);cursor:pointer;list-style:none}
+.sbMore>summary::-webkit-details-marker{display:none}
+.sbMore>summary:hover{color:var(--oa-ink)}
+.sbMore>summary:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:-2px}
+.sbMore>summary .icon{width:16px;height:16px}
+.sbMore[open]>summary .icon{transform:rotate(90deg)}
+.sbMore>.sbSetRow{min-height:46px}
+#settingsSoundboard :is(.oa-switch,.sbSeg>button){border:0;min-height:0}
+#settingsSoundboard .oa-switch{flex:none;padding:0}
+#settingsSoundboard .sbSeg{flex:none}
+#settingsSoundboard .sbSeg>button{padding:4px 10px;line-height:1.4}
+#settingsSoundboard .sbSeg>button:not([aria-checked=true]):not(:hover){background:none}
+#settingsSoundboard :is(.oa-switch,.sbSeg>button):focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:1px}
+
+/* ---------- the side panel ---------- */
+.sbSide{position:relative;display:flex;flex-direction:column;gap:10px;min-width:0;min-height:0;background:none}
+.sbSide.is-drop{outline:2px solid var(--oa-focus);outline-offset:6px;border-radius:var(--oa-r-ctl)}
+.sbLib{flex:1;display:flex;flex-direction:column;gap:10px;min-width:0;min-height:0}
+#settings .sbSearch{flex:none;height:34px;margin:0;font-weight:400;cursor:text}
+.sbSearch .icon{flex:none;width:16px;height:16px;margin:0;color:var(--oa-ink2)}
+#settings .sbSearch input{flex:1;width:auto;min-width:0;height:100%;min-height:0;margin:0;padding:0;background:none;box-shadow:none;font-size:13.5px;color:var(--oa-ink)}
+.sbLib>.sbSeg{display:flex}
+#settingsSoundboard .sbLib>.sbSeg>button{flex:1;padding:4px 6px}
+.sbLib>.sbAdd{flex:none}
+.sbPick{margin:0;padding:8px 10px;border-radius:var(--oa-r-ctl);background:var(--oa-plate);color:var(--oa-plate-ink);font-size:13px;font-weight:650;line-height:1.35}
+.sbPick[hidden]{display:none}
+.sbNone{display:grid;gap:10px;justify-items:start;padding:12px 4px;font-size:13.5px;line-height:1.45;color:var(--oa-ink2);overflow-wrap:anywhere}
+.sbNone[hidden]{display:none}
+.sbNone b{color:var(--oa-ink)}
+/* Only the rows in view exist: each sits at its own place in a tall box. */
+.sbList{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;margin-inline:-2px;scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent}
+.sbList[hidden]{display:none}
+.sbRows{position:relative}
+.sbLi{position:absolute;left:2px;right:2px;height:46px;display:grid;grid-template-columns:36px minmax(0,1fr) auto;gap:10px;align-items:center;padding:0 8px 0 4px;border-radius:7px;user-select:none}
+.sbLi:hover,.sbLi:focus-within{background:var(--oa-s3)}
+#settings .sbLi button{margin:0;padding:0;min-height:0;border-radius:6px;background:none;font-weight:inherit;color:inherit}
+#settings .sbLi .sbLiPlay{position:relative;display:block;width:36px;height:36px;overflow:hidden}
+/* Play for me: covers the picture on hover, or when the keyboard is on it. */
+.sbTh .icon.sbPlayIc,.sbLiPlay .icon.sbPlayIc{position:absolute;inset:0;width:36px;height:36px;padding:10px;background:var(--oa-plate);color:var(--oa-plate-ink);fill:currentColor;stroke:none;visibility:hidden}
+:is(.sbLiPlay:hover,.sbLiPlay:focus-visible) .icon.sbPlayIc{visibility:visible}
+#settings .sbLi .sbLiMain{display:block;width:100%;height:46px;text-align:start}
+.sbLiCell{min-width:0}
+.sbLiMain>:is(b,small){display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sbLiMain>b{font-size:13.5px;font-weight:600;line-height:1.25;color:var(--oa-ink)}
+.sbLiMain>small{text-align:start;font-size:12px;font-weight:400;line-height:1.4;color:var(--oa-ink3)}
+.sbLiMain>small.is-attn{color:var(--oa-attn-text)}
+/* The plus takes the key's place while you are on the row. */
+.sbLiEnd{display:grid;align-items:center;justify-items:end;min-width:28px}
+.sbLiEnd>*{grid-area:1/1}
+.sbKey{height:18px;padding:0 6px;border-radius:4px;background:var(--oa-s3);color:var(--oa-ink);font-size:12px;font-weight:650;line-height:18px;white-space:nowrap}
+.sbKey[hidden]{display:none}
+#settings .sbLi .sbLiAdd{display:grid;place-items:center;width:28px;height:28px;color:var(--oa-ink2);visibility:hidden}
+.sbLiAdd .icon{width:16px;height:16px}
+#settings .sbLi .sbLiAdd:hover{background:var(--oa-s4);color:var(--oa-ink)}
+#settings .sbLi:is(:hover,:focus-within) .sbLiAdd{visibility:visible}
+.sbLi:is(:hover,:focus-within) .sbKey{visibility:hidden}
+#settings .sbLi button:focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:-2px}
+/* Pictures: four across */
+.sbPicList{flex:1;min-height:0;overflow-y:auto;margin:-2px;padding:2px;scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent}
+.sbPicList[hidden]{display:none}
+.sbPicGrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;padding:2px}
+#settings .sbPic{width:100%;min-height:0;aspect-ratio:1;margin:0;padding:0;border-radius:6px;background:var(--t,var(--oa-s3))}
+.sbPic>img.is-whole{padding:4px}
+.sbPic[aria-pressed=true]{outline:2px solid var(--oa-plate);outline-offset:2px}
+#settings .sbPic:focus-visible{outline:2px solid var(--oa-focus);outline-offset:2px}
+.sbOwn{margin:14px 2px 6px;font-size:12.5px;font-weight:600;color:var(--oa-ink2)}
+.sbOwn[hidden]{display:none}
+
+/* ---------- details ---------- */
+.sbIns{flex:1;display:flex;flex-direction:column;gap:12px;min-width:0;min-height:0}
+#settings .sbBack{flex:none;align-self:flex-start;max-width:100%;margin-inline-start:-6px;padding:0 8px 0 4px;justify-content:flex-start}
+.sbBack>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sbInsBody{flex:1;min-height:0;display:flex;flex-direction:column;gap:14px;overflow-y:auto;margin:-4px;padding:4px;scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent}
+.sbInsBody>*{flex:none}
+.sbTop{display:grid;grid-template-columns:96px minmax(0,1fr);gap:12px;align-items:end}
+.sbSq{position:relative;width:96px;height:96px;border-radius:10px;overflow:hidden;background:var(--oa-wall);color:var(--oa-wall-ink)}
+.sbSqArt{position:absolute;inset:0 0 24px}
+.sbSqArt>img.is-whole{padding:5px}
+.sbSqArt>svg:not(.icon){width:76%;height:58%}
+.sbSqName{position:absolute;inset:auto 0 0;height:24px;padding:0 8px;font-size:13px;font-stretch:82%;font-weight:650;line-height:24px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sbSq.is-control{background:var(--oa-s3);color:var(--oa-ink)}
+.sbSq.is-control .sbSqArt{background:none;color:inherit}
+.sbSq.is-control .sbSqName{color:var(--oa-ink2)}
+.sbSqArt>.icon{width:30px;height:30px;stroke-width:1.75}
+:root[data-theme=ash] .sbSq.is-control{background:var(--oa-s4)}
+.sbWhat{font-size:13.5px;line-height:1.4;color:var(--oa-ink2)}
+.sbWhat>b{display:block;font-size:15px;color:var(--oa-ink)}
+.sbF{display:grid;gap:6px;align-content:start;min-width:0}
+.sbF[hidden]{display:none}
+#settings .sbL{display:flex;justify-content:space-between;gap:8px;margin:0;font-size:12.5px;font-weight:600;color:var(--oa-ink2)}
+.sbTrimLen{font-variant-numeric:tabular-nums}
+#settings .sbF>:is(input[type=text],select){height:36px;min-height:0;margin:0;padding:0 10px;font-size:13.5px;font-weight:400}
+#settings .sbF>select[hidden]{display:none}
+.sbLine{margin:0;font-size:12.5px;line-height:1.4;color:var(--oa-ink3)}
+.sbLine:empty,.sbLine[hidden]{display:none}
+.sbLine.is-attn{color:var(--oa-attn-text);font-weight:600}
+.sbLine .icon{width:16px;height:16px;flex:none}
+.sbLost{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.sbLost[hidden]{display:none}
+.sbLost .sbLine{display:flex;align-items:center;gap:6px}
+.sbFoot{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.sbFoot>span{display:flex;gap:4px}
+#settings .sbPlay .icon{fill:currentColor;stroke-width:1.5}
+
+/* The Key field */
+.sbKeyField{display:grid;gap:6px;min-width:0}
+#settings .sbRec{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;height:48px;margin:0;padding:0 12px;border-radius:7px;background:var(--oa-s3);color:var(--oa-ink);white-space:nowrap}
+.sbRec>b{min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:15px;font-weight:650}
+.sbRec>small{font-size:12.5px;font-weight:500;color:inherit}
+#settings .sbRec:hover{background:var(--oa-s4)}
+#settings :is(.sbRec,.sbSet).is-on{background:var(--oa-plate);color:var(--oa-plate-ink)}
+.sbKeyNote{display:flex;align-items:flex-start;gap:6px;font-size:12.5px;line-height:1.35;color:var(--oa-ink3)}
+.sbKeyNote:empty,.sbKeyActs:empty{display:none}
+.sbKeyNote .icon{flex:none;width:16px;height:16px}
+.sbKeyNote.is-ok{font-weight:600;color:var(--oa-live-text)}
+.sbKeyNote.is-attn{font-weight:600;color:var(--oa-attn-text)}
+.sbKeyActs{display:flex;flex-wrap:wrap;gap:8px}
+/* In a row: the same field, small, with its line underneath. */
+.sbKeyField.is-compact{justify-items:end;max-width:min(300px,60%)}
+.sbKeyRow{display:flex;align-items:center;gap:4px}
+#settings .sbSet{height:28px;min-height:0;margin:0;padding:0 10px;border-radius:4px;background:none;box-shadow:inset 0 0 0 1.5px var(--oa-edge);color:var(--oa-ink2);font-size:13px;font-weight:600;line-height:1;white-space:nowrap}
+#settings .sbSet:hover{background:var(--oa-s3)}
+#settings .sbSet.is-set{color:var(--oa-ink)}
+#settings :is(.sbRec,.sbSet):focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:2px}
+
+/* Pictures and colours */
+.sbPicRow{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,1fr);gap:6px}
+.sbPicGrid.is-row{grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;padding:0}
+#settings .sbPic.is-more{color:var(--oa-ink2)}
+.sbPic.is-more .icon{width:16px;height:16px}
+.sbIns .sbSeg{justify-self:start}
+.sbIns .sbSeg[hidden]{display:none}
+.sbColors{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
+#settings .sbColors>button{min-height:0;aspect-ratio:1;margin:0;padding:0;border-radius:6px;background:var(--t)}
+#settings .sbColors>button[aria-checked=true]{outline:2px solid var(--oa-plate);outline-offset:2px}
+#settings .sbColors>button:focus-visible{outline:2px solid var(--oa-focus);outline-offset:2px}
+
+/* Trim: the sound's own waveform with an end to drag on each side */
+.sbTrim{position:relative;height:52px;border-radius:7px;background:var(--oa-s3);color:var(--oa-ink2);cursor:ew-resize;touch-action:none;user-select:none}
+.sbTrimBars{position:absolute;inset:8px 0;display:flex;align-items:center;justify-content:space-around;clip-path:inset(0 calc(100% - var(--to,100%)) 0 var(--from,0%))}
+.sbTrimBars>u{width:3px;border-radius:1.5px;background:currentColor}
+.sbTrim>i{position:absolute;top:0;bottom:0;border:2px solid var(--oa-plate);border-radius:5px;pointer-events:none}
+.sbTrimEnd{position:absolute;top:0;bottom:0;width:20px;border-radius:5px}
+.sbTrimEnd.is-start{margin-inline-start:-4px}
+.sbTrimEnd.is-end{margin-inline-start:-16px}
+.sbTrimEnd::after{content:"";position:absolute;inset:16px 7px;border-radius:3px;background:var(--oa-plate)}
+.sbTrimEnd:focus{outline:none}
+.sbTrimEnd:focus-visible{outline:2px solid var(--oa-focus);outline-offset:1px}
+.sbTrimEnd[aria-disabled]{display:none}
+.sbVolRow{display:flex;align-items:center;justify-content:space-between;gap:12px}
+#settings .sbVolRow .sbL{justify-content:flex-start;font-size:13px;color:var(--oa-ink)}
+#settings .sbVolRow output{color:var(--oa-ink3);font-weight:500;font-variant-numeric:tabular-nums}
+.sbRefused{margin-block:0;padding-inline-start:4px;list-style:none}
+.sbRefused>li{display:grid;gap:2px;font-size:12.5px;line-height:1.4;color:var(--oa-ink2);overflow-wrap:anywhere}
+.sbRefused b{font-size:13.5px;font-weight:600;color:var(--oa-ink)}
+
+/* What just happened, with Undo: at the foot of the panel, so no square moves */
+.sbStrip{flex:none;display:flex;align-items:center;gap:8px;min-height:40px;padding:6px 6px 6px 10px;border-radius:7px;background:var(--oa-s3);font-size:12.5px;font-weight:600;line-height:1.3;color:var(--oa-ink)}
+.sbStrip[hidden]{display:none}
+.sbStrip>.icon{flex:none;width:16px;height:16px;color:var(--oa-ink2)}
+.sbStrip.is-attn>.icon{color:var(--oa-attn-text)}
+.sbStrip>span:not(.sbSr){flex:1;min-width:0;overflow-wrap:anywhere}
+#settings .sbStrip .oa-btn{flex:none}
+
+/* ---------- menu and question ---------- */
+.sbMenu{position:fixed;inset:auto;margin:0;min-width:200px;max-width:min(320px,100vw - 16px);padding:4px;border:0;border-radius:var(--oa-r-pop);background:var(--oa-s1);color:var(--oa-ink);box-shadow:inset 0 0 0 1px var(--oa-edge);font:400 var(--oa-t-14)/1.3 var(--oa-font)}
+.sbMenu:popover-open{display:grid;gap:1px}
+.sbMenu .sbMenuItem{display:flex;align-items:center;justify-content:space-between;gap:16px;height:32px;min-height:0;margin:0;padding:0 10px;border-radius:var(--oa-r-ctl);background:none;color:var(--oa-ink);font-size:var(--oa-t-13);font-weight:500;text-align:start;white-space:nowrap}
+.sbMenu .sbMenuItem:hover{background:var(--oa-s3)}
+.sbMenu .sbMenuItem:focus-visible{background:var(--oa-s3);outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:-2px}
+.sbMenu .sbMenuItem .icon{width:14px;height:14px;color:var(--oa-ink2)}
+.sbMenu hr{width:auto;height:1px;margin:3px 6px;border:0;background:var(--oa-rule)}
+@media (prefers-reduced-motion:no-preference){.sbMenu:popover-open{animation:oa-in var(--oa-dur-ui) var(--oa-ease) both}}
+dialog.sbAsk{width:min(400px,100vw - 32px);padding:20px 22px}
+.sbAsk h2{margin:0 0 6px;font-size:var(--oa-t-20);overflow-wrap:anywhere}
+.sbAsk p{margin:0 0 18px;font-size:13.5px;color:var(--oa-ink2)}
+.sbAskActs{display:flex;justify-content:flex-end;gap:8px}
+.sbAsk .oa-btn .icon{width:16px;height:16px}
+
+/* ---------- "Your sounds moved to the deck", once ---------- */
+.sbMoved{flex:none;display:grid;gap:8px;padding:12px;border-radius:8px;background:var(--oa-s3);font-size:13px;line-height:1.4;color:var(--oa-ink2)}
+.sbMoved[hidden]{display:none}
+.sbMoved b{font-size:14px;color:var(--oa-ink)}
+.sbMoved .oa-btn{justify-self:start}
+
+/* ---------- Sounds: the docked column ---------- */
+/* The column frame (.sn-col, --side, grid area) is in shell-nav.css. */
+#soundboard{color:var(--oa-ink)}
+#soundboard .sbHead{gap:6px;padding:0 8px 0 14px}
+#soundboard .sbHead h2{margin-inline-end:auto}
+#soundboard .sbTool{flex:none;display:inline-flex;align-items:center;justify-content:center;height:28px;min-height:0;min-width:28px;margin:0;padding:0 6px;gap:6px;border-radius:7px;background:none;color:var(--oa-ink2);font-size:13px;font-weight:600;white-space:nowrap}
+#soundboard .sbTool[hidden]{display:none}
+#soundboard .sbTool:hover{background:var(--oa-s3);color:var(--oa-ink)}
+#soundboard .sbTool .icon{width:16px;height:16px}
+#soundboard .sbTool.is-air,#soundboard .sbTool.is-air:hover{padding:0 10px 0 8px;background:var(--oa-rec);color:var(--oa-rec-ink)}
+#soundboard .sbTool.is-air .icon{width:11px;height:11px;fill:currentColor;stroke:none}
+#soundboard .sbDock{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-top:10px;scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent}
+#soundboard .sbMoved{margin:0 13px 12px}
+#soundboard .sbDockFoot{flex:none;display:grid;gap:4px;padding:10px 14px 12px;background:none;border-top:1px solid var(--oa-rule)}
+/* The top bar's Sounds button while a sound is on air */
+.sn-panels #snSounds.is-onair,.sn-panels #snSounds.is-onair:hover{background:var(--oa-rec);color:var(--oa-rec-ink)}
+
 @media (max-width:1000px),(max-height:640px){
-  #sbSettings input.sbRange{width:140px}
-  #sbSettings .sbSetRow{gap:12px}
+  #settingsSoundboard .sbPopOut{right:58px}
+}
+@media (max-width:1000px){
+  .sbSplit{grid-template-columns:minmax(0,1fr) 220px;gap:14px}
+  .sbOpts{grid-template-columns:minmax(0,1fr)}
+  .sbTop{grid-template-columns:72px minmax(0,1fr)}
+  .sbSq{width:72px;height:72px}
+  .sbKeyField.is-compact{max-width:70%}
 }
