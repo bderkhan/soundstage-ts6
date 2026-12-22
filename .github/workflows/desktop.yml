@@ -163,7 +163,7 @@ jobs:
       # Last, and also after a failure above, so one run answers everything.
       - name: Deck window over a stand-in game
         if: ${{ !cancelled() && runner.os == 'Windows' }}
-        timeout-minutes: 12
+        timeout-minutes: 18
         shell: pwsh
         run: |
           $env:GAME = "$env:RUNNER_TEMP\deck-game.exe"
@@ -173,10 +173,9 @@ jobs:
           $env:OUT = "$env:RUNNER_TEMP\deck-window.json"
           $p = Start-Process node_modules\electron\dist\electron.exe -ArgumentList 'scripts/deck-window/deck-focus.cjs' -PassThru -Wait
           Get-Content "$env:RUNNER_TEMP\deck-window.txt"
-          if ($p.ExitCode -ne 0) {
-            # Which way of leaving hands the game its focus on this Windows.
-            $env:OUT = "$env:RUNNER_TEMP\deck-leave.json"
-            Start-Process node_modules\electron\dist\electron.exe -ArgumentList 'scripts/deck-window/leave-probe.cjs' -Wait
-            Get-Content "$env:RUNNER_TEMP\deck-leave.txt"
-            throw 'Deck window check failed'
-          }
+          # Which way of leaving hands the game its focus on this Windows.
+          $env:OUT = "$env:RUNNER_TEMP\deck-leave.json"
+          $q = Start-Process node_modules\electron\dist\electron.exe -ArgumentList 'scripts/deck-window/leave-probe.cjs' -PassThru
+          if (-not $q.WaitForExit(180000)) { $q.Kill($true); 'Leave probe: stopped after 180 s' }
+          Get-Content "$env:RUNNER_TEMP\deck-leave.txt" -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { throw 'Deck window check failed' }
