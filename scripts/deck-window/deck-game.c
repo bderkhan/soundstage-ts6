@@ -7,7 +7,8 @@
 //   deck-game.exe input       real input and the active window, one command per line on stdin:
 //                             move X Y | click N GAP BUTTON | down BUTTON | up BUTTON |
 //                             keydown VK | keyup VK | active [1] | where | hit X Y |
-//                             raise HWND plain|mouse|attach (coming to the front from here)
+//                             raise HWND plain|mouse|attach (coming to the front from here) |
+//                             content [0|1] (show window contents while dragging: was, now)
 // Build: gcc -O2 -municode -static -s -mwindows -DUNICODE -o deck-game.exe deck-game.c -lgdi32
 #define _WIN32_WINNT 0x0A00
 #include <windows.h>
@@ -157,6 +158,13 @@ static int input(void) {
     else if (!strcmp(word, "raise")) {
       long long id = 0; char how[16] = "plain";
       sscanf(line, "%*s %lld %15s", &id, how); raise_window((HWND)(INT_PTR)id, how); fflush(stdout); continue;
+    }
+    else if (!strcmp(word, "content")) {
+      BOOL was = FALSE, is = FALSE; int want = -1;
+      SystemParametersInfo(SPI_GETDRAGFULLWINDOWS, 0, &was, 0);
+      if (sscanf(line, "%*s %d", &want) == 1) SystemParametersInfo(SPI_SETDRAGFULLWINDOWS, (UINT)want, NULL, 0);
+      SystemParametersInfo(SPI_GETDRAGFULLWINDOWS, 0, &is, 0);
+      printf("%d %d\n", was, is); fflush(stdout); continue;
     }
     printf("ok\n"); fflush(stdout);
   }
