@@ -320,7 +320,7 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
   })
   if (desc.session) send(desc.session); else if (!desc.manual) settle()
   const reply = () => {
-    pending = true; muted = false; created = false; spoke = false; itemId = null
+    pending = true; muted = false; created = false; spoke = false; itemId = null; reasked = 0
     alive()
     send({type: 'response.create'})
   }
@@ -377,6 +377,9 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
         // Transcript lines still map to the asker; respond:false is not
         // possible here (the runtime gates by name on this PC instead).
         tags.push(tag ?? null); if (tags.length > 32) tags.shift()
+        // A new spoken turn: its reply is a real answer, never a re-ask duplicate
+        // (live spicy-live-2 sends no speech_started / committed).
+        userTurn()
         if (respond) {
           const speechMs = Math.round(turnSamples * 1000 / desc.rateIn)
           turnSamples = 0
@@ -416,7 +419,7 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
         if (!desc.autoTurns) { settled(); stale = {created, timer: setTimeout(settled, CANCEL_MS)} }
       }
       responding = false; pending = false; spoke = false
-      clearTimeout(stall); clearTimeout(unanswered); carry.reset()
+      clearTimeout(stall); clearTimeout(unanswered); awaiting = false; carry.reset()
       if (!desc.autoTurns) send({type: 'response.cancel'})
       // Past its own length the server refuses the cut (nothing to cut then).
       if (itemId && desc.truncate !== false && playedMs < itemSeconds * 1000) send({type: 'conversation.item.truncate', item_id: itemId, content_index: 0, audio_end_ms: Math.max(0, Math.round(playedMs))})

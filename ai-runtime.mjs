@@ -1229,6 +1229,8 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
     const end = Date.now() + adapter.maxSeconds * 1000
     const tick = () => {
       if (inst.adapter !== adapter || inst.left || inst.paused) return
+      // An unanswered-question reopen is under way (it may keep this call).
+      if (inst.rotating) { inst.rotateTimer = setTimeout(tick, 1000); return }
       const left = end - Date.now()
       if (left > ROTATE_FORCE && (speakingNow(inst) || adapter.busy || adapter.awaiting || inst.floor)) { inst.rotateTimer = setTimeout(tick, 1000); return }
       void rotate(inst, adapter)
