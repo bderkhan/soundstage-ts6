@@ -1,5 +1,5 @@
 // Ways for a Windows pop-up to leave: which window is active afterwards? (Wine and real Windows)
-const {app,BrowserWindow}=require('electron'),fs=require('fs'),path=require('path'),os=require('os'),{spawn}=require('child_process')
+const {app,BrowserWindow,globalShortcut}=require('electron'),fs=require('fs'),path=require('path'),os=require('os'),{spawn}=require('child_process')
 const txt=process.env.OUT.replace(/json$/,'txt'); const say=s=>{console.log(s);fs.appendFileSync(txt,s+'\n')}
 for(const f of [txt,process.env.OUT]) fs.rmSync(f,{force:true})
 app.setPath('userData',fs.mkdtempSync(path.join(os.tmpdir(),'leave-'))); app.on('window-all-closed',()=>{})
@@ -33,7 +33,11 @@ app.whenReady().then(async()=>{
       const got=[]
       for(let i=0;i<3;i++){
         const w=new BrowserWindow({x:500,y:300,width:536,height:360,show:false,frame:false,alwaysOnTop:true,skipTaskbar:true,title:'DECK'})
-        await w.loadURL('data:text/html,<title>DECK</title>'); w.show(); w.setAlwaysOnTop(true,'screen-saver'); w.focus(); await sleep(200)
+        await w.loadURL('data:text/html,<title>DECK</title>'); 
+        // Inside a hotkey's handler, the way hotkeys.mjs comeForward does it: else Windows keeps the game in front.
+        const show=()=>{ w.show(); w.setAlwaysOnTop(true,'screen-saver'); w.focus() }
+        await new Promise(done=>{ if(!globalShortcut.register('F20',()=>{ show(); setImmediate(done) })) { show(); return done() } setTimeout(done,600); void send('keydown 131').then(()=>send('keyup 131')) })
+        globalShortcut.unregister('F20'); await sleep(200)
         const before=await active(); const how=await way(w); await sleep(300)
         got.push((/^DECK/.test(before)?'':'(open: '+before+') ')+await active()+(how?' '+how:'')); if(!w.isDestroyed()) w.destroy(); await sleep(100)
         await send('move 40 700'); await send('click 1 0 1'); await sleep(200)

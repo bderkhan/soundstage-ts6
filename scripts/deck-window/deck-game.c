@@ -2,10 +2,12 @@
 //   deck-game.exe game LOG [top]   a borderless full-screen "game" in its own process. It reads raw
 //                             input like a shooter does. A right click turns mouse-look on: the
 //                             cursor is hidden, trapped (ClipCursor) and put back to the centre
-//                             every few milliseconds for as long as the game is active.
+//                             every few milliseconds for as long as the game is active. A middle
+//                             click turns it off.
 //   deck-game.exe input       real input and the active window, one command per line on stdin:
 //                             move X Y | click N GAP BUTTON | down BUTTON | up BUTTON |
-//                             keydown VK | keyup VK | active
+//                             keydown VK | keyup VK | active [1] | where | hit X Y |
+//                             raise HWND plain|mouse|attach (coming to the front from here)
 // Build: gcc -O2 -municode -static -s -mwindows -DUNICODE -o deck-game.exe deck-game.c -lgdi32
 #define _WIN32_WINNT 0x0A00
 #include <windows.h>
@@ -32,12 +34,20 @@ static void hold(HWND w) {
   RECT box = {c.x - 50, c.y - 50, c.x + 50, c.y + 50};
   ClipCursor(&box); SetCursorPos(c.x, c.y);
 }
+// F6: hotkeys of other programs don't work while this game is in front, as some games ask for.
+// F7: they do again.
+static void keyboard(HWND w, BOOL deaf) {
+  RAWINPUTDEVICE d = {1, 6, deaf ? 0x00000200 /* RIDEV_NOHOTKEYS */ : 0, w};
+  put(deaf ? "deaf" : "hears", RegisterRawInputDevices(&d, 1, sizeof d));
+}
 static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
   switch (m) {
     case WM_ACTIVATE: active = LOWORD(a) != WA_INACTIVE; put(active ? "focus" : "blur", 0); hold(w); return 0;
     case WM_SIZE: if (a == SIZE_MINIMIZED) put("minimize", 0); return 0;
     case WM_TIMER: hold(w); return 0;
-    case WM_SYSKEYDOWN: case WM_KEYDOWN: put("keydown", (long long)a); return 0;
+    case WM_SYSKEYDOWN: case WM_KEYDOWN:
+      if (a == VK_F6 || a == VK_F7) keyboard(w, a == VK_F6); else put("keydown", (long long)a);
+      return 0;
     case WM_SYSKEYUP: case WM_KEYUP: put("keyup", (long long)a); return 0;
     case WM_LBUTTONDOWN: {
       POINT p = {(short)LOWORD(b), (short)HIWORD(b)}; HWND under = WindowFromPoint(p); wchar_t title[64] = L"";
@@ -48,6 +58,7 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
     case WM_LBUTTONUP: put("mouseup", 0); return 0;
     case WM_RBUTTONDOWN: put("mousedown", 2); looking = TRUE; hold(w); look(TRUE); return 0;
     case WM_RBUTTONUP: put("mouseup", 2); return 0;
+    case WM_MBUTTONDOWN: looking = FALSE; hold(w); look(FALSE); return 0;
     case WM_INPUT: {
       RAWINPUT raw; UINT size = sizeof raw;
       if (GetRawInputData((HRAWINPUT)b, RID_INPUT, &raw, &size, sizeof(RAWINPUTHEADER)) != (UINT)-1) {
@@ -69,8 +80,8 @@ static int game(const wchar_t *path, BOOL top) {
   int wide = GetSystemMetrics(SM_CXSCREEN), tall = GetSystemMetrics(SM_CYSCREEN);
   HWND w = CreateWindowEx(top ? WS_EX_TOPMOST : 0, L"DeckGame", L"FAKEGAME", WS_POPUP | WS_VISIBLE, 0, 0, wide, tall, NULL, NULL, c.hInstance, NULL);
   if (!w) return 3;
-  RAWINPUTDEVICE d[2] = {{1, 2, 0, w}, {1, 6, 0, w}};
-  RegisterRawInputDevices(d, 2, sizeof d[0]);
+  RAWINPUTDEVICE d = {1, 2, 0, w};
+  RegisterRawInputDevices(&d, 1, sizeof d); keyboard(w, FALSE);
   SetForegroundWindow(w);
   SetTimer(w, 1, 8, NULL);
   put("ready", 0);
@@ -83,10 +94,33 @@ static void mouse(DWORD flags, long x, long y) {
   INPUT i = {0}; i.type = INPUT_MOUSE; i.mi.dwFlags = flags; i.mi.dx = x; i.mi.dy = y;
   SendInput(1, &i, sizeof i);
 }
-static void button(int b, BOOL down) { mouse(b == 3 ? (down ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_RIGHTUP) : (down ? MOUSEEVENTF_LEFTDOWN : MOUSEEVENTF_LEFTUP), 0, 0); }
+static void button(int b, BOOL down) { mouse(b == 2 ? (down ? MOUSEEVENTF_MIDDLEDOWN : MOUSEEVENTF_MIDDLEUP) : b == 3 ? (down ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_RIGHTUP) : (down ? MOUSEEVENTF_LEFTDOWN : MOUSEEVENTF_LEFTUP), 0, 0); }
 static void key(int vk, BOOL down) {
   INPUT i = {0}; i.type = INPUT_KEYBOARD; i.ki.wVk = (WORD)vk; i.ki.wScan = (WORD)MapVirtualKey((UINT)vk, MAPVK_VK_TO_VSC); i.ki.dwFlags = down ? 0 : KEYEVENTF_KEYUP;
   SendInput(1, &i, sizeof i);
+}
+// Who is in front, where the pointer is and what is under it, and whether it is trapped.
+static void where(void) {
+  POINT p = {0}; RECT c = {0}; wchar_t a[64] = L"", b[64] = L"", k[64] = L"";
+  GetCursorPos(&p); GetClipCursor(&c);
+  HWND front = GetForegroundWindow(), under = WindowFromPoint(p), root = under ? GetAncestor(under, GA_ROOT) : NULL;
+  if (front) GetWindowText(front, a, 64);
+  if (root) { GetWindowText(root, b, 64); GetClassName(under, k, 64); }
+  printf("front=%ls pointer=%ld,%ld over=%ls (%ls) %s\n", front ? a : L"(none)", p.x, p.y, b, k,
+    c.right - c.left < GetSystemMetrics(SM_CXVIRTUALSCREEN) ? "trapped" : "free");
+}
+static void hit(int x, int y) {
+  POINT p = {x, y}; wchar_t t[64] = L""; HWND w = WindowFromPoint(p), root = w ? GetAncestor(w, GA_ROOT) : NULL; DWORD_PTR code = 0;
+  if (root) { GetWindowText(root, t, 64); SendMessageTimeout(w, WM_NCHITTEST, 0, MAKELPARAM(x, y), SMTO_ABORTIFHUNG, 500, &code); }
+  printf("%ls:%d\n", t, (int)code);
+}
+static void raise_window(HWND w, const char *how) {
+  DWORD me = GetCurrentThreadId(), other = GetWindowThreadProcessId(GetForegroundWindow(), NULL);
+  if (!strcmp(how, "mouse")) { INPUT i = {0}; i.type = INPUT_MOUSE; SendInput(1, &i, sizeof i); }
+  BOOL joined = !strcmp(how, "attach") && AttachThreadInput(me, other, TRUE);
+  BOOL done = SetForegroundWindow(w);
+  if (joined) AttachThreadInput(me, other, FALSE);
+  printf("SetForegroundWindow=%d%s\n", done, joined ? " attached" : "");
 }
 static int input(void) {
   char line[256];
@@ -117,6 +151,12 @@ static int input(void) {
       else printf("%s\n", w ? text : "(none)");
       fflush(stdout);
       continue;
+    }
+    else if (!strcmp(word, "where")) { where(); fflush(stdout); continue; }
+    else if (!strcmp(word, "hit")) { hit(a, b); fflush(stdout); continue; }
+    else if (!strcmp(word, "raise")) {
+      long long id = 0; char how[16] = "plain";
+      sscanf(line, "%*s %lld %15s", &id, how); raise_window((HWND)(INT_PTR)id, how); fflush(stdout); continue;
     }
     printf("ok\n"); fflush(stdout);
   }

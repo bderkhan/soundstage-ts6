@@ -1,9 +1,13 @@
 // Deck window check: the real deck-window.mjs, deck-hub.mjs, preload and placement over a
-// stand-in game in its own process, driven with real OS input. Linux (X11) and Windows.
+// stand-in game in its own process, driven with real OS input. Linux (X11) and Windows. The
+// opening key is pressed for real and reaches the deck through hotkeys.mjs and its worker.
+// "In front" is always what the system says, never isFocused(): on Windows that is also true
+// for a window that was refused. Every FAIL is followed by a line saying who was in front, where
+// the pointer was and what the deck and the key engine thought.
 //   electron deck-focus.cjs [case ...]
 // env: TREE (the app's folder), GAME (Linux: game.cjs; Windows: deck-game.exe), OUT (json; the
 // same lines as text go beside it, because a Windows GUI program has no console). Exit 1 on a FAIL.
-const {app, BrowserWindow, screen} = require('electron')
+const {app, BrowserWindow, globalShortcut, screen} = require('electron')
 const {execFile, spawn} = require('node:child_process')
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path')
 const {pathToFileURL} = require('node:url')
@@ -28,9 +32,17 @@ function windowsInput(line) {
   }
   return new Promise(resolve => { answers.push(resolve); input.stdin.write(line + '\n') })
 }
-const xdo = (...a) => new Promise(resolve => execFile('xdotool', a.map(String), {timeout: 8000}, (e, so) => resolve(e ? '' : so.trim())))
-const KEYS = {w: [0x57, 'w'], Escape: [0x1b, 'Escape'], F8: [0x77, '74']} // Linux: the key code, because xdotool adds Alt to F8
-const io = WIN ? {
+// Wine only (evidence/checks/wine.sh): input made on the X server behind it. What SendInput
+// makes there is unknown to X, so Wine lets go of a held key whenever the active window changes.
+const RELAY = process.env.INPUT_RELAY
+async function relay(...a) {
+  fs.writeFileSync(path.join(RELAY, 'next'), a.join(' ')); fs.renameSync(path.join(RELAY, 'next'), path.join(RELAY, 'do'))
+  while (fs.existsSync(path.join(RELAY, 'do'))) await sleep(3)
+  await sleep(15)
+}
+const xdo = (...a) => RELAY ? relay(...a) : new Promise(resolve => execFile('xdotool', a.map(String), {timeout: 8000}, (e, so) => resolve(e ? '' : so.trim())))
+const KEYS = {w: [0x57, 'w'], Escape: [0x1b, 'Escape'], F8: [0x77, '74'], Control: [0x11, 'Control_L'], Shift: [0x10, 'Shift_L']} // Linux: the key code, because xdotool adds Alt to F8
+const io = WIN && !RELAY ? {
   move: (x, y) => { const p = screen.dipToScreenPoint({x: Math.round(x), y: Math.round(y)}); return windowsInput(`move ${p.x} ${p.y}`) }, // answers once the pointer is there
   click: (n = 1, gap = 0, button = 1) => windowsInput(`click ${n} ${gap} ${button}`),
   button: (what, button = 1) => windowsInput(`${what} ${button}`),
@@ -41,30 +53,43 @@ const io = WIN ? {
   click: (n = 1, gap = 0, button = 1) => xdo('click', '--repeat', n, '--delay', gap || 1, button),
   button: (what, button = 1) => xdo('mouse' + what, button),
   key: (what, key) => xdo('key' + what, KEYS[key][1]),
-  active: () => xdo('getactivewindow', 'getwindowname'),
+  active: () => WIN ? windowsInput('active') : xdo('getactivewindow', 'getwindowname'),
 }
 const tapKey = async key => { await io.key('down', key); await sleep(40); await io.key('up', key) }
 
 // ---------- the game ----------
 const log = () => fs.existsSync(LOG) ? fs.readFileSync(LOG, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)) : []
 const since = (t, ...kinds) => log().filter(x => x.t >= t && kinds.includes(x.k))
-const opening = x => x.t <= openedAt && /key/.test(x.k) && ['F8', 0x77].includes(x.v)
-const leaks = t => since(t, 'mousedown', 'keydown', 'rawclick', 'rawkey').filter(x => !opening(x)).map(x => `${x.k}:${x.v}${x.at ? ` at ${x.at} over ${x.under}` : ''}`)
+const opening = x => x.t <= openedAt && /key/.test(x.k) && ['F8', 0x77, 0x10, 0x11, 'ControlLeft', 'ShiftLeft'].includes(x.v)
+// The key hotkeys.mjs borrows on Windows (F13 to F24): reported on its own.
+const spare = x => /key/.test(x.k) && x.v >= 0x7c && x.v <= 0x87 && !deafAt(x.t)
+const deafAt = t => log().filter(x => x.t <= t && /^(deaf|hears)$/.test(x.k)).at(-1)?.k === 'deaf'
+const leaks = t => since(t, 'mousedown', 'keydown', 'rawclick', 'rawkey').filter(x => !opening(x) && !(/key/.test(x.k) && x.v >= 0x75 && x.v <= 0x87 && x.v !== 0x77)).map(x => `${x.k}:${x.v}${x.at ? ` at ${x.at} over ${x.under}` : ''}`)
 let front = ''
 const inGame = async () => (front = await io.active()) === 'FAKEGAME'
 let game
-async function startGame() {
-  game = WIN ? spawn(GAME, ['game', LOG], {stdio: 'ignore'})
+async function startGame(top = false) {
+  const t = Date.now()
+  game = WIN ? spawn(GAME, ['game', LOG, ...(top ? ['top'] : [])], {stdio: 'ignore'})
     : spawn(process.execPath, [GAME, '--ozone-platform=x11'], {env: {...process.env, GAME_LOG: LOG}, stdio: 'ignore'})
-  if (!await until(() => log().some(x => x.k === 'ready'), 20000)) throw Error('the game did not start')
+  if (!await until(() => since(t, 'ready').length, 20000)) throw Error('the game did not start')
   await sleep(500)
   await io.move(40, 700); await io.click(); await sleep(300)
   if (!await until(inGame)) throw Error('the game is not in front: ' + (WIN ? await windowsInput('active 1') : await io.active()))
 }
 
+async function backToGame() { await io.move(40, 700); await io.click(); await until(inGame); await sleep(100) }
+// Mouse-look stays on in the Windows game until it is turned off; a browser page ends it itself.
+async function look(on) {
+  const t = Date.now()
+  await io.move(100, 100); await io.click(1, 0, on ? 3 : 2)
+  if (on) await until(() => since(t, 'look').some(x => x.v === true), 1500)
+  await sleep(60)
+}
+
 // ---------- the app around the deck window ----------
 const pad = n => 'p' + String(n).padStart(12, '0'), snd = n => String(n).padStart(16, '0')
-let deckWindow, hub, win, deck, played = [], refuse = null, delay = 8, live = true, opened = []
+let deckWindow, hub, win, deck, engine, played = [], refuse = null, delay = 8, live = true, opened = [], hotkeyEvents = [], openKey = []
 function makeDeck() {
   const listeners = new Set(), pads = Array.from({length: 15}, (_, i) => i < 10
     ? {id: pad(i), col: i % 5, row: i / 5 | 0, kind: 'sound', sound: snd(i)} : {id: pad(i), col: i % 5, row: i / 5 | 0, kind: 'action', action: 'mute'})
@@ -91,19 +116,23 @@ let modules
 async function install() {
   if (!modules) {
     // A copy of the app's deck files, with a test page in place of the real view.
-    for (const f of ['deck-window.mjs', 'deck-hub.mjs', 'deck-preload.cjs', 'popout-placement.mjs']) fs.copyFileSync(path.join(TREE, f), path.join(temp, f))
+    for (const f of ['deck-window.mjs', 'deck-hub.mjs', 'deck-preload.cjs', 'popout-placement.mjs', 'hotkeys.mjs', 'input-hook-worker.mjs', 'native.mjs', 'portal-shortcuts.mjs', 'dbus-lite.mjs']) fs.copyFileSync(path.join(TREE, f), path.join(temp, f))
     fs.mkdirSync(path.join(temp, 'ui'), {recursive: true})
     fs.cpSync(path.join(TREE, 'ui/deck'), path.join(temp, 'ui/deck'), {recursive: true})
     fs.cpSync(path.join(TREE, 'ui/fonts'), path.join(temp, 'ui/fonts'), {recursive: true})
     fs.copyFileSync(path.join(TREE, 'ui/onair-tokens.css'), path.join(temp, 'ui/onair-tokens.css'))
     fs.copyFileSync(path.join(__dirname, 'page.js'), path.join(temp, 'ui/deck/window.js'))
-    modules = [await import(pathToFileURL(path.join(temp, 'deck-window.mjs'))), await import(pathToFileURL(path.join(temp, 'deck-hub.mjs')))]
+    // The hook's native file, where a source run looks for it.
+    const hook = `node_modules/uiohook-napi/prebuilds/${process.platform}-x64/uiohook-napi.node`
+    fs.mkdirSync(path.dirname(path.join(temp, hook)), {recursive: true}); fs.copyFileSync(path.join(TREE, hook), path.join(temp, hook))
+    modules = await Promise.all(['deck-window.mjs', 'deck-hub.mjs', 'hotkeys.mjs'].map(f => import(pathToFileURL(path.join(temp, f)))))
   }
   deck ??= makeDeck()
   if (!win || win.isDestroyed()) {
     win = new BrowserWindow({x: 60, y: 60, width: 840, height: 570, title: 'APP', show: false})
     await win.loadURL('data:text/html,<title>APP</title>app')
-    win.webContents.send = (_channel, value) => {
+    win.webContents.send = (channel, value) => {
+      if (channel === 'hotkey' && value?.action) hotkeyEvents.push(value)
       if (!value?.ask) return
       const {req, kind, arg} = value.ask
       let reply = {value: true}
@@ -113,28 +142,35 @@ async function install() {
     }
   }
   const first = !hub
+  // Push to talk sits on the first key the engine would borrow: it must take another one.
+  if (first) {
+    engine = modules[2].installHotkeys({win, isLive: () => live, deck: {keys: () => deck.keys(), find: id => deck.find(id), press: (id, down, forced) => { if (id === 'open') openKey.push([down ? 'down' : forced ? 'up (forced)' : 'up', Date.now()]); return hub.key(id, down, forced) }}})
+    await engine.handle(null, 'config', {global: true, binds: {ptt: {type: 'key', code: 'F24', mods: []}}})
+  }
   deckWindow = modules[0].installDeckWindow({win, userData: DATA, deck, isLive: () => live, onChange: () => hub?.windowChanged()})
   if (first) hub = modules[1].installDeckHub({win, store: deck, soundboard: {onchange() {}, lib: async () => ({})}, art: {sweep() {}},
-    deckWindow: new Proxy({}, {get: (_, k) => deckWindow[k]}), hotkeys: () => null})
+    deckWindow: new Proxy({}, {get: (_, k) => deckWindow[k]}), hotkeys: () => engine})
 }
 const deckBW = () => BrowserWindow.getAllWindows().find(w => w.getTitle() === 'Sound Deck')
 const page = code => deckBW().webContents.executeJavaScript(code)
-const focused = () => until(() => deckBW()?.isVisible() && deckBW().isFocused())
-// The opening key is pressed for real, in whatever window has the keyboard, and reported the
-// way hotkeys.mjs does. The hook only listens, so the game sees the press that opens the deck.
+const inDeck = async () => !!deckBW()?.isVisible() && await io.active() === 'Sound Deck'
+const focused = () => until(inDeck)
 let openedAt = 0
+const wayland = process.env.FAKE_WAYLAND === '1'
+if (wayland) process.env.XDG_SESSION_TYPE = 'wayland'
+// The hook only listens, so the game sees the press that opens the deck.
 async function press(down) {
-  await io.key(down ? 'down' : 'up', 'F8'); deckWindow.key(down)
+  await io.key(down ? 'down' : 'up', 'F8'); if (wayland) deckWindow.key(down)
   if (down) { await focused(); openedAt = Date.now() }
 }
-const tap = async () => { await io.key('down', 'F8'); deckWindow.key(true); await sleep(60); await io.key('up', 'F8'); deckWindow.key(false) }
+const tap = async () => { await io.key('down', 'F8'); if (wayland) deckWindow.key(true); await sleep(60); await io.key('up', 'F8'); if (wayland) deckWindow.key(false) }
 const gone = () => until(() => !deckBW()?.isVisible())
 async function centre(i) {
   const b = deckBW().getBounds(), r = await page(`(()=>{const r=document.getElementById('b${i}').getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`)
   return [b.x + r[0], b.y + r[1]]
 }
 const over = async i => io.move(...await centre(i))
-async function openByKey() { await tap(); if (!await focused()) throw Error('the pop-up did not take focus'); openedAt = Date.now(); await sleep(120) }
+async function openByKey() { await tap(); if (!await focused()) throw Error('the pop-up is not in front: ' + await io.active()); openedAt = Date.now(); await sleep(120) }
 const calm = async () => { await gone(); await sleep(350) }
 
 // ---------- checks ----------
@@ -142,10 +178,16 @@ const rows = []
 let bad = 0
 // Also to a file as it goes: a Windows GUI program has no console, and a crash leaves the trail.
 const say = (...a) => { const line = a.filter(x => x !== '').join(' '); console.log(line); if (process.env.OUT) fs.appendFileSync(process.env.OUT.replace(/json$/, 'txt'), line + '\n') }
-function ok(name, pass, detail) { rows.push({name, pass: !!pass, ...(detail === undefined ? {} : {detail})}); if (!pass) bad++; say(pass ? 'PASS' : 'FAIL', name, detail === undefined ? '' : JSON.stringify(detail)) }
+const whys = []
+async function why(name) {
+  const w = deckBW(), t0 = Date.now()
+  const state = {deck: {...deckWindow?.state(), visible: w?.isVisible(), isFocused: w?.isFocused(), bounds: w?.getBounds()}, keys: engine?.keyStates()?.ready}
+  say('  why', name.slice(0, 60), '|', WIN ? await windowsInput('where') : `front=${await io.active()} pointer=${await xdo('getmouselocation')}`, '|', JSON.stringify(state),
+    '| opening key:', openKey.slice(-4).map(([k, t]) => `${k}@${t - t0}`).join(' '), '| game:', log().slice(-6).map(x => `${x.k}:${x.v}@${x.t - t0}`).join(' '))
+}
+const ok = (...a) => check(...a)
+function check(name, pass, detail) { rows.push({name, pass: !!pass, ...(detail === undefined ? {} : {detail})}); if (!pass) bad++; say(pass ? 'PASS' : 'FAIL', name, detail === undefined ? '' : JSON.stringify(detail)); if (!pass) whys.push(why(name).catch(e => say('  why', String(e)))) }
 const note = (name, detail) => { rows.push({name, detail}); say('note', name, JSON.stringify(detail)) }
-const wayland = process.env.FAKE_WAYLAND === '1'
-if (wayland) process.env.XDG_SESSION_TYPE = 'wayland'
 const cases = {
   async fresh() {
     deckWindow.sync()
@@ -154,19 +196,25 @@ const cases = {
     ok('fresh profile, connected, no opening key: no deck window, no files', !deckBW() && !fs.readdirSync(DATA).some(f => /deck/.test(f)), {windows: BrowserWindow.getAllWindows().map(w => w.getTitle())})
     await deck.edit({op: 'popup', key: KEY})
     ok('opening key set while connected: kept ready, hidden', await until(() => deckBW() && !deckBW().isVisible()) && deckWindow.state().mode === 'closed')
-    live = false; deckWindow.sync(); await sleep(100)
+    live = false; engine.sync(); deckWindow.sync(); await sleep(100)
     ok('disconnected: gone again', !deckBW())
-    live = true; deckWindow.sync(); await sleep(600)
+    live = true; deckWindow.sync(); engine.sync()
+    if (!wayland) ok('the key engine is listening', await until(() => engine.keyStates().ready === 'active', 8000), engine.keyStates())
+    await sleep(500)
+  },
+  // Windows: which ways of coming to the front work here? Only our own way is a check.
+  async front() {
+    if (WIN) await require('./front-probe.cjs')({GAME, TREE, BrowserWindow, globalShortcut, comeForward: modules[2].comeForward, send: windowsInput, sleep, until, ok, note, look, backToGame, inGame})
   },
   async rounds() {
-    for (const look of [false, true]) {
+    for (const looking of [false, true]) {
       let one = 0, back = 0, leaked = [], took = [], returned = [], instead = new Set()
       for (let i = 0; i < 20; i++) {
         await io.move(100, 100)
-        if (look) { const c = Date.now(); await io.click(1, 0, 3); await until(() => since(c, 'look').some(x => x.v === true), 1500); await sleep(60) }
+        if (looking) await look(true)
         const n = played.length, t = Date.now()
         await tap()
-        if (!await focused()) { leaked.push('no focus'); continue }
+        if (!await focused()) { leaked.push(`round ${i + 1} not in front`); instead.add(await io.active()); await deckWindow.to('closed'); await backToGame(); continue }
         took.push(Date.now() - t); openedAt = Date.now()
         await sleep(100); await over(i % 10); await sleep(40); await io.click()
         await gone(); const hidden = Date.now()
@@ -176,12 +224,51 @@ const cases = {
         leaked.push(...leaks(t).map(x => `round ${i + 1} ${x}`))
       }
       took.sort((a, b) => a - b); returned.sort((a, b) => a - b)
-      ok(`20 rounds, ${look ? 'mouse-look' : 'visible cursor'}: one sound, game active again, nothing in the game`, one === 20 && back === 20 && !leaked.length,
+      ok(`20 rounds, ${looking ? 'mouse-look' : 'visible cursor'}: one sound, game active again, nothing in the game`, one === 20 && back === 20 && !leaked.length,
         {oneSound: one, gameActive: back, ...(instead.size ? {activeInstead: [...instead]} : {}), leaked, openMs: {median: took[10], worst: took.at(-1)}, backMs: {median: returned[10], worst: returned.at(-1)}})
     }
+    await look(false)
     const t = Date.now(); await tapKey('w'); await sleep(150)
     ok('typing works in the game afterwards', leaks(t).some(x => /keydown/.test(x)), leaks(t))
     ok('the game was never minimised', !since(0, 'minimize').length)
+  },
+  // Windows: what happens where the borrowed hotkey can't work.
+  async odd() {
+    if (!WIN) return
+    const F = Array.from({length: 11}, (_, i) => 'F' + (i + 13))
+    for (const k of F) globalShortcut.register(k, () => {})
+    const t = Date.now(); await tap(); const shown = await until(() => deckBW()?.isVisible(), 1500), ms = Date.now() - t
+    ok('every spare key taken by someone else: the pop-up still opens', shown && ms < 700, {ms, front: await io.active()})
+    for (const k of F) globalShortcut.unregister(k)
+    await deckWindow.to('closed'); await gone(); await backToGame()
+    await openByKey(); await tapKey('Escape'); await gone(); ok('and once they are free it is in front again', await until(inGame))
+    await windowsInput('keydown 117'); await windowsInput('keyup 117'); await sleep(100)
+    const out = {inFront: 0, sounds: 0, gameActive: 0, leaked: []}
+    for (let i = 0; i < 5; i++) {
+      await io.move(100, 100); const t = Date.now(), n = played.length
+      await tap(); if (await focused()) out.inFront++; else { await deckWindow.to('closed'); await gone(); await backToGame(); continue }
+      openedAt = Date.now(); await over(1); await io.click(); await calm()
+      out.sounds += played.length - n; if (await until(inGame, 1000)) out.gameActive++; out.leaked.push(...leaks(t))
+    }
+    note('5 rounds over a game that switches hotkeys off', {...out, asked: since(0, 'deaf').at(-1)?.v === 1})
+    if (!await inGame()) await backToGame()
+    await windowsInput('keydown 118'); await windowsInput('keyup 118')
+  },
+  // Some borderless games are always on top themselves.
+  async ontop() {
+    if (!WIN) return
+    game.kill(); await sleep(500); await startGame(true)
+    const out = {inFront: 0, above: 0, sounds: 0, gameActive: 0, instead: [], leaked: []}
+    for (let i = 0; i < 5; i++) {
+      await io.move(100, 100); const t = Date.now(), n = played.length
+      await tap(); if (await focused()) out.inFront++
+      openedAt = Date.now(); await over(1); if (/over=Sound Deck/.test(await windowsInput('where'))) out.above++
+      await io.click(); await calm()
+      out.sounds += played.length - n; if (await until(inGame, 1000)) out.gameActive++; else { out.instead.push(front); await backToGame() }
+      out.leaked.push(...leaks(t))
+    }
+    ok('5 rounds over a game that is always on top itself', out.sounds === 5 && out.gameActive === 5 && !out.leaked.length, out)
+    game.kill(); await sleep(500); await startGame()
   },
   async clicks() {
     for (const gap of [90, 130, 200, 300]) {
@@ -207,7 +294,11 @@ const cases = {
     const m = played.length; await io.click(); await calm()
     ok('a refused press keeps the pop-up, the next one plays and closes', stays && played.length - m === 1)
   },
-  async keys() {
+  async keys() { await cases.keyboard('visible cursor: ') },
+  // The same with the pointer trapped in the game, and holding it there again each time.
+  async looking() { await look(true); await cases.keyboard('mouse-look: '); if (!await inGame()) await backToGame(); await look(false) },
+  async keyboard(as) {
+    const ok = (name, ...rest) => check(as + name, ...rest)
     let t = Date.now()
     await openByKey(); await tapKey('w'); await sleep(100)
     ok('typing while open goes to the deck', (await page('window.seen')).includes('KeyW') && !leaks(t).length, leaks(t))
@@ -226,10 +317,16 @@ const cases = {
     ok('held: shows until let go, every press plays, no repeat in the game', open && played.length - n === 2 && await until(inGame) && !leaks(t).length, {open, played: played.length - n, leaked: leaks(t)})
     await press(true); await over(1); await io.click(); await press(false); await calm()
     ok('a sound within a short tap still closes it', !deckBW().isVisible() && await inGame())
+    // The opening key has Ctrl and Shift in it, and they are still down while the deck opens.
+    await deck.edit({op: 'popup', key: {type: 'key', code: 'F8', mods: ['ctrl', 'shift']}}); await sleep(300)
+    await io.key('down', 'Control'); await io.key('down', 'Shift'); await io.key('down', 'F8'); await sleep(50); await io.key('up', 'F8')
+    const withMods = await focused(); await io.key('up', 'Shift'); await io.key('up', 'Control')
+    ok('Ctrl+Shift+F8 with Ctrl and Shift still down', withMods, await io.active())
+    await deck.edit({op: 'popup', key: KEY}); await deckWindow.to('closed'); await gone(); await sleep(300)
     // The app is busy while the pop-up opens: the release arrives late, all at once.
-    await io.key('down', 'F8'); deckWindow.key(true); await io.key('up', 'F8')
     const show = deckBW().show; deckBW().show = function () { const end = Date.now() + 450; while (Date.now() < end); return show.call(this) }
-    await focused(); deckWindow.key(false); delete deckBW().show; await sleep(500)
+    await io.key('down', 'F8'); if (wayland) deckWindow.key(true); await io.key('up', 'F8')
+    await focused(); if (wayland) deckWindow.key(false); delete deckBW().show; await sleep(500)
     ok('a tap while opening is slow stays a tap', deckBW().isVisible()); openedAt = Date.now(); await tap(); await gone(); await until(inGame)
   },
   async stays() {
@@ -292,6 +389,7 @@ const cases = {
   async drag() {
     await openByKey(); await page('port.window("pin")')
     const w = deckBW(), pull = async (from, by) => {
+      if (!await inDeck()) { await tap(); await focused() } // one drag that misses must not spoil the next
       const b = w.getBounds(), o = edge, at = {right: [b.x + b.width + o, b.y + b.height / 2], left: [b.x - 1 - o, b.y + b.height / 2], corner: [b.x + b.width + o, b.y + b.height + o]}[from]
       await io.move(...at); await sleep(120); await io.button('down'); await sleep(80)
       for (let i = 1; i <= 8; i++) { await io.move(at[0] + by[0] * i / 8, at[1] + by[1] * i / 8); await sleep(25) }
@@ -304,7 +402,13 @@ const cases = {
     const start = w.getBounds()
     // Linux: the grab border is just outside the window. Windows: outside or just inside, whichever answers.
     let edge = 3
-    if (WIN) { const {b} = await pull('right', [110, 0]); if (b.width === start.width) edge = -3; else { await deck.edit({op: 'grid', cols: 5, rows: 3}); await sleep(400) } note('edge border', edge) }
+    if (WIN) {
+      const at = {}, y = Math.round(start.y + start.height / 2)
+      for (const o of [-8, -5, -3, -1, 0, 1, 2, 3, 5, 8]) at[o] = await windowsInput(`hit ${start.x + start.width + o} ${y}`)
+      note('what Windows says at the right edge (11 = right border, 1 = page)', at)
+      edge = [2, 1, 3, 0, 5, -1, -3, -5, -8, 8].find(o => at[o] === 'Sound Deck:11') ?? 3
+      note('edge border', edge)
+    }
     let r = await pull('right', [170, 0])
     ok('right edge +170 px: two more columns, whole squares', r.grid.cols === 7 && r.grid.rows === 3 && r.b.width === 744 && r.b.x === start.x && r.during.sizing && r.during.k === 96, r)
     r = await pull('left', [60, 0])
@@ -323,6 +427,7 @@ const cases = {
     await deck.edit({op: 'grid', cols: 5, rows: 3}); await sleep(400)
     // The bar moves the window; it opens there again, also after a restart.
     const b = w.getBounds()
+    if (!await inDeck()) { await tap(); await focused() }
     await io.move(b.x + 200, b.y + 20); await sleep(80); await io.button('down'); await sleep(80)
     for (let i = 1; i <= 8; i++) { await io.move(b.x + 200 - i * 20, b.y + 20 - i * 15); await sleep(25) }
     await io.button('up'); await sleep(60); await io.move(b.x + 100, b.y + 60); await sleep(1300)
@@ -348,7 +453,7 @@ const cases = {
     const t = Date.now(); await tap()
     ok('and the next tap hands it back to the game', await until(inGame, 1500) && w.isVisible(), {active: await io.active(), leaked: leaks(t)})
     w.webContents.forcefullyCrashRenderer(); await sleep(1500)
-    const m = played.length; await io.move(100, 100); deckBW()?.focus(); await over(2); await io.click(); await sleep(300)
+    const m = played.length; if (!await inDeck()) await tap(); await focused(); await over(2); await io.click(); await sleep(300)
     ok('page crash: the pop-out loads again', deckBW() === w && played.length - m === 1 && deckWindow.state().mode === 'popout')
     w.webContents.forcefullyCrashRenderer(); await sleep(1000)
     ok('a second crash closes it', deckWindow.state().mode === 'closed' && w.isDestroyed())
@@ -424,6 +529,10 @@ const cases = {
   },
   async end() {
     await openByKey(); deckWindow.close(); await sleep(300)
+    // F23: F24 is push to talk here. The others in the log are the probe's own.
+    const keysSeen = [...new Set(log().filter(x => spare(x) && x.v === 0x86).map(x => `${x.k}:${x.v}`))]
+    note('the borrowed key as the game saw it', keysSeen)
+    ok('the borrowed key never reached the game as a press, and never set off a key of ours', !keysSeen.some(x => /^keydown/.test(x)) && !hotkeyEvents.length, {keysSeen, hotkeyEvents})
     ok('closing the app closes the deck, and nothing makes it again', !deckBW() && (deckWindow.sync(), deckWindow.key(true), await sleep(300), !deckBW()))
   },
 }
@@ -434,18 +543,20 @@ app.on('child-process-gone', (_e, d) => say('child gone', JSON.stringify(d)))
 app.whenReady().then(async () => {
   if (wayland) app.commandLine.appendSwitch('ozone-platform', 'wayland')
   say('start')
-  const guard = setTimeout(() => { say('TIMEOUT'); game?.kill(); app.exit(3) }, 400000)
+  const guard = setTimeout(() => { say('TIMEOUT'); game?.kill(); app.exit(3) }, 520000)
   try {
     await install()
-    if (only.length && !only.includes('fresh')) { await deck.edit({op: 'popup', key: KEY}); await sleep(600) }
+    if (only.length && !only.includes('fresh')) { await deck.edit({op: 'popup', key: KEY}); await until(() => wayland || engine.keyStates().ready === 'active', 8000); await sleep(600) }
     await startGame()
     // Like the app's own overlay: always on top, never takes focus. It must not get the focus back.
     const overlay = new BrowserWindow({x: 10, y: 10, width: 200, height: 60, show: false, frame: false, focusable: false, alwaysOnTop: true, skipTaskbar: true, title: 'OVL'})
     overlay.setIgnoreMouseEvents(true); overlay.showInactive(); overlay.setAlwaysOnTop(true, 'screen-saver'); await sleep(200)
     for (const [name, run] of Object.entries(cases)) {
-      if (only.length && !only.includes(name)) continue
+      if (only.length ? !only.includes(name) : name === 'keyboard') continue
       say('--', name)
       try { await run() } catch (e) { ok(`${name} ran to the end`, false, String(e?.stack ?? e)) }
+      await Promise.all(whys.splice(0))
+      if (deckWindow.state().mode !== 'closed') { await deckWindow.to('closed'); await gone() }
       if (!await inGame()) { await io.move(40, 700); await io.click(); await sleep(300) }
     }
     note('system', {platform: process.platform, release: os.release(), electron: process.versions.electron, scale: screen.getPrimaryDisplay().scaleFactor, size: screen.getPrimaryDisplay().size})
