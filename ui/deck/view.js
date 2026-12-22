@@ -826,7 +826,10 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
   // changed since, main refuses and nothing happens.
   async function undo(rev){
     const r=await port.do('undo',rev===undefined ? {} : {rev})
-    if(!r?.error && !destroyed){ clearNote(); say('Undone') }
+    if(destroyed) return
+    // rev: from the message's own button, which has nothing left to offer.
+    if(!r?.error || rev!==undefined) clearNote()
+    if(!r?.error) say('Undone')
   }
   const remove=pad=>edit('remove',{pad:pad.id},{words:`Removed ${nameOf(pad)}.`})
   const moveToTab=(pad,t)=>edit('move',{pad:pad.id,tab:t.id,...firstEmpty(t)},{spoke:`Moved to ${t.name}`})
@@ -864,7 +867,8 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
     }})
     else undoable(start+extra,r)
     const p=n===1 && anyPad(one.pad)
-    if(p && !column && !no) say(`${soundName(one.sound)} added, row ${p.row+1}, column ${p.col+1}`)
+    // Settings reads its strip out itself.
+    if(p && !column && !setup && !no) say(`${soundName(one.sound)} added, row ${p.row+1}, column ${p.col+1}`)
   }
 
   // ---------- the strip ----------
