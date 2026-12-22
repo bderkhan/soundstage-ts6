@@ -290,7 +290,7 @@ footer .controls .oa-key,.dk .oa-key{padding:0 7px;font-size:12px;letter-spacing
 .oa-tip__name .oa-kbd{margin-left:auto}
 .oa-tip__what{color:color-mix(in srgb,var(--oa-plate-ink) 76%,var(--oa-plate))}
 .oa-tip__what b{font-weight:650;color:var(--oa-plate-ink)}
-.oa-tip .oa-kbd{background:none;color:inherit;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--oa-plate-ink) 45%,var(--oa-plate));font-size:11.5px;padding:1px 5px}
+.oa-tip .oa-kbd{background:none;color:inherit;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--oa-plate-ink) 45%,var(--oa-plate));font-size:12px;padding:1px 5px}
 .oa-tip .oa-kbd+.oa-kbd{margin-left:-8px}
 .oa-tip.is-rec .oa-tip__name::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--oa-rec);flex:none;margin-right:-6px}
 .oa-tip__what{white-space:pre-line;overflow-wrap:anywhere}

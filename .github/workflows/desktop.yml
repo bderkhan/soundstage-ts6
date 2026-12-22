@@ -159,3 +159,35 @@ jobs:
           xvfb-run -a -s "-screen 0 1280x800x24 -nolisten tcp" node scripts/smoke.cjs --app=/usr/bin/soundstage-ts6 --password-store=basic
           sudo apt-get remove -y soundstage-ts6
           test ! -e /usr/lib/soundstage-ts6 && test ! -e /usr/bin/soundstage-ts6
+      # The deck takes the mouse and keyboard from a game and gives them back.
+      # Last, and also after a failure above, so one run answers everything.
+      - name: Deck window over a stand-in game
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        timeout-minutes: 18
+        shell: pwsh
+        run: |
+          $env:GAME = "$env:RUNNER_TEMP\deck-game.exe"
+          gcc -std=c11 -O2 -municode -static -s -mwindows -DUNICODE -o $env:GAME scripts/deck-window/deck-game.c -lgdi32
+          if ($LASTEXITCODE -ne 0) { throw 'deck-game did not build' }
+          $env:TREE = "$env:GITHUB_WORKSPACE"
+          $env:OUT = "$env:RUNNER_TEMP\deck-window.json"
+          $p = Start-Process node_modules\electron\dist\electron.exe -ArgumentList 'scripts/deck-window/deck-focus.cjs' -PassThru -Wait
+          Get-Content "$env:RUNNER_TEMP\deck-window.txt"
+          $bad = $p.ExitCode -ne 0
+          # Its size at the usual scales of laptop screens, set in Windows itself.
+          foreach ($percent in 125, 150, 175) {
+            powershell -NoProfile -ExecutionPolicy Bypass -File scripts/deck-window/set-scale.ps1 $percent 1920 1080
+            $flags = @('scripts/deck-window/deck-focus.cjs', 'size')
+            if ($LASTEXITCODE -ne 0) { $flags += "--force-device-scale-factor=$($percent / 100)" }
+            $env:OUT = "$env:RUNNER_TEMP\deck-scale.json"
+            $s = Start-Process node_modules\electron\dist\electron.exe -ArgumentList $flags -PassThru -Wait
+            Get-Content "$env:RUNNER_TEMP\deck-scale.txt"
+            $bad = $bad -or $s.ExitCode -ne 0
+          }
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/deck-window/set-scale.ps1 100 1024 768
+          # Which way of leaving hands the game its focus on this Windows.
+          $env:OUT = "$env:RUNNER_TEMP\deck-leave.json"
+          $q = Start-Process node_modules\electron\dist\electron.exe -ArgumentList 'scripts/deck-window/leave-probe.cjs' -PassThru
+          if (-not $q.WaitForExit(180000)) { $q.Kill($true); 'Leave probe: stopped after 180 s' }
+          Get-Content "$env:RUNNER_TEMP\deck-leave.txt" -ErrorAction SilentlyContinue
+          if ($bad) { throw 'Deck window check failed' }

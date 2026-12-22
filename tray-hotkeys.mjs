@@ -603,5 +603,7 @@ export function installTrayHotkeys({win, trusted, isLive, overlayHotkey = () => 
     sync(false)
     return () => notify()
   }
-  return {sync, intercept, delegate: setDelegate, press, askQuit, askBeforeQuit, get asking() { return !!asking }}
+  // A key recorder in a deck view (hotkeys.mjs): same as the page's 'suspend'.
+  function suspend(on) { suspended = on === true; sync() }
+  return {sync, suspend, intercept, delegate: setDelegate, press, askQuit, askBeforeQuit, get asking() { return !!asking }}
 }

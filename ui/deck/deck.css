@@ -1,0 +1,219 @@
+/* The Sound Deck, in the deck window, Settings and the docked column.
+   From Design's deck-a.css (Wave 032, option A). Every colour is an --oa-*
+   token. --k is the square, --g the gap, --t a sound's colour; view.js sets
+   them. .sd-md is 72 to 88 px, .sd-sm under 72. */
+
+/* ---------- pages and frames ---------- */
+.sd-page{margin:0;overflow:hidden;background:var(--oa-s0);user-select:none}
+.sd-page #deck{position:fixed;inset:0}
+.sd-root{position:relative;min-width:0;font-family:var(--oa-font);font-size:14px;line-height:1.45;color:var(--oa-ink);-webkit-font-smoothing:antialiased;user-select:none}
+.sd-root,.sd-root *,.sd-chip,.sd-chip *{box-sizing:border-box}
+.sd-root [hidden]{display:none!important}
+.sd-root :is(p,ul){margin:0;padding:0}
+.sd-root button,.sd-menu button{font-family:inherit;border:0;cursor:pointer}
+.sd-say{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.sd-ic{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+.sd-ic.solid{fill:currentColor;stroke:none}
+.sd-win{position:relative;display:flex;flex-direction:column;overflow:hidden;border-radius:12px;background:var(--oa-s0);color:var(--oa-ink)}
+.sd-win::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 1px var(--oa-edge);pointer-events:none}
+:root:not([data-theme]) .sd-win::after,:root[data-theme=""] .sd-win::after,:root[data-theme=dark] .sd-win::after{box-shadow:inset 0 0 0 1px var(--oa-s4)}
+.sd-window .sd-win{position:absolute;inset:0;border-radius:0}
+.sd-edged .sd-win::after{display:none}
+.sd-win.sd-in{max-width:none}
+.sd-win.sd-in::after{box-shadow:inset 0 0 0 1px var(--oa-rule)}
+.sd-col{display:flex;flex-direction:column}
+
+/* ---------- the bar ---------- */
+.sd-bar{height:44px;flex:none;display:flex;align-items:center;gap:4px;min-width:0;padding:0 8px 0 12px}
+.sd-bar .sp{flex:1;min-width:0}
+.sd-window .sd-bar{-webkit-app-region:drag}
+.sd-window .sd-bar :is(button,input){-webkit-app-region:no-drag}
+.sd-tabarea,.sd-tabs,.sd-tools{display:flex;align-items:center;gap:2px;min-width:0;flex:none}
+.sd-tools{gap:4px}
+.sd-tabs.none{display:none}
+.sd-tab,.sd-tab:hover{height:28px;min-width:0;max-width:160px;flex:none;display:flex;align-items:center;justify-content:center;gap:6px;padding:0 10px;border-radius:7px;background:none;color:var(--oa-ink2);font-size:13px;font-weight:550;line-height:1.45;white-space:nowrap}
+.sd-tab:hover{background:var(--oa-s1);color:var(--oa-ink)}
+.sd-tab>span{overflow:hidden;text-overflow:ellipsis}
+.sd-tab[aria-selected=true],.sd-tab[aria-selected=true]:hover{background:var(--oa-s3);color:var(--oa-ink);font-weight:700}
+.sd-tab.one{max-width:min(160px,46vw)}
+.sd-tab.add{padding:0 6px;color:var(--oa-ink3)}
+.sd-tab.gone{display:none}
+.sd-tab.lift,.sd-tab.lift:hover{background:none;color:transparent;outline:1.5px dashed var(--oa-focus);outline-offset:-1.5px}
+.sd-tab.drop,.sd-tab.drop:hover{background:var(--oa-focus);color:var(--oa-s1)}
+input.sd-tab.name,input.sd-tab.name:hover{display:block;width:auto;min-width:64px;field-sizing:content;background:var(--oa-s2);box-shadow:inset 0 0 0 2px var(--oa-focus);border:0;outline:0;color:var(--oa-ink);font-family:inherit;user-select:text;cursor:text}
+.sd-tool,.sd-tool:hover{height:28px;min-width:28px;flex:none;display:flex;align-items:center;justify-content:center;gap:6px;padding:0 6px;border-radius:7px;background:none;color:var(--oa-ink2);font-size:13px;font-weight:600;line-height:1.45;white-space:nowrap;font-variant-numeric:tabular-nums}
+.sd-tool:hover{background:var(--oa-s1);color:var(--oa-ink)}
+.sd-tool[aria-expanded=true]{background:var(--oa-s3);color:var(--oa-ink)}
+.sd-tool.on,.sd-tool.on:hover{background:var(--oa-plate);color:var(--oa-plate-ink)}
+.sd-tool.air,.sd-tool.air:hover{background:var(--oa-rec);color:var(--oa-rec-ink)}
+.sd-tool.air .sd-ic{width:11px;height:11px}
+.sd-root :is(.sd-tab,.sd-tool):focus-visible{outline:2px solid var(--oa-focus);outline-offset:1px}
+.sd-column .sd-bar{height:38px;align-items:flex-start;padding:0 10px}
+.sd-column .sd-bar .sp,.sd-column .sd-tools{display:none}
+.sd-column .sd-tabarea{max-width:100%}
+.sd-column .sd-tab,.sd-column .sd-tab:hover{padding:0 9px}
+
+/* ---------- the squares ---------- */
+/* 6 px above the first row, so that its focus ring isn't cut. */
+.sd-view{flex:1 1 auto;min-height:0;overflow:hidden;margin-top:-6px;padding-top:6px;position:relative}
+.sd-window .sd-view{-webkit-app-region:no-drag}
+.sd-col .sd-view{overflow:visible}
+.sd-grid{display:grid;grid-template-columns:repeat(var(--c,5),var(--k,96px));grid-auto-rows:var(--k,96px);gap:var(--g,8px);padding:0 12px 12px}
+.sd-column .sd-grid{justify-content:center;padding:0 0 12px}
+.sd-rowbox{display:contents}
+.sd-cell{width:var(--k,96px);height:var(--k,96px)}
+
+.sd-k,.sd-k:hover{position:relative;isolation:isolate;display:block;width:var(--k,96px);height:var(--k,96px);min-width:0;margin:0;padding:0;overflow:hidden;border:0;border-radius:10px;background:var(--oa-s3);color:var(--oa-ink);text-align:start;font-weight:400;line-height:1.45;touch-action:none;transition:none}
+.sd-column .sd-k{touch-action:auto}
+.sd-k>img{position:absolute;left:0;top:0;width:100%;height:calc(100% - 24px);pointer-events:none}
+.sd-k>img.ph{object-fit:cover;object-position:50% 40%}
+/* The whole picture on the square's colour. */
+.sd-k>img.pre{object-fit:contain;padding:5px;background:var(--t)}
+.sd-k .art{position:absolute;inset:0 0 24px;display:grid;place-items:center;pointer-events:none}
+.sd-k .art .sd-wave{width:76%;height:58%}
+.sd-k .art .sd-ic{width:30px;height:30px;stroke-width:1.75}
+.sd-k .art b{font-stretch:var(--oa-w-cnd);font-weight:700;font-size:30px;line-height:1;font-variant-numeric:tabular-nums}
+.sd-k.tint,.sd-k.tint:hover{background:var(--oa-wall);color:var(--oa-id-ink)}
+.sd-k.tint .art{background:var(--t)}
+.sd-k:has(>img),.sd-k:has(>img):hover{background:var(--oa-wall)}
+.sd-k .nm{position:absolute;left:0;right:0;bottom:0;height:24px;padding:0 8px;display:flex;align-items:center;justify-content:space-between;gap:4px;background:var(--oa-wall);color:var(--oa-wall-ink);font-stretch:82%;font-size:13px;font-weight:650;white-space:nowrap}
+.sd-k .nm>span{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.sd-k.util .nm{background:none;color:var(--oa-ink2)}
+.sd-k .kc{position:absolute;right:6px;top:6px;max-width:calc(100% - 12px);height:18px;padding:0 6px;overflow:hidden;text-overflow:ellipsis;border-radius:5px;background:var(--oa-wall);color:var(--oa-wall-ink);font-size:12px;font-weight:650;line-height:18px;white-space:nowrap}
+/* Long keys are narrow. One that still doesn't fit is cut from the front. */
+.sd-k .kc.long{font-stretch:62%;padding:0 4px;direction:rtl}
+/* The time left takes the key label's place while a sound plays. */
+.sd-k time.kc{font-stretch:var(--oa-w-cnd);font-weight:700;font-size:15px;font-variant-numeric:tabular-nums}
+.sd-k.air time.kc{background:var(--oa-rec);color:var(--oa-rec-ink)}
+.sd-k.local time.kc{background:var(--oa-plate);color:var(--oa-plate-ink)}
+.sd-sm .sd-k time.kc{display:none}
+.sd-k .gif{position:absolute;left:6px;top:6px;height:18px;padding:0 5px;border-radius:5px;background:var(--oa-wall);color:var(--oa-wall-ink2);font-size:12px;font-weight:700;font-stretch:var(--oa-w-cnd);line-height:18px}
+.sd-k .pg{position:absolute;left:0;bottom:0;z-index:2;width:100%;height:4px;background:var(--oa-rec-ink);transform-origin:0 50%}
+.sd-k .tx{display:none}
+.sd-k::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none}
+.sd-k:hover::after{box-shadow:inset 0 0 0 2px var(--oa-plate)}
+.sd-root .sd-k:focus-visible{outline:2px solid var(--oa-focus);outline-offset:2px}
+.sd-k.press{transform:scale(.95)}
+.sd-calm .sd-k.press{transform:none}
+/* Can't be used right now: the picture steps back, the name stays readable. */
+.sd-k.off{cursor:default}
+.sd-k.off>img,.sd-k.off .art{opacity:.45}
+.sd-k.off:hover::after{box-shadow:none}
+.sd-k.air::after,.sd-k.air:hover::after{box-shadow:inset 0 0 0 4px var(--oa-rec)}
+.sd-k.air .nm{background:var(--oa-rec);color:var(--oa-rec-ink)}
+.sd-k.local::after,.sd-k.local:hover::after{box-shadow:inset 0 0 0 3px var(--oa-plate)}
+.sd-k.local .nm{background:var(--oa-plate);color:var(--oa-plate-ink)}
+.sd-k.local .pg{background:var(--oa-plate-ink)}
+.sd-k.attn,.sd-k.attn:hover{background:var(--oa-attn);color:var(--oa-attn-ink)}.sd-k.attn .nm{color:var(--oa-attn-ink)}
+.sd-k.live,.sd-k.live:hover{background:var(--oa-live);color:var(--oa-live-ink)}.sd-k.live .nm{color:var(--oa-live-ink)}
+.sd-k.recs,.sd-k.recs:hover{background:var(--oa-rec);color:var(--oa-rec-ink)}.sd-k.recs .nm{color:var(--oa-rec-ink)}
+.sd-k.sel::after,.sd-k.sel:hover::after{box-shadow:inset 0 0 0 3px var(--oa-plate),inset 0 0 0 5px var(--oa-s0)}
+.sd-k.empty,.sd-k.empty:hover{background:var(--oa-s1);color:var(--oa-ink3)}
+.sd-k.empty::after{box-shadow:inset 0 0 0 1px var(--oa-rule)}
+.sd-k.empty:hover::after{box-shadow:inset 0 0 0 1px var(--oa-edge)}
+.sd-k.empty.sel::after{box-shadow:inset 0 0 0 3px var(--oa-plate)}
+.sd-k.empty .art{bottom:0}.sd-k.empty .art .sd-ic{width:18px;height:18px;stroke-width:2}
+.sd-k.fresh,.sd-k.fresh:hover{background:none}
+.sd-k.fresh::after,.sd-k.fresh:hover::after{box-shadow:none;border:1.5px dashed var(--oa-focus)}
+.sd-k.going{opacity:.4}
+
+/* What the square says instead: a drop, a key, a problem. */
+.sd-k.says>:not(.msg){visibility:hidden}
+.sd-k .msg{position:absolute;inset:0;z-index:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:8px;text-align:center;font-stretch:100%;font-size:13px;font-weight:650;line-height:1.2;pointer-events:none}
+.sd-k .msg>span{max-width:100%;overflow:hidden;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4}
+.sd-k.drop,.sd-k.drop:hover{background:var(--oa-focus);color:var(--oa-s1)}
+.sd-k.drop::after,.sd-k.drop:hover::after{box-shadow:none}
+:root[data-theme=ash] .sd-k.drop{color:var(--oa-s2)}
+.sd-k.refuse,.sd-k.refuse:hover{background:var(--oa-s3);color:var(--oa-ink2)}
+.sd-k.refuse::after,.sd-k.refuse:hover::after{box-shadow:inset 0 0 0 1px var(--oa-edge)}
+.sd-k.listen,.sd-k.listen:hover{background:var(--oa-plate);color:var(--oa-plate-ink)}
+.sd-k.err,.sd-k.err:hover{background:var(--oa-s3);color:var(--oa-attn-text)}
+.sd-k.err::after,.sd-k.err:hover::after{box-shadow:inset 0 0 0 1.5px var(--oa-attn)}
+.sd-k.err.sel::after{box-shadow:inset 0 0 0 3px var(--oa-plate),inset 0 0 0 4.5px var(--oa-attn)}
+
+/* 72 to 88 px */
+.sd-md .sd-k .nm{padding:0 6px;font-size:12px;font-stretch:70%}
+.sd-md .sd-k .kc{right:4px;top:4px;max-width:calc(100% - 8px);padding:0 5px}
+.sd-md .sd-k .msg{padding:5px;font-size:12px}
+/* Under 72 px the picture is the label; a sound without one shows its name. */
+.sd-sm .sd-k,.sd-sm .sd-k:hover{border-radius:7px}
+.sd-sm .sd-k .nm{display:none}
+.sd-sm .sd-k .art{inset:0}
+.sd-sm .sd-k>img{height:100%}
+.sd-sm .sd-k>img.pre{padding:3px}
+.sd-sm .sd-k .tx{position:absolute;inset:0;display:grid;place-items:center;align-content:center;padding:2px;overflow:hidden;overflow-wrap:anywhere;background:var(--t);text-align:center;font-stretch:var(--oa-w-tc);font-size:12px;font-weight:700;line-height:1.05}
+.sd-sm .sd-k .tx:empty{display:none}
+.sd-sm .sd-k .art .sd-ic{width:24px;height:24px}.sd-sm .sd-k .art b{font-size:19px}
+.sd-sm .sd-k.empty .art .sd-ic{width:16px;height:16px;visibility:hidden}
+.sd-sm .sd-k.empty:is(:hover,:focus-visible) .art .sd-ic{visibility:visible}
+.sd-sm .sd-k .msg{gap:2px;padding:2px;font-stretch:var(--oa-w-tc);font-size:12px;line-height:1.05}
+.sd-sm .sd-k .msg .sd-ic{display:none}
+/* Ash: the window and raised squares are one step apart, so these go one down. */
+:root[data-theme=ash] .sd-k.util:not(.attn,.live,.recs,.says),:root[data-theme=ash] .sd-k.util:not(.attn,.live,.recs,.says):hover{background:var(--oa-s4)}
+:root[data-theme=ash] .sd-win .sd-tab[aria-selected=true]{background:var(--oa-s2)}
+
+/* ---------- the strip: one place under the squares ---------- */
+.sd-nbar{flex:none;width:0;min-width:calc(100% - 24px);min-height:40px;margin:0 12px 12px;padding:6px 6px 6px 10px;display:flex;align-items:center;gap:8px;border-radius:7px;background:var(--oa-s3);font-size:12.5px;font-weight:600;line-height:1.35}
+/* As wide as the squares, however long the text: it wraps instead. */
+.sd-nbar>span{flex:1;min-width:0;overflow-wrap:anywhere}
+.sd-nbar .sd-ic{color:var(--oa-attn-text)}.sd-nbar.info .sd-ic{color:var(--oa-ink2)}
+.sd-nbar .oa-btn{flex:none;color:var(--oa-ink)}
+.sd-nbar .oa-btn:hover{background:var(--oa-s4)}
+.sd-nbar.first{padding:0;background:none;gap:16px;font-size:13.5px;font-weight:400;line-height:1.4;color:var(--oa-ink2)}
+.sd-nbar.first .oa-btn{color:var(--oa-plate-ink)}.sd-nbar.first .sd-ic{color:inherit}
+.sd-column .sd-nbar{min-width:calc(100% - 26px);margin:0 13px 12px;position:sticky;bottom:8px;z-index:3}
+
+/* ---------- resizing ---------- */
+.sd-size{position:absolute;right:18px;bottom:18px;z-index:5;height:30px;padding:0 10px;border-radius:7px;background:var(--oa-plate);color:var(--oa-plate-ink);font-stretch:var(--oa-w-cnd);font-weight:700;font-size:17px;line-height:30px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.sd-edge{position:absolute;z-index:4;touch-action:none}
+.sd-edge.e{top:44px;right:0;bottom:12px;width:8px;cursor:ew-resize}
+.sd-edge.s{left:0;right:12px;bottom:0;height:8px;cursor:ns-resize}
+.sd-edge.se{right:0;bottom:0;width:14px;height:14px;cursor:nwse-resize}
+.sd-win.settle{transition:width var(--oa-dur-ui) var(--oa-ease)}
+.sd-win.settle .sd-view{transition:height var(--oa-dur-ui) var(--oa-ease)}
+
+/* ---------- dragging ---------- */
+.sd-chip{position:fixed;inset:0 auto auto 0;margin:0;border:0;max-width:240px;height:34px;padding:0 12px 0 5px;display:flex;align-items:center;gap:8px;overflow:hidden;border-radius:7px;background:var(--oa-plate);color:var(--oa-plate-ink);font-family:var(--oa-font);font-size:13px;font-weight:650;line-height:1.45;white-space:nowrap;pointer-events:none}
+.sd-chip>span:last-child{overflow:hidden;text-overflow:ellipsis}
+.sd-chip>:first-child:not(:last-child){flex:none;width:24px;height:24px;border-radius:4px;object-fit:cover}
+.sd-chip>img.pre{object-fit:contain;padding:1px;background:var(--t)}
+.sd-chip>.th{display:grid;place-items:center;background:var(--t);color:var(--oa-id-ink)}
+.sd-chip>.th.util{background:var(--oa-s3);color:var(--oa-ink)}
+.sd-chip>.th .sd-wave{width:18px;height:14px}
+.sd-chip>span:only-child{padding-left:7px}
+html.sd-dragging,html.sd-dragging *{cursor:grabbing!important;user-select:none!important}
+html.sd-dragging .oa-tip{display:none}
+
+/* ---------- menus and panels: in the top layer, 8 px inside the window ---------- */
+.sd-menu{position:fixed;inset:auto;margin:0;border:0;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent;display:grid;gap:10px;padding:12px;border-radius:8px;background:var(--oa-s1);color:var(--oa-ink);outline:1px solid var(--oa-edge);outline-offset:-1px;-webkit-app-region:no-drag}
+.sd-menu.sd-mlist{min-width:min(200px,100vw - 16px);padding:4px;gap:1px}
+.sd-mi,.sd-mi:hover{display:flex;align-items:center;justify-content:space-between;gap:20px;width:100%;min-width:0;height:32px;padding:0 10px;border-radius:4px;background:none;color:var(--oa-ink);font-size:13px;font-weight:500;line-height:1.45;white-space:nowrap;text-align:start}
+.sd-root .sd-mi:is(:hover,:focus,[aria-expanded=true]){background:var(--oa-s3);outline:0}
+.sd-root .sd-mi:focus-visible{outline:2px solid var(--oa-focus);outline-offset:-2px}
+.sd-mi>span{overflow:hidden;text-overflow:ellipsis}
+.sd-mi small{flex:none;font-size:12px;color:var(--oa-ink3)}
+.sd-mi .sd-ic{width:14px;height:14px;color:var(--oa-ink2)}
+.sd-mi[aria-disabled=true]{color:var(--oa-ink3);cursor:default}
+.sd-root .sd-mi[aria-disabled=true]:hover{background:none}
+.sd-mlist hr{width:auto;height:1px;margin:3px 6px;border:0;background:var(--oa-rule)}
+.sd-menu p{max-width:258px;font-size:12.5px;line-height:1.4;color:var(--oa-ink2)}
+.sd-sizes{display:grid;grid-template-columns:repeat(auto-fit,60px);gap:6px;max-width:258px}
+.sd-sizes:where(.sd-root *){width:min(258px,100vw - 40px)}
+.sd-sizes button,.sd-sizes button:hover{height:66px;padding:0;border-radius:7px;background:var(--oa-s3);color:var(--oa-ink);display:grid;justify-items:center;align-content:center;gap:5px;font-size:12.5px;font-weight:650;line-height:1.45;font-variant-numeric:tabular-nums}
+.sd-sizes button:hover{background:var(--oa-s4)}
+.sd-sizes button[aria-checked=true],.sd-sizes button[aria-checked=true]:hover{background:var(--oa-plate);color:var(--oa-plate-ink)}
+.sd-root .sd-sizes button:focus-visible{outline:2px solid var(--oa-focus);outline-offset:1px}
+.sd-sizes i{display:grid;grid-template-columns:repeat(var(--n),1fr);gap:1.5px;width:26px}
+.sd-sizes u{aspect-ratio:1;border-radius:1px;background:currentColor}
+.sd-volume .sd-row{display:grid;grid-template-columns:auto minmax(60px,108px) 38px;align-items:center;gap:12px;min-height:28px;font-size:13.5px;font-weight:600;white-space:nowrap}
+.sd-volume .sd-row>span{min-width:98px}
+.sd-volume output{text-align:end;font-size:12.5px;color:var(--oa-ink2);font-variant-numeric:tabular-nums}
+.sd-root .sd-fader{appearance:none;width:100%;height:16px;margin:0;padding:0;background:none;box-shadow:none;border:0;cursor:pointer}
+.sd-fader::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(to right,var(--oa-ink) var(--v),var(--oa-s4) var(--v))}
+.sd-fader::-webkit-slider-thumb{appearance:none;width:14px;height:14px;margin-top:-5px;border-radius:50%;background:var(--oa-ink)}
+.sd-root .sd-fader:focus-visible{outline:2px solid var(--oa-focus);outline-offset:3px;border-radius:4px}
+.sd-refused{width:300px;outline-color:var(--oa-edge)}
+.sd-refused ul{display:grid;gap:10px;list-style:none}
+.sd-refused li{display:grid;font-size:12.5px;line-height:1.4;color:var(--oa-ink2);overflow-wrap:anywhere}
+.sd-refused b{color:var(--oa-ink);font-size:13px;font-weight:650}
+@media (prefers-reduced-motion:no-preference){.sd-root:not(.sd-calm) .sd-menu:popover-open{animation:oa-in var(--oa-dur-ui) var(--oa-ease) both}}

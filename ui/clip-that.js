@@ -187,6 +187,9 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
     lastVoice: -Infinity, lastPeer: -Infinity, pendingSelf: 0, undo: null, metrics: null, metricsTimer: 0,
     list: [], held: 0, rows: new Map(), pop: null, popClosedAt: -Infinity, slotDown: -1, queue: [], restarting: false, test: null, asking: false}
   const hf = {moments: m => onMoments(m), momentWall: id => (hfs.list.find(x => x.id === id) ?? hfs.rows.get(id))?.wall ?? Date.now()}
+  // Told after every change of what status (at the end) reports.
+  const watchers = new Set()
+  const told = () => { for (const fn of watchers) fn() }
   const savePrefs = patch => {
     prefs = clean({...prefs, ...patch})
     // partyChat is stored only when turned off (on is the default).
@@ -738,13 +741,14 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
   // (party chat or someone's stream); armed for your game alone, nobody is
   // told or included, so the bugs use the plate (On Air Q1).
   const onAir = () => !!ring && (ring.flag || wantsFlag())
+  // Seconds a clip saved now can go back: less than chosen when memory is low.
+  const reaches = () => ring?.effCap ? Math.min(prefs.seconds, ring.stats?.rate ? ring.effCap / ring.stats.rate : prefs.seconds) : prefs.seconds
   function renderTally() {
     if (!ring) {
       tally.set('clip', null)
       tally.navBug('settingsTabClip', null)
     } else {
-      const reach = ring.effCap ? Math.min(prefs.seconds, (ring.stats?.rate ? ring.effCap / ring.stats.rate : prefs.seconds)) : prefs.seconds
-      const text = clock(reach), tone = onAir() ? 'rec' : 'plate'
+      const text = clock(reaches()), tone = onAir() ? 'rec' : 'plate'
       tally.set('clip', {tone, icon: 'history', text: `Clip ${text}`, short: text,
         label: clipLabel(text, tone), title: hfLabel(text) ?? `Save the last ${text}. Right-click for Clip That settings.`, action: () => void save('tally')})
       tally.navBug('settingsTabClip', 'Rec', tone)
@@ -765,6 +769,7 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
         : {name: 'Save a clip', key, what: `Saves the last ${len} of your game to Videos. Nobody else is included or told.`})
     }
     momentsTally()
+    told()
   }
   // §5.1: with hands-free on, the Clip bug's label and tooltip say how to save (no new colour).
   function hfLabel(text) {
@@ -1208,7 +1213,7 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
     t.node.addEventListener('focusin', pause)
     t.node.addEventListener('pointerleave', () => { if (!t.node.contains(document.activeElement)) resume() })
     t.node.addEventListener('focusout', () => setTimeout(() => { if (!inside()) resume() }))
-    const finish = () => { over = true; clearInterval(tick); if (hfs.undo === handle) hfs.undo = null }
+    const finish = () => { over = true; clearInterval(tick); if (hfs.undo === handle) { hfs.undo = null; told() } }
     async function go() {
       finish()
       bar.remove()
@@ -1234,6 +1239,7 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
       cancel: () => { if (over) return; finish(); anim?.cancel(); settle('Saved on this PC') }}
     t.onclose = () => { /* dismissing is not Undo: the post still goes at 0 */ }
     show()
+    told()
     tick = setInterval(() => {
       const ms = remaining()
       if (ms <= 0) void go().then(settle)
@@ -1812,5 +1818,15 @@ export function createClipThat({api, voice, state, call, hotkeys, tally, warn, o
     },
     save: () => save('api'),
     get armed() { return !!ring },
+    // For the Sound Deck's squares. arm() is the switch on the settings page,
+    // keep() is Undo on a clip about to be posted. picks: turning it on opens
+    // the game or screen picker. voice: it keeps other people's sound, so it
+    // needs the recording sign, which the server shows only in voice.
+    arm, keep: () => hfs.undo?.undo(),
+    get status() {
+      return {on: !!ring, arming: phase === 'arming', length: clock(reaches()), posting: !!hfs.undo, note: ring ? '' : note?.text ?? '',
+        picks: prefs.mode === 'video' && prefs.source === 'screen', voice: wantsFlag()}
+    },
+    watch(fn) { watchers.add(fn) },
   }
 }

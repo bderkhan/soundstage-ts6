@@ -2,6 +2,45 @@
   "v": 1,
   "releases": [
     {
+      "version": "0.1.2-alpha.13",
+      "date": "2026-12-22",
+      "title": "Sound Deck: your sounds, one press away",
+      "highlights": [
+        {
+          "title": "A deck for your sounds",
+          "body": "Your sounds are now square buttons with pictures, colours and tabs. Drag them where you want them and pull the edge of the deck to make room for more. Sounds you already had are on the deck, with their keys.",
+          "action": {
+            "label": "Set up your deck",
+            "target": "soundboard"
+          }
+        },
+        {
+          "title": "One key for each sound",
+          "body": "No more slots. Click a sound, press the key you want, and that key plays it, also in other apps and games. If the key is taken, you see by what, and can move it over."
+        },
+        {
+          "title": "Over your game, or on another screen",
+          "body": "Set a key for Open the deck over games. Press it, click a sound, and the deck closes by itself; pin it if it should stay. Or pop the deck out and leave it on your second screen."
+        },
+        {
+          "title": "Your own pictures and GIFs",
+          "body": "Drop a PNG, JPG, WebP or GIF on a sound, or choose one of the 16 built-in pictures. Without a picture, a sound shows its waveform."
+        },
+        {
+          "title": "More than sounds",
+          "body": "Add squares for Mute, Deafen, Away, Clip That, Record, your AI agents, push-to-whisper or a channel. Each one lights up to show what is on right now."
+        }
+      ],
+      "fixes": [
+        "Clicking a channel, a person or a direct message works even if someone moves or goes away at that moment. The click used to get lost.",
+        "Pinned https links open right away. Point at one to see its full address. Other links still ask first.",
+        "You can add as many sounds as your disk holds. The limit of 256 is gone, and you can add many files at once.",
+        "If the list of your sounds can't be read, Soundstage rebuilds it from your files and no longer starts empty.",
+        "If an AI agent leaves a question unanswered while someone else is talking, it now recovers as soon as it is quiet.",
+        "Adding sounds during a call no longer holds up your voice."
+      ]
+    },
+    {
       "version": "0.1.2-alpha.12",
       "date": "2026-12-21",
       "title": "AI agents that keep listening",

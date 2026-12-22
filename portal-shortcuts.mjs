@@ -6,10 +6,16 @@
 // is keyboard-only: mouse buttons cannot be bound here.
 //
 // Flow: Registry.Register(app id) (host apps only) -> CreateSession ->
-// BindShortcuts(stable ids, once per session: KDE 6.7.4+ activates
-// shortcuts only after it, GNOME and KDE skip the dialog for ids bound
-// before) -> Activated/Deactivated/ShortcutsChanged. The desktop owns the
-// triggers; preferred_trigger is only a first suggestion.
+// BindShortcuts(ids, once per session: KDE 6.7.4+ activates shortcuts only
+// after it) -> Activated/Deactivated/ShortcutsChanged. The desktop owns the
+// triggers. From the KDE and GNOME portal sources: an id bound before comes
+// back without a dialog and keeps its old trigger, whatever we prefer now;
+// an id left out of a bind is forgotten. On KDE a refused id is kept without
+// a trigger, and is not asked about again until it was left out once. So a
+// new key needs a new id, and a new set of ids needs a new session
+// (hotkeys.mjs). An app may have two sessions, but closing one takes its keys
+// from the other as well (KDE), and a key another session holds isn't given
+// twice (GNOME).
 // Every Activated id is tracked until its Deactivated; when the session,
 // the portal or the bus goes away, each still-active id is released
 // (onEdge(id, false, {forced: true})), so a hold can never stay stuck.
@@ -36,24 +42,28 @@ function triggers(list) {
 
 export function createPortalShortcuts({appId, onEdge = () => {}, onChanged = () => {}, onClosed = () => {}, address} = {}) {
   let bus = null, owner = '', session = '', closed = false, version = 0
-  const active = new Set()
+  const active = new Set(), waiting = new Set()
   const portal = (member, signature, body, iface = IFACE) => bus.call({destination: PORTAL, path: OBJECT, interface: iface, member, signature, body})
 
   function release() {
     for (const id of [...active]) { active.delete(id); try { onEdge(id, false, {forced: true}) } catch { /* listener */ } }
   }
+  // Resolves once the desktop has let go of the session's keys.
+  let gone = Promise.resolve()
   function shutdown(reason) {
-    if (closed) return
+    if (closed) return gone
     closed = true
     release()
     const b = bus
     bus = null
     if (b && !b.closed) {
-      if (session) b.call({destination: PORTAL, path: session, interface: 'org.freedesktop.portal.Session', member: 'Close'}, {timeout: 2000}).catch(() => {}).finally(() => b.close())
+      if (session) gone = b.call({destination: PORTAL, path: session, interface: 'org.freedesktop.portal.Session', member: 'Close'}, {timeout: 2000}).catch(() => {}).finally(() => b.close())
       else b.close()
     }
     session = ''
+    for (const stop of [...waiting]) stop()
     try { onClosed(reason) } catch { /* listener */ }
+    return gone
   }
 
   // A portal request: subscribe to its Response before calling, then wait.
@@ -62,15 +72,18 @@ export function createPortalShortcuts({appId, onEdge = () => {}, onChanged = () 
     const path = `/org/freedesktop/portal/desktop/request/${bus.uniqueName.slice(1).replace(/\./g, '_')}/${handle}`
     let done
     const answer = new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { bus?.off('signal', on); reject(Object.assign(Error('The desktop did not answer'), {code: 'Timeout'})) }, timeout)
+      const timer = setTimeout(() => { done(); reject(Object.assign(Error('The desktop did not answer'), {code: 'Timeout'})) }, timeout)
+      const stop = () => { done(); reject(Object.assign(Error('The session was closed'), {code: 'Closed'})) }
       const on = msg => {
         if (msg.path !== path || msg.interface !== REQUEST || msg.member !== 'Response' || msg.sender !== owner) return
-        clearTimeout(timer); bus?.off('signal', on)
+        done()
         resolve({code: msg.body[0], results: msg.body[1] ?? {}})
       }
-      done = () => { clearTimeout(timer); bus?.off('signal', on) }
+      done = () => { clearTimeout(timer); waiting.delete(stop); bus?.off('signal', on) }
+      waiting.add(stop)
       bus.on('signal', on)
     })
+    answer.catch(() => {})
     await bus.addMatch(`type='signal',sender=${quote(PORTAL)},interface=${quote(REQUEST)},member='Response',path=${quote(path)}`)
     const options = body[body.length - 1]
     options.handle_token = variant('s', handle)
@@ -82,7 +95,9 @@ export function createPortalShortcuts({appId, onEdge = () => {}, onChanged = () 
   }
 
   async function open() {
-    bus = await Bus.connect(address)
+    const b = await Bus.connect(address)
+    if (closed) { b.close(); throw Object.assign(Error('The session was closed'), {code: 'Closed'}) }
+    bus = b
     bus.on('close', () => shutdown('bus'))
     const [name] = await bus.call({destination: 'org.freedesktop.DBus', path: '/org/freedesktop/DBus', interface: 'org.freedesktop.DBus', member: 'GetNameOwner', signature: 's', body: [PORTAL]})
       .catch(() => { throw Object.assign(Error('No desktop portal'), {code: 'NoPortal'}) })
@@ -166,7 +181,7 @@ const KEYSYM = {Space: 'space', Tab: 'Tab', Backspace: 'BackSpace', Enter: 'Retu
   BracketLeft: 'bracketleft', BracketRight: 'bracketright', Backslash: 'backslash', Semicolon: 'semicolon', Quote: 'apostrophe', Backquote: 'grave', Comma: 'comma', Period: 'period', Slash: 'slash'}
 export function portalTrigger(code, mods = []) {
   if (typeof code !== 'string') return ''
-  let key = /^Key([A-Z])$/.exec(code)?.[1]?.toLowerCase() ?? /^Digit(\d)$/.exec(code)?.[1] ?? (/^Numpad\d$/.test(code) ? 'KP_' + code.slice(6) : '')
+  let key = /^Key([A-Z])$/.exec(code)?.[1]?.toLowerCase() ?? /^Digit(\d)$/.exec(code)?.[1] ?? (/^Numpad(?:\d|Add|Subtract|Multiply|Divide|Decimal|Enter)$/.test(code) ? 'KP_' + code.slice(6) : '')
   if (!key && /^F(?:[1-9]|1\d|2[0-4])$/.test(code)) key = code
   key ||= KEYSYM[code]
   if (!key) return ''

@@ -52,6 +52,10 @@ import './soundpack.js'
 import {tally} from './tally.js'
 import {createAiAgents} from './ai-agents.js'
 import {createSoundboard} from './soundboard.js'
+import {createPressHold} from './press-hold.js'
+import {createPort} from './deck/port.js'
+import {createDeckActions} from './deck/actions.js'
+import {mountDeck} from './deck/index.js'
 // Wave 026 native TS6 platform UI: badges/icons, invites, branding, profile, Streamer Mode.
 import {decorate as tsBadges,serverHeader,mountIconCache} from './ts-icons.js'
 import {mountInvites,mountProtocolSetting} from './invites.js'
@@ -508,6 +512,7 @@ function reset({keepForms=false}={}){
   idle.reset()
   extras.reset(); composer.reset(); chimes.detach(); pro.reset(); pins?.reset(); notify.reset()
   media.reset(); clipAsk.reset()
+  listPress.clear(); peoplePress.clear()
   tree.reset()
   call?.destroy();call=null
   // The Clip editor tab (and its unsaved edit) outlives the connection; the
@@ -536,6 +541,7 @@ function reset({keepForms=false}={}){
   avatars.reset()
   // Clip That: the replay worker (and its RAM ring) ends here; no flag request.
   clipThat.reset()
+  deck.update()
   lockedChannel=null
   reader.check()
   $('notice').hidden=true
@@ -587,7 +593,7 @@ const recover=createRecover({attempt:voice=>rejoin(voice),stop:()=>servers.stopT
 const tree=createChannelTree({api,choose,renderPeer,openChat:()=>openChannelChat(),drop:dropMember,say:moderation.say,quiet:id=>notify.quiet(id),
   // V1 Quiet browse: Join on a voice row's hover / focus (move there, then join).
   join:c=>{ if(view==='editor'){ leaveEditorTab(); layout() } void joinVoiceAt(c) },browsing:()=>!!state && !inVoice,
-  listed:p=>inTree(p)})
+  listed:p=>inTree(p),press:{hold:()=>listPress.hold(),end:()=>listPress.end()}})
 // Wave 029 (design SPEC 1.3): the voice list shows people in voice. You
 // while browsing, and anyone with input and output hardware off
 // (TeamSpeak's sound-off, how Browse looks on the wire), are not under a
@@ -836,7 +842,8 @@ const aiAgents=createAiAgents({api,warn,state:()=>state,voice:()=>voice,whisperK
 // Local soundboard (ui/soundboard.js): the Sounds right column, the rack's
 // Board bug, Ctrl+Shift+B and Settings > Soundboard. It asks for the column
 // through setPanel, so Sounds is one of the four panels like the others.
-const board=createSoundboard({api,$,warn,state:()=>state,voice:()=>voice,whisper:()=>whisper,
+const deckPort=createPort({call:(op,arg)=>api.deck(op,arg),listen:fn=>api.deckEvents(fn)})
+const board=createSoundboard({api,$,warn,state:()=>state,voice:()=>voice,whisper:()=>whisper,port:deckPort,controls:()=>deckActions.list,
   layout:{show:on=>{
     if(!on){ if(panel==='sounds') setPanel(null); return }
     if(view==='editor'){ leaveEditorTab() }
@@ -854,6 +861,15 @@ $('micClickPreview').onclick=()=>{ $('micClickState').textContent=chimes.preview
 const clipThat=createClipThat({api,voice:()=>voice,state:()=>state,call:()=>call,hotkeys,tally,warn,
   openSettings:()=>{ if(!$('settings').open) $('prefs').click(); settingsTab($('settingsTabClip')) },
   openKeybinds:()=>settingsTab($('settingsTabKeybinds')),soundboard:()=>board.engine})
+// Sound Deck (ui/deck/): its controls press this page's own, and its sounds
+// play here, whichever view or key asked.
+const deckActions=createDeckActions({engine:board.engine,app:{$,api,state:()=>state,voice:()=>voice,inVoice:()=>inVoice,whisper,clipThat,recorder,userPop,aiAgents,
+  server:()=>servers.current,choose:c=>choose(c),joinVoice:()=>joinVoice()}})
+const deck=mountDeck({api,actions:deckActions,open:arg=>{
+  if(!$('settings').open) $('prefs').click()
+  settingsTab($(arg.to==='keybinds'?'settingsTabKeybinds':'settingsTabSoundboard'))
+  if(arg.to==='setup') board.setup?.(arg)
+}})
 // A member dropped on a channel in the tree: yourself switches channel
 // (password prompt included); anyone else is a server move, which the
 // server allows or refuses.
@@ -1398,6 +1414,11 @@ function renderPeer(group,p,c){
   for(const link of links) link.setAttribute('aria-label',link.title)
 }
 const liveHere=new Set()
+// The side lists are rebuilt on every roster push, so a push during a press
+// waits for that click (rooms, people, direct messages, Ctrl+K results).
+const listPress=createPressHold([$('channels'),$('dms'),$('filter').parentElement],()=>{ if(state) channels() })
+// The People list, with its volume sliders, is rebuilt by render().
+const peoplePress=createPressHold([$('people')],()=>{ if(state) render() })
 // Direct messages only: the server-wide broadcast has its own row below.
 function closeThread(id){
   if(room===id) select(state.channel)
@@ -1406,6 +1427,7 @@ function closeThread(id){
   $('channelChatBtn').focus()
 }
 function channels(){
+  if(listPress.hold()) return
   liveHere.clear()
   tree.render(state,room,reader.unread)
   if(!$('stopShare').hidden) liveHere.add(state.self)
@@ -1470,7 +1492,9 @@ function render(){
   extras.scope()
   fitPlaceholder()
   composer.refresh()
-  $('people').replaceChildren(); $('stage').replaceChildren()
+  const keepPeople=peoplePress.hold()
+  if(!keepPeople) $('people').replaceChildren()
+  $('stage').replaceChildren()
   // Some rooms' people are hidden (by you or the server): count only who is in view.
   peopleHead.small.textContent=`${state.people.length} ${state.channels.some(c=>c.roster==='unknown' || c.roster==='hidden')?'in view':'online'}`
   chatHead.small.textContent=room===state.channel?`#${ch?.name || 'channel'}`:roomLabel(room) || ''
@@ -1517,9 +1541,11 @@ function render(){
     }
   }
   const head=(text,n)=>{ const h=el('h3',`${text} — ${n}`,'peopleGroup'); h.setAttribute('role','presentation'); return h }
-  if(count.on) $('people').append(head('In voice',count.on),...groups.on)
-  if(count.off) $('people').append(head('Not in voice',count.off),...groups.off)
-  talk.people() // [lane-talk] Everyone | Requests
+  if(!keepPeople){
+    if(count.on) $('people').append(head('In voice',count.on),...groups.on)
+    if(count.off) $('people').append(head('Not in voice',count.off),...groups.off)
+    talk.people() // [lane-talk] Everyone | Requests
+  }
   messageAvatars()
   channels(); controls(); layout()
 }
@@ -2128,6 +2154,7 @@ api.listen((kind,value)=>{
     idle.update()
     // Clip That: a channel change wipes the replay ring at once.
     clipThat.update()
+    deck.update()
     if(changed){
       micTest.moved() // [lane-audio]
       call?.destroy()
