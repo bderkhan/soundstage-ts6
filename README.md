@@ -82,8 +82,8 @@ Verify your download before running it:
       <p><b>Simultaneous 4K multi-streaming &amp; On Air tally.</b> Watch multiple streams at once in Grid, Spotlight, or Freeform Canvas with per-stream audio, detached OS &amp; browser pop-outs, and honest header tally indicators.</p>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/screenshots/soundboard-panel.png" alt="Sounds right-side column open beside the voice stage with a 2-column cart wall, Airhorn playing in red, Stop all button, and Channel / Just me faders">
-      <p><b>Soundboard panel, on air.</b> Opens cleanly in the right-side column (<code>Ctrl+Shift+B</code>) with its own close button, live red playback indicator, separate Channel &amp; Just me faders, and drag-to-reorder carts.</p>
+      <img src="docs/screenshots/soundboard-panel.png" alt="Sound Deck open beside a voice call: tabs, square buttons with pictures, Countdown playing in red with its time left, and squares for Mute mic, Deafen, Clip That and Stop all">
+      <p><b>Sound Deck.</b> Square buttons with your own pictures, tabs and one key per sound. The side panel (<code>Ctrl+Shift+B</code>), the pop-up over your game and the window on your second screen all show the same deck.</p>
     </td>
   </tr>
   <tr>
@@ -98,7 +98,7 @@ Verify your download before running it:
   </tr>
 </table>
 
-All screenshots come from the real packaged app on Linux connected to a disposable local test server. Names, channels, files, sounds, and messages are fictional; streams, clips, and sounds are generated test media, and the AI agent answers from a local test endpoint.
+All screenshots come from the real app on Linux connected to a disposable local test server. Names, channels, files, sounds, and messages are fictional; streams, clips, and sounds are generated test media, and the AI agent answers from a local test endpoint.
 
 ---
 
