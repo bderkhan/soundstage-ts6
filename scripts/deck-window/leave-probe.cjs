@@ -19,7 +19,11 @@ const ways={
   lowMinHide:w=>{w.setOpacity(0);w.setAlwaysOnTop(false);w.minimize();w.hide()},
   noFocusHide:w=>{w.setOpacity(0);w.setFocusable(false);w.hide();w.setFocusable(true)},
   destroy:w=>w.destroy(),
-  giveBack:w=>{w.setOpacity(0);w.minimize();const still=w.isFocused();if(still){w.restore();w.setAlwaysOnTop(false);w.blur()}w.hide();return still?'by blur':'by minimise'},
+  giveBack:w=>{w.setOpacity(0);w.minimize();const still=w.isFocused();let layer=false
+    if(still){w.restore();w.setAlwaysOnTop(false);w.blur()
+      if(BrowserWindow.getFocusedWindow()){ layer=true; w.setAlwaysOnTop(true,'screen-saver'); w.focus()
+        for(let x=w,i=0;x&&x.getTitle()!=='APP'&&i<4;i++){ x.blur(); const next=BrowserWindow.getFocusedWindow(); if(next===x) break; x=next } }}
+    w.hide();return layer?'through the top layer':still?'by blur':'by minimise'}, // as in deck-window.mjs,
 }
 app.whenReady().then(async()=>{
   const log=path.join(os.tmpdir(),'leave-game.log'); fs.rmSync(log,{force:true})
