@@ -4,7 +4,8 @@
 //
 // A control square has no logic of its own: it presses what the app already
 // has (#mic, #ears, the Record key's action, a channel row ...) and shows what
-// that shows. live() is worked out again after anything that can change it;
+// that shows. A press the server or the app refuses is answered {error} with the
+// sentence the app itself shows. live() is worked out again after anything that can change it;
 // the watchers hear about it only when it really changed.
 //
 // live().actions: a control's id, or the pad's id for one with args ->
@@ -12,6 +13,7 @@
 //   value goes where the icon would be: a clip's length, a channel's people.
 //   why is the tooltip; it can be there without disabled.
 import {AWAY_MESSAGE} from '../idle.js'
+import {prefs} from '../prefs.js'
 import {clock} from '../rec-prefs.js'
 import {resolveRoom,roomRef,withPaths} from '../rooms.js'
 import {PEAKS} from '../sound-measure.js'
@@ -19,7 +21,7 @@ import {input} from '../voice.js'
 import {setAction} from '../whisper-sets.js'
 import {CONTROLS} from './controls.js'
 
-const CONNECT='Connect to a server first.', JOIN='Join voice first.', NOT_ALLOWED='This server doesn’t let you do that.', SWITCHING='Your microphone is still switching. Try again.'
+const CONNECT='Connect to a server first.', JOIN='Join voice first.', NOT_ALLOWED='This server doesn’t let you do that.', SWITCHING='Your mic is still switching. Try again.'
 const CLIP_OFF='Clip That is off. Press to turn it on. This may open Soundstage.'
 // The engine's reasons as the deck names them.
 const REASON={talkPower:'talkpower',micOff:'starting'}
@@ -30,8 +32,10 @@ const RETURN_MS=1500
 const JUST_MUTED_MS=300
 // How long Deafen waits for the microphone to finish switching.
 const BUSY_MS=3000
-// How long a channel press waits to see whether the app asks for a password.
-const ASK_MS=3000
+// How long a press waits to hear whether it was refused. No answer by then is
+// not a refusal: the app still says so when it comes. The hub waits 15 s, and
+// a channel press may wait twice (it saves a recording first).
+const ANSWER_MS=6000
 const HOLDS=new Set(CONTROLS.filter(c=>c.hold).map(c=>c.id)), CHOICES=new Set(CONTROLS.filter(c=>c.choice).map(c=>c.id))
 // An AI agent paused for one of these isn't waiting for you to fix anything.
 const QUIET_PAUSE=new Set(['owner','empty'])
@@ -196,58 +200,90 @@ export function createDeckActions({engine,app}){
 
   // ---------- presses ----------
   const done={value:true}, refuse=why=>({refused:'disabled',...(why ? {why} : {})})
+  const pause=ms=>new Promise(r=>setTimeout(r,ms))
+  const within=answer=>Promise.race([Promise.resolve(answer).catch(()=>null),pause(ANSWER_MS)])
+  // answer: the sentence shown for a refusal, or nothing.
+  const told=async answer=>{ const why=await within(answer); return typeof why==='string' && why ? {error:why} : done }
+  // For what app.js does itself: it answers only in its notice (warn()).
+  //   goal()  it happened, so a notice now is about something else. null: any
+  //           notice is the answer (a refused mute still stops the mic here)
+  //   over()  the app has finished with it, or it needs you there
+  function noticed(go,goal,over){
+    const happened=()=>!!goal?.()
+    return new Promise(resolve=>{
+      const end=value=>{ clearInterval(tick); clearTimeout(timer); seen.disconnect(); resolve(value) }
+      const look=()=>{ if(happened() || over()) end(done) }
+      const seen=new MutationObserver(()=>end(happened() ? done : {error:$('notice').textContent}))
+      const tick=setInterval(look,50), timer=setTimeout(()=>end(done),ANSWER_MS)
+      seen.observe($('notice'),{childList:true})
+      go()
+      // After the observer: a notice shown at once counts first.
+      queueMicrotask(look)
+    })
+  }
+  // #ears is off for as long as the app works on a mute or deafen.
+  const switched=v=>()=>!$('ears').disabled || app.voice()!==v || !app.inVoice()
   const act={
     // As #mic does: a press while an unmute is on its way cancels it, and one
     // with the microphone lost says so in the app. It never unmutes someone
     // who pressed Mute just as a key or the app muted them.
     mute(){
       if($('mic').disabled) return {error:SWITCHING}
-      if(app.voice()?.muted && performance.now()-mutedAt<JUST_MUTED_MS) return done
-      const why=app.voice()?.muted ? lostMic() : ''
-      $('mic').click()
-      return why ? refuse(why) : done
+      const v=app.voice(), was=v.muted
+      if(was && performance.now()-mutedAt<JUST_MUTED_MS) return done
+      return noticed(()=>$('mic').click(),null,switched(v))
     },
     // The app's button is off while the microphone switches. The press counts:
     // it waits, unless something else did it meanwhile.
     async deafen(){
       const v=app.voice(), was=v?.deaf, end=performance.now()+BUSY_MS
-      while($('ears').disabled && performance.now()<end) await new Promise(r=>setTimeout(r,30))
+      while($('ears').disabled && performance.now()<end) await pause(30)
       if(app.voice()!==v || v?.deaf!==was) return done
       if($('ears').disabled) return {error:SWITCHING}
-      $('ears').click()
-      return done
+      return noticed(()=>$('ears').click(),null,switched(v))
     },
-    away(){ if(me()?.isAway || performance.now()-returned>RETURN_MS) void userPop.setAway(!me()?.isAway,''); return done },
+    away(){ return me()?.isAway || performance.now()-returned>RETURN_MS ? told(userPop.setAway(!me()?.isAway,'')) : done },
     sbStop(){ void engine.stopAll(); return done },
     // forward: the app is needed in front, for its game or screen picker.
-    clip(){
-      const st=clipThat.status
-      if(st.on){ void clipThat.save(); return done }
-      void clipThat.arm()
-      return st.picks ? {...done,forward:true} : done
+    async clip(){
+      const {on,picks}=clipThat.status
+      if(on){
+        const r=await within(clipThat.save())
+        // busy: a clip is being saved already.
+        return r?.ok===false && r.error!=='busy' ? {error:r.error} : done
+      }
+      let over=false
+      const arming=within(clipThat.arm()).then(()=>{ over=true })
+      // On, and only then the picker opens: arm() lasts until you chose.
+      if(picks) while(!over && !clipThat.status.on) await pause(30); else await arming
+      const now=clipThat.status
+      return now.on ? (picks ? {...done,forward:true} : done) : now.note ? {error:now.note} : done
     },
     clipKeep(){ clipThat.keep(); return done },
-    async aiToggle(){ const r=await api.ai('control',{all:true,action:'toggle'}).catch(()=>null); askAi(); return r && !r.error ? done : refuse(r?.error) },
-    recToggle(){ recorder.toggle(); return done },
+    async aiToggle(){ const r=await within(api.ai('control',{all:true,action:'toggle'})); askAi(); return r?.error ? {error:r.error} : done },
+    recToggle(){ return told(recorder.toggle()) },
     recPause(){ recorder.pause(); return done },
     async channel(args){
-      const id=roomOf(args).room.id, s=app.state()
-      if(s.channel===id && app.inVoice()) return done
-      const here=s.channel===id
-      app.choose(s.channels.find(c=>c.id===id))
-      return !here && await asked($('locked'),()=>app.state()?.channel===id || !app.state()) ? {...done,forward:true} : done
+      const id=roomOf(args).room.id, at=()=>app.state()?.channel===id
+      if(at() && app.inVoice()) return done
+      // As a click on the room does (app.js join()), but first: what it says
+      // about the recording is no answer to the move.
+      if(!at() && recorder.active) await within(recorder.finish('Recording stopped: you switched channels.'))
+      const room=app.state()?.channels.find(c=>c.id===id), voice=!app.inVoice() && prefs.get('clickJoins'), ask=$('locked')
+      if(!room) return refuse(roomOf(args).error)
+      const there=()=>at() && (!voice || app.inVoice())
+      const r=await noticed(()=>app.choose(room),there,()=>ask.open || !app.state())
+      // forward: it asks for the password.
+      return !r.error && ask.open && !there() ? {...done,forward:true} : r
     },
-    commander(){ void userPop.toggleCommander(); return done },
+    commander(){ return told(userPop.toggleCommander()) },
   }
-  // Whether the dialog opens before settled() is true (or nothing happens).
-  function asked(dialog,settled){
-    return new Promise(resolve=>{
-      const end=answer=>{ clearTimeout(timer); seen.disconnect(); watchers.delete(step); resolve(answer) }
-      const step=()=>{ if(settled()) end(false) }, seen=new MutationObserver(()=>{ if(dialog.open) end(true) })
-      const timer=setTimeout(()=>end(dialog.open),ASK_MS)
-      seen.observe(dialog,{attributes:true,attributeFilter:['open']})
-      watchers.add(step)
-    })
+  // A whisper can be refused too: nobody to hear it, or the server's answer.
+  async function whisperOn(id,key,what,byKey){
+    const mine=()=>whisper.held?.key===key ? whisper.held : null
+    const r=await noticed(()=>hold(id,key,what,byKey),()=>mine()?.phase==='live',()=>mine()?.phase!=='start')
+    const h=mine()
+    return r.error || h?.phase!=='blocked' || !h.why ? r : {error:h.why+'.'}
   }
   async function sound(id,pad){
     const at=pad && deck?.tabs.find(t=>t.pads.some(p=>p.id===pad))?.id
@@ -271,16 +307,15 @@ export function createDeckActions({engine,app}){
     const now=look[action](args)
     if(now.disabled) return refuse(now.why)
     if(!HOLDS.has(action)) return act[action](args)
-    hold(pad.id,action==='ptw' ? 'list' : setAction(setOf(args).set.slot),JSON.stringify([action,args]),arg.key===true)
-    return done
+    return whisperOn(pad.id,action==='ptw' ? 'list' : setAction(setOf(args).set.slot),JSON.stringify([action,args]),arg.key===true)
   }
   // The buttons in the bar and the strip: each does what it says, never the reverse.
   const strip={
     stopAll:act.sbStop,
     unmute(){ const v=app.voice(); return v?.muted && !v.deaf ? act.mute() : done },
     undeafen(){ return app.voice()?.deaf ? act.deafen() : done },
-    back(){ if(me()?.isAway) void userPop.setAway(false); return done },
-    joinVoice(){ void app.joinVoice(); return done },
+    back(){ return me()?.isAway ? told(userPop.setAway(false)) : done },
+    joinVoice(){ return noticed(()=>void app.joinVoice(),()=>app.inVoice(),()=>!app.state()) },
   }
 
   // ---------- AI agents ----------
