@@ -23,9 +23,9 @@ const near = (a, b, by = 2) => ['x', 'y', 'width', 'height'].every(k => Math.abs
 export const inside = (b, area) => b.x >= area.x && b.y >= area.y &&
   b.x + b.width <= area.x + area.width && b.y + b.height <= area.y + area.height
 
-export function clamp(b, area) {
-  const width = Math.round(Math.min(Math.max(b.width, MIN.width), area.width))
-  const height = Math.round(Math.min(Math.max(b.height, MIN.height), area.height))
+export function clamp(b, area, min = MIN) {
+  const width = Math.round(Math.min(Math.max(b.width, min.width), area.width))
+  const height = Math.round(Math.min(Math.max(b.height, min.height), area.height))
   return { width, height,
     x: Math.round(Math.min(Math.max(b.x, area.x), area.x + area.width - width)),
     y: Math.round(Math.min(Math.max(b.y, area.y), area.y + area.height - height)) }
@@ -48,18 +48,18 @@ export function normalize(b, display, maximized = false) {
 // with the same place and size. Undefined when it is not connected.
 export const findDisplay = (ref, displays) => displays.find(d => d.id === ref.id) ??
   displays.find(d => near(d.bounds, ref, 0))
-export function denormalize({ rect }, display) {
+export function denormalize({ rect }, display, min) {
   const area = display.workArea
   return clamp({ x: area.x + rect.x * area.width, y: area.y + rect.y * area.height,
-    width: rect.w * area.width, height: rect.h * area.height }, area)
+    width: rect.w * area.width, height: rect.h * area.height }, area, min)
 }
 // On another display than its own: the size is kept, and the spot is the same
 // share of the free room there (a right edge stays a right edge).
-export function transfer({ rect, size }, display) {
+export function transfer({ rect, size }, display, min) {
   const area = display.workArea, width = Math.min(size.width, area.width), height = Math.min(size.height, area.height)
   const share = (at, part) => part < 1 ? Math.min(1, Math.max(0, at / (1 - part))) : 0
   return clamp({ width, height, x: area.x + share(rect.x, rect.w) * (area.width - width),
-    y: area.y + share(rect.y, rect.h) * (area.height - height) }, area)
+    y: area.y + share(rect.y, rect.h) * (area.height - height) }, area, min)
 }
 // Never exactly on top of another pop-out: step down and right, wrapping to
 // the display's top left when there is no room left.
@@ -84,9 +84,19 @@ export function cleanSlots(value) {
   })
 }
 
+export async function writePlaces(file, value) {
+  await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+  const temp = `${file}.${randomBytes(6).toString('hex')}.tmp`
+  const handle = await open(temp, 'wx', 0o600)
+  try { await handle.writeFile(JSON.stringify(value) + '\n') } finally { await handle.close() }
+  await rename(temp, file).catch(async err => { await unlink(temp).catch(() => {}); throw err })
+}
+
 // canPlace: false on Wayland, where only the compositor positions windows; the
 // size is still remembered and nothing is ever moved.
-export function createPlacement({ win, screen, file, canPlace = true, onOrphans = () => {}, platform = process.platform }) {
+// size(display): for a window whose size follows its content (the Sound Deck);
+// only its spot is taken from the file then.
+export function createPlacement({ win, screen, file, canPlace = true, onOrphans = () => {}, platform = process.platform, min = MIN, size = null }) {
   /** @type {Map<any, {slot: number, home?: any, displaced: boolean, expected?: any, busy: number, timer?: any, after?: any}>} */
   const windows = new Map()
   let slots, pending = null, topology, listening = false, writing = Promise.resolve()
@@ -96,16 +106,15 @@ export function createPlacement({ win, screen, file, canPlace = true, onOrphans 
     try { slots = cleanSlots(JSON.parse(readFileSync(file, 'utf8'))) } catch { slots = [] }
   }
   function save() {
-    const data = JSON.stringify({ v: 1, slots: Array.from(slots, s => s ?? null) }) + '\n'
-    writing = writing.then(async () => {
-      await mkdir(dirname(file), { recursive: true, mode: 0o700 })
-      const temp = `${file}.${randomBytes(6).toString('hex')}.tmp`
-      const handle = await open(temp, 'wx', 0o600)
-      try { await handle.writeFile(data) } finally { await handle.close() }
-      await rename(temp, file).catch(async err => { await unlink(temp).catch(() => {}); throw err })
-    }).catch(() => { /* not saved: this run still remembers */ })
+    const data = { v: 1, slots: Array.from(slots, s => s ?? null) }
+    writing = writing.then(() => writePlaces(file, data)).catch(() => { /* not saved: this run still remembers */ })
   }
   const bounds = child => child.getNormalBounds()
+  const restored = (home, display) => {
+    const b = denormalize(home, display, min)
+    return size ? clamp({ ...b, ...size(display) }, display.workArea, min) : b
+  }
+  const rehomed = (home, display) => transfer(size ? { ...home, size: size(display) } : home, display, min)
   const mainDisplay = displays => matching(win.getNormalBounds(), displays)
   const others = entry => [...windows].filter(([child, e]) => e !== entry && !child.isDestroyed() && !child.isMinimized()).map(([child]) => bounds(child))
 
@@ -120,7 +129,7 @@ export function createPlacement({ win, screen, file, canPlace = true, onOrphans 
     const displays = screen.getAllDisplays()
     if (!home || !displays.length) return {}
     const own = findDisplay(home.display, displays), display = own ?? mainDisplay(displays)
-    const target = own ? denormalize(home, own) : cascade(transfer(home, display), others(), display.workArea)
+    const target = own ? restored(home, own) : cascade(rehomed(home, display), others(), display.workArea)
     pending.displaced = !own
     pending.target = target
     return canPlace ? target : { width: target.width, height: target.height }
@@ -224,25 +233,25 @@ export function createPlacement({ win, screen, file, canPlace = true, onOrphans 
     if (own && entry.displaced) {
       // Its monitor is back (replugged or awake): return it there.
       entry.displaced = false
-      settleAt(child, entry, denormalize(home, own), () => { if (home.maximized) child.maximize() })
+      settleAt(child, entry, restored(home, own), () => { if (home.maximized) child.maximize() })
       return 'home'
     }
     if (own || !home) {
       if (child.isFullScreen() || child.isMaximized()) return
       const b = bounds(child), { workArea } = matching(b, displays)
-      if (!inside(b, workArea)) place(child, entry, clamp(b, workArea))
+      if (!inside(b, workArea)) place(child, entry, clamp(b, workArea, min))
       return
     }
     if (entry.displaced) {
       const b = bounds(child), { workArea } = matching(b, displays)
-      if (!child.isFullScreen() && !inside(b, workArea)) place(child, entry, clamp(b, workArea))
+      if (!child.isFullScreen() && !inside(b, workArea)) place(child, entry, clamp(b, workArea, min))
       return
     }
     // Orphaned: same relative spot on the main window's display. The place on
     // the missing monitor stays remembered.
     entry.displaced = true
     const display = mainDisplay(displays)
-    settleAt(child, entry, cascade(transfer(home, display), others(entry), display.workArea))
+    settleAt(child, entry, cascade(rehomed(home, display), others(entry), display.workArea))
     return 'orphaned'
   }
   function changed() {
