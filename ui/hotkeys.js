@@ -133,6 +133,9 @@ export const hotkeys={
   // Who holds a key: null | {kind,id?,name?}, from main's one check, and the
   // sentence for it. who: {sound} | {pad} | {open:true} | {action}.
   conflict:(bind,who)=>api?.deck('conflict',{bind,except:who}).then(r=>r?.value ?? null,()=>null) ?? Promise.resolve(null),
+  // The same for a key of this window only (in-app talk and whisper keys): the
+  // sentence, or ''. What a desktop thinks of the key doesn't matter there.
+  taken:(code,action)=>hotkeys.conflict({type:'key',code,mods:[]},{action}).then(t=>t?.kind==='sound' || t?.kind==='action' ? conflictText({type:'key',code},t) : ''),
   conflictText,
   typingNote,
   // A sound's or square's key now: {state, error?, trigger?}; states in

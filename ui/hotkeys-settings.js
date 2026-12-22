@@ -163,7 +163,7 @@ export function mountKeybinds({whisperKey=()=>null,desktop=null,port=createPort(
   const soundRows=new Map()
   sections.splice(GROUPS.findIndex(g=>g.id==='clips')+1,0,h('section',{class:'hk-section hk-group',id:'hkGroup-sounds-sect','aria-labelledby':'hkGroup-sounds'},
     h('div',{class:'hk-shead'},h('h4',{class:'hk-h',id:'hkGroup-sounds',text:'Sound keys'}),soundSwitch),
-    h('p',{class:'hk-sub',id:'hkSoundHint',text:'Keys you gave to sounds. They work in other apps and games.'}),soundState,soundTable))
+    h('div',{class:'hk-sub',id:'hkSoundHint',text:'Keys you gave to sounds. They work in other apps and games.'}),soundState,soundTable))
   const notes=h('div',{class:'hk-notes',id:'hkNotes'})
   slot.replaceChildren(master,wayland,...sections,notes)
 
@@ -183,6 +183,7 @@ export function mountKeybinds({whisperKey=()=>null,desktop=null,port=createPort(
   }
   function line(node,kind,text,acts=[]){
     // kind: 'ok' | 'err' | 'hint' | ''; acts: [[label, fn]]
+    node.style.alignItems=acts.length?'center':''
     node.className='hk-msg'+(kind?' '+({ok:'oa-ok',err:'oa-err',hint:'oa-hint'}[kind]):'')
     if(!text){ node.replaceChildren(); return }
     node.replaceChildren(...(kind==='ok'?[svg('circle-check')]:kind==='err'?[svg('circle-alert')]:[]),h('span',{text}),...acts.map(([label,fn])=>{
@@ -332,7 +333,9 @@ export function mountKeybinds({whisperKey=()=>null,desktop=null,port=createPort(
       let r=soundRows.get(k.id)
       if(!r){
         r=build({action:k.id,name:k.name,kind:'sound'},'hkRow-'+k.id)
-        r.test.remove(); r.detail.remove(); wire(r); soundRows.set(k.id,r)
+        // No Test for a sound: its place stays, so the keys line up with the other groups.
+        r.test.disabled=true; r.test.style.visibility='hidden'
+        r.detail.remove(); wire(r); soundRows.set(k.id,r)
       }
       Object.assign(r,k)
       if(r.title.textContent!==k.name) r.title.textContent=k.name
@@ -449,8 +452,11 @@ export function mountKeybinds({whisperKey=()=>null,desktop=null,port=createPort(
     recordedAt=performance.now()
     stopRec()
     const out=await saveDeckKey(row,bind,take)
+    // A key that also types: the row itself says so.
+    const typed=!out?.error && hotkeys.typingNote(bind)
     // Someone else took it in between: say who.
-    say(row,out?.error?'err':'ok',out?.error ? hotkeys.conflictText(bind,out.conflict) || out.error
+    if(typed) say(row,'','')
+    else say(row,out?.error?'err':'ok',out?.error ? hotkeys.conflictText(bind,out.conflict) || out.error
       : row.who.sound ? `${hotkeys.label(bind)} now plays ${row.name}.` : `${row.name} is now ${hotkeys.label(bind)}.`)
     row.record.focus()
   }
