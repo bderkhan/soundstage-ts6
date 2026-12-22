@@ -129,9 +129,11 @@ export function createWhisper({api,warn,activity,voice,state,pttCode=()=>'Contro
   }
 
   // ---------- holds ----------
-  // key -> the sources holding it: 'app' (this window) and 'global' (the key
-  // engine, ui/hotkeys.js). A hold lasts while either is down.
-  const pressed=new Map()
+  // key -> the sources holding it: 'app' (this window), 'global' (the key
+  // engine, ui/hotkeys.js) and 'deck' (a Sound Deck square, ui/deck/actions.js,
+  // which lets go of it in every way a hold can end). A hold lasts while one
+  // of them is down.
+  const pressed=new Map(), SOURCES=['app','global','deck'], holdWatchers=new Set()
   // held: {key, phase:'start'|'live'|'blocked', to, count, why, ...audio graph}
   // closed: main keeps channel voice closed until we send 'stop'.
   let held=null, closed=false, resume=null, targets=NOBODY, linger=null, wasBrowsing=false, testing=null
@@ -168,7 +170,7 @@ export function createWhisper({api,warn,activity,voice,state,pttCode=()=>'Contro
     show()
   }
   function hold(source,down,key='list',forced=false){
-    if(source!=='app' && source!=='global') return
+    if(!SOURCES.includes(source)) return
     if(down) press(key,source); else release(key,source,forced)
   }
   function releaseAll(source=null){
@@ -331,6 +333,7 @@ export function createWhisper({api,warn,activity,voice,state,pttCode=()=>'Contro
     }
     last=JSON.stringify([strip,!!linger])
     changed()
+    for(const fn of holdWatchers) fn()
     if(full) tip($('connection'),full)
   }
 
@@ -572,6 +575,10 @@ export function createWhisper({api,warn,activity,voice,state,pttCode=()=>'Contro
     get flagged(){return flag?.id ?? null},
     // Told after every roster, list or set change (ui/whisper-sets-ui.js).
     watch(fn){ watchers.add(fn) },
+    // Told when what is held, or whether it is sent, changed. held: {key:
+    // 'list'|'ws1'.., phase:'start'|'live'|'blocked', why} or null.
+    onhold(fn){ holdWatchers.add(fn) },
+    get held(){return held && {key:held.key,phase:held.phase,why:held.why ?? ''}},
     // {phase:'live'|'blocked'|'paused'|'review', head, where, title} or null.
     get destination(){return shown()},get key(){return code},get targets(){return targets},
     // Not empty while the room is closed for a whisper (the soundboard waits).

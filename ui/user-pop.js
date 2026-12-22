@@ -95,7 +95,7 @@ export function createUserPop({api,state,avatar,server,closeOthers,openSettings,
   commander.setAttribute('role','switch'); commander.setAttribute('aria-label','Channel commander'); commander.setAttribute('aria-describedby',hint.id)
   commanderBox.append(el('b','Channel commander'),hint,commander)
   let changing=null
-  commander.onclick=async()=>{
+  async function toggleCommander(){
     if(changing || state()?.rights?.commander!==true || !self()) return
     const mine=changing={on:!self().isChannelCommander}
     refused.replaceChildren(); render()
@@ -105,6 +105,7 @@ export function createUserPop({api,state,avatar,server,closeOthers,openSettings,
     if(error && isOpen()) refused.replaceChildren(denial({title:'Channel commander didn’t change.',text:error}))
     else if(error) warn?.(error)
   }
+  commander.onclick=toggleCommander
   const refused=el('div')
   card.append(name,presence,facts,statusBox,commanderBox,refused,nickBox,tools,status)
   pop.append(banner,face,card)
@@ -207,11 +208,11 @@ export function createUserPop({api,state,avatar,server,closeOthers,openSettings,
     if(focus) nickEdit.focus()
   }
 
-  async function setAway(on){
+  async function setAway(on,message=awayMsg.value){
     if(pendingAway || !state()) return
     pendingAway=true; render()
     let error
-    try{ error=await api.request('away',{away:on,message:on?awayMsg.value:''}) }
+    try{ error=await api.request('away',{away:on,message:on?message:''}) }
     catch{ error='Could not change your status.' }
     pendingAway=false; render()
     if(error){ say(error); warn?.(error); return }
@@ -302,6 +303,8 @@ export function createUserPop({api,state,avatar,server,closeOthers,openSettings,
     openNickname(){ if(!state()) return; if(!isOpen()) open(); showNick() },
     get isOpen(){return isOpen()},
     update(){ if(isOpen()) render() },
+    // For the Sound Deck's squares: the same switches as on the card.
+    toggleCommander, setAway,
     // The dock button itself: name and status for pointer and screen reader.
     me(p){
       me.classList.toggle('isAway',!!p.isAway)
