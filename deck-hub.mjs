@@ -13,7 +13,7 @@ import {extname} from 'node:path'
 // there. Gestures are checked in the preloads; everything else is checked here.
 const APP_ONLY=new Set(['answer','live','migrate','delete'])
 const STRIP=new Set(['stopAll','unmute','undeafen','back','joinVoice'])
-const PICTURES=new Set(['.png','.jpg','.jpeg','.webp','.gif','.svg'])
+const PICTURES=new Set(['.png','.jpg','.jpeg','.jfif','.webp','.gif','.svg'])
 const SOUND=/^[0-9a-f]{16}$/, PAD=/^p[0-9a-f]{12}$/
 const no={error:'Unavailable'}
 

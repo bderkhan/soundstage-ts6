@@ -498,6 +498,8 @@ async function openWindow() {
   // --background. The window starts hidden; tray-hotkeys.mjs keeps it hidden
   // with the tray on, or shows it minimized. A manual launch always shows it.
   win=new BrowserWindow({width:1210,height:780,minWidth:840,minHeight:570,show:!background && !updaterShowing(),autoHideMenuBar:true,backgroundColor:'#14161c',webPreferences:{preload:join(import.meta.dirname,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}})
+  // One close listener per feature: more than the ten Node expects.
+  win.setMaxListeners(30)
   // Ctrl+W belongs to the page: it closes the Clip editor tab, else nothing
   // (qa-wave027 MEDIUM-1). This window's menu is Electron's default without
   // Window > Close (the item behind Ctrl+W; setIgnoreMenuShortcuts did not
