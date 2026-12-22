@@ -53,7 +53,7 @@ const DECK_ID = /^[a-z][a-zA-Z0-9]{0,15}$/
 const PORTAL_IDS = ['ptt', 'ptw', ...PRESSES, ...SETS]
 // New Wayland keys wait this long after the last change, so that several
 // become one question from the desktop.
-const BATCH_MS = 2000, SWAP_MS = 100
+const BATCH_MS = 2000, SWAP_MS = 100, QUIET_MS = 5000
 // A key just recorded may still be down when the hook starts again: its
 // autorepeat is not a press.
 const RECORDED_MS = 1000
@@ -406,20 +406,28 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
   //   asking   the second session's question, until the new session has taken over
   //   known    ids the desktop has accepted (kept by the page)
   //   refused  deck ids it did not, until asked again (kept by the page)
+  //   later    those of them nobody said no to: asked again on the next connection
+  //   actionsRefused  the same for the actions: 'no' (kept by the page), 'failed' or ''
+  //   question the desktop may be showing one; forget: it was closed unanswered
   //   swapping what worked until now, while the new session takes over
   //   before   set up before alpha.13, which didn't keep the actions' ids
   let wanted = [], session = null, binding = null, opening = null, batch = null, cleanup = false, asking = null, asker = null, closing = 0, swapping = null
-  let known = new Set(), refused = new Set(), before = false, configured = false, setupAsked = false, actionsRefused = false
+  let known = new Set(), refused = new Set(), before = false, configured = false, setupAsked = false, actionsRefused = '', leaveOut = false
+  let question = false, forget = false
+  const later = new Set()
   const isNew = w => !known.has(w.pid) && !(w.own && before)
   const settled = async () => { while (binding || asking) await (binding ?? asking) }
-  // Bound without a key. A desktop that names no keys at all (wlroots) tells us nothing.
-  const keyless = pid => bound && !!session?.has(pid) && !triggers[pid] && Object.values(triggers).some(Boolean)
+  // Bound without a key. KDE always names them; elsewhere an answer without
+  // any names (wlroots) tells us nothing.
+  const names = answer => Object.values(answer).some(Boolean) || /(?:^|:)KDE(?::|$)/i.test(process.env.XDG_CURRENT_DESKTOP ?? '')
+  const keyless = pid => bound && !!session?.has(pid) && !triggers[pid] && names(triggers)
+  const lacksKey = w => w.own && !!w.trigger && keyless(w.pid)
   const actionsWanted = keys => Object.values(keys).some(k => k.own) || DESKTOP.some(a => desktopWanted[a])
   const pidOf = (id, bind) => [id, ...bind.mods, bind.code].join('-')
   const signature = list => list.map(w => w.pid).sort().join(' ')
   function portalList(keys) {
     const list = []
-    if (actionsWanted(keys) && (config.portalSetup || setupAsked) && !actionsRefused) {
+    if (actionsWanted(keys) && (config.portalSetup || setupAsked) && !actionsRefused && !leaveOut) {
       for (const id of config.global ? PORTAL_IDS : DESKTOP.filter(a => desktopWanted[a])) {
         const bind = keys[id]?.bind ?? (DESKTOP.includes(id) ? acceleratorBind(desktopWanted[id]) : null)
         list.push({pid: id, id, own: true, description: `Soundstage: ${nameOf(id)}`, trigger: bind ? portalTrigger(bind.code, bind.mods) : ''})
@@ -434,14 +442,18 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
   function syncPortal(live, keys) {
     wanted = live && wayland ? portalList(keys) : []
     const setup = live && wayland && actionsWanted(keys)
-    needsSetup = setup && (actionsRefused || !(config.portalSetup || setupAsked))
+    needsSetup = setup && (!!actionsRefused || !(config.portalSetup || setupAsked))
     if (!wanted.length && !setup && !cleanup || !live || !wayland) {
       clearTimeout(batch?.timer); batch = null; cleanup = false
+      // KDE takes a closed question for a no: it has to forget those keys first.
+      if (question) forget = true
+      question = false
       asker?.close(); asker = null; asking = null
       if (portal) void closePortal().then(sync)
       return
     }
     if (portalState === 'error' || asking || closing) return
+    if (forget && !portal) { forget = false; cleanup = true; clearTimeout(batch?.timer); batch = null; void openPortal(); return }
     const sig = signature(wanted)
     // Bound (or being bound) as wanted, or open and waiting for the setup button.
     if (portal && (session ? signature([...session.keys()].map(pid => ({pid}))) === sig : portalState === 'opening' || !sig)) { clearTimeout(batch?.timer); batch = null; return }
@@ -470,9 +482,15 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
       let answer
       try {
         await p.open()
+        if (!mine()) return {error: 'Cancelled'}
+        question = true
         answer = accepted(list, (await p.bind(asShortcuts(list))).triggers)
+        question = false
       } catch (e) {
         if (!mine()) return {error: 'Cancelled'}
+        // Only the bind itself asks.
+        if (!question) e.asked = false
+        question = false
         // The portal went away: nobody turned anything down.
         if (['Closed', 'NoBus', 'NoPortal'].includes(e?.code)) return {error: portalError || 'The desktop portal stopped.'}
         answer = turnedDown(list, e)
@@ -544,37 +562,57 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
   // What the desktop answered. KDE accepts the rest and leaves the refused
   // ones without a key.
   function accepted(list, answer) {
-    const lost = Object.values(answer).some(Boolean) ? list.filter(w => !w.own && !answer[w.pid]) : []
-    for (const w of lost) refused.add(w.pid)
-    known = new Set(list.filter(w => !refused.has(w.pid)).map(w => w.pid))
+    const lost = list.filter(w => !answer[w.pid] && names(answer)), actions = list.filter(w => w.own)
+    for (const w of lost) if (!w.own) refused.add(w.pid)
+    // None of the actions has a key, though some were set: that was a no.
+    const none = actions.some(w => w.trigger) && actions.every(w => lost.includes(w))
+    if (none) { actionsRefused = 'no'; setupAsked = false; cleanup = true }
+    known = new Set(list.filter(w => w.own ? !none : !refused.has(w.pid)).map(w => w.pid))
     before = false
-    return {value: {triggers: own(answer)}}
+    return none ? {error: 'Shortcut setup was cancelled.'} : {value: {triggers: own(answer)}}
   }
   // Leave out what the question was about, and bind the rest again without
   // one. That also makes KDE forget the refused keys, so that it can ask again.
   function turnedDown(list, e) {
     const error = e?.code === 'Cancelled' ? 'Shortcut setup was cancelled.' : 'The desktop did not confirm the shortcuts.'
-    const fresh = list.filter(w => !w.own && isNew(w)), ownNew = list.some(w => w.own && isNew(w)) || !fresh.length && list.some(w => w.own)
-    for (const w of fresh) refused.add(w.pid)
-    if (ownNew) { actionsRefused = true; setupAsked = false }
-    if (!list.length) cleanup = false
-    else if (fresh.length || ownNew) { cleanup = fresh.length > 0; portalError = ownNew ? error : '' }
-    else { portalState = 'error'; portalError = error; cleanup = false }
+    // Only an answer is remembered, not a desktop that didn't ask or a
+    // question nobody answered.
+    const answered = ['Cancelled', 'Refused'].includes(e?.code) && e.asked !== false, ownNew = list.some(w => w.own && isNew(w))
+    // Nothing new, and still a no: the desktop had forgotten some. Rather the
+    // sounds than push to talk.
+    let deck = list.filter(w => !w.own && isNew(w))
+    if (!deck.length && !ownNew) deck = list.filter(w => !w.own)
+    for (const w of deck) { refused.add(w.pid); known.delete(w.pid); if (!answered) later.add(w.pid) }
+    const actions = ownNew || !deck.length && list.some(w => w.own)
+    if (actions) { actionsRefused = answered && ownNew ? 'no' : 'failed'; setupAsked = false }
+    cleanup = list.length > 0
+    portalError = actions ? error : ''
     return {error}
   }
   // One BindShortcuts per session (a portal rule): the keys the desktop knows,
   // and the new ones only when there are no others that would have to wait.
   function bindPortal() {
-    const p = portal, ready = wanted.filter(w => !isNew(w)), list = ready.length ? ready : wanted
+    const p = portal, ready = wanted.filter(w => !isNew(w)), list = ready.length ? ready : cleanup ? [] : wanted
+    const asks = list.some(isNew), mixed = !asks && list.some(w => w.own) && list.some(w => !w.own)
     session = new Map(list.map(w => [w.pid, w.id]))
+    // No answer: the desktop has forgotten some and asks. Then the actions go
+    // first, without the sounds, and only those are asked about.
+    const quiet = mixed && setTimeout(() => {
+      if (p !== portal || bound) return
+      for (const w of list) if (!w.own) known.delete(w.pid)
+      void closePortal().then(sync)
+    }, QUIET_MS)
+    question = asks
     const asked = (async () => {
       try {
-        const r = await p.bind(asShortcuts(list))
+        const r = await p.bind(asShortcuts(list)).finally(() => clearTimeout(quiet))
         if (p !== portal) return {error: 'Cancelled'}
+        question = false
         triggers = r.triggers; bound = true; portalError = ''; cleanup = false
         return accepted(list, triggers)
       } catch (e) {
         if (p !== portal) return {error: 'Cancelled'}
+        question = false
         // Nothing in this session works now.
         await closePortal()
         return turnedDown(list, e)
@@ -600,16 +638,19 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
     await settled()
     // KDE asks about a refused key again only after a session without it. If
     // the one that asked is still open, that session has to come first.
-    if (session && [...refused].some(r => session.has(r))) {
+    // The actions too, when one with a key set was left without.
+    const actions = !pid && wanted.some(lacksKey)
+    if (session && (actions || [...refused].some(r => session.has(r)))) {
       clearTimeout(batch?.timer); batch = null
-      cleanup = true
+      cleanup = true; leaveOut = actions
       await closePortal()
       sync()
       if (!portal) void openPortal()
       await opening
+      leaveOut = false
     }
-    if (pid) refused.delete(pid)
-    else refused.clear()
+    if (pid) { refused.delete(pid); later.delete(pid) }
+    else { refused.clear(); later.clear() }
     if (portalState === 'error') portalState = 'closed'
     sync()
   }
@@ -674,6 +715,7 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
       else if (!live) state = 'waiting'
       else if (recorderOpen() || locked) state = 'paused'
       else if (withDeck && wayland && (refused.has(pid) || keyless(pid))) state = 'refused'
+      else if (portalBound && bind?.type === 'key' && (actionsRefused === 'no' || keyless(pid))) state = 'refused'
       else if (portalBound) state = portalState === 'open' && bound && session?.has(pid) ? 'active' : portalState === 'error' ? 'error' : 'waiting'
       else state = workerError ? 'error' : workerReady ? 'active' : 'waiting'
       const error = errors[action] ?? (state === 'error' ? (portalBound ? portalError : workerError) : '')
@@ -688,7 +730,7 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
     return {backend: !supported ? 'none' : wayland ? 'portal' : 'hook', live: !!worker && workerReady || portalState === 'open' && bound, wayland,
       binds, deck: deckView(planned),
       portal: wayland ? {state: portalState, needsSetup, error: portalError, triggers: ownTriggers(), toggle: toggleHolds,
-        known: configured ? [...known, ...[...refused].map(pid => '-' + pid)] : null} : null, notes}
+        known: configured ? [...known, ...[...refused].filter(pid => !later.has(pid)).map(pid => '-' + pid), ...(actionsRefused === 'no' ? ['-actions'] : [])] : null} : null, notes}
   }
 
   // ---------- tray-hotkeys delegation (Wayland Mute/Deafen/Away) ----------
@@ -705,6 +747,7 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
     },
     state(action) {
       if (!desktopWanted[action]) return null
+      if (keyless(action)) return {state: 'error', error: 'Your desktop has no key for this. Try again under Keybinds.'}
       if (portalState === 'open' && bound && session?.has(action)) return {state: 'active', error: ''}
       if (portalState === 'error') return {state: 'error', error: portalError}
       if (needsSetup) return {state: 'error', error: 'Confirm Soundstage’s shortcuts in your desktop’s dialog: turn Global hotkeys off and on again to show it.'}
@@ -718,13 +761,15 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
   async function handle(_e, op, arg) {
     if (op === 'status') return view()
     if (op === 'config') {
+      const wasOn = config.global
       config = cleanConfig(arg); failures = 0; workerError = ''
       if (portalState === 'error') portalState = 'closed'
       if (!configured) {
         configured = true
-        for (const k of config.portalKeys) k[0] === '-' ? refused.add(k.slice(1)) : known.add(k)
+        if (config.portalKeys.includes('-actions')) actionsRefused = 'no'
+        for (const k of config.portalKeys) if (k !== '-actions') k[0] === '-' ? refused.add(k.slice(1)) : known.add(k)
         before = config.portalSetup && !config.portalKeys.length
-      }
+      } else if (config.global && !wasOn) actionsRefused = '' // turned on by hand: the desktop asks again
       sync()
       return view()
     }
@@ -733,11 +778,11 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
       if (!wayland) return {error: 'System shortcut setup is only needed on Wayland.'}
       if (!isLive()) return {error: 'Connect to a server first.'}
       // Only the deck keys the desktop turned down: ask again.
-      if (arg?.retry === true) { await retry(); return {value: true} }
+      if (arg?.retry === true && !actionsRefused) { await retry(); return {value: true} }
       // The desktop's current question comes first.
       await retry()
       setupAsked = true
-      actionsRefused = false
+      actionsRefused = ''
       sync()
       // Bind now, in the open session if it has bound nothing yet.
       clearTimeout(batch?.timer); batch = null
@@ -813,7 +858,10 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
       // The next connection tries the portal and the helper afresh.
       if (portalState === 'error') { portalState = 'closed'; portalError = '' }
       failures = 0; workerError = ''
-      actionsRefused = false; setupAsked = false; cleanup = false
+      for (const pid of later) refused.delete(pid)
+      later.clear()
+      if (actionsRefused === 'failed') actionsRefused = ''
+      setupAsked = false; cleanup = false
       sync()
     },
     sync,
