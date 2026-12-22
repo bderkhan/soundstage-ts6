@@ -174,13 +174,17 @@ jobs:
           $p = Start-Process node_modules\electron\dist\electron.exe -ArgumentList 'scripts/deck-window/deck-focus.cjs' -PassThru -Wait
           Get-Content "$env:RUNNER_TEMP\deck-window.txt"
           $bad = $p.ExitCode -ne 0
-          # Its size at the usual scales of laptop screens.
-          foreach ($scale in '1.25', '1.5', '1.75') {
+          # Its size at the usual scales of laptop screens, set in Windows itself.
+          foreach ($percent in 125, 150, 175) {
+            powershell -NoProfile -ExecutionPolicy Bypass -File scripts/deck-window/set-scale.ps1 $percent 1920 1080
+            $flags = @('scripts/deck-window/deck-focus.cjs', 'size')
+            if ($LASTEXITCODE -ne 0) { $flags += "--force-device-scale-factor=$($percent / 100)" }
             $env:OUT = "$env:RUNNER_TEMP\deck-scale.json"
-            $s = Start-Process node_modules\electron\dist\electron.exe -ArgumentList 'scripts/deck-window/deck-focus.cjs', 'size', "--force-device-scale-factor=$scale" -PassThru -Wait
+            $s = Start-Process node_modules\electron\dist\electron.exe -ArgumentList $flags -PassThru -Wait
             Get-Content "$env:RUNNER_TEMP\deck-scale.txt"
             $bad = $bad -or $s.ExitCode -ne 0
           }
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/deck-window/set-scale.ps1 100 1024 768
           # Which way of leaving hands the game its focus on this Windows.
           $env:OUT = "$env:RUNNER_TEMP\deck-leave.json"
           $q = Start-Process node_modules\electron\dist\electron.exe -ArgumentList 'scripts/deck-window/leave-probe.cjs' -PassThru
