@@ -445,6 +445,9 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
     attr(btn,'aria-pressed',isOn===null ? null : String(isOn)); attr(btn,'aria-disabled',disabled ? 'true' : null)
     attr(btn,'aria-current',cls.includes('sel') ? 'true' : null)
     attr(btn,'aria-haspopup',!pad && !setup ? 'menu' : null)
+    // Always there for screen readers, which can read a square without going to
+    // it. The tooltip, when it shows, takes its place (aria-describedby).
+    attr(btn,'aria-description',pad?.kind==='action' && tipMore.what || null)
     cell.tip={name:tipText,more:tipMore,reason:tipReason}
     showTip(cell)
   }
