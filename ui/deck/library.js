@@ -124,7 +124,7 @@ export function createPictures(port){
     thumb(look,peaks){ const n=h('span',{class:'sbTh'}); this.fill(n,look,peaks); return n },
   }
 }
-// Four across, arrow keys inside. value: {kind,ref} of the one in use.
+// A few across (soundboard.css), arrow keys inside. value: {kind,ref} of the one in use.
 export function pictureGrid({label,pictures,pick,drag=false}){
   const root=h('div',{class:'sbPicGrid',role:'group','aria-label':label})
   let items=[]
@@ -135,7 +135,8 @@ export function pictureGrid({label,pictures,pick,drag=false}){
   })
   root.addEventListener('keydown',e=>{
     const list=[...root.children], i=list.indexOf(document.activeElement)
-    const next={ArrowRight:i+1,ArrowLeft:i-1,ArrowDown:i+4,ArrowUp:i-4,Home:0,End:list.length-1}[e.key]
+    const across=list.filter(b=>b.offsetTop===list[0]?.offsetTop).length
+    const next={ArrowRight:i+1,ArrowLeft:i-1,ArrowDown:i+across,ArrowUp:i-across,Home:0,End:list.length-1}[e.key]
     if(i<0 || next===undefined || e.altKey || e.ctrlKey || e.metaKey) return
     e.preventDefault(); const t=list[next]; if(!t) return
     for(const b of list) b.tabIndex=b===t?0:-1

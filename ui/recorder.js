@@ -118,29 +118,31 @@ export function createRecorder({api,voice,warn,buttons,channel=()=>'this channel
     return list
   }
   // at: the key that asked, for a note beside it; none for the Record key.
+  // Resolves to the sentence shown when it did not start, else nothing.
+  const refuse=text=>{ warn(text); return text }
   async function start(tracks,at=null){
     const v=voice()
     if(rec || busy) return
-    if(!v || gated) return warn('Join voice to record.')
-    if(typeof AudioEncoder==='undefined' || typeof AudioWorkletNode==='undefined') return warn('Recording is not available on this device.')
+    if(!v || gated) return refuse('Join voice to record.')
+    if(typeof AudioEncoder==='undefined' || typeof AudioWorkletNode==='undefined') return refuse('Recording is not available on this device.')
     busy=true; render()
     try {
       const made=await api.recording('start',{tracks})
-      if(!made || made.error) return warn(made?.error || 'Could not start recording.')
-      const failed=async()=>{ await api.recording('discard'); warn('Could not start recording on this device. Nothing was recorded.') }
+      if(!made || made.error) return refuse(made?.error || 'Could not start recording.')
+      const failed=async()=>{ await api.recording('discard'); return refuse('Could not start recording on this device. Nothing was recorded.') }
       const ctx=v.ctx
-      try { await loadTap(ctx) } catch { return void await failed() }
+      try { await loadTap(ctx) } catch { return await failed() }
       // The flag first: without it, nothing is recorded.
       const refused=v===voice() ? await api.request('recording',{active:true}) : 'Disconnected.'
       if(refused || v!==voice()){
         await api.recording('discard')
         if(v!==voice()) return
         if(at?.checkVisibility?.()) panel.refused(at,refused)
-        else warn(`${server()} refused the recording sign, so nothing was recorded (${bare(refused)}).`)
+        else return refuse(`${server()} refused the recording sign, so nothing was recorded (${bare(refused)}).`)
         return
       }
       try { if(v.ctx!==ctx) throw Error('moved'); begin(v,tracks,made) }
-      catch { await failed(); await api.request('recording',{active:false}) }
+      catch { const why=await failed(); await api.request('recording',{active:false}); return why }
     } finally { busy=false; render() }
   }
   function begin(v,tracks,made){
@@ -311,7 +313,7 @@ export function createRecorder({api,voice,warn,buttons,channel=()=>'this channel
   // The Record and Pause keys (Settings > Keybinds), from any app. Record
   // never asks: a question in a window behind a game would look like a
   // recording that never began.
-  const toggle=()=>{ if(rec) void stop(rec); else if(!busy) void start(recPrefs.get().tracks) }
+  const toggle=()=>{ if(rec) void stop(rec); else if(!busy) return start(recPrefs.get().tracks) }
   hotkeys.on('recToggle',toggle)
   hotkeys.on('recPause',()=>togglePause())
   hotkeys.onStatus(()=>render())
@@ -320,7 +322,8 @@ export function createRecorder({api,voice,warn,buttons,channel=()=>'this channel
   return {
     get active(){ return !!rec },
     // For the Sound Deck's squares: the Record and Pause keys' own actions,
-    // what is going on, and a call after every change.
+    // what is going on, and a call after every change. toggle() resolves to
+    // the sentence shown when recording could not start.
     toggle, pause:togglePause,
     get status(){ return {on:!!rec,paused:!!rec?.paused,stopping:rec?.state==='stopping',ms:rec?elapsed(rec):0} },
     watch(fn){ watchers.add(fn) },
