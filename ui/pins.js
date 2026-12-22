@@ -5,9 +5,9 @@
 // button, or any copy/pastable symbol/image/icon".
 //
 // At the top right of a channel (or the Server broadcast) conversation: up to
-// five icon keys, then the pin. A key runs its pin: a link goes straight to
-// the usual link confirmation (#linkConfirm, the only way to the browser,
-// every time); a message jumps to that message while this connection still
+// five icon keys, then the pin. A key runs its pin: an https link opens in the
+// browser (its full address is in the tooltip), any other link asks first
+// (#linkConfirm); a message jumps to that message while this connection still
 // has it, otherwise the dropdown shows the saved copy. The pin opens ONE
 // anchored dropdown; the list, Add, forms, message picker, icon picker, row
 // actions and the unpin question are states of that same element.
@@ -48,6 +48,14 @@ export function safeUrl(href){
   if((url.protocol!=='https:' && url.protocol!=='http:') || url.username || url.password || !url.hostname || url.href!==href) return null
   return url
 }
+// Opens straight in the browser (Bder). Unencrypted links and names written
+// in international characters, which can imitate another site, still ask.
+// preload.cjs checks the same on the pressed pin.
+function direct(href){
+  const url=safeUrl(href)
+  return !!url && url.protocol==='https:' && !/(^|\.)xn--/i.test(url.hostname)
+}
+const linkHint=href=>direct(href) ? 'Opens in your browser' : 'Opens your browser after a check'
 // What the user typed: a bare host gets https://; the reason when refused.
 function typedUrl(text){
   const t=String(text ?? '').trim()
@@ -280,9 +288,10 @@ export function createPins({api,$,warn,current,history,select,askLink}){
     if(p.kind==='link') b.append(svg('arrow-up-right'))
     const scope=`${p.scope.title} · ${p.scope.place}`
     // The shared tooltip (hover and keyboard focus): name, then host, full address and what a click does.
-    tip(b,{name:nameOf(p),what:p.kind==='link' ? `${iso(hostOf(p.url))}\n${iso(p.url)}\n${scope} · Opens your browser after a check` : `${p.msg.author ? p.msg.author+': ' : ''}${excerpt(p.msg.text,120)}\n${scope} · Show message`})
+    tip(b,{name:nameOf(p),what:p.kind==='link' ? `${iso(hostOf(p.url))}\n${iso(p.url)}\n${scope} · ${linkHint(p.url)}` : `${p.msg.author ? p.msg.author+': ' : ''}${excerpt(p.msg.text,120)}\n${scope} · Show message`})
     b.setAttribute('aria-label',p.kind==='link' ? `${nameOf(p)}, link to ${hostOf(p.url)}, ${p.scope.title}` : `${nameOf(p)}, pinned message, ${p.scope.title}`)
     b.dataset.pin=p.id; b.dataset.scope=p.scope.kind
+    if(p.kind==='link') b.dataset.href=p.url
     b.onclick=()=>run(p)
     return b
   }
@@ -447,7 +456,11 @@ export function createPins({api,$,warn,current,history,select,askLink}){
 
   // ---- running a pin
   function run(p){
-    if(p.kind==='link'){ if(dropdown.matches(':popover-open')) dropdown.hidePopover(); return askLink(p.url) }
+    if(p.kind==='link'){
+      if(dropdown.matches(':popover-open')) dropdown.hidePopover()
+      if(!direct(p.url)) return askLink(p.url)
+      return void api.openExternal(p.url).then(error=>{ if(error) warn(error) },()=>warn('Could not open your browser.'))
+    }
     const ref=localRefs.get(p.id)
     if(ref && ref.conn===conn && jump(ref)){ if(dropdown.matches(':popover-open')) dropdown.hidePopover(); return }
     if(dropdown.matches(':popover-open')) go({name:'saved',pin:p})
@@ -591,12 +604,13 @@ export function createPins({api,$,warn,current,history,select,askLink}){
   function row(p){
     const r=el('div','pn-row'); r.setAttribute('role','listitem')
     const main=button('pn-item'); main.dataset.row=p.id
+    if(p.kind==='link') main.dataset.href=p.url
     const text=el('span','pn-txt')
     const sub=p.kind==='link' ? hostOf(p.url) : `${p.msg.author ? p.msg.author+' · ' : ''}${oneLine(p.msg.text)}`
     text.append(el('b','',nameOf(p)),el('small','',sub))
     main.append(iconNode(p.icon,p.scope),text)
     if(p.kind==='link') main.append(svg('square-arrow-out-up-right'))
-    main.title=p.kind==='link' ? `${nameOf(p)}\n${iso(p.url)}\n${p.scope.title} · Opens your browser after a check` : `${nameOf(p)} · ${p.scope.title}\n${excerpt(p.msg.text,160)}`
+    main.title=p.kind==='link' ? `${nameOf(p)}\n${iso(p.url)}\n${p.scope.title} · ${linkHint(p.url)}` : `${nameOf(p)} · ${p.scope.title}\n${excerpt(p.msg.text,160)}`
     main.onclick=()=>run(p)
     main.onkeydown=e=>{ if(e.altKey && (e.key==='ArrowUp' || e.key==='ArrowDown') && editor(p.scope)){ e.preventDefault(); void move(p,e.key==='ArrowUp'?-1:1) } }
     r.append(main)

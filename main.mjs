@@ -498,6 +498,8 @@ async function openWindow() {
   // --background. The window starts hidden; tray-hotkeys.mjs keeps it hidden
   // with the tray on, or shows it minimized. A manual launch always shows it.
   win=new BrowserWindow({width:1210,height:780,minWidth:840,minHeight:570,show:!background && !updaterShowing(),autoHideMenuBar:true,backgroundColor:'#14161c',webPreferences:{preload:join(import.meta.dirname,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}})
+  // One close listener per feature: more than the ten Node expects.
+  win.setMaxListeners(30)
   // Ctrl+W belongs to the page: it closes the Clip editor tab, else nothing
   // (qa-wave027 MEDIUM-1). This window's menu is Electron's default without
   // Window > Close (the item behind Ctrl+W; setIgnoreMenuShortcuts did not
@@ -549,13 +551,13 @@ async function openWindow() {
   // on Wayland it also carries the tray's Mute/Deafen/Away shortcuts.
   // [lane-deck] No deck file, window or key hook until the deck is used.
   const deckStore=installDeck({userData:app.getPath('userData'),soundboard})
-  hotkeys=installHotkeys({win,isLive:()=>!!active?.live,desktop,overlayHotkey:()=>overlay.hotkey(),
-    deck:{keys:()=>deckStore.keys(),press:(id,down,forced)=>deckHub?.key(id,down,forced)},
+  hotkeys=installHotkeys({win,onStatus:()=>deckHub?.keysChanged(),isLive:()=>!!active?.live,desktop,overlayHotkey:()=>overlay.hotkey(),
+    deck:{keys:()=>deckStore.keys(),press:(id,down,forced)=>deckHub?.key(id,down,forced),find:id=>deckStore.find(id)},
     onPress:action=>{ if (action==='aiToggle') void aiRuntime?.toggleAll(); else if (action==='recToggle') recording?.pressed() }}) // [lane-ai] "Pause/Play my AI agents"
   provide('hotkeys',hotkeys.handle)
   const deckArt=installDeckArt({win,userData:app.getPath('userData'),remake:arg=>deckHub.ask('remake',arg,60000)})
   deckWindow=installDeckWindow({win,userData:app.getPath('userData'),deck:deckStore,isLive:()=>!!active?.live,onChange:()=>deckHub?.windowChanged()})
-  deckHub=installDeckHub({win,store:deckStore,soundboard,art:deckArt,deckWindow,hotkeys:()=>hotkeys,wayland:waylandSession()})
+  deckHub=installDeckHub({win,store:deckStore,soundboard,art:deckArt,deckWindow,hotkeys:()=>hotkeys,recordPressed:()=>recording?.pressed(),wayland:waylandSession()})
   provide('deck',deckHub.handle)
   win.on('closed',()=>deckWindow.close())
   const userData=app.getPath('userData')

@@ -40,6 +40,7 @@ const bare=text=>String(text).replace(/\.$/,'')
 // channel. me(): {uid, name}. avatar(name, uid): a small avatar node.
 export function createRecorder({api,voice,warn,buttons,channel=()=>'this channel',server=()=>'the server',person=()=>null,present=()=>[],me=()=>({name:'You'}),avatar,tip=()=>{}}){
   let rec=null, busy=false, gated=false, lost=null
+  const watchers=new Set()
   const key=action=>{ const b=hotkeys.prefs.binds[action]?.global; return b ? hotkeys.label(b) : '' }
   const live=document.createElement('div')
   live.className='srOnly'; live.setAttribute('role','status')
@@ -92,6 +93,7 @@ export function createRecorder({api,voice,warn,buttons,channel=()=>'this channel
       button.setAttribute('aria-pressed',String(on))
     }
     panel.update()
+    for(const fn of watchers) fn()
   }
   // For the panel: what is being recorded right now.
   function view(){
@@ -309,13 +311,19 @@ export function createRecorder({api,voice,warn,buttons,channel=()=>'this channel
   // The Record and Pause keys (Settings > Keybinds), from any app. Record
   // never asks: a question in a window behind a game would look like a
   // recording that never began.
-  hotkeys.on('recToggle',()=>{ if(rec) void stop(rec); else if(!busy) void start(recPrefs.get().tracks) })
+  const toggle=()=>{ if(rec) void stop(rec); else if(!busy) void start(recPrefs.get().tracks) }
+  hotkeys.on('recToggle',toggle)
   hotkeys.on('recPause',()=>togglePause())
   hotkeys.onStatus(()=>render())
   recPrefs.watch(()=>render())
   render()
   return {
     get active(){ return !!rec },
+    // For the Sound Deck's squares: the Record and Pause keys' own actions,
+    // what is going on, and a call after every change.
+    toggle, pause:togglePause,
+    get status(){ return {on:!!rec,paused:!!rec?.paused,stopping:rec?.state==='stopping',ms:rec?elapsed(rec):0} },
+    watch(fn){ watchers.add(fn) },
     // Opens the controls at another node (the rack's Rec bug).
     open:anchor=>press(anchor),
     // Browsing (not in voice): unavailable, with the reason in its tooltip.

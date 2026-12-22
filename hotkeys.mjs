@@ -2,29 +2,37 @@ import {powerMonitor, utilityProcess} from 'electron'
 import {join} from 'node:path'
 import {createPortalShortcuts, portalTrigger} from './portal-shortcuts.mjs'
 
-// Global hold keys: push to talk / whisper while another app has focus,
-// keyboard keys and Mouse 3/4/5, plus press actions for Clip That and the
-// soundboard (and Mute/Deafen/Away on Wayland, for tray-hotkeys.mjs).
+// Global keys: push to talk / whisper while another app has focus, keyboard
+// keys and Mouse 3/4/5, press actions such as Clip That (and
+// Mute/Deafen/Away on Wayland, for tray-hotkeys.mjs), and the Sound Deck's
+// keys: one per sound, one per square that has its own, and the one that
+// opens the deck.
 //
 //   Windows, Linux X11: input-hook-worker.mjs in a utility process
-//     ("Soundstage Input", uiohook). It runs only while connected, with
-//     global keys on, at least one bind, no shortcut recorder open and the
-//     screen unlocked; it is killed as soon as any of that ends.
+//     ("Soundstage Input", uiohook). It runs only while connected, with at
+//     least one key in use, no shortcut recorder open and the screen
+//     unlocked; it is killed as soon as any of that ends.
 //   Linux Wayland: the GlobalShortcuts portal (portal-shortcuts.mjs). The
 //     compositor confirms triggers in its own dialog and sends press and
 //     release. Keyboard only; mouse buttons need the optional XWayland hook
 //     (X11/Proton games in focus only).
 //
+// Two switches: "Global keys" (the page's config) for the actions here, and
+// "Sound keys" (deck.keys().on) for sounds and squares. Neither wakes the
+// other's keys, except Stop all sounds, which works with either: whoever can
+// start a sound with a key can stop it with one. The opening key works
+// whenever it is set.
+//
 // The page gets {action, down} for bound actions only (plus forced:true on
 // a release the engine made itself: worker gone, lock, suspend, recorder,
-// disconnect), and status views without key codes. Every hold that was
-// delivered down gets its release. Nothing runs on a fresh profile.
+// disconnect), and status views without key codes. Deck keys go to
+// deck.press(id, down, forced). Every hold that was delivered down gets its
+// release. Nothing runs on a fresh profile.
 // ws1..ws8: named whisper sets (ui/whisper-sets.js). The page says which set
 // a slot is on this server; the desktop and the hook only know the slot.
 export const SETS = Array.from({length: 8}, (_, i) => 'ws' + (i + 1))
 export const HOLDS = ['ptt', 'ptw', ...SETS]
-export const SLOTS = Array.from({length: 24}, (_, i) => 'sb' + (i + 1))
-export const PRESSES = ['clip', 'clipKeep', 'sbStop', 'mute', 'deafen', 'away', 'aiToggle', 'recToggle', 'recPause', ...SLOTS]
+export const PRESSES = ['clip', 'clipKeep', 'sbStop', 'mute', 'deafen', 'away', 'aiToggle', 'recToggle', 'recPause']
 // Sets last: on a clash the key you set for an action everywhere wins.
 export const ACTIONS = ['ptt', 'ptw', ...PRESSES, ...SETS]
 const DESKTOP = ['mute', 'deafen', 'away']
@@ -35,11 +43,20 @@ const MAIN = ['aiToggle']
 const ALSO_MAIN = ['recToggle']
 // A key Test must never start or pause a recording.
 const TEST_ONLY = ['recToggle', 'recPause']
-const NAMES = {ptt: 'Push to talk', ptw: 'Push to whisper', clip: 'Clip That', clipKeep: 'Keep the last clip off chat', sbStop: 'Stop all sounds', mute: 'Toggle mute', deafen: 'Toggle deafen', away: 'Toggle away', aiToggle: 'Pause/Play my AI agents', recToggle: 'Start or stop recording', recPause: 'Pause or resume recording'}
-const nameOf = action => NAMES[action] ?? (SETS.includes(action) ? 'Whisper set ' : 'Soundboard slot ') + action.slice(2)
-// Stable portal ids: binding never changes the set (sb1..sb12 only, to keep
-// the desktop's dialog short).
-const PORTAL_IDS = ['ptt', 'ptw', 'clip', 'clipKeep', 'sbStop', 'mute', 'deafen', 'away', 'aiToggle', 'recToggle', 'recPause', ...SLOTS.slice(0, 12), ...SETS]
+const NAMES = {ptt: 'Push to talk', ptw: 'Push to whisper', clip: 'Clip That', clipKeep: 'Keep the last clip off chat', sbStop: 'Stop all sounds', mute: 'Toggle mute', deafen: 'Toggle deafen', away: 'Toggle Away', aiToggle: 'Pause/Play my AI agents', recToggle: 'Start or stop recording', recPause: 'Pause or resume recording'}
+const nameOf = action => NAMES[action] ?? 'Whisper set ' + action.slice(2)
+// The deck's opening key. Sounds and squares bring their own ids.
+const OPEN = 'open', OPEN_NAME = 'Open the deck over games'
+const DECK_ID = /^[a-z][a-zA-Z0-9]{0,15}$/
+// Actions offered to the desktop's portal together, with or without a key:
+// people also set triggers for them in the desktop's own settings.
+const PORTAL_IDS = ['ptt', 'ptw', ...PRESSES, ...SETS]
+// New Wayland keys wait this long after the last change, so that several
+// become one question from the desktop.
+const BATCH_MS = 2000
+// A key just recorded may still be down when the hook starts again: its
+// autorepeat is not a press.
+const RECORDED_MS = 1000
 export const APP_ID = 'io.github.soundstage_ts6.Soundstage'
 
 // DOM KeyboardEvent.code -> libuiohook key code (from uiohook-napi's
@@ -56,23 +73,35 @@ export const KEYCODES = Object.freeze({
   PageUp: 0xe49, PageDown: 0xe51, End: 0xe4f, Home: 0xe47, ArrowLeft: 0xe04b, ArrowUp: 0xe048, ArrowRight: 0xe04d, ArrowDown: 0xe050, Insert: 0xe52, Delete: 0xe53,
   Semicolon: 0x27, Equal: 0x0d, Comma: 0x33, Minus: 0x0c, Period: 0x34, Slash: 0x35, Backquote: 0x29, BracketLeft: 0x1a, Backslash: 0x2b, BracketRight: 0x1b, Quote: 0x28,
   ControlLeft: 0x1d, ControlRight: 0xe1d, AltLeft: 0x38, AltRight: 0xe38, ShiftLeft: 0x2a, ShiftRight: 0x36, MetaLeft: 0xe5b, MetaRight: 0xe5c,
-  NumLock: 0x45, ScrollLock: 0x46, PrintScreen: 0xe37,
+  NumLock: 0x45, ScrollLock: 0x46, PrintScreen: 0xe37, Pause: 0xe45,
 })
 const MODS = ['ctrl', 'alt', 'shift', 'meta']
 const FAMILY = {ControlLeft: 'ctrl', ControlRight: 'ctrl', AltLeft: 'alt', AltRight: 'alt', ShiftLeft: 'shift', ShiftRight: 'shift', MetaLeft: 'meta', MetaRight: 'meta'}
-// Keys that type text (or move focus) in every app.
-const typing = code => /^(Key[A-Z]|Digit\d|Numpad\d)$/.test(code) || ['Space', 'Enter', 'Tab', 'Backspace', 'Semicolon', 'Equal', 'Comma', 'Minus', 'Period', 'Slash', 'Backquote', 'BracketLeft', 'Backslash', 'BracketRight', 'Quote'].includes(code)
+// Keys that type text (or move focus) in every app. The hook only listens, so
+// they keep typing; a Wayland desktop takes them away from every app. The
+// numpad is a fine choice for a sound either way.
+const typing = code => /^(Key[A-Z]|Digit\d)$/.test(code) || ['Space', 'Enter', 'Tab', 'Backspace', 'Semicolon', 'Equal', 'Comma', 'Minus', 'Period', 'Slash', 'Backquote', 'BracketLeft', 'Backslash', 'BracketRight', 'Quote'].includes(code)
 // Same reserved system combinations as tray-hotkeys.mjs (as code + mods).
 const RESERVED = new Set(['ctrl+KeyA', 'ctrl+KeyC', 'ctrl+KeyV', 'ctrl+KeyX', 'ctrl+KeyY', 'ctrl+KeyZ', 'alt+F4', 'meta+KeyL', 'Escape'])
+const plainTyping = bind => bind.type === 'key' && typing(bind.code) && !bind.mods.some(m => m !== 'shift')
+// Refused for new keys only: a key that already works keeps working.
+const SYSTEM = new Set([...RESERVED, 'alt+Tab', 'ctrl+alt+Delete', 'MetaLeft', 'MetaRight'])
+// Shortcuts of the app window, and keys that work its buttons and lists.
+const IN_APP = {'ctrl+KeyF': 'Search', 'ctrl+KeyW': 'Close or reattach', 'ctrl+Slash': 'Show keyboard shortcuts', 'ctrl+shift+KeyB': 'Show or hide Sounds', 'ctrl+alt+KeyS': 'Streamer Mode'}
+const CONTROLS = ['Tab', 'Enter', 'NumpadEnter', 'Space', 'MetaLeft', 'MetaRight']
+// These also act in the app window, where Global keys is not needed.
+const LOCAL = ['recToggle', 'recPause', ...SETS]
 const SIDE = {Left: 'Left ', Right: 'Right '}
+// Words, not signs: labels are split at '+'. Same as ui/hotkeys.js.
+const NUMPAD = {Add: 'Plus', Subtract: 'Minus', Multiply: 'Times', Divide: 'Slash', Decimal: 'Dot'}
 function keyLabel(code) {
   const m = /^(Control|Alt|Shift|Meta)(Left|Right)$/.exec(code)
   if (m) return SIDE[m[2]] + {Control: 'Ctrl', Alt: 'Alt', Shift: 'Shift', Meta: process.platform === 'win32' ? 'Win' : 'Super'}[m[1]]
-  return code.replace(/^(Key|Digit)/, '').replace(/^Arrow(.+)/, '$1 Arrow').replace(/^Numpad(.+)/, 'Numpad $1')
+  return code.replace(/^(Key|Digit)/, '').replace(/^Arrow(.+)/, '$1 Arrow').replace(/^Numpad(.+)/, (_, k) => 'Num ' + (NUMPAD[k] ?? k))
 }
 export function bindLabel(bind) {
   if (!bind) return ''
-  if (bind.type === 'mouse') return {3: 'Middle mouse button', 4: 'Mouse 4 (back)', 5: 'Mouse 5 (forward)'}[bind.button]
+  if (bind.type === 'mouse') return `Mouse ${bind.button}`
   const mods = {ctrl: 'Ctrl', alt: 'Alt', shift: 'Shift', meta: process.platform === 'win32' ? 'Win' : 'Super'}
   return [...MODS.filter(m => bind.mods.includes(m)).map(m => mods[m]), keyLabel(bind.code)].join('+')
 }
@@ -86,13 +115,26 @@ export function cleanBind(v) {
   return {type: 'key', code: v.code, mods}
 }
 const flag = v => v === true
+const record = v => v && typeof v === 'object' ? v : {}
+const plain = (v, max = 80) => typeof v === 'string' ? v.replace(/[\p{Cc}\p{Bidi_Control}]/gu, '').slice(0, max) : ''
+// Beside its own binds the page reports keys kept elsewhere, for conflictOf:
+// desktop (Mute/Deafen/Away accelerators), app (the in-window talk and whisper
+// keys) and names of whisper sets. portalKeys: deck keys the desktop knows.
 export function cleanConfig(value) {
-  const v = value && typeof value === 'object' ? value : {}, binds = v.binds && typeof v.binds === 'object' ? v.binds : {}
+  const v = record(value), binds = record(v.binds), desktop = record(v.desktop), inApp = record(v.app), names = record(v.names)
+  const code = c => typeof c === 'string' && Object.hasOwn(KEYCODES, c) ? c : ''
   return {global: flag(v.global), xwaylandMouse: flag(v.xwaylandMouse), portalSetup: flag(v.portalSetup),
-    binds: Object.fromEntries(ACTIONS.map(a => [a, cleanBind(Object.hasOwn(binds, a) ? binds[a] : null)]))}
+    binds: Object.fromEntries(ACTIONS.map(a => [a, cleanBind(Object.hasOwn(binds, a) ? binds[a] : null)])),
+    desktop: Object.fromEntries(DESKTOP.map(a => [a, typeof desktop[a] === 'string' ? desktop[a].slice(0, 64) : ''])),
+    app: {ptt: code(inApp.ptt), ptw: code(inApp.ptw)},
+    names: Object.fromEntries(SETS.map(a => [a, plain(names[a])]).filter(([, n]) => n)),
+    portalKeys: Array.isArray(v.portalKeys) ? v.portalKeys.filter(k => typeof k === 'string' && /^[a-z][\w-]{0,63}$/.test(k)) : []}
 }
 const physical = bind => bind.type === 'mouse' ? 'm' + bind.button : 'k' + bind.code
 const combo = bind => bind.type === 'mouse' ? 'm' + bind.button : [...bind.mods, bind.code].join('+')
+// Two presses may share a key with other modifiers (Ctrl+1 and Alt+1). A hold
+// also matches with extra modifiers, so it has its key to itself.
+const clash = (a, b) => physical(a.bind) === physical(b.bind) && (a.hold || b.hold || combo(a.bind) === combo(b.bind))
 // Electron accelerator (tray-hotkeys.mjs canonical form) -> key bind.
 function acceleratorBind(accelerator) {
   if (typeof accelerator !== 'string' || !accelerator) return null
@@ -109,16 +151,22 @@ export const waylandSession = (env = process.env, platform = process.platform) =
 const totals = {workersStarted: 0, workers: 0, workerMessages: 0, workerErrors: 0, portalSessions: 0, portalOpen: 0, delivered: 0}
 export const activity = () => ({...totals})
 
-// deck: {keys():{on, open, keys}, press(id, down, forced)} for the Sound Deck
-// (deck-hub.mjs): keys on sounds and squares, and the key that opens the deck.
-export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () => '', onPress = null, deck = null}) {
+// deck: {keys():{on, open, keys}, press(id, down, forced), find?(id)} for the
+// Sound Deck (deck-hub.mjs): keys on sounds and squares, and the key that
+// opens the deck.
+export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () => '', onPress = null, deck = null, onStatus = null}) {
   const wayland = waylandSession()
   const supported = process.platform === 'win32' || process.platform === 'linux'
   let config = cleanConfig({}), pageSuspended = false, desktopSuspended = false, desktopChanged = () => {}, locked = false, stopping = false
   let worker = null, workerReady = false, workerKey = '', workerIds = new Set(), workerError = '', failures = 0, restartTimer = null
   let portal = null, portalState = 'closed', portalError = '', triggers = {}, needsSetup = false, bound = false, toggleHolds = false
   let desktopWanted = {}
-  // Holds delivered down: action -> 'hook' | 'portal'.
+  // Deck views with a key recorder open, and the key asked about last.
+  const recorders = new Set()
+  let recorded = null
+  // Deck keys that also report their release.
+  let deckHolds = new Set([OPEN])
+  // Holds delivered down: action or deck key -> 'hook' | 'portal'.
   const held = new Map()
   const tests = new Map()
   const page = () => !win.isDestroyed() && !win.webContents.isDestroyed() && win.webContents
@@ -130,6 +178,10 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
     if (!value.status) totals.delivered++
     contents.send('hotkey', value)
   }
+  function deckPress(id, down, forced = false) {
+    totals.delivered++
+    try { deck?.press(id, down, forced) } catch { /* a press never throws into the hook */ }
+  }
   // Status pushes only on a change after install (the page asks on load).
   let pushed = null
   function notify() {
@@ -139,29 +191,33 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
     pushed = key
     send({status: next})
     desktopChanged()
+    onStatus?.()
   }
-  // A shortcut recorder is open (reported by the page, or by tray-hotkeys
-  // for its own recorders): every key must reach it, and nothing stays held.
-  const recorderOpen = () => pageSuspended || desktopSuspended
+  // A shortcut recorder is open (reported by the page, a deck view, or
+  // tray-hotkeys for its own recorders): every key must reach it, and nothing
+  // stays held.
+  const recorderOpen = () => pageSuspended || desktopSuspended || recorders.size > 0
+  const isHold = id => ACTIONS.includes(id) ? HOLDS.includes(id) : deckHolds.has(id) || held.has(id)
   function edge(action, down, source, forced = false) {
-    const test = tests.get(action)
+    const own = ACTIONS.includes(action), test = tests.get(action)
     // A press action's test ends at the press; a hold's at its release.
     if (test && !forced) { if (down) { test.down ??= Date.now(); if (!HOLDS.includes(action)) test.finish(true) } else if (test.down) test.finish(true) }
-    if (HOLDS.includes(action)) {
+    if (isHold(action)) {
       if (down) {
         if (held.has(action) || recorderOpen() || locked || !isLive()) return
         held.set(action, source)
         lockWatch()
-        send({action, down: true})
+        if (own) send({action, down: true}); else deckPress(action, true)
       } else {
         if (held.get(action) !== source && !(forced && held.has(action))) return
         held.delete(action)
-        send(forced ? {action, down: false, forced: true} : {action, down: false})
+        if (own) send(forced ? {action, down: false, forced: true} : {action, down: false}); else deckPress(action, false, forced)
       }
       return
     }
     if (!down || recorderOpen() || locked || !isLive()) return
-    if (DESKTOP.includes(action)) desktop?.press(action)
+    if (!own) deckPress(action, true)
+    else if (DESKTOP.includes(action)) desktop?.press(action)
     else if (test && TEST_ONLY.includes(action)) return
     else if (MAIN.includes(action)) { totals.delivered++; try { onPress?.(action) } catch { /* a press never throws into the hook */ } }
     else {
@@ -185,32 +241,106 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
   }
 
   // ---------- binds ----------
-  // Validated binds per backend, plus per-action errors.
+  const actionName = action => SETS.includes(action) && config.names[action] ? config.names[action] : nameOf(action)
+  function deckKeys() {
+    let v = null
+    try { v = deck?.keys() } catch { /* not loaded yet */ }
+    const list = [], seen = new Set([...ACTIONS, OPEN])
+    for (const k of Array.isArray(v?.keys) ? v.keys : []) {
+      const bind = cleanBind(k?.bind)
+      if (!bind || typeof k.id !== 'string' || !DECK_ID.test(k.id) || seen.has(k.id)) continue
+      seen.add(k.id)
+      list.push({id: k.id, bind, name: plain(k.name), hold: k.hold === true})
+    }
+    return {on: v?.on === true, open: cleanBind(v?.open), list}
+  }
+  const overlayBind = () => acceleratorBind(String(overlayHotkey() ?? '').replace('CommandOrControl', 'Control'))
+  const desktopBind = action => acceleratorBind(config.desktop[action] || desktopWanted[action])
+  // Mute, Deafen and Away are Electron accelerators: an F-key, or Ctrl, Alt or
+  // Super with a letter, digit or F-key.
+  const fitsDesktop = bind => bind.type === 'key' && bind.mods.length <= 3
+    && (/^F\d{1,2}$/.test(bind.code) || /^(Key[A-Z]|Digit\d)$/.test(bind.code) && bind.mods.some(m => m !== 'shift'))
+
+  // k is the deck key that except is about.
+  const mine = (k, except) => typeof except?.pad === 'string' ? k.id === except.pad
+    : typeof except?.sound === 'string' && (deck?.find ? deck.find(k.id)?.sound === except.sound : k.id.slice(1) === except.sound.slice(0, 14))
+  // Who holds this key: null | {kind, id?, name?}. except: {sound} | {pad} |
+  // {open:true} | {action}, whoever wants it. Every recorder asks here.
+  // saved: a key that is already in use, so only real clashes count.
+  function holder(value, except, saved = false) {
+    const bind = cleanBind(value)
+    if (!bind) return value ? {kind: 'system'} : null
+    const {action} = record(except), d = deckKeys()
+    const forDeck = !action, square = typeof except?.pad === 'string' ? deck?.find?.(except.pad)?.pad?.action : ''
+    const want = {bind, hold: action ? HOLDS.includes(action) : /whisper|^ws/i.test(square ?? '')}
+    const c = combo(bind)
+    if (saved ? RESERVED.has(c) : SYSTEM.has(c) && !(want.hold && !RESERVED.has(c))) return {kind: 'system'}
+    if (!saved) {
+      if (DESKTOP.includes(action) && !fitsDesktop(bind)) return {kind: 'needsMods'}
+      if (wayland && bind.type === 'mouse' && (forDeck || !config.xwaylandMouse)) return {kind: 'waylandMouse'}
+      // Held keys such as push to talk may take a letter: people choose that.
+      if (wayland && plainTyping(bind) && !HOLDS.includes(action)) return {kind: 'waylandLetter'}
+      // The desktop has no name for this key (Right Ctrl alone, Caps Lock).
+      if (wayland && forDeck && !portalTrigger(bind.code, bind.mods)) return {kind: 'system'}
+    }
+    const taken = (id, name) => ({kind: 'action', id, name})
+    // The channel finder takes Ctrl+K with any other modifier too.
+    if (!saved || LOCAL.includes(action)) {
+      if (bind.code === 'KeyK' && bind.mods.includes('ctrl')) return taken('app', 'Find a channel')
+      if (Object.hasOwn(IN_APP, c)) return taken('app', IN_APP[c])
+    }
+    if (LOCAL.includes(action) && CONTROLS.includes(c)) return taken('app', 'used by Soundstage itself')
+    for (const [id, name] of [['ptt', 'Push to talk in Soundstage'], ['ptw', 'Push to whisper in Soundstage']])
+      if (action !== id && config.app[id] && bind.code === config.app[id]) return taken('app', name)
+    for (const a of ACTIONS) {
+      const other = DESKTOP.includes(a) ? desktopBind(a) : config.binds[a]
+      if (a !== action && other && clash(want, {bind: other, hold: HOLDS.includes(a)})) return taken(a, actionName(a))
+    }
+    const overlay = overlayBind()
+    if (action !== 'overlay' && overlay && clash(want, {bind: overlay})) return taken('overlay', 'Lock or unlock the overlay')
+    if (!except?.open && d.open && clash(want, {bind: d.open})) return taken(OPEN, OPEN_NAME)
+    const other = d.list.find(k => !mine(k, except) && clash(want, k))
+    if (!other) return null
+    return other.id[0] === 'p' ? taken(other.id, other.name) : {kind: 'sound', id: deck?.find?.(other.id)?.sound ?? other.id, name: other.name}
+  }
+  // A saved Record key that clashes is off until it is changed, in the app
+  // window too (old profiles could hold one).
+  const recordClash = action => LOCAL.includes(action) && !SETS.includes(action) && !!config.binds[action] && !!holder(config.binds[action], {action}, true)
+
+  // Validated binds per backend, plus per-key errors.
   function plan() {
-    const errors = {}, hook = [], keys = {}
-    if (!config.global) return {errors, hook, keys}
-    const seen = new Map(), overlay = acceleratorBind(String(overlayHotkey() ?? '').replace('CommandOrControl', 'Control'))
+    const errors = {}, hook = [], keys = {}, used = new Map()
+    const overlay = overlayBind(), d = deckKeys()
     const taken = new Map(Object.entries(desktopWanted).map(([a, acc]) => [acceleratorBind(acc), a]).filter(([b]) => b).map(([b, a]) => [combo(b), a]))
-    for (const action of ACTIONS) {
+    function use(id, bind, {name, hold = false, exact = false, own = false}) {
+      const label = bindLabel(bind)
+      if (bind.type === 'key') {
+        const c = combo(bind)
+        if (RESERVED.has(c)) { errors[id] = own ? 'Reserved by your system or other apps. Choose another key.' : `${label} belongs to your system.`; return }
+        if (overlay && combo(overlay) === c) { errors[id] = own ? 'Already used by the overlay lock hotkey.' : `${label} is Lock or unlock the overlay.`; return }
+        if (taken.has(c) && taken.get(c) !== id) { errors[id] = own ? `Already used by ${nameOf(taken.get(c))}.` : `${label} is ${nameOf(taken.get(c))}.`; return }
+        if (wayland && plainTyping(bind) && !(own && hold)) { errors[id] = `On Wayland, ${label} would stop typing everywhere. Use an F-key or numpad key, or add Ctrl or Alt.`; return }
+      }
+      const p = physical(bind), me = {bind, hold: hold && !exact}, other = used.get(p)?.find(u => clash(u, me))
+      if (other) { errors[id] = own ? `Already used by ${other.name}.` : `${label} ${other.sound ? 'plays' : 'is'} ${other.name}.`; return }
+      if (!used.has(p)) used.set(p, [])
+      used.get(p).push({...me, name, sound: !ACTIONS.includes(id) && id !== OPEN && id[0] !== 'p'})
+      if (wayland && bind.type === 'key') keys[id] = {bind, name, own}
+      else if (wayland && !own) errors[id] = 'Mouse buttons don’t work on Wayland. Use a key.'
+      else if (wayland && !config.xwaylandMouse) errors[id] = 'Mouse buttons need “Also listen in X11/Proton games” on Wayland.'
+      else hook.push({id, kind: bind.type, ...(bind.type === 'key' ? {code: KEYCODES[bind.code], mods: bind.mods} : {button: bind.button}), hold, ...(exact ? {exact} : {})})
+    }
+    if (config.global) for (const action of ACTIONS) {
       const bind = config.binds[action]
       if (!bind) continue
-      const hold = HOLDS.includes(action)
-      if (bind.type === 'key') {
-        const c = combo(bind), hasMod = bind.mods.some(m => m !== 'shift')
-        if (RESERVED.has(c)) { errors[action] = 'Reserved by your system or other apps. Choose another key.'; continue }
-        if (!hold && typing(bind.code) && !hasMod) { errors[action] = 'Would block typing in other apps. Add Ctrl, Alt or Super, or use an F-key or mouse button.'; continue }
-        if (overlay && combo(overlay) === c) { errors[action] = 'Already used by the overlay lock hotkey.'; continue }
-        if (taken.has(c) && taken.get(c) !== action) { errors[action] = `Already used by ${nameOf(taken.get(c))} (Desktop & Hotkeys).`; continue }
-      }
-      // One action per physical key or button: a hold matches with extra modifiers.
-      const p = physical(bind)
-      if (seen.has(p)) { errors[action] = `Already used by ${nameOf(seen.get(p))}.`; continue }
-      seen.set(p, action)
-      if (wayland && bind.type === 'key') keys[action] = bind
-      else if (wayland && !config.xwaylandMouse) errors[action] = 'Mouse buttons need “Also listen in X11/Proton games” on Wayland.'
-      else hook.push({id: action, kind: bind.type, ...(bind.type === 'key' ? {code: KEYCODES[bind.code], mods: bind.mods} : {button: bind.button}), hold})
+      if (recordClash(action)) errors[action] = `${bindLabel(bind)} conflicts with another shortcut. Choose a different key.`
+      else use(action, bind, {name: actionName(action), hold: HOLDS.includes(action), own: true})
     }
-    return {errors, hook, keys}
+    // Asked for on Wayland the way deck keys are (own: false), not with the actions.
+    else if (d.on && config.binds.sbStop) use('sbStop', config.binds.sbStop, {name: NAMES.sbStop})
+    if (d.open) use(OPEN, d.open, {name: OPEN_NAME, hold: true, exact: true})
+    if (d.on) for (const k of d.list) use(k.id, k.bind, k)
+    return {errors, hook, keys, d}
   }
 
   // ---------- hook worker ----------
@@ -232,8 +362,9 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
         failures = 99
         return notify()
       }
-      // Only a bound action's edge, as the worker was told.
+      // Only a bound key's edge, as the worker was told.
       if (typeof m?.id !== 'string' || typeof m.down !== 'boolean' || !workerIds.has(m.id)) return
+      if (m.down && recorded && Date.now() < recorded.until && workerIds.get(m.id) === recorded.key) { recorded = null; return }
       edge(m.id, m.down, 'hook')
     })
     proc.once('exit', () => {
@@ -260,28 +391,80 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
   }
 
   // ---------- Wayland portal ----------
-  function portalShortcuts(keys) {
-    return PORTAL_IDS.map(id => {
-      const bind = keys[id] ?? (DESKTOP.includes(id) ? acceleratorBind(desktopWanted[id]) : null)
-      return {id, description: `Soundstage: ${nameOf(id)}`, trigger: bind ? portalTrigger(bind.code, bind.mods) : ''}
-    })
+  // One session binds once, so a new set of keys needs a new session, and the
+  // desktop asks about the keys it hasn't seen. A deck key's desktop id
+  // carries its key (s0123456789abcd-ctrl-F6), because the desktop keeps the
+  // old key of an id it knows. New ones are bound together, BATCH_MS after the
+  // last change; removed ones go the same way, without a question.
+  // The actions keep their fixed ids: the desktop's own settings change those.
+  //   wanted   what should be bound now: [{pid, id, own, description, trigger}]
+  //   session  what this session bound, or is binding: Map pid -> id, else null
+  //   known    deck ids the desktop has accepted (kept by the page)
+  //   refused  deck ids it did not, until asked again
+  let wanted = [], session = null, binding = null, opening = null, batch = null, cleanup = false
+  let known = new Set(), refused = new Set(), setupAsked = false, actionsRefused = false
+  const actionsWanted = keys => Object.values(keys).some(k => k.own) || DESKTOP.some(a => desktopWanted[a])
+  const pidOf = (id, bind) => [id, ...bind.mods, bind.code].join('-')
+  const signature = list => list.map(w => w.pid).sort().join(' ')
+  function portalList(keys) {
+    const list = []
+    if (actionsWanted(keys) && (config.portalSetup || setupAsked) && !actionsRefused) {
+      for (const id of config.global ? PORTAL_IDS : DESKTOP.filter(a => desktopWanted[a])) {
+        const bind = keys[id]?.bind ?? (DESKTOP.includes(id) ? acceleratorBind(desktopWanted[id]) : null)
+        list.push({pid: id, id, own: true, description: `Soundstage: ${nameOf(id)}`, trigger: bind ? portalTrigger(bind.code, bind.mods) : ''})
+      }
+    }
+    for (const [id, k] of Object.entries(keys)) {
+      const pid = pidOf(id, k.bind)
+      if (!k.own && !refused.has(pid)) list.push({pid, id, own: false, description: `Soundstage: ${k.name || 'Sound'}`, trigger: portalTrigger(k.bind.code, k.bind.mods)})
+    }
+    return list
   }
-  async function openPortal() {
+  function syncPortal(live, keys) {
+    wanted = live && wayland ? portalList(keys) : []
+    const setup = live && wayland && actionsWanted(keys)
+    needsSetup = setup && (actionsRefused || !(config.portalSetup || setupAsked))
+    if (!wanted.length && !setup && !cleanup || !live || !wayland) {
+      clearTimeout(batch?.timer); batch = null; cleanup = false
+      if (portal) closePortal()
+      return
+    }
+    if (portalState === 'error') return
+    const sig = signature(wanted)
+    // Bound (or being bound) as wanted, or open and waiting for the setup button.
+    if (portal && (session ? signature([...session.keys()].map(pid => ({pid}))) === sig : portalState === 'opening' || !sig)) { clearTimeout(batch?.timer); batch = null; return }
+    if (!portal && !batch && wanted.every(w => w.own || known.has(w.pid))) { void openPortal(); return }
+    if (batch?.sig === sig) return
+    clearTimeout(batch?.timer)
+    batch = {sig, timer: setTimeout(applyBatch, BATCH_MS)}
+  }
+  function applyBatch() {
+    // Still setting keys, or the desktop's last question is still open.
+    if (recorderOpen() || binding) { batch.timer = setTimeout(applyBatch, BATCH_MS); return }
+    batch = null
+    if (portal) closePortal()
+    void openPortal()
+  }
+  function openPortal() {
     const p = portal = createPortalShortcuts({appId: APP_ID,
-      onEdge: (id, down, {forced}) => {
+      onEdge: (pid, down, {forced}) => {
         if (p !== portal) return
-        // The session may stay open for the tray's Mute/Deafen/Away while
-        // global hold keys are off: then only those act (releases always pass).
-        if (down && !forced && !config.global && !DESKTOP.includes(id)) return
+        const id = session?.get(pid)
+        // A key that was changed or removed since is dead at once; releases always pass.
+        if (!id || (down && !wanted.some(w => w.pid === pid))) return
         // A desktop that never sends Deactivated: holds toggle (after a test).
-        if (toggleHolds && HOLDS.includes(id) && !forced) { if (down) edge(id, !held.has(id), 'portal'); return }
+        if (toggleHolds && isHold(id) && !forced) {
+          if (id === OPEN) { if (down) { edge(id, true, 'portal'); edge(id, false, 'portal') } }
+          else if (down) edge(id, !held.has(id), 'portal')
+          return
+        }
         edge(id, down, 'portal', !!forced)
       },
       onChanged: list => { if (p === portal) { triggers = list; notify() } },
       onClosed: reason => {
         totals.portalOpen = Math.max(0, totals.portalOpen - 1)
         if (p !== portal) return
-        portal = null; bound = false
+        portal = null; session = null; binding = null; bound = false
         releaseHolds('portal')
         if (reason !== 'closed') { portalState = 'error'; portalError = reason === 'bus' ? 'The desktop session bus went away.' : 'The desktop portal stopped.' }
         else portalState = 'closed'
@@ -289,104 +472,159 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
       }})
     portalState = 'opening'; portalError = ''
     totals.portalSessions++; totals.portalOpen++
-    try {
-      await p.open()
-      if (p !== portal) return
-      portalState = 'open'
-      // Confirmed once before: bind again quietly (the desktop keeps the triggers).
-      // Keys as they are now: a whisper set's arrive just after connecting.
-      if (config.portalSetup) await bindPortal(plan().keys)
-      else needsSetup = true
-    } catch (e) {
-      if (p !== portal) return
-      portalState = 'error'
-      portalError = e?.code === 'NoBus' || e?.code === 'NoPortal' || e?.code === 'Unsupported' ? 'Global shortcuts aren’t offered by this desktop. In-app keys keep working.' : 'The desktop portal did not accept Soundstage’s shortcuts.'
-      p.close()
-    }
-    notify()
-  }
-  // One BindShortcuts per session (a portal rule); callers share it. The
-  // stable id set never changes, so a settings change never rebinds: the
-  // desktop keeps the triggers, and config only decides which ids act.
-  let binding = null
-  function bindPortal(keys) {
-    const p = portal
-    if (!p || portalState !== 'open') return Promise.resolve({error: portalError || 'Global shortcuts aren’t available right now.'})
-    if (binding?.portal === p) return binding.result
-    const result = (async () => {
+    opening = (async () => {
       try {
-        const r = await p.bind(portalShortcuts(keys))
+        await p.open()
         if (p !== portal) return {error: 'Cancelled'}
-        triggers = r.triggers; bound = true; needsSetup = false; portalError = ''
-        notify()
-        return {value: {triggers: {...triggers}}}
+        portalState = 'open'
+        // Keys as they are now: a whisper set's arrive just after connecting.
+        // Confirmed before: bind again quietly (the desktop keeps the triggers).
+        if (wanted.length || cleanup) return await bindPortal()
       } catch (e) {
         if (p !== portal) return {error: 'Cancelled'}
-        needsSetup = true
-        portalError = e?.code === 'Cancelled' ? 'Shortcut setup was cancelled.' : 'The desktop did not confirm the shortcuts.'
-        notify()
-        return {error: portalError}
+        portalState = 'error'
+        portalError = e?.code === 'NoBus' || e?.code === 'NoPortal' || e?.code === 'Unsupported' ? 'Global shortcuts aren’t offered by this desktop. In-app keys keep working.' : 'The desktop portal did not accept Soundstage’s shortcuts.'
+        p.close()
+      }
+      notify()
+      return portalError ? {error: portalError} : {value: {triggers: {}}}
+    })()
+    return opening
+  }
+  // One BindShortcuts per session (a portal rule).
+  function bindPortal() {
+    const p = portal, list = wanted
+    session = new Map(list.map(w => [w.pid, w.id]))
+    const asked = (async () => {
+      try {
+        const r = await p.bind(list.map(w => ({id: w.pid, description: w.description, trigger: w.trigger})))
+        if (p !== portal) return {error: 'Cancelled'}
+        triggers = r.triggers; bound = true; portalError = ''; cleanup = false
+        // KDE accepts the rest and leaves the refused ones without a key. A
+        // desktop that names no keys at all (wlroots) tells us nothing.
+        const lost = Object.values(triggers).some(Boolean) ? list.filter(w => !w.own && !triggers[w.pid]) : []
+        for (const w of lost) refused.add(w.pid)
+        known = new Set(list.filter(w => !w.own && !refused.has(w.pid)).map(w => w.pid))
+        return {value: {triggers: ownTriggers()}}
+      } catch (e) {
+        if (p !== portal) return {error: 'Cancelled'}
+        // Nothing in this session works now. Leave out what the question was
+        // about, and bind the rest again without one. That also makes KDE
+        // forget the refused keys, so that it can ask again later.
+        const error = e?.code === 'Cancelled' ? 'Shortcut setup was cancelled.' : 'The desktop did not confirm the shortcuts.'
+        const fresh = list.filter(w => !w.own && !known.has(w.pid)), ownNew = list.some(w => w.own) && (!config.portalSetup || !fresh.length)
+        for (const w of fresh) refused.add(w.pid)
+        if (ownNew) { actionsRefused = true; setupAsked = false }
+        closePortal()
+        if (!list.length) cleanup = false
+        else if (fresh.length || ownNew) { cleanup = fresh.length > 0; portalError = ownNew ? error : '' }
+        else { portalState = 'error'; portalError = error; cleanup = false }
+        return {error}
       }
     })()
-    binding = {portal: p, result}
-    return result
+    binding = asked
+    void asked.then(() => { if (binding === asked) binding = null; sync() })
+    return asked
   }
   function closePortal() {
     const p = portal
-    portal = null; portalState = 'closed'; needsSetup = false; bound = false; triggers = {}
+    portal = null; session = null; binding = null; portalState = 'closed'; bound = false; triggers = {}
     releaseHolds('portal')
     p?.close()
+  }
+  const ownTriggers = () => Object.fromEntries(Object.entries(triggers).filter(([id]) => ACTIONS.includes(id)))
+
+  async function retry() {
+    while (binding) await binding
+    // KDE asks about a refused key again only after a session without it. If
+    // the one that asked is still open, that session has to come first.
+    if (session && [...refused].some(pid => session.has(pid))) {
+      clearTimeout(batch?.timer); batch = null
+      closePortal()
+      cleanup = true
+      sync()
+      if (!portal) void openPortal()
+      await opening
+    }
+    refused.clear()
+    if (portalState === 'error') portalState = 'closed'
+    sync()
   }
 
   // ---------- lifecycle ----------
   function sync() {
     if (stopping) return
-    const {hook, keys} = plan(), live = isLive() && supported
+    const {hook, keys, d} = plan(), live = isLive() && supported
     // Hook: Windows, X11, or XWayland mouse buttons on Wayland.
     const wantHook = live && hook.length > 0 && !recorderOpen() && !locked && failures < 3
-    const key = JSON.stringify(hook)
+    const key = JSON.stringify(hook), ids = () => new Map(hook.map(b => [b.id, b.kind === 'key' ? 'k' + b.code : 'm' + b.button]))
     if (!wantHook) stopWorker()
-    else if (!worker && !restartTimer) { workerKey = key; workerIds = new Set(hook.map(b => b.id)); startWorker(hook) }
+    else if (!worker && !restartTimer) { workerKey = key; workerIds = ids(); startWorker(hook) }
     else if (worker && key !== workerKey) {
-      // Actions no longer bound release first.
+      // Keys no longer bound release first.
       for (const [action, from] of [...held]) if (from === 'hook' && !hook.some(b => b.id === action)) edge(action, false, from, true)
-      workerKey = key; workerIds = new Set(hook.map(b => b.id))
+      workerKey = key; workerIds = ids()
       worker.postMessage({op: 'bind', binds: hook})
     }
+    deckHolds = new Set([OPEN, ...d.list.filter(k => k.hold).map(k => k.id)])
     // Portal: Wayland, while connected and something wants it.
-    const wantPortal = live && wayland && (Object.keys(keys).length > 0 || DESKTOP.some(a => desktopWanted[a]))
-    if (!wantPortal) { if (portal) closePortal() }
-    else if (!portal && portalState !== 'error') void openPortal()
+    syncPortal(live, keys)
+    for (const [action, from] of [...held]) if (from === 'portal' && !wanted.some(w => w.id === action)) edge(action, false, from, true)
     // Suspended or locked: no new presses, and nothing stays held.
     if (recorderOpen() || locked) releaseHolds()
     notify()
   }
 
+  // The deck's keys, for Keybinds and the deck's own pages: one state for all
+  // of them, and those that differ by id.
+  //   off, unsupported, waiting (for a server), paused, active, error
+  //   Wayland also: confirm (the desktop asks, or is about to), refused
+  function deckView({errors, d}) {
+    const state = !supported ? 'unsupported' : !isLive() ? 'waiting' : recorderOpen() || locked ? 'paused'
+      : wayland ? portalState === 'error' ? 'error' : bound ? 'active' : 'waiting' : workerError ? 'error' : workerReady ? 'active' : 'waiting'
+    const keys = {}
+    for (const {id, bind} of [...(d.open ? [{id: OPEN, bind: d.open}] : []), ...(d.on ? d.list : [])]) {
+      const pid = bind.type === 'key' ? pidOf(id, bind) : '', now = !wayland || !isLive() ? state
+        : refused.has(pid) || (bound && session?.has(pid) && !triggers[pid]) ? 'refused'
+          : state !== 'active' && state !== 'waiting' ? state : bound && session?.has(pid) ? 'active' : known.has(pid) ? 'waiting' : 'confirm'
+      if (errors[id]) keys[id] = {state: 'error', error: errors[id]}
+      else if (now !== state) keys[id] = {state: now}
+      if (wayland && triggers[pid]) (keys[id] ??= {state: now}).trigger = triggers[pid]
+    }
+    return {on: d.on, state: d.on ? state : 'off', ready: state, error: state === 'error' ? (wayland ? portalError : workerError) : '', keys,
+      squares: Object.fromEntries(d.list.filter(k => k.id[0] === 'p').map(k => [k.id, k.name]))}
+  }
+
   function view() {
-    const {errors, keys} = plan(), live = isLive()
+    const planned = plan(), {errors, keys} = planned, live = isLive()
     const binds = {}
     for (const action of ACTIONS) {
       const bind = config.binds[action]
       if (!bind && !(wayland && DESKTOP.includes(action) && desktopWanted[action])) continue
+      // Stop all sounds with only Sound keys on: a deck key to the desktop.
+      const withDeck = !config.global && action === 'sbStop' && planned.d.on, pid = withDeck && bind.type === 'key' ? pidOf(action, bind) : action
       const portalBound = wayland && (keys[action] || (DESKTOP.includes(action) && desktopWanted[action]))
       let state
       if (!supported) state = 'unsupported'
-      else if (!config.global && !(portalBound && DESKTOP.includes(action))) state = 'off'
+      else if (!config.global && !withDeck && !(portalBound && DESKTOP.includes(action))) state = 'off'
       else if (errors[action]) state = 'error'
       else if (!live) state = 'waiting'
       else if (recorderOpen() || locked) state = 'paused'
-      else if (portalBound) state = portalState === 'open' && bound ? 'active' : portalState === 'error' ? 'error' : 'waiting'
+      else if (withDeck && wayland && (refused.has(pid) || bound && session?.has(pid) && !triggers[pid])) state = 'refused'
+      else if (portalBound) state = portalState === 'open' && bound && session?.has(pid) ? 'active' : portalState === 'error' ? 'error' : 'waiting'
       else state = workerError ? 'error' : workerReady ? 'active' : 'waiting'
       const error = errors[action] ?? (state === 'error' ? (portalBound ? portalError : workerError) : '')
       binds[action] = {state, label: bind ? bindLabel(bind) : desktopWanted[action] ?? '', error,
-        ...(portalBound && triggers[action] ? {trigger: triggers[action]} : {}),
-        ...(bind?.type === 'key' && HOLDS.includes(action) && typing(bind.code) && !bind.mods.some(m => m !== 'shift') ? {note: 'This key also types in other apps while you hold it.'} : {})}
+        ...(portalBound && triggers[pid] ? {trigger: triggers[pid]} : {}),
+        ...(recordClash(action) ? {conflict: true} : {}),
+        ...(bind && plainTyping(bind) ? {note: HOLDS.includes(action) ? 'This key also types in other apps while you hold it.' : `${bindLabel(bind)} also does this while you type.`} : {})}
     }
     const notes = []
     if (wayland) notes.push('On Wayland your desktop confirms keyboard shortcuts in its own dialog. Mouse buttons work only in X11/Proton games, with “Also listen in X11/Proton games” on.')
     if (process.platform === 'win32') notes.push('Games running as administrator hide their input from Soundstage unless Soundstage runs as administrator too.')
     return {backend: !supported ? 'none' : wayland ? 'portal' : 'hook', live: !!worker && workerReady || portalState === 'open' && bound, wayland,
-      binds, portal: wayland ? {state: portalState, needsSetup, error: portalError, triggers: {...triggers}, toggle: toggleHolds} : null, notes}
+      binds, deck: deckView(planned),
+      portal: wayland ? {state: portalState, needsSetup, error: portalError, triggers: ownTriggers(), toggle: toggleHolds, known: [...known]} : null, notes}
   }
 
   // ---------- tray-hotkeys delegation (Wayland Mute/Deafen/Away) ----------
@@ -403,9 +641,9 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
     },
     state(action) {
       if (!desktopWanted[action]) return null
-      if (portalState === 'open' && bound) return {state: 'active', error: ''}
+      if (portalState === 'open' && bound && session?.has(action)) return {state: 'active', error: ''}
       if (portalState === 'error') return {state: 'error', error: portalError}
-      if (portalState === 'open' && needsSetup) return {state: 'error', error: 'Confirm Soundstage’s shortcuts in your desktop’s dialog: turn Global hotkeys off and on again to show it.'}
+      if (needsSetup) return {state: 'error', error: 'Confirm Soundstage’s shortcuts in your desktop’s dialog: turn Global hotkeys off and on again to show it.'}
       return {state: 'waiting', error: ''}
     },
   }
@@ -415,19 +653,33 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
   // ---------- page requests ----------
   async function handle(_e, op, arg) {
     if (op === 'status') return view()
-    if (op === 'config') { config = cleanConfig(arg); failures = 0; workerError = ''; if (portalState === 'error') portalState = 'closed'; sync(); return view() }
+    if (op === 'config') {
+      config = cleanConfig(arg); failures = 0; workerError = ''
+      if (portalState === 'error') portalState = 'closed'
+      if (!known.size) known = new Set(config.portalKeys)
+      sync()
+      return view()
+    }
     if (op === 'suspend') { pageSuspended = arg === true; sync(); return view() }
     if (op === 'portal-setup') {
       if (!wayland) return {error: 'System shortcut setup is only needed on Wayland.'}
       if (!isLive()) return {error: 'Connect to a server first.'}
-      // A retry after a cancelled dialog needs a new session (one bind each).
-      if (portal?.attempted && needsSetup) closePortal()
-      // The session may still be opening (Global hotkeys was just turned on).
-      if (!portal) sync()
-      for (let i = 0; i < 50 && portal && portalState === 'opening'; i++) await new Promise(r => setTimeout(r, 100))
-      if (!portal || portalState !== 'open') return {error: portalError || 'Global shortcuts aren’t offered by this desktop. In-app keys keep working.'}
-      // Shares a bind already running or done in this session.
-      return bindPortal(plan().keys)
+      // Only the deck keys the desktop turned down: ask again.
+      if (arg?.retry === true) { await retry(); return {value: true} }
+      // The desktop's current question comes first.
+      while (binding) await binding
+      await retry()
+      setupAsked = true
+      actionsRefused = false
+      sync()
+      // Bind now, in the open session if it has bound nothing yet.
+      clearTimeout(batch?.timer); batch = null
+      if (portal && portalState === 'opening') return opening
+      if (portal && !session && wanted.length) return bindPortal()
+      if (portal && session && signature(wanted) === signature([...session.keys()].map(pid => ({pid})))) return binding ?? {value: {triggers: ownTriggers()}}
+      if (portal) closePortal()
+      if (!wanted.length) return {error: 'Set a global key first.'}
+      return openPortal()
     }
     if (op === 'test') {
       if (typeof arg !== 'string' || !ACTIONS.includes(arg) || !config.binds[arg]) return {error: 'Set a global key for this action first.'}
@@ -457,24 +709,41 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
   for (const name of ['lock-screen', 'suspend']) powerMonitor.on(name, pause)
   for (const name of ['unlock-screen', 'resume']) powerMonitor.on(name, resume)
   powerMonitor.on('shutdown', () => { releaseHolds(); stopWorker() })
+  // A key recorder opened or closed in a deck view (source names it). The
+  // tray's own shortcuts pause too, or the key would toggle Mute instead.
+  function recorder(source, on) {
+    const was = recorders.size > 0
+    if (on) recorders.add(source); else recorders.delete(source)
+    if (was !== recorders.size > 0) desktop?.suspend?.(recorders.size > 0)
+    sync()
+  }
   // A reloaded or crashed page has no recorder and no binds until it says so.
-  const reset = () => { pageSuspended = false; config = cleanConfig({}); for (const t of tests.values()) t.finish(false); sync() }
+  const reset = () => { pageSuspended = false; config = cleanConfig({}); for (const t of tests.values()) t.finish(false); recorder('deck', false) }
   win.webContents.on('did-start-navigation', reset)
   win.webContents.on('render-process-gone', reset)
-  win.once('closed', () => { stopping = true; releaseHolds(); stopWorker(); closePortal() })
+  win.once('closed', () => { stopping = true; clearTimeout(batch?.timer); releaseHolds(); stopWorker(); closePortal() })
 
   return {
-    handle,
-    // Who holds this key: null | {kind, id?, name?}. except: {sound} | {pad} | {open} | {action}.
-    conflictOf() { return null },
-    // A key recorder opened or closed in a deck view (source names it).
-    recorder() {},
+    handle, recorder,
+    // The deck's keys as they work now (deckView), for the deck window.
+    keyStates: () => view().deck,
+    // Every view asks this when a key is set.
+    conflictOf(value, except) {
+      const taken = holder(value, except), bind = cleanBind(value)
+      if (!bind) return taken
+      recorded = {key: bind.type === 'mouse' ? 'm' + bind.button : 'k' + KEYCODES[bind.code], until: Date.now() + RECORDED_MS}
+      // Set again after the desktop turned it down: it is asked again.
+      const again = deckKeys().list.find(k => mine(k, except))?.id ?? (except?.open ? OPEN : null)
+      if (!taken && again && bind.type === 'key' && refused.delete(pidOf(again, bind))) queueMicrotask(sync)
+      return taken
+    },
     // Called on disconnect (main.mjs leave): release first, then stop.
     leave() {
       releaseHolds()
       // The next connection tries the portal and the helper afresh.
       if (portalState === 'error') { portalState = 'closed'; portalError = '' }
       failures = 0; workerError = ''
+      refused.clear(); actionsRefused = false; setupAsked = false; cleanup = false
       sync()
     },
     sync,

@@ -6,10 +6,14 @@
 // is keyboard-only: mouse buttons cannot be bound here.
 //
 // Flow: Registry.Register(app id) (host apps only) -> CreateSession ->
-// BindShortcuts(stable ids, once per session: KDE 6.7.4+ activates
-// shortcuts only after it, GNOME and KDE skip the dialog for ids bound
-// before) -> Activated/Deactivated/ShortcutsChanged. The desktop owns the
-// triggers; preferred_trigger is only a first suggestion.
+// BindShortcuts(ids, once per session: KDE 6.7.4+ activates shortcuts only
+// after it) -> Activated/Deactivated/ShortcutsChanged. The desktop owns the
+// triggers. From the KDE and GNOME portal sources: an id bound before comes
+// back without a dialog and keeps its old trigger, whatever we prefer now;
+// an id left out of a bind is forgotten. On KDE a refused id is kept without
+// a trigger, and is not asked about again until it was left out once. So a
+// new key needs a new id, and a new set of ids needs a new session
+// (hotkeys.mjs).
 // Every Activated id is tracked until its Deactivated; when the session,
 // the portal or the bus goes away, each still-active id is released
 // (onEdge(id, false, {forced: true})), so a hold can never stay stuck.
@@ -166,7 +170,7 @@ const KEYSYM = {Space: 'space', Tab: 'Tab', Backspace: 'BackSpace', Enter: 'Retu
   BracketLeft: 'bracketleft', BracketRight: 'bracketright', Backslash: 'backslash', Semicolon: 'semicolon', Quote: 'apostrophe', Backquote: 'grave', Comma: 'comma', Period: 'period', Slash: 'slash'}
 export function portalTrigger(code, mods = []) {
   if (typeof code !== 'string') return ''
-  let key = /^Key([A-Z])$/.exec(code)?.[1]?.toLowerCase() ?? /^Digit(\d)$/.exec(code)?.[1] ?? (/^Numpad\d$/.test(code) ? 'KP_' + code.slice(6) : '')
+  let key = /^Key([A-Z])$/.exec(code)?.[1]?.toLowerCase() ?? /^Digit(\d)$/.exec(code)?.[1] ?? (/^Numpad(?:\d|Add|Subtract|Multiply|Divide|Decimal|Enter)$/.test(code) ? 'KP_' + code.slice(6) : '')
   if (!key && /^F(?:[1-9]|1\d|2[0-4])$/.test(code)) key = code
   key ||= KEYSYM[code]
   if (!key) return ''

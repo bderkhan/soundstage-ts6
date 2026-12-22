@@ -216,7 +216,8 @@ const probes = {
   keybinds: () => {
     const $ = id => document.getElementById(id)
     return {global: $('hkGlobal').getAttribute('aria-checked'), name: $('hkGlobalName').textContent,
-      groups: [...document.querySelectorAll('#settingsKeybinds .hk-group > .hk-h')].map(n => n.textContent),
+      soundKeys: $('hkSoundKeys').getAttribute('aria-checked'),
+      groups: [...document.querySelectorAll('#settingsKeybinds .hk-group > .hk-h, #settingsKeybinds .hk-group > .hk-shead > .hk-h')].map(n => n.textContent),
       rows: [...document.querySelectorAll('#settingsKeybinds .hk-row')].map(n => [n.dataset.action, n.querySelector('.hk-key').textContent]),
       traySummary: !!$('hkTraySection'), stored: localStorage.getItem('soundstage.keybinds.v1')}
   },
@@ -553,9 +554,9 @@ function check({r, seen}, secrets) {
   // no releases): the automatic check ~3 s after load may already have
   // answered when Behavior is read. The request count is checked below.
   expect.match(version ?? '', /^(Soundstage \S+, (running from source|.+)\.( (Not checked yet|Automatic updates are off for this run \(SOUNDSTAGE_UPDATES=off\))\.)?|Up to date\. Soundstage \S+, .+\. Checked today at .+\.)$/, 'version line: not checked yet, updates off for this run, or up to date from the loopback check')
-  expect.deepEqual(r.keybinds, {global: 'false', name: 'Global keys', groups: ['Talking', 'Your voice state', 'Clips and sounds', 'Recording', 'AI agents'],
+  expect.deepEqual(r.keybinds, {global: 'false', name: 'Global keys', soundKeys: 'false', groups: ['Talking', 'Your voice state', 'Clips and sounds', 'Sound keys', 'Recording', 'AI agents'],
     rows: [['ptt', 'Not set'], ['ptw', 'Not set'], ['mute', 'Not set'], ['deafen', 'Not set'], ['away', 'Not set'], ['clip', 'Not set'], ['clipKeep', 'Not set'], ['sbStop', 'Not set'], ['recToggle', 'Not set'], ['recPause', 'Not set'], ['aiToggle', 'Not set']], traySummary: false, stored: null},
-  'Keybinds: one Global keys master (off), five groups, every key unset, nothing stored')
+  'Keybinds: Global keys and Sound keys (both off), six groups, every key unset, nothing stored')
   expect.deepEqual(r.pro, PRO_DEFAULTS, 'pro voice & audio defaults shown; nothing stored')
   expect.deepEqual(r.searchAudit?.missing, [], 'every Settings search anchor resolves in the live DOM')
   expect.deepEqual({...r.searchRun, after: undefined}, {before: r.searchRun.after, after: undefined, expanded: 'true', results: true}, 'settings search shows results and stores nothing')

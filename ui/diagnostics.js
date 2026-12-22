@@ -319,10 +319,12 @@ export function createDiagnostics({request,state,whisperKey,closeOthers,playback
       if(e.code==='Escape') return stopRebind('Cancelled. Still '+ptt.label+'.')
       if(!valid(e.code)) return void (rebinding.status && (rebinding.status.textContent=`${keyName(e.code)} can't be used. Press another key, or Escape to cancel.`))
       if(e.code===whisperCode()) return void (rebinding.status && (rebinding.status.textContent=`${keyName(e.code)} is push-to-whisper. Choose another key.`))
-      const set=hotkeys.whisperSetOn(e.code)
-      if(set) return void (rebinding.status && (rebinding.status.textContent=`${keyName(e.code)} is your whisper key for ${set}. Choose another key.`))
-      const button=rebinding.button
-      ptt.set(e.code); stopRebind(`Push to talk is now ${ptt.label}.`); button.focus()
+      const mine=rebinding, code=e.code
+      void hotkeys.taken(code,'ptt').then(why=>{
+        if(rebinding!==mine) return
+        if(why) return void (mine.status && (mine.status.textContent=`${why} Press another key, or Escape to cancel.`))
+        ptt.set(code); stopRebind(`Push to talk is now ${ptt.label}.`); mine.button.focus()
+      })
       return
     }
     if(menuKey(e)) e.preventDefault()

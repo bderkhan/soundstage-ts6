@@ -1,4 +1,5 @@
 import {overlayPrefs,overlayHotkey} from './prefs.js'
+import {hotkeys,bindFromEvent} from './hotkeys.js'
 // Overlay section of Voice settings, and the overlay's feed. The main
 // process opens the overlay window only while it is enabled and you are
 // connected; this page sends it the voice roster (on speaking edges and
@@ -110,9 +111,14 @@ export function createOverlay({api,$,warn}){
       $('ovHotkeyState').textContent='Use Ctrl, Alt or Super with a letter, digit or F-key. Esc cancels.'
       return
     }
-    rebinding=false
-    $('ovHotkey').setAttribute('aria-pressed','false')
-    void apply({hotkey:accelerator})
+    const bind=bindFromEvent(e)
+    void hotkeys.conflict(bind,{action:'overlay'}).then(taken=>{
+      if(!rebinding) return
+      if(taken) return void ($('ovHotkeyState').textContent=`${hotkeys.conflictText(bind,taken)} Press other keys, or Esc to cancel.`)
+      rebinding=false
+      $('ovHotkey').setAttribute('aria-pressed','false')
+      void apply({hotkey:accelerator})
+    })
   },true)
   $('settings').addEventListener('cancel',e=>{ if(rebinding) e.preventDefault() })
   $('settings').addEventListener('close',()=>{ if(rebinding) stopRebind() })

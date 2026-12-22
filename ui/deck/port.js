@@ -2,11 +2,12 @@
 // docked column) and in the deck window; the preloads differ, not the calls.
 //   createPort({call:(op,arg)=>Promise, listen:fn=>void})
 export function createPort({call,listen}){
-  const state={deck:null,lib:{},live:null,window:{mode:'closed',pinned:false}}
+  // keys: hotkeys.mjs deckView(), {on, state, keys:{<id>:{state,error?}}}
+  const state={deck:null,lib:{},live:null,window:{mode:'closed',pinned:false},keys:null}
   const watchers=new Set()
   function take(value){
     const changed={}
-    for(const key of ['deck','lib','live','window']){
+    for(const key of ['deck','lib','live','window','keys']){
       if(!Object.hasOwn(value,key)) continue
       // A reply to 'state' may arrive after a newer broadcast.
       if(key==='deck' && state.deck && value.deck && value.deck.rev<state.deck.rev) continue
@@ -19,7 +20,10 @@ export function createPort({call,listen}){
   return {
     ready,
     get state(){ return state },
-    // fn(state, {deck?,lib?,live?,window?}); returns an unsubscribe function.
+    // A sound's or square's key now: 'active', 'waiting' (no server yet), 'confirm'
+    // (Wayland: the desktop asks, or is about to), 'refused', 'error', 'off' ...
+    keyState(id){ const k=state.keys, own=k?.keys[/^[0-9a-f]{16}$/.test(id) ? 's'+id.slice(0,14) : id]; return own ?? {state:k?.state ?? 'waiting'} },
+    // fn(state, {deck?,lib?,live?,window?,keys?}); returns an unsubscribe function.
     on(fn){ watchers.add(fn); return ()=>watchers.delete(fn) },
     do:(op,arg={})=>call('do',{...arg,op}),
     press:(pad,down)=>call('press',{pad,down}),
