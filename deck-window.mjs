@@ -16,7 +16,7 @@ import {clamp, createPlacement, findDisplay, matching, writePlaces} from './popo
 
 export const DECK_PAGE=pathToFileURL(join(import.meta.dirname,'ui/deck/deck.html')).href
 // Design's contract, section 2, in CSS px (Electron's window px).
-const BAR=44, PAD=12, STRIP=52, SPARE=8, KEY=96, SMALL=72, FLOOR=56, MIN={cols:3,rows:2}
+const BAR=44, PAD=12, SPARE=8, KEY=96, SMALL=72, FLOOR=56, MIN={cols:3,rows:2}
 // QUIET: a normal double-click stays out of the game. HOLD: held longer, the
 // opening key closes the pop-up when it is let go.
 const QUIET=250, HOLD=350
@@ -56,7 +56,7 @@ export function installDeckWindow({win,userData,deck,isLive,onChange}) {
     !(backend==='wayland' || process.env.XDG_SESSION_TYPE==='wayland' || process.env.WAYLAND_DISPLAY)
   const windows=process.platform==='win32'
 
-  let w=null, kind=null, mode='closed', pinned=false, busy=false, strip=false, theme='', over=false
+  let w=null, kind=null, mode='closed', pinned=false, busy=false, strip=0, theme='', over=false
   let grid={cols:5,rows:3}, size=null, grown=0
   let painted=null, loaded=false, turn=0, crashes=[]
   // Closing after a sound.
@@ -105,7 +105,7 @@ export function installDeckWindow({win,userData,deck,isLive,onChange}) {
 
   // ---------- size and position ----------
   const displayOf=(b=w.getBounds())=>matching(b,screen.getAllDisplays()) ?? screen.getPrimaryDisplay()
-  const stripRoom=(b,area)=>strip && b.y+b.height+STRIP<=area.y+area.height ? STRIP : 0
+  const stripRoom=(b,area)=>b.y+b.height+strip<=area.y+area.height ? strip : 0
   function put(b) {
     target=b; ownUntil=Date.now()+400
     if (!canPlace) return w.setSize(b.width,b.height)
@@ -146,11 +146,12 @@ export function installDeckWindow({win,userData,deck,isLive,onChange}) {
     const spot=spotOn(display) ?? {x:0.5,y:0.5}, f=fit(grid,area)
     lay(display,{x:area.x+spot.x*(area.width-f.width),y:area.y+spot.y*(area.height-f.height)})
   }
-  // One line under the squares: the window grows down for it, and only down,
-  // so no square moves under the pointer. No room below: the page scrolls.
-  function setStrip(on) {
-    if (on===strip) return
-    strip=on
+  // The line under the squares, with its measured height: the window grows down
+  // for it, and only down, so no square moves under the pointer. No room below:
+  // the squares scroll.
+  function setStrip(tall) {
+    if (tall===strip) return
+    strip=tall
     if (!showing() || drag || !size) return
     // X11 reports a new size late: count from where we last put the window.
     const b=glide?.goal ?? (Date.now()<ownUntil ? target : w.getBounds()), base={...b,height:b.height-grown}
@@ -254,7 +255,7 @@ export function installDeckWindow({win,userData,deck,isLive,onChange}) {
       alwaysOnTop:popup && canPlace,skipTaskbar:popup,backgroundColor:SURFACE[theme] ?? DARK,
       webPreferences:{preload:join(import.meta.dirname,'deck-preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false,
         webSecurity:true,webviewTag:false,spellcheck:false,devTools:false}})
-    w=x; kind=next; loaded=false; target=size=drag=null; grown=0
+    w=x; kind=next; loaded=false; target=size=drag=null; grown=strip=0
     const contents=x.webContents
     x.setMenu(null)
     contents.setAudioMuted(true)
@@ -445,7 +446,10 @@ export function installDeckWindow({win,userData,deck,isLive,onChange}) {
         // A menu is open or a key is being set: a sound doesn't close it.
         case 'busy': busy=arg?.on===true; if (busy) closing=false; break
         // The line under the squares came or went.
-        case 'strip': setStrip(arg?.on===true); break
+        case 'strip':
+          if (arg?.on===true && !(arg.height>=24 && arg.height<=400)) return {error:'Unavailable'}
+          setStrip(arg?.on===true ? Math.round(arg.height)+PAD : 0)
+          break
         default: return {error:'Unavailable'}
       }
       return {value:state()}
