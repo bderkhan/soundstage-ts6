@@ -18,6 +18,7 @@
 .sd-win::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 1px var(--oa-edge);pointer-events:none}
 :root:not([data-theme]) .sd-win::after,:root[data-theme=""] .sd-win::after,:root[data-theme=dark] .sd-win::after{box-shadow:inset 0 0 0 1px var(--oa-s4)}
 .sd-window .sd-win{position:absolute;inset:0;border-radius:0}
+.sd-edged .sd-win::after{display:none}
 .sd-win.sd-in{max-width:none}
 .sd-win.sd-in::after{box-shadow:inset 0 0 0 1px var(--oa-rule)}
 .sd-col{display:flex;flex-direction:column}

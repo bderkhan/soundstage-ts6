@@ -266,7 +266,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
   // ---------- squares ----------
   function makeCell(){
     const btn=h('button',{class:'sd-k',tabindex:'-1'}), box=h('div',{role:'gridcell',class:'sd-cell'},btn)
-    const cell={btn,box,col:0,row:0,pad:null,sig:'',msgSig:'',nm:null,chip:null,play:null,img:null,art:null}
+    const cell={btn,box,col:0,row:0,pad:null,sig:'',msgSig:'',nm:null,chip:null,tip:{name:'',more:{}},play:null,img:null,art:null}
     btn.sdCell=cell
     return cell
   }
@@ -288,6 +288,8 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
     o.x=clamp(o.x,0,max.x); o.y=clamp(o.y,0,max.y)
     const cols=stretch ? Math.max(size.cols,stretch.cols) : size.see.cols, rows=stretch ? Math.max(size.rows,stretch.rows) : size.see.rows
     root.classList.toggle('sd-md',k>=72 && k<89); root.classList.toggle('sd-sm',k<72); root.classList.toggle('sd-calm',calm())
+    // Windows 11 draws an edge of its own, and would cut ours at the corners.
+    root.classList.toggle('sd-edged',windowed && !!win.systemEdge)
     root.style.setProperty('--k',k+'px'); root.style.setProperty('--g',g+'px'); grid.style.setProperty('--c',cols)
     resizeGrid(cols,rows)
     rowsOfCells.forEach((r,y)=>{
@@ -317,6 +319,8 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
   let pressed=null      // {pad, cell, pointer?, key?, hold} | {empty:cell, pointer}
   let expected=null     // a press sent and not answered yet: its pad id
   let closing=false     // the pop-up played its one sound
+  let reading=false     // the pop-up stays open while a refusal shows
+  let brief=null        // a whisper square let go at once: its pad id
   const waits=new Map() // pad id -> when it can play again
   function message(cell){
     const pad=cell.pad
@@ -353,7 +357,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
   function paint(cell){
     const {btn,pad}=cell, msg=message(cell), x=cell.col-offset().x, y=cell.row-offset().y
     const cls=['sd-k']
-    let label, sig, build, color='', plate='', isOn=null, disabled=false, tipText='', tipMore={}, play=null
+    let label, sig, build, color='', plate='', isOn=null, disabled=false, tipText='', tipMore={}, tipReason=false, play=null
     if(!pad){
       cls.push('empty')
       if(stretch && (x>=size.cols || y>=size.rows)) cls.push('fresh')
@@ -397,7 +401,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
         if(disabled) cls.push('off')
         if(typeof now?.on==='boolean') isOn=now.on
         label=[name,value,key && `key ${key}`].filter(Boolean).join(', ')
-        tipText=name; tipMore={key,what:now?.why ?? ''}
+        tipText=name; tipMore={key,what:now?.why ?? ''}; tipReason=!!now?.why || disabled
       }
       if(pressed?.pad===pad.id) cls.push('press')
       if(selected?.pad===pad.id) cls.push('sel')
@@ -424,9 +428,31 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
     attr(btn,'aria-pressed',isOn===null ? null : String(isOn)); attr(btn,'aria-disabled',disabled ? 'true' : null)
     attr(btn,'aria-current',cls.includes('sel') ? 'true' : null)
     attr(btn,'aria-haspopup',!pad && !setup ? 'menu' : null)
-    // While it asks for a key, a tooltip would only cover its neighbours.
-    if(pad && recorder?.pad===pad.id) hint(btn,''); else hint(btn,tipText,tipMore)
+    cell.tip={name:tipText,more:tipMore,reason:tipReason}
+    showTip(cell)
   }
+
+  // The tooltip shows on hover. With the keyboard only when the square doesn't
+  // say it all: no nameplate, a name that is cut, or a control's reason. The
+  // attributes are set just before ui/tooltip.js looks (window capture).
+  let hovered=null, focused=null
+  const saysLess=cell=>size.k<72 || cell.tip.reason || cell.btn.classList.contains('says') || (!!cell.nm && cell.nm.firstChild.scrollWidth>cell.nm.firstChild.clientWidth)
+  function showTip(cell){
+    const {name,more}=cell.tip, asking=cell.pad && recorder?.pad===cell.pad.id
+    // While it asks for a key, a tooltip would only cover its neighbours.
+    const on=!asking && (setup || cell===hovered || (cell===focused && saysLess(cell)))
+    hint(cell.btn,on ? name : '',more)
+  }
+  function tipOn(hover,focus){
+    const old=[hovered,focused]
+    hovered=hover; focused=focus
+    for(const cell of new Set([...old,hover,focus])) if(cell) showTip(cell)
+  }
+  const myCell=e=>{ const cell=cellOf(e.target); return cell && view.contains(cell.btn) ? cell : null }
+  listen(window,'pointerover',e=>{ const cell=myCell(e); if(cell!==hovered) tipOn(cell,focused) },true)
+  listen(view,'pointerleave',()=>tipOn(null,focused))
+  listen(window,'focusin',e=>{ const cell=myCell(e); tipOn(hovered,cell?.btn.matches(':focus-visible') ? cell : null) },true)
+  listen(window,'focusout',()=>{ if(focused) tipOn(hovered,null) })
 
   // On air: one linear animation for the bar, and one shared clock for the times.
   let ticking=0
@@ -578,6 +604,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
   }
   // The name is typed in place, for a new tab or an old one.
   function editTab(id){
+    moveOn()
     closeLayers(false)
     editing?.done(true)
     const adding=id===null, old=adding ? 'New tab' : tabs().find(t=>t.id===id)?.name ?? '', node=adding ? null : tabNodes.get(id)
@@ -641,7 +668,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
   const layers=[]
   let told=false
   function busy(){
-    const on=!!(layers.length || recorder || lifted || editing)
+    const on=!!(layers.length || recorder || lifted || editing || reading)
     if(!windowed || on===told) return
     told=on
     void port.window('busy',{on})
@@ -656,6 +683,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
     node.style.setProperty('top',Math.round(clamp(top,edge,Math.max(edge,innerHeight-tall-edge)))+'px')
   }
   function openLayer(node,where,sub=false){
+    moveOn()
     const back=document.activeElement
     if(!sub) closeLayers(false)
     node.popover='manual'; root.append(node); node.showPopover()
@@ -804,6 +832,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
   // ---------- edits ----------
   // words: what the strip says afterwards, with Undo. spoke: for screen readers.
   async function edit(op,arg,{words='',spoke=''}={}){
+    moveOn()
     const r=await port.do(op,arg).catch(()=>({error:'Something went wrong. Try again.'}))
     if(destroyed) return r
     if(r?.value?.here?.length) alreadyHere(r.value.here[0])
@@ -876,6 +905,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
   let stripTall=0, stripRoom=0, roomTimer=0        // its height as main has it, and the room it takes here
   function note(next){
     shown=next
+    stopReading()
     stop(noteTimer)
     if(setup){
       // The page takes it down after the same time. From then on it is not
@@ -892,6 +922,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
     paintStrip()
   }
   function clearNote(){
+    stopReading()
     stop(noteTimer)
     if(!shown) return
     shown=null
@@ -958,7 +989,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
   }
   function answered(pad,r){
     if(destroyed || !r) return
-    if(r.error) return void trouble(r)
+    if(r.error) return refusal(pad,r.error)
     if(r.refused==='cooldown'){
       waits.set(pad.id,Date.now()+(r.retryInMs || 1000))
       const count=()=>{
@@ -969,24 +1000,34 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
       count(); say(waitWords(pad))
     }
     if(r.refused==='missing'){ const cell=cellOfPad(pad.id); if(cell) missingMenu(pad,cell.btn) }
-    if(r.refused==='disabled') why(pad,r.why)
+    if(r.why || r.refused==='disabled') refusal(pad,r.why)
   }
-  const why=(pad,words=stateOf(pad)?.why)=>{ if(words) note({icon:'circle-alert',words}) }
+  // Pressed and then refused: say why. A pop-up that was about to close stays
+  // open for it; one that has closed stays closed, and the app says it.
+  function refusal(pad,words=stateOf(pad)?.why){
+    if(brief===pad.id){ brief=null; repaint(pad.id) }
+    if(!words || (windowed && win.mode==='closed')) return
+    note({icon:'circle-alert',words})
+    if(popup()){ reading=true; closing=false; busy() }
+  }
+  const stopReading=()=>{ if(reading){ reading=false; busy() } }
   // A click, Enter or Space on a square, or on an empty one.
   function use(pad,cell,clicked=false){
     if(!pad) return setup ? choose({cell:cellArg(cell)}) : emptyMenu(cell,cell.btn)
     if(pad.kind==='sound' && lib[pad.sound]?.missing) return missingMenu(pad,cell.btn)
     if(setup) return choose({pad:pad.id},clicked ? {by:'click'} : {})
     if(pad.kind==='sound') return pressSound(pad)
-    if(stateOf(pad)?.disabled) return why(pad)
+    if(stateOf(pad)?.disabled) return refusal(pad)
     void sent(pad.id,true).then(r=>answered(pad,r))
     void sent(pad.id,false)
   }
   // Push-to-whisper squares are down for exactly as long as the press lasts.
   function begin(cell,how){
     const pad=cell.pad
-    release()
-    pressed={pad:pad.id,cell,hold:!setup && holds(pad) && !stateOf(pad)?.disabled,...how}
+    moveOn(); release()
+    // The next press is one like any other again.
+    stopReading(); brief=null
+    pressed={pad:pad.id,cell,since:performance.now(),hold:!setup && holds(pad) && !stateOf(pad)?.disabled,...how}
     if(pressed.hold) void sent(pad.id,true).then(r=>answered(pad,r))
     repaint(pad.id)
   }
@@ -1037,7 +1078,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
   listen(window,'blur',e=>{ if(e.target!==window) return; release(); if(recorder?.phase==='listen') stopRecording(); closeLayers(false) })
   listen(document,'visibilitychange',()=>{ if(document.hidden) release(); moves() })
   // Screen readers click without a pointer or a key.
-  listen(view,'click',e=>{ const cell=cellOf(e.target); if(cell && e.detail===0 && !recorder) use(cell.pad,cell) })
+  listen(view,'click',e=>{ const cell=cellOf(e.target); if(cell && e.detail===0){ moveOn(); if(!recorder) use(cell.pad,cell) } })
   listen(view,'dragstart',e=>e.preventDefault())
   listen(root,'contextmenu',e=>{
     const node=e.target.closest?.('.sd-tab'), cell=cellOf(e.target), menuOpen=e.target.closest?.('.sd-menu')
@@ -1060,6 +1101,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
 
   // ---------- setting a key, on the square ----------
   function record(pad){
+    moveOn()
     // Controls that already have a key in Keybinds keep it there.
     if(pad.kind==='action' && !pad.args) return void port.open('keybinds',{pad:pad.id}).then(trouble)
     stopRecording()
@@ -1073,8 +1115,8 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
     const was=recorder
     if(!was) return
     recorder=null
-    stop(was.timer)
-    void port.recording(false); busy()
+    if(was.phase!=='confirm') void port.recording(false)
+    busy()
     repaint(was.pad)
   }
   async function take(bind,move=false){
@@ -1088,13 +1130,42 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
     const r=await port.do('key',{...who,bind,...(move ? {take:true} : {})}).catch(()=>({error:'Something went wrong. Try again.'}))
     if(recorder!==now) return
     if(r?.conflict) return taken(now,pad,bind,r.conflict)
-    if(!r?.error && win.wayland){
-      now.phase='confirm'; now.words='Confirm on your desktop'; void port.recording(false); repaint(now.pad)
-      now.timer=after(NOTE_MS,stopRecording)
-    }else stopRecording()
-    if(r?.error) trouble(r)
-    else if(!move && typingNote(bind)) note({icon:'triangle-alert',words:typingNote(bind)})
-    else undoable(`${key} now plays ${name}.${r?.value?.first ? ' Sound keys are now on.' : ''}`,r)
+    if(r?.error){ stopRecording(); return void trouble(r) }
+    const id=pad.sound ?? pad.id, got={pad:pad.id,bind,key,name,typed:!move && typingNote(bind),first:!!r?.value?.first,r}
+    if(!deck.soundKeys || !win.wayland){ stopRecording(); return keySet(id,got,deck.soundKeys ? 'active' : 'off') }
+    // Wayland: the desktop asks the person, and it can take its time.
+    now.phase='confirm'; now.words='Confirm on your desktop'
+    void port.recording(false); repaint(now.pad)
+    asked.set(id,got)
+    keyAnswers()
+  }
+  // Keys the desktop hasn't answered about: sound or square id -> what was set.
+  // The square stops saying so when the person moves on; the answer still shows.
+  const asked=new Map()
+  const moveOn=()=>{ if(recorder?.phase==='confirm') stopRecording() }
+  function keyAnswers(){
+    for(const [id,got] of asked){
+      const pad=anyPad(got.pad), changed=!pad || JSON.stringify(keyOf(pad))!==JSON.stringify(got.bind)
+      const {state,error}=port.keyState(id)
+      // Paused: a recorder is open. Waiting while connected: about to be bound.
+      if(!changed && (state==='confirm' || state==='paused' || (state==='waiting' && live?.connected))) continue
+      asked.delete(id)
+      if(recorder?.pad===got.pad) moveOn()
+      if(!changed) keySet(id,got,state,error)
+    }
+  }
+  function keySet(id,{key,name,typed,first,r,...got},state,error){
+    // Undo only while setting the key is still the last change.
+    const offer=words=>{ if(r?.value?.rev===deck.rev && !r.value.same) undoable(words,r); else note({icon:'info',info:true,words}) }
+    if(state==='active'){ if(typed) note({icon:'triangle-alert',words:typed}); else offer(`${key} now plays ${name}.${first ? ' Sound keys are now on.' : ''}`) }
+    else if(state==='waiting') offer(`${key} is saved for ${name}. It works once you’re in a server.`)
+    else if(state==='off') note({icon:'triangle-alert',words:`${key} is saved. Sound keys are off.`,button:'Turn on',run:()=>void port.do('soundKeys',{on:true}).then(on=>{
+      if(trouble(on)?.error || destroyed) return
+      if(!win.wayland) return keySet(id,{key,name,typed,first},'active')
+      clearNote(); asked.set(id,{key,name,typed,first,...got}); keyAnswers()
+    })})
+    else if(state==='refused') note({icon:'triangle-alert',words:`Your desktop didn’t accept ${key}.`,button:'Try again',run(){ const pad=anyPad(got.pad); if(pad){ clearNote(); record(pad); void take(got.bind) } }})
+    else note({icon:'circle-alert',words:error || port.state.keys?.error || `${key} doesn’t work right now.`})
   }
   // The key belongs to something else: say who has it, then offer a way on.
   function taken(now,pad,bind,held){
@@ -1138,6 +1209,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
   // ---------- keyboard ----------
   listen(window,'pointerdown',e=>{
     dismissed=skip=null
+    if(root.contains(e.target)) moveOn()
     if(!layers.length || layers.some(l=>l.node.contains(e.target))) return
     // A press on the button that opened it only closes it.
     const opener=layers[0].where
@@ -1147,7 +1219,11 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
   },true)
   listen(window,'keydown',e=>{
     const layer=layers.at(-1)
-    if(!layer) return
+    if(!layer){
+      // The wait for the desktop's answer ends; the key stays set.
+      if(e.key==='Escape' && recorder?.phase==='confirm' && root.contains(document.activeElement)){ e.preventDefault(); e.stopImmediatePropagation(); moveOn() }
+      return
+    }
     if(e.key==='Escape'){ e.preventDefault(); e.stopImmediatePropagation(); closeLayer() }
     else if(layer.node.getAttribute('role')==='menu') menuKey(e,layer)
     else if(e.key==='Tab'){
@@ -1187,7 +1263,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
     return false
   }
   listen(root,'keydown',e=>{
-    if(!deck || e.defaultPrevented || layers.length || recorder) return
+    if(!deck || e.defaultPrevented || layers.length || (recorder && recorder.phase!=='confirm')) return
     const focused=document.activeElement, cell=cellOf(focused), node=focused?.closest?.('.sd-tab'), step=STEPS[e.key]
     const sideways=['ArrowLeft','ArrowRight','Home','End'].includes(e.key)
     let done=true
@@ -1462,9 +1538,10 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
       if(pressed?.hold && !anyPad(pressed.pad)) release()
     }
     if(changed.live) hear()
+    if(asked.size && (changed.keys || changed.live || changed.deck)) keyAnswers()
     if(changed.window){
       closing=false
-      if(windowed && win.mode==='closed'){ closeLayers(false); release(); stopRecording() }
+      if(windowed && win.mode==='closed'){ closeLayers(false); release(); stopRecording(); stopReading(); asked.clear() }
     }
     if(windowed && changed.window && !!win.sizing!==!!stretch) windowResized(); else draw()
     if(changed.deck) retarget()
@@ -1497,7 +1574,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnot
       destroyed=true
       for(const fn of off) fn()
       for(const t of later) clearTimeout(t)
-      root.classList.remove('sd-root','sd-'+host,'sd-md','sd-sm','sd-calm')
+      root.classList.remove('sd-root','sd-'+host,'sd-md','sd-sm','sd-calm','sd-edged')
       root.replaceChildren()
     },
   }
