@@ -473,7 +473,7 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
   //   swapping what worked until now, while the new session takes over
   //   before   set up before alpha.13, which didn't keep the actions' ids
   let wanted = [], session = null, binding = null, opening = null, batch = null, cleanup = false, asking = null, asker = null, closing = 0, swapping = null
-  let known = new Set(), refused = new Set(), before = false, configured = false, setupAsked = false, actionsRefused = '', leaveOut = false
+  let known = new Set(), refused = new Set(), before = false, configured = false, setupAsked = false, actionsRefused = ''
   let question = false, forget = false
   const later = new Set()
   const isNew = w => !known.has(w.pid) && !(w.own && before)
@@ -482,13 +482,12 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
   // any names (wlroots) tells us nothing.
   const names = answer => Object.values(answer).some(Boolean) || /(?:^|:)KDE(?::|$)/i.test(process.env.XDG_CURRENT_DESKTOP ?? '')
   const keyless = pid => bound && !!session?.has(pid) && !triggers[pid] && names(triggers)
-  const lacksKey = w => w.own && !!w.trigger && keyless(w.pid)
   const actionsWanted = keys => Object.values(keys).some(k => k.own) || DESKTOP.some(a => desktopWanted[a])
   const pidOf = (id, bind) => [id, ...bind.mods, bind.code].join('-')
   const signature = list => list.map(w => w.pid).sort().join(' ')
   function portalList(keys) {
     const list = []
-    if (actionsWanted(keys) && (config.portalSetup || setupAsked) && !actionsRefused && !leaveOut) {
+    if (actionsWanted(keys) && (config.portalSetup || setupAsked) && !actionsRefused) {
       for (const id of config.global ? PORTAL_IDS : DESKTOP.filter(a => desktopWanted[a])) {
         const bind = keys[id]?.bind ?? (DESKTOP.includes(id) ? acceleratorBind(desktopWanted[id]) : null)
         list.push({pid: id, id, own: true, description: `Soundstage: ${nameOf(id)}`, trigger: bind ? portalTrigger(bind.code, bind.mods) : ''})
@@ -699,16 +698,15 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
     await settled()
     // KDE asks about a refused key again only after a session without it. If
     // the one that asked is still open, that session has to come first.
-    // The actions too, when one with a key set was left without.
-    const actions = !pid && wanted.some(lacksKey)
-    if (session && (actions || [...refused].some(r => session.has(r)))) {
+    // An action without a key isn't asked about here: that takes a question
+    // about all of them, push to talk too. The desktop's settings can give it one.
+    if (session && [...refused].some(r => session.has(r))) {
       clearTimeout(batch?.timer); batch = null
-      cleanup = true; leaveOut = actions
+      cleanup = true
       await closePortal()
       sync()
       if (!portal) void openPortal()
       await opening
-      leaveOut = false
     }
     if (pid) { refused.delete(pid); later.delete(pid) }
     else { refused.clear(); later.clear() }
@@ -808,7 +806,7 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
     },
     state(action) {
       if (!desktopWanted[action]) return null
-      if (keyless(action)) return {state: 'error', error: 'Your desktop has no key for this. Try again under Keybinds.'}
+      if (keyless(action)) return {state: 'error', error: 'Your desktop has no key for this. Set one in its shortcut settings.'}
       if (portalState === 'open' && bound && session?.has(action)) return {state: 'active', error: ''}
       if (portalState === 'error') return {state: 'error', error: portalError}
       if (needsSetup) return {state: 'error', error: 'Confirm Soundstage’s shortcuts in your desktop’s dialog: turn Global hotkeys off and on again to show it.'}

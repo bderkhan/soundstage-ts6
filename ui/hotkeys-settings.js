@@ -258,6 +258,8 @@ export function mountKeybinds({whisperKey=()=>null,desktop=null,port=createPort(
       if(view.state==='error') return line(r.msg,'err',view.error)
       return line(r.msg,'hint',STATE_TEXT[view.state] ?? '')
     }
+    // One left out: asking again would ask about every key, push to talk too.
+    if(view.state==='refused' && masterOn() && !s.portal?.needsSetup) return line(r.msg,'err','Your desktop has no key for this. Set one in its shortcut settings.')
     if(view.state==='refused') return line(r.msg,'err',`Your desktop didn’t accept ${labelOf(r)}.`,[['Try again',()=>void hotkeys.retry()]])
     if(view.state==='error') return line(r.msg,'err',errorText(view))
     if(view.state==='active') return line(r.msg,'ok','Active'+(view.note?'. '+view.note:'.'))
@@ -274,7 +276,7 @@ export function mountKeybinds({whisperKey=()=>null,desktop=null,port=createPort(
     if(!on || !prefs().global) return ['hint','Works while Soundstage has focus. Turn on Global keys to use it in games.']
     if(!view) return ['hint','']
     // Wayland: the desktop asked for its keys before this set existed.
-    if(status()?.wayland && bind.type==='key' && view.state==='active' && !view.trigger) return ['hint',`Works while Soundstage has focus. For other apps, give “Whisper set ${r.action.slice(2)}” a key in your desktop’s shortcut settings.`]
+    if(status()?.wayland && bind.type==='key' && (view.state==='refused' || view.state==='active' && !view.trigger)) return ['hint',`Works while Soundstage has focus. For other apps, give “Whisper set ${r.action.slice(2)}” a key in your desktop’s shortcut settings.`]
     if(view.state==='error') return ['err',`Works only while Soundstage has focus. ${errorText(view)}`]
     if(view.state==='active') return ['ok','Active'+(view.note?'. '+view.note:'.')]
     return ['hint',STATE_TEXT[view.state] ?? '']
