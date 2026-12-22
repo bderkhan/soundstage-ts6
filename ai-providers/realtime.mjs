@@ -103,6 +103,12 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
   // autoTurns: the silence keeper and how much speech the last turn held.
   let keeper = null, keepUntil = 0, turnSamples = 0
   const stopKeeper = () => { clearInterval(keeper); keeper = null }
+  // awaiting: a turn asked for an answer that hasn't started (the runtime
+  // must not hang up or rotate then). reasked: 0 | 1 a re-ask is out | 2 one
+  // reply came after it; a second one before anyone talks again is the slow
+  // original AND the re-ask both answering: it is muted.
+  let awaiting = false, reasked = 0
+  const userTurn = () => { reasked = 0 }
   const carry = frames()
   const tags = [], items = new Map()
   // spicy-live-2 sends a reply's audio BEFORE its response.created, and with
@@ -122,7 +128,9 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
     clearTimeout(stall)
     if (responding || pending) stall = setTimeout(() => { if (closed) return; end('failed'); onEvent('error', new ProviderError(t.provider, 'down').message) }, STALL_MS)
   }
-  const begin = () => { if (!responding) { responding = true; pending = false; transcript = ''; spoke = false; carry.reset(); clearTimeout(unanswered); stopKeeper() } alive() }
+  const begin = () => { if (!responding) { responding = true; pending = false; transcript = ''; spoke = false; carry.reset(); clearTimeout(unanswered); stopKeeper(); awaiting = false; if (reasked === 1) reasked = 2 } alive() }
+  // A new reply that would be the second answer to one re-asked question.
+  const duplicate = () => { if (responding || reasked !== 2) return false; muted = true; reasked = 0; return true }
   // The reply is over: what was handed up is played out whatever the server calls it.
   const end = status => {
     responding = false; pending = false
@@ -201,13 +209,15 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
       case 'response.created':
         if (stale && !stale.created) { stale.created = true; break }
         if (stale) settled()
+        duplicate()
         if (!muted) { created = true; begin() }
         break
-      case 'input_audio_buffer.speech_started': muted = false; break
+      case 'input_audio_buffer.speech_started': muted = false; userTurn(); break
       // The server ended the turn: the silence keeper's job is done.
       case 'input_audio_buffer.speech_stopped': stopKeeper(); break
       case 'response.output_item.added': if (typeof event.item?.id === 'string' && !dropped()) { itemId = event.item.id; itemSeconds = 0 } break
       case 'response.output_audio.delta': case 'response.audio.delta':
+        duplicate()
         if (!dropped() && typeof event.delta === 'string') { begin(); play(carry.base64(event.delta)) }
         break
       // One audio part is over: the next starts on a whole sample.
@@ -222,6 +232,7 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
       case 'input_audio_buffer.committed':
         muted = false
         stopKeeper()
+        userTurn()
         // Which committed turn became which item (for its transcript below).
         if (typeof event.item_id === 'string' && tags.length) items.set(event.item_id, tags.shift())
         break
@@ -333,6 +344,7 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
     unanswered = setTimeout(() => {
       if (closed) return
       if (responding || pending) return arm(stage, 2000, speechMs)
+      if (stage === 2) awaiting = false
       onEvent('unanswered', {stage, speechMs})
       if (stage === 1) arm(2, SILENT_MS - NUDGE_MS, speechMs)
     }, ms)
@@ -351,6 +363,8 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
     maxSeconds: desc.maxSeconds ?? null,
     get speaking() { return responding },
     get busy() { return responding || pending },
+    // A question is waiting for its answer (server turns only).
+    get awaiting() { return awaiting },
     append(int16) {
       if (!int16.length) return
       inSamples += int16.length; turnSamples += int16.length
@@ -367,6 +381,7 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
           const speechMs = Math.round(turnSamples * 1000 / desc.rateIn)
           turnSamples = 0
           tail()
+          awaiting = true
           arm(1, NUDGE_MS, speechMs)
         }
         return
@@ -385,6 +400,7 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
       if (!desc.autoTurns || closed || typeof text !== 'string' || !text.trim()) return false
       muted = false
       send({type: 'conversation.item.create', item: {type: 'message', role: 'user', content: [{type: 'input_text', text: speaker ? `${speaker}: ${text}` : text}]}})
+      reasked = 1; awaiting = true
       return true
     },
     ask(text, {speaker, group = false} = {}) {

@@ -931,6 +931,7 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
   function bargeIn(inst, byVoice, byStopWord = false) {
     const busy = inst.adapter?.busy
     if (!speakingNow(inst) && !busy) return false
+    inst.cutAt = lineSeq
     const now = performance.now()
     const unplayed = Math.max(0, (inst.localUntil ?? 0) - now)
     const played = Math.max(0, ((inst.companion?.framesSent ?? inst.localFrames ?? 0) - (inst.replyStartFrames ?? 0)) * 20 - unplayed)
@@ -1037,7 +1038,7 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
     inst.sleepTimer = setTimeout(() => {
       const again = sleepAfter(inst)
       if (again === null || inst.left || !inst.adapter) return
-      if (speakingNow(inst) || inst.adapter.busy || inst.floor) return scheduleSleep(inst)
+      if (speakingNow(inst) || inst.adapter.busy || inst.adapter.awaiting || inst.floor) return scheduleSleep(inst)
       if (inst.agent.triggers.open && Date.now() - (inst.lastVoiceAt ?? 0) < again) return scheduleSleep(inst)
       closeVoice(inst)
       inst.asleep = true
@@ -1174,13 +1175,15 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
   function lastQuestion(inst) {
     for (let i = inst.lines.length - 1; i >= 0; i--) {
       const l = inst.lines[i]
-      if (l.who === 'agent') return null
+      // A reply the user cut off answered nothing, but they chose to move on.
+      if (l.who === 'agent' || l.line <= (inst.cutAt ?? 0)) return null
       if (l.final && !l.private && !l.screened && l.text.trim().split(/\s+/).length >= 2) return l
     }
     return null
   }
   async function unanswered(inst, adapter, {stage, speechMs = 0} = {}) {
-    if (inst.adapter !== adapter || inst.paused || inst.left || inst.rotating || !expectsAnswer(inst) || speakingNow(inst)) return
+    // Never over someone who is talking: their own turn re-arms the stages.
+    if (inst.adapter !== adapter || inst.paused || inst.left || inst.rotating || !expectsAnswer(inst) || speakingNow(inst) || inst.floor) return
     const q = lastQuestion(inst)
     if (stage === 1) {
       if (q && !q.reasked && adapter.reask?.(q.text, q.who)) q.reasked = true
@@ -1203,8 +1206,14 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
       return transient(error?.kind) ? void reconnect(inst, 'unanswered') : void stopFor(inst, error)
     }
     inst.rotating = false
+    // The old call answered after all while the new one opened: let that
+    // count (no notice, no second ask) and end its cut reply cleanly.
+    // (agentAudio resets silentRecoveries: an answer came and maybe ended.)
+    const late = adapter.busy || inst.outActive || inst.silentRecoveries === 0
     if (inst.adapter !== adapter) { try { adapter.close() } catch {} }
+    if (inst.outActive) inst.audio?.finish()
     if (inst.left || inst.paused || !inst.adapter) return
+    if (late) { inst.silentRecoveries = 0; if (!speakingNow(inst)) status(inst, inst.floor ? 'listening' : 'live'); return }
     notice(inst, 'unanswered', {who: q ? q.who : null})
     if (!speakingNow(inst)) status(inst, inst.floor ? 'listening' : 'live')
     if (q) { q.reasked = true; inst.adapter.reask?.(q.text, q.who) }
@@ -1220,7 +1229,7 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
     const tick = () => {
       if (inst.adapter !== adapter || inst.left || inst.paused) return
       const left = end - Date.now()
-      if (left > ROTATE_FORCE && (speakingNow(inst) || adapter.busy || inst.floor)) { inst.rotateTimer = setTimeout(tick, 1000); return }
+      if (left > ROTATE_FORCE && (speakingNow(inst) || adapter.busy || adapter.awaiting || inst.floor)) { inst.rotateTimer = setTimeout(tick, 1000); return }
       void rotate(inst, adapter)
     }
     inst.rotateTimer = setTimeout(tick, Math.max(1000, adapter.maxSeconds * 1000 - ROTATE_LEAD))
