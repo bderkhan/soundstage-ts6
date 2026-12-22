@@ -556,7 +556,7 @@ async function openWindow() {
     onPress:action=>{ if (action==='aiToggle') void aiRuntime?.toggleAll(); else if (action==='recToggle') recording?.pressed() }}) // [lane-ai] "Pause/Play my AI agents"
   provide('hotkeys',hotkeys.handle)
   const deckArt=installDeckArt({win,userData:app.getPath('userData'),remake:arg=>deckHub.ask('remake',arg,60000)})
-  deckWindow=installDeckWindow({win,userData:app.getPath('userData'),deck:deckStore,isLive:()=>!!active?.live,onChange:()=>deckHub?.windowChanged()})
+  deckWindow=installDeckWindow({win,userData:app.getPath('userData'),deck:deckStore,isLive:()=>!!active?.live,onChange:()=>deckHub?.windowChanged(),onRelease:()=>deckHub?.windowReleased()})
   deckHub=installDeckHub({win,store:deckStore,soundboard,art:deckArt,deckWindow,hotkeys:()=>hotkeys,recordPressed:()=>recording?.pressed(),wayland:waylandSession()})
   provide('deck',deckHub.handle)
   win.on('closed',()=>deckWindow.close())

@@ -51,7 +51,7 @@ const near=(a,b)=>['x','y','width','height'].every(n=>Math.abs(a[n]-b[n])<=2)
 const unit=n=>Math.min(1,Math.max(0,n))
 const share=(at,free)=>free>0 ? Math.round(unit(at/free)*1e4)/1e4 : 0.5
 
-export function installDeckWindow({win,userData,deck,isLive,onChange}) {
+export function installDeckWindow({win,userData,deck,isLive,onChange,onRelease=()=>{}}) {
   // A Wayland compositor places and stacks windows itself.
   const backend=app.commandLine.getSwitchValue('ozone-platform')
   const canPlace=process.platform!=='linux' || backend==='x11' ||
@@ -321,15 +321,17 @@ export function installDeckWindow({win,userData,deck,isLive,onChange}) {
       for (const name of ['will-resize','will-move']) x.on(name,()=>{ gripped=true })
       for (const name of ['resized','moved']) x.on(name,()=>{ gripped=false; if (drag) settle() })
     }
+    // Main tells the hub itself, so a hung page can't keep a whisper open.
+    const up=()=>{ if (!down.size) onRelease(); left() }
     x.on('focus',()=>{ if (Date.now()>=doubtUntil) front=true })
-    x.on('blur',()=>{ front=false; down.clear(); left() })
+    x.on('blur',()=>{ front=false; down.clear(); up() })
     contents.on('before-input-event',(_e,input)=>{
       if (input.type==='keyDown') down.add(input.code)
-      else if (input.type==='keyUp') { down.delete(input.code); left() }
+      else if (input.type==='keyUp') { down.delete(input.code); up() }
     })
     contents.on('before-mouse-event',(_e,mouse)=>{
       if (mouse.type==='mouseDown') { front=true; down.add('mouse-'+mouse.button); pressedAt=Date.now() }
-      else if (mouse.type==='mouseUp') { down.delete('mouse-'+mouse.button); left() }
+      else if (mouse.type==='mouseUp') { down.delete('mouse-'+mouse.button); up() }
       else if (drag && !gripped && /^mouse(Move|Enter)$/.test(mouse.type) && !mouse.modifiers?.some(m=>/button/i.test(m))) {
         clearTimeout(restTimer)
         restTimer=setTimeout(settle,60)

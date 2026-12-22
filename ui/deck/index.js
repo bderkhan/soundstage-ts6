@@ -20,6 +20,7 @@ export function mountDeck({api,actions,open}){
     level:levels=>actions.level(levels),
     analyse:({sounds})=>actions.analyse(sounds),
     remake:arg=>remake(arg),
+    release:()=>{ actions.release(); return {value:true} },
     open:arg=>{ open(arg); return {value:true} },
   }
   api.deckEvents(async value=>{

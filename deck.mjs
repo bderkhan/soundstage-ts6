@@ -1,4 +1,5 @@
 import {randomBytes} from 'node:crypto'
+import {readdir} from 'node:fs/promises'
 import {join} from 'node:path'
 import {bindLabel, cleanBind} from './hotkeys.mjs'
 import {COLORS, categoryName as tabName, jsonBytes, readJson, setAside, writeSafe} from './soundboard.mjs'
@@ -159,7 +160,7 @@ export function installDeck({userData,soundboard}) {
   const root=join(userData,'soundboard'), file=join(root,'deck.json')
   const listeners=new Set()
   // names: the library's sounds, id -> name. last: the change undo takes back.
-  let deck=null, opening=null, names=new Map(), last=null, relink=false
+  let deck=null, opening=null, names=new Map(), last=null, relink=false, aside=false
   let queue=Promise.resolve()
   const serial=job=>{ const next=queue.then(job,job); queue=next.catch(()=>{}); return next }
   function emit() { for (const fn of [...listeners]) { try { fn(deck) } catch (err) { console.error('Deck',err?.message) } } }
@@ -170,7 +171,7 @@ export function installDeck({userData,soundboard}) {
     const found=await readJson(file), read=found.data ? deckOf(found.data) : null
     let next=read?.deck ?? emptyDeck(), changed=false
     // Unusable parts are dropped, but the file they were in is kept.
-    if (read?.lost) await setAside(file,{keep:true})
+    if (read?.lost) { await setAside(file,{keep:true}); changed=true }
     if (!read && !found.missing) {
       await setAside(file)
       layOut(next,clips,categories)
@@ -182,6 +183,8 @@ export function installDeck({userData,soundboard}) {
     colour(next,clips)
     if (changed) { next.rev++; await writeSafe(root,'deck.json',jsonBytes(next)) }
     deck=next
+    const month=Date.now()-30*86400000
+    aside=(await readdir(root).catch(()=>[])).some(n=>Number(/^deck\.unreadable-(\d+)\.json$/.exec(n)?.[1])>month)
     // The keys are known from here on.
     if (!found.missing) queueMicrotask(emit)
   }
@@ -448,9 +451,11 @@ export function installDeck({userData,soundboard}) {
   function migrate({global=false,binds={}}={}) {
     return serial(async()=>{
       await load()
-      const {clips,categories,old}=await soundboard.sounds(), byId=new Map(clips.map(c=>[c.id,c]))
+      const {clips,categories,old,oldLocked}=await soundboard.sounds(), byId=new Map(clips.map(c=>[c.id,c]))
       const before=old.map(id=>byId.get(id)).filter(Boolean)
       if (!before.length || (deck.migrated && !relink)) return {value:false}
+      // Its names, tabs and slots can't be read now: move it at a later start.
+      if (oldLocked) return {value:false}
       const d=structuredClone(deck), onDeck=new Set(allPads(d).map(x=>x.pad.sound))
       const again=relink, todo=again ? [] : before.filter(c=>!onDeck.has(c.id))
       relink=false
@@ -509,8 +514,11 @@ export function installDeck({userData,soundboard}) {
       const pad=padOf(deck,id)?.pad
       return !pad ? null : pad.kind==='sound' ? {sound:pad.sound} : {pad:{id:pad.id,action:pad.action,args:pad.args}}
     },
-    // Pictures in use, for deck-art.mjs sweep(), and those undo would bring back.
+    // Pictures in use, for deck-art.mjs sweep(), and those undo would bring
+    // back. null: a deck that couldn't be read was set aside in the last month
+    // and may name more; nothing is swept meanwhile.
     refs() {
+      if (aside) return null
       const used=[deck,last?.before].flatMap(d=>Object.values(d?.sounds ?? {})).filter(s=>s.art?.kind==='file').map(s=>s.art.ref)
       return [...new Set(used)]
     },
