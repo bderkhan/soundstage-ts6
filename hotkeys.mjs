@@ -1,5 +1,6 @@
-import {powerMonitor, utilityProcess} from 'electron'
+import {globalShortcut, powerMonitor, utilityProcess} from 'electron'
 import {join} from 'node:path'
+import {loadNative} from './native.mjs'
 import {createPortalShortcuts, portalTrigger} from './portal-shortcuts.mjs'
 
 // Global keys: push to talk / whisper while another app has focus, keyboard
@@ -150,6 +151,23 @@ export const waylandSession = (env = process.env, platform = process.platform) =
 // messages received from workers, portal sessions opened and open now.
 const totals = {workersStarted: 0, workers: 0, workerMessages: 0, workerErrors: 0, portalSessions: 0, portalOpen: 0, delivered: 0}
 export const activity = () => ({...totals})
+
+// Windows lets only the app in use put a window in front of another app's.
+// The hook just listens, so the deck's opening key doesn't count as use; a
+// registered hotkey does. comeForward(fn) registers a spare F-key for a moment
+// and has the worker press it. fn(true) then runs inside the hotkey's handler,
+// where showing and focusing a window works. fn(false): not possible, or not
+// yet; fn(true) may still follow. Elsewhere fn(true) runs at once.
+const SPARE = [24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13].map(n => 'F' + n)
+const SPARE_MS = 150, SPARE_LATE_MS = 1000
+// A hotkey needs the exact modifiers, and those of the opening key may still be down.
+const ANY_MODS = Array.from({length: 16}, (_, i) => ['Control', 'Alt', 'Shift', 'Super'].filter((_, bit) => i & 1 << bit))
+let bySpareKey = null
+export function comeForward(fn) {
+  if (process.platform !== 'win32') fn(true)
+  else if (bySpareKey) bySpareKey(fn)
+  else fn(false)
+}
 
 // deck: {keys():{on, open, keys}, press(id, down, forced), find?(id)} for the
 // Sound Deck (deck-hub.mjs): keys on sounds and squares, and the key that
@@ -389,6 +407,49 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
     try { proc.postMessage({op: 'stop'}) } catch { /* already gone */ }
     proc.kill()
   }
+
+  // ---------- coming forward on Windows (comeForward) ----------
+  let coming = null
+  const usedCodes = () => {
+    const d = deckKeys()
+    return new Set([...Object.values(config.binds), d.open, ...d.list.map(k => k.bind)].map(b => b?.code).concat(config.app.ptt, config.app.ptw))
+  }
+  function spareKey(fn) {
+    if (coming) { coming.fns.push(fn); if (coming.late) fn(false); return }
+    const proc = worker
+    if (!proc || !workerReady) return fn(false)
+    // Never a key someone set here, so our own hook drops it like any other
+    // unbound key; one that another app holds can't be registered.
+    const used = usedCodes(), me = {fns: [fn], late: false}
+    let accelerators = []
+    const release = () => { for (const a of accelerators) globalShortcut.unregister(a); accelerators = [] }
+    const run = ok => { for (const f of [...me.fns]) { try { f(ok) } catch (err) { console.error('Coming forward', err?.message) } } }
+    const post = down => { try { proc.postMessage({op: 'spare', code: KEYCODES[key], down}) } catch { /* the worker ended */ } }
+    const end = () => { clearTimeout(me.timer); if (coming === me) coming = null; post(false); setImmediate(release) }
+    const pressed = () => { if (coming !== me) return; coming = null; run(true); end() }
+    const key = SPARE.find(k => {
+      if (used.has(k)) return false
+      const all = ANY_MODS.every(mods => {
+        const a = [...mods, k].join('+')
+        try { return globalShortcut.register(a, pressed) && accelerators.push(a) } catch { return false }
+      })
+      if (!all) release()
+      return all
+    })
+    if (!key) return fn(false)
+    coming = me
+    me.timer = setTimeout(() => { me.late = true; pressHere(KEYCODES[key]); run(false); if (coming === me) me.timer = setTimeout(end, SPARE_LATE_MS) }, SPARE_MS)
+    // Let go only after the window is in front, so the release doesn't reach the game.
+    post(true)
+  }
+  // Some games switch registered hotkeys off while they are in front
+  // (RIDEV_NOHOTKEYS). The app then sends the key itself: Windows also lets the
+  // process that made the last input come forward.
+  function pressHere(code) {
+    const {module} = loadNative('uiohook')
+    try { module?.keyTap(code, 0) } catch { /* stays behind */ }
+  }
+  bySpareKey = spareKey
 
   // ---------- Wayland portal ----------
   // One session binds once, so a new set of keys needs a new session, and the
@@ -721,7 +782,7 @@ export function installHotkeys({win, isLive, desktop = null, overlayHotkey = () 
   const reset = () => { pageSuspended = false; config = cleanConfig({}); for (const t of tests.values()) t.finish(false); recorder('deck', false) }
   win.webContents.on('did-start-navigation', reset)
   win.webContents.on('render-process-gone', reset)
-  win.once('closed', () => { stopping = true; clearTimeout(batch?.timer); releaseHolds(); stopWorker(); closePortal() })
+  win.once('closed', () => { stopping = true; bySpareKey = null; clearTimeout(batch?.timer); releaseHolds(); stopWorker(); closePortal() })
 
   return {
     handle, recorder,
