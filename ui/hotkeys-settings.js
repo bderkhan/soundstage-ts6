@@ -324,7 +324,7 @@ export function mountKeybinds({whisperKey=()=>null,desktop=null,port=createPort(
     soundSwitch.setAttribute('aria-checked',String(on))
     soundSwitch.disabled=!port.state.deck
     if(!soundState.dataset.sticky) line(soundState,...(!on ? ['','']
-      : list.every(k=>k.id==='open') ? ['hint','No sound has a key yet. Click a sound in Soundboard, then press a key.']
+      : list.every(k=>k.id==='open') ? ['hint','No sound has a key yet. Pick a sound in Soundboard, then choose Set key.']
         : state?.state==='active' ? ['ok','Active in other apps and games.'] : state?.state==='error' ? ['err',state.error]
           : state?.state==='unsupported' ? ['err',STATE_TEXT.unsupported] : state?.state==='paused' ? ['hint',STATE_TEXT.paused] : ['hint','Works once you’re in a server.']))
     const focus=document.activeElement, gone=[...soundRows].filter(([id])=>!list.some(k=>k.id===id))
