@@ -142,6 +142,8 @@ input.sbRange{display:block;flex:none;width:108px;height:16px;min-height:0;margi
 
 /* The Key field */
 .sbKeyField{display:grid;gap:6px;min-width:0}
+/* Holds the focus while it asks about a key; it is no control, so no ring. */
+#settings .sbKeyField:focus{outline:none}
 #settings .sbRec{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;height:48px;margin:0;padding:0 12px;border-radius:7px;background:var(--oa-s3);color:var(--oa-ink);white-space:nowrap}
 .sbRec>b{min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:15px;font-weight:650}
 .sbRec>small{font-size:12.5px;font-weight:500;color:inherit}
