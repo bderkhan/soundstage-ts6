@@ -240,6 +240,40 @@ function longList({label,make,paint,enter,move}){
     }}
 }
 
+// ---------- what a control does, in the small library ----------
+// Settings this narrow shows a control's name only (same width as in
+// soundboard.css). The rest is in this tooltip: after 400 ms of hover, at once
+// with the keyboard. Its own, in the top layer: the app's shared one
+// (ui/tooltip.js) opens behind the Settings dialog, and a title never shows
+// for the keyboard. Screen readers have it all in the row's name.
+const small=matchMedia('(max-width:1000px)')
+function controlTip(list){
+  const name=h('div',{class:'oa-tip__name'}), what=h('div',{class:'oa-tip__what'}), box=h('div',{class:'oa-tip sbTip',popover:'manual','aria-hidden':'true'},name,what)
+  let row=null, timer=0
+  function hide(){ clearTimeout(timer); row=null; if(box.matches(':popover-open')) box.hidePopover() }
+  function show(next){
+    const item=list.itemAt(next)
+    if(!next.isConnected || !item?.control) return hide()
+    clearTimeout(timer); row=next
+    name.replaceChildren(item.name,item.key ? h('span',{class:'oa-kbd',text:item.key}) : ''); what.textContent=item.sub
+    if(!box.matches(':popover-open')) box.showPopover()
+    const r=next.getBoundingClientRect(), w=box.offsetWidth, tall=box.offsetHeight, above=r.top-8-tall
+    box.style.left=`${Math.round(Math.max(8,Math.min(r.left+r.width/2-w/2,innerWidth-8-w)))}px`
+    box.style.top=`${Math.round(above<8 ? r.bottom+8 : above)}px`
+  }
+  // The plus has a title of its own.
+  const at=e=>small.matches && !e.target.closest('.sbLiAdd') ? e.target.closest('.sbLi') : null
+  list.root.addEventListener('pointerover',e=>{ const next=at(e); if(next && next===row) return; hide(); if(next) timer=setTimeout(()=>show(next),400) })
+  list.root.addEventListener('pointerleave',hide)
+  list.root.addEventListener('focusin',e=>{ const next=at(e); if(next && e.target.matches(':focus-visible')) show(next); else hide() })
+  for(const type of ['focusout','pointerdown']) list.root.addEventListener(type,hide)
+  // The keyboard scrolls the list to its row; the tooltip goes along.
+  list.root.addEventListener('scroll',()=>{ if(row?.querySelector(':focus-visible')) show(row); else hide() },{passive:true})
+  addEventListener('blur',hide); addEventListener('resize',hide)
+  list.root.addEventListener('keydown',e=>{ if(e.key==='Escape' || e.key==='Enter' || e.key===' ') hide() })
+  return {box,hide}
+}
+
 // ---------- the library ----------
 const byName=new Intl.Collator(undefined,{sensitivity:'base',numeric:true})
 export function createLibrary({port,controls,argsOf=()=>undefined,pictures,keyOf,addButton,open,place,use,play}){
@@ -255,11 +289,12 @@ export function createLibrary({port,controls,argsOf=()=>undefined,pictures,keyOf
       if(button.classList.contains('sbLiAdd')) return place(item,{plus:true})
       open(item,clicked)
     }})
+  const tooltip=controlTip(sounds)
   const own=h('p',{class:'sbOwn',text:'Yours'})
   const presetGrid=pictureGrid({label:'Built-in pictures',pictures,pick:use,drag:true}), ownGrid=pictureGrid({label:'Your pictures',pictures,pick:use,drag:true})
   const pics=h('div',{class:'sbPicList',hidden:true},presetGrid.root,own,ownGrid.root)
   const root=h('div',{class:'sbLib',role:'region','aria-label':'Library'},
-    h('label',{class:'oa-input sbSearch'},svg('search'),search),tabs.root,line,none,sounds.root,pics,addButton)
+    h('label',{class:'oa-input sbSearch'},svg('search'),search),tabs.root,line,none,sounds.root,pics,addButton,tooltip.box)
 
   sounds.root.addEventListener('pointerdown',e=>{
     const item=sounds.itemAt(e.target)
@@ -274,6 +309,7 @@ export function createLibrary({port,controls,argsOf=()=>undefined,pictures,keyOf
     // The first match, without leaving the field.
     if(e.key==='Enter'){ e.preventDefault(); if(query.trim() && mode!=='pictures' && sounds.items.length) open(sounds.items[0]) }
   })
+  small.addEventListener('change',()=>paintList())
   function clear(){ search.value=query=''; paintList({top:true}); search.focus() }
 
   function make(item){
@@ -291,7 +327,7 @@ export function createLibrary({port,controls,argsOf=()=>undefined,pictures,keyOf
     main.lastChild.classList.toggle('is-attn',!!item.missing)
     setText(key,item.key); key.hidden=!item.key
     setAttr(main,'aria-label',[item.name,item.said,item.key && `key ${item.key}`].filter(Boolean).join(', '))
-    setAttr(main,'title',item.key ? `${item.name}, ${item.key}` : item.name)
+    setAttr(main,'title',item.control && small.matches ? null : item.key ? `${item.name}, ${item.key}` : item.name)
     setAttr(play,'aria-label',item.sound ? `Play ${item.name} for me` : item.name)
     setAttr(add,'aria-label',`Add ${item.name} to the next empty square`); setAttr(add,'title','Add to the next empty square')
   }
@@ -342,6 +378,7 @@ export function createLibrary({port,controls,argsOf=()=>undefined,pictures,keyOf
     // One Add button: in the empty library's text, else at the foot.
     addButton.classList.toggle('oa-btn--primary',first)
     if(!first && addButton.parentNode!==root) root.append(addButton)
+    tooltip.hide()
     if(!found){
       const kind=first ? 'first' : `${mode}|${q}`
       if(none.dataset.kind!==kind){
