@@ -20,7 +20,7 @@ import {hotkeys} from './hotkeys.js'
 import {desktopPrefs} from './tray-hotkeys.js'
 import {createSoundboardEngine} from './soundboard-engine.js'
 import {createDeckView} from './deck/view.js'
-import {createSetup,keyField,keybindKey,keybindsOn,setKeybindKey,movedNote} from './deck/setup.js'
+import {createSetup,keyField,keybindKey,asleep,setKeybindKey,movedNote} from './deck/setup.js'
 import {h,svg,btn,seg,setText,setAttr,count,leftOut} from './deck/library.js'
 
 const SHORTCUT='Ctrl+Shift+B'
@@ -78,7 +78,7 @@ export function createSoundboard({api=window.stage,$=id=>document.getElementById
       line:bind=>{ const text=hotkeys.typingNote(bind,'opens the deck'); return text ? {tone:'attn',text} : null }})
     const stopKey=keyField({api,port,compact:true,label:'Key that stops all sounds',id:'sbSetStopKey',openKeybinds,
       current:()=>keybindKey('sbStop'),clear:()=>setKeybindKey({api,port},'sbStop',null),save:bind=>setKeybindKey({api,port},'sbStop',bind),
-      line:()=>keybindsOn('sbStop') ? null : {tone:'attn',text:'Global keys are off.',acts:[['Open Keybinds',openKeybinds]]}})
+      line:()=>asleep({port,openKeybinds,wake:()=>told(port.do('soundKeys',{on:true}))},'sbStop')})
     const closeAfter=toggle('sbSetClose',()=>deck()?.popup.closeAfterPlay,on=>told(port.do('popup',{closeAfterPlay:on})))
     const soundKeys=toggle('sbSetKeys',()=>deck()?.soundKeys,on=>told(port.do('soundKeys',{on})))
     const auto=toggle('sbSetAuto',()=>engine.settings.autoLevel,on=>engine.set({autoLevel:on}))

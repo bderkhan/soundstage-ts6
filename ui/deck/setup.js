@@ -142,7 +142,14 @@ function fromAccelerator(text){
 }
 const toAccelerator=b=>b ? [...['ctrl','alt','shift','meta'].filter(m=>b.mods.includes(m)).map(m=>({ctrl:'CommandOrControl',alt:'Alt',shift:'Shift',meta:'Super'})[m]),b.code.replace(/^(Key|Digit)/,'')].join('+') : ''
 export function keybindKey(action){ return DESKTOP.has(action) ? fromAccelerator(desktopPrefs.get().hotkeys[action]) : hotkeys.prefs.binds[action]?.global ?? null }
-export const keybindsOn=action=>DESKTOP.has(action) ? desktopPrefs.get().globalHotkeys : hotkeys.prefs.global
+// Why such a key is asleep, with the way to wake it, or null. The key that
+// stops all sounds works while either kind of key is on.
+export function asleep({port,openKeybinds,wake},action){
+  if(DESKTOP.has(action) ? desktopPrefs.get().globalHotkeys : hotkeys.prefs.global) return null
+  if(action!=='sbStop') return {tone:'attn',text:'Global keys are off.',acts:[['Open Keybinds',openKeybinds]]}
+  return port.state.deck?.soundKeys ? null : soundKeysOff(wake)
+}
+const soundKeysOff=(wake,...more)=>({tone:'attn',text:'Sound keys are off.',acts:[['Turn on',wake],...more]})
 export async function setKeybindKey({api,port},action,bind){
   if(bind){
     const conflict=await port.conflict(bind,{action})
@@ -291,8 +298,8 @@ export function createSetup({slot,head,api,port,engine,controls=()=>[],addButton
   const deckHost=h('div',{class:'sbDeck','data-ss-skip':true})
   const left=h('div',{class:'sbLeft'},deckHost,options,more)
   const side=h('aside',{class:'sbSide','data-ss-skip':true})
-  const strip=h('div',{class:'sbStrip',role:'status',hidden:true})
-  slot.replaceChildren(note.root,h('div',{class:'sbSplit'},left,side))
+  const strip=h('div',{class:'sbStrip',hidden:true})
+  slot.replaceChildren(note.root,h('div',{class:'sbSplit'},h('div',{class:'sbMain'},left,h('div',{role:'status'},strip)),side))
   head?.append(h('p',{text:'Drop sounds and pictures straight onto the squares.'}),btn('Pop out','oa-btn--sm sbPopOut',()=>void port.window('popout').then(r=>{ if(r?.error) say({text:r.error,tone:'attn'}) }),{ic:'picture-in-picture-2',id:'sbSetPopOut'}))
 
   let on=false, view=null, clips=new Map(), panel=null, target=null, picked=null, quiet=false, adding=0
@@ -305,19 +312,65 @@ export function createSetup({slot,head,api,port,engine,controls=()=>[],addButton
   const squareOf=test=>{ const all=pads().filter(test); return all.find(p=>p.tab===tabId()) ?? all[0] }
   const mark=id=>{ quiet=true; try { view?.select(id) } finally { quiet=false } }
 
-  // ---------- the line at the foot of the side panel ----------
-  // text, an icon and at most one button, 6 seconds.
-  let stripTimer=0, stripRev=null
+  // ---------- the strip ----------
+  // Every message of this page and of the deck view, one at a time, under the
+  // part that scrolls: an icon, words and at most one button. A flash goes
+  // after 6 seconds; a sticky one stays and comes back after it.
+  // {words, icon, tone, button, run, sticky, mine, undo, read, ms}
+  let flash=null, sticky=null, seen=null, flashTimer=0
   function say({text,tone='info',act,run,undo=null,read='',ms=6000}){
-    clearTimeout(stripTimer)
-    stripRev=undo
-    strip.className=`sbStrip is-${tone}`
-    strip.replaceChildren(svg(undo!==null ? 'undo-2' : tone==='attn' ? 'circle-alert' : 'info'),h('span',{text}),read ? h('span',{class:'sbSr',text:read}) : '',
-      undo!==null ? btn('Undo','oa-btn--sm oa-btn--outline',()=>{ quietly(port.do('undo')); hush() }) : act ? btn(act,'oa-btn--sm oa-btn--outline',()=>{ hush(); run() }) : '')
-    strip.hidden=false
-    if(ms) stripTimer=setTimeout(hush,ms)
+    put(undo!==null ? {words:text,tone,icon:'undo-2',button:'Undo',run:()=>quietly(port.do('undo')),undo,read,ms,mine:true} : {words:text,tone,button:act,run,read,ms,mine:true})
   }
-  function hush(){ clearTimeout(stripTimer); stripRev=null; strip.hidden=true; strip.replaceChildren() }
+  function put(next){
+    clearTimeout(flashTimer)
+    flash=next
+    // Nothing disappears from under the keyboard.
+    const end=()=>{ if(strip.contains(document.activeElement)) flashTimer=setTimeout(end,1000); else hush() }
+    flashTimer=setTimeout(end,next.ms ?? 6000)
+    paintStrip()
+  }
+  function hush(){
+    clearTimeout(flashTimer)
+    if(!flash) return
+    if(seen===flash) seen=sticky
+    flash=null; paintStrip()
+  }
+  // The deck view's messages. null takes back its latest one (seen), never one
+  // of this page's.
+  function onnote(next){
+    if(next){
+      seen=next
+      if(!next.sticky) return put(next)
+      sticky=next; clearTimeout(flashTimer); flash=null
+    }else{
+      const last=seen
+      seen=last===sticky ? null : sticky
+      if(last && last===flash) return hush()
+      if(!last || last!==sticky) return
+      sticky=null
+    }
+    paintStrip()
+  }
+  function paintStrip(){
+    const now=flash ?? sticky, focused=strip.contains(document.activeElement), top=left.scrollTop
+    strip.hidden=!now
+    strip.className=`sbStrip is-${now?.tone ?? 'info'}`
+    strip.replaceChildren(...(now ? [svg(now.icon ?? (now.tone==='attn' ? 'circle-alert' : 'info')),h('span',{text:now.words}),now.read ? h('span',{class:'sbSr',text:now.read}) : '',
+      // The view takes its own messages back.
+      now.button ? btn(now.button,'oa-btn--sm oa-btn--outline',()=>{ if(now.mine) hush(); else if(now===sticky) seen=now; now.run?.() }) : ''] : []))
+    if(focused) (strip.querySelector('button') ?? deckHost.querySelector('[role=grid] [tabindex="0"]'))?.focus({preventScroll:true})
+    // Scrolled to the end while it showed: the room it gives back stays empty
+    // until the next scroll up, or the rows would jump down.
+    if(left.scrollTop<top || spare) keepAt(top)
+  }
+  let spare=0
+  function keepAt(top){
+    spare=top && Math.max(0,top+left.clientHeight-(left.scrollHeight-spare))
+    left.style.paddingBottom=spare ? `${4+spare}px` : ''
+    if(left.scrollTop!==top) left.scrollTop=top
+  }
+  left.addEventListener('scroll',()=>{ if(spare) keepAt(left.scrollTop) },{passive:true})
+  const wake=()=>void quietly(port.do('soundKeys',{on:true}))
   const quietly=request=>request.then(r=>{ if(r?.error) say({text:r.error,tone:'attn'}); return r })
 
   // ---------- library ----------
@@ -347,11 +400,14 @@ export function createSetup({slot,head,api,port,engine,controls=()=>[],addButton
     if(!plus) dropTarget()
     const r=await request
     if(r?.error) return say({text:r.error,tone:'attn'})
+    if(r.value.here?.length) return already(r.value.here[0])
     const name=item.name ?? (item.sound ? nameOf(item.sound) : control?.name), p=padOf(r.value.pad), {cols,rows}=deck().grid
     if(p && (p.row>=rows || p.col>=cols)) say({text:`Added ${name}. It’s further down.`,act:'Show',run:()=>show(x=>x.id===p.id)})
     else say({text:`Added ${name}.`,undo:r.value.rev,read:p ? `row ${p.row+1}, column ${p.col+1}` : ''})
     return r
   }
+  // A tab holds each sound once.
+  const already=(here,more='')=>say({text:`${nameOf(here.sound)} is already on this tab.${more}`,act:'Show',run:()=>show(p=>p.id===here.pad)})
   const choices=control=>control?.choice ? control.choices?.() ?? [] : []
   const firstArgs=control=>choices(control)[0]?.args
   // Selects a square, scrolls to it and focuses it. Details of another sound
@@ -373,7 +429,7 @@ export function createSetup({slot,head,api,port,engine,controls=()=>[],addButton
     const {added=[],outOfSight=0,pictures:pics=0}=r?.value ?? {}, {here,list:refused}=leftOut(r?.value ?? {},nameOf)
     const text=added.length===1 ? `Added ${nameOf(added[0].sound)}.` : added.length ? `Added ${added.length} sounds.` : ''
     if(refused.length) return say({text:[text,`${refused.length===1 ? added.length ? '1 wasn’t' : `${refused[0].name} wasn’t` : `${refused.length} weren’t`} added.`].filter(Boolean).join(' '),tone:'attn',act:'Show',run:()=>openRefused(refused),ms:12000})
-    if(here) return say({text:[`${nameOf(here.sound)} is already on this tab.`,pics && 'Drop pictures one at a time, on a sound.'].filter(Boolean).join(' '),act:'Show',run:()=>show(p=>p.id===here.pad)})
+    if(here) return already(here,pics ? ' Drop pictures one at a time, on a sound.' : '')
     if(pics) return say({text:[text,'Drop pictures one at a time, on a sound.'].filter(Boolean).join(' '),tone:'attn'})
     if(outOfSight){ const last=added.at(-1); return say({text:`${text} ${outOfSight===1 ? added.length===1 ? 'It’s' : '1 is' : `${outOfSight} are`} further down.`,act:'Show',run:()=>show(p=>p.id===last.pad)}) }
     if(added.length) say({text,undo:deck()?.rev ?? null})
@@ -433,7 +489,7 @@ export function createSetup({slot,head,api,port,engine,controls=()=>[],addButton
     leave()
     artError=null
     panel=next
-    arrange(side,[panel.root,strip])
+    arrange(side,[panel.root])
     panel.paint()
   }
   function leave(){ panel?.leave?.(); panel=null }
@@ -441,7 +497,7 @@ export function createSetup({slot,head,api,port,engine,controls=()=>[],addButton
     if(!panel) return
     const from=origin
     leave(); origin=null; mark(null)
-    arrange(side,[library.root,strip])
+    arrange(side,[library.root])
     library.visible(on)
     if(!focus) return
     if(from?.node?.isConnected && !side.contains(from.node) && from.node!==document.body) from.node.focus(); else library.focus(from?.row)
@@ -485,7 +541,7 @@ export function createSetup({slot,head,api,port,engine,controls=()=>[],addButton
       },
       line:bind=>{
         const wipe=['Clear',()=>{ first=false; void quietly(port.do('key',{sound,bind:null})) }], again=['Try another key',()=>key.start()]
-        if(!deck().soundKeys) return {tone:'attn',text:'Sound keys are off.',acts:[['Turn on',()=>void quietly(port.do('soundKeys',{on:true}))],wipe]}
+        if(!deck().soundKeys) return soundKeysOff(wake,wipe)
         const desk=onDesktop(sound,bind,again,wipe)
         if(desk) return desk
         const typed=hotkeys.typingNote(bind)
@@ -639,8 +695,9 @@ export function createSetup({slot,head,api,port,engine,controls=()=>[],addButton
       save:bind=>action ? setKeybindKey({api,port},action,bind) : port.do('key',{pad,bind}),
       line:bind=>{
         const wipe=['Clear',()=>{ void (action ? setKeybindKey({api,port},action,null) : quietly(port.do('key',{pad,bind:null}))).then(()=>key.paint()) }]
-        if(action && !keybindsOn(action)) return {tone:'attn',text:'Global keys are off.',acts:[['Open Keybinds',openKeybinds],wipe]}
-        if(!action && !deck().soundKeys) return {tone:'attn',text:'Sound keys are off.',acts:[['Turn on',()=>void quietly(port.do('soundKeys',{on:true}))],wipe]}
+        const off=action && asleep({port,openKeybinds,wake},action)
+        if(off) return {...off,acts:[...off.acts,wipe]}
+        if(!action && !deck().soundKeys) return soundKeysOff(wake,wipe)
         const desk=!action && onDesktop(pad,bind,['Try another key',()=>key.start()],wipe)
         if(desk) return desk
         if(!port.state.live?.connected) return {tone:'hint',text:'Works once you’re in a server.',acts:[wipe]}
@@ -734,13 +791,13 @@ export function createSetup({slot,head,api,port,engine,controls=()=>[],addButton
     if(changed.deck || changed.lib) library.changed()
     if(changed.deck){
       // Undo covers the last change only.
-      if(stripRev!==null && s.deck.rev>stripRev) hush()
+      if(s.deck.rev>(flash?.undo ?? Infinity)) hush()
       if(target && deck().tabs.find(t=>t.id===target.tab)?.pads.some(p=>p.col===target.col && p.row===target.row)){ target=null; library.hint(null) }
     }
     if(on) panel?.paint()
   })
   hotkeys.onStatus(()=>{ if(on){ panel?.paint(); library.changed() } })
-  arrange(side,[library.root,strip])
+  arrange(side,[library.root])
   paintAdd(); note.paint()
 
   return {
@@ -750,13 +807,14 @@ export function createSetup({slot,head,api,port,engine,controls=()=>[],addButton
       on=next
       if(on){
         clips=new Map(engine.library.clips.map(c=>[c.id,c]))
-        view=createDeckView({root:deckHost,host:'setup',port,controls:controls(),onselect:selected})
+        view=createDeckView({root:deckHost,host:'setup',port,controls:controls(),onselect:selected,onnote})
         library.visible(true); note.paint()
       }else{
         rec?.stop()
         if(panel) back({focus:false})
-        target=picked=null; library.hint(null); library.visible(false); hush()
+        target=picked=null; library.hint(null); library.visible(false)
         view?.destroy(); view=null
+        sticky=seen=null; hush(); paintStrip()
       }
     },
     open({sound,pad,cell,field:part}={}){
