@@ -55,6 +55,11 @@ export class ProviderError extends Error {
       notFound: `${name} does not offer that model or endpoint.`,
       declined: `${name} declined to say part of that reply, so it was skipped.`,
       silent: `${name} heard a question but didn't answer. If that keeps happening, try another voice model.`,
+      // A content filter refused it (SpicyAPI: 422 moderation_blocked at
+      // session create, content_blocked during a call). Not transient: the
+      // same request is refused again.
+      screened: `${name}'s content filter refused it.`,
+      balance: `${name} says the account balance is too low.`,
     }[kind] ?? `${name} is unavailable.`
     super(text)
     this.name = 'ProviderError'
@@ -62,6 +67,17 @@ export class ProviderError extends Error {
     this.kind = kind
     if (status) this.status = status
   }
+}
+// What a refusal body may tell us, reduced to fixed-shape safe fields: a
+// lower-case code word and an opaque id. Provider text is never kept.
+const CODE_WORD = /^[a-z][a-z0-9_]{0,47}$/
+const MODERATION_ID = /^[A-Za-z0-9_.:-]{1,128}$/
+export function refusalFacts(body) {
+  const e = body?.error && typeof body.error === 'object' ? body.error : null
+  if (!e) return null
+  const word = v => typeof v === 'string' && CODE_WORD.test(v) ? v : null
+  const id = e.moderation_id ?? body.moderation_id
+  return {type: word(e.type), code: word(e.code), moderationId: typeof id === 'string' && MODERATION_ID.test(id) ? id : null}
 }
 export const fail = (provider, kind, status) => { throw new ProviderError(provider, kind, status) }
 
@@ -165,12 +181,37 @@ function guard(t, url) {
   return u
 }
 
-function statusError(provider, status) {
+function statusError(provider, status, facts = null) {
   if (status === 401 || status === 403) return new ProviderError(provider, 'auth', status)
-  if (status === 429 || status === 402) return new ProviderError(provider, 'rate', status)
+  if (status === 402 || facts?.code === 'payment_required') return new ProviderError(provider, 'balance', status)
+  if (status === 429) return new ProviderError(provider, 'rate', status)
   if (status === 404) return new ProviderError(provider, 'notFound', status)
   if (status >= 500) return new ProviderError(provider, 'down', status)
-  return new ProviderError(provider, 'request', status)
+  // A content-screening refusal (SpicyAPI 422 {type: moderation_blocked,
+  // code: <category>, moderation_id}).
+  if (status === 422 && (facts?.type === 'moderation_blocked' || facts?.moderationId)) {
+    return Object.assign(new ProviderError(provider, 'screened', status), {category: facts.type === 'moderation_blocked' ? facts.code : null, moderationId: facts.moderationId})
+  }
+  return Object.assign(new ProviderError(provider, 'request', status), facts?.code ? {code: facts.code} : {})
+}
+// The JSON error body of a refused request (bounded; never logged or shown).
+async function refusalBody(response) {
+  if (!/json/i.test(response.headers.get('content-type') ?? '')) return null
+  const reader = response.body?.getReader()
+  if (!reader) return null
+  const chunks = []
+  let size = 0
+  const timer = setTimeout(() => reader.cancel().catch(() => {}), 3000)
+  try {
+    for (;;) {
+      const {done, value} = await reader.read()
+      if (done) break
+      size += value.length
+      if (size > 16384) return null
+      chunks.push(value)
+    }
+    return refusalFacts(JSON.parse(Buffer.concat(chunks).toString('utf8')))
+  } catch { return null } finally { clearTimeout(timer); reader.cancel().catch(() => {}) }
 }
 // Anything thrown by fetch/WebSocket becomes a fixed ProviderError; an abort stays an abort.
 function wrap(provider, error, signal) {
@@ -198,8 +239,9 @@ export async function request(t, url, {method = 'GET', headers = {}, body, signa
   } finally { clearTimeout(timer) }
   if (!response.ok) {
     signal?.removeEventListener('abort', stop)
+    const facts = [400, 402, 409, 422].includes(response.status) ? await refusalBody(response) : null
     await response.body?.cancel().catch(() => {})
-    throw statusError(t.provider, response.status)
+    throw statusError(t.provider, response.status, facts)
   }
   // The caller reads the body; the abort hook stays until it is done.
   response.release = () => signal?.removeEventListener('abort', stop)

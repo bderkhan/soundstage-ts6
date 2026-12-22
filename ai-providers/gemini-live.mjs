@@ -47,7 +47,7 @@ export async function createGeminiLive({t, key, url, headers, model, voice, inst
   for (const a of attempts) {
     try { return await open(a) } catch (error) {
       last = error
-      if (signal?.aborted || !(error instanceof ProviderError) || error.kind === 'auth' || error.kind === 'rate' || error.kind === 'notFound' || error.kind === 'down') throw error
+      if (signal?.aborted || !(error instanceof ProviderError) || error.kind === 'auth' || error.kind === 'rate' || error.kind === 'balance' || error.kind === 'notFound' || error.kind === 'down') throw error
     }
   }
   throw last

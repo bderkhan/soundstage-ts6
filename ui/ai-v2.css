@@ -112,6 +112,8 @@
 .av-meta{font-size:12.5px;color:var(--oa-ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .av-meta.is-3{color:var(--oa-ink3);font-variant-numeric:tabular-nums}
 .av-meta.is-attn{color:var(--oa-attn-text);white-space:normal}
+/* Reconnecting: the whole line ("Trying again, 1 of 3. Conversation kept.") shows; neutral, not amber. */
+.av-meta.is-3.is-wrap{color:var(--oa-ink2);white-space:normal}
 .av-ro{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--oa-ink3)}
 .av-ro .ic,.av-ro .icon,.av-ro svg{width:14px;height:14px;flex:none}
 
@@ -165,6 +167,14 @@
 .av-subhd .av-refresh{display:flex;align-items:center;gap:8px}
 .av-hint{padding:6px 9px 4px;font-size:12px;line-height:1.4;color:var(--oa-ink3)}
 .av-hint b{color:var(--oa-ink2);font-weight:600}
+/* alpha.12 AI live fix (design ai-live-fix lf.css): Hands-free hang-up row,
+   indented hints, the cost line's link, stroke icons on a primary row. */
+.av-hint{white-space:normal;margin:0}
+.av-hint.lf-in{padding:0 9px 6px 37px}
+.lf-segrow{display:flex;align-items:center;gap:10px;padding:2px 9px 8px 37px;font-size:12px;color:var(--oa-ink3)}
+.lf-segrow .oa-seg button{padding:3px 8px;font-size:12px}
+.lf-link{color:var(--oa-ink);text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+:is(#modMenu,.av-sub) .av-item.is-primary.lf-stroke>svg:first-child{fill:none;stroke:currentColor;stroke-width:2}
 /* Drill-in fallback: when there is no room beside the menu, the submenu takes the menu's place. */
 :is(#modMenu,.av-sub) .av-back{display:flex;align-items:center;gap:6px;min-height:32px;padding:0 9px;font-size:13.5px;font-weight:600;color:var(--oa-ink);background:transparent;border-radius:var(--oa-r-ctl);width:100%;flex:none}
 :is(#modMenu,.av-sub) .av-back:is(:hover,:focus){background:var(--oa-s3);outline:none}

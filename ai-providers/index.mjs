@@ -69,6 +69,8 @@ export const PRICES = Object.freeze({
   geminiLiveAudio: [3, 12], geminiLiveText: [0.75, 4.5], // Google per 1M tokens in/out
   elevenRealtimeTokens: {mini: [0.2, 6], max: [1.8, 9]},
   xaiVoicePerMin: 0.08, elevenRealtimePerMin: 0.08, elevenAgentPerMin: 0.08,
+  // spicy-live-2 connected time (live GET /v1/models usd_per_minute wins when loaded).
+  spicyLivePerMin: 0.08,
   sttPerMin: {elevenlabs: 0.22 / 60, openai: 0.0045, cartesia: 0.39 / 60, spicyapi: 0.0042, compat: 0},
   // OpenAI = Realtime-mini speak: ~20 audio tokens/s out at $20/1M, ~15 characters/s.
   // SpicyAPI: Spicy Voice 3 Flash, $0.40 per 10K characters (spicy-voice-3 is $0.80).
@@ -170,6 +172,23 @@ export async function text(cred, key, {model, system, messages, maxTokens, tempe
 }
 
 export async function syncElevenAgent(cred, key, options) { return elevenlabs.syncAgent({t: where(cred), key, ...options}) }
+
+// The user's own report that a content-filter refusal was wrong (SpicyAPI
+// moderation appeals). Other providers have no such endpoint.
+export function appeal(cred, key, moderationId, signal) {
+  if (cred.provider !== 'spicyapi') throw new ProviderError(cred.provider, 'request')
+  return spicyapi.appeal({t: where(cred), key, moderationId, signal})
+}
+// Price of a connected minute for a live voice engine, or 0 when it bills
+// only what is said and heard: the live catalog's own figure first
+// (SpicyAPI usd_per_minute), else this table's per-minute engines.
+export function perMinute(kind, model, catalogModel) {
+  if (Number.isFinite(catalogModel?.usdPerMinute) && catalogModel.usdPerMinute > 0) return catalogModel.usdPerMinute
+  if (kind === 'xai') return PRICES.xaiVoicePerMin
+  if (kind === 'elevenlabs') return PRICES.elevenRealtimePerMin
+  if (kind === 'spicyapi' && /^spicy-live-2/i.test(model || spicyapi.LIVE)) return PRICES.spicyLivePerMin
+  return 0
+}
 
 // Batch transcription (pipeline parts and tools; the wake word is local now).
 export function transcribe(cred, key, {model, pcm, rate, signal}) {

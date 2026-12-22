@@ -13,7 +13,25 @@ export async function models({t, key, signal, version}) {
   return list.map(m => typeof m?.id === 'string' ? m.id.slice(0, 128) : null).filter(Boolean)
 }
 
+// max_tokens is required here. Without a user-set cap the model's own
+// maximum is used: GET /v1/models/{id} reports it (`max_tokens`, Models API
+// since 2026-03-18). Cached per model for this run; 32000 only when the
+// Models API does not say.
+const MAX_FALLBACK = 32000
+const maxOf = new Map()
+async function modelMax({t, key, model, signal, version}) {
+  if (maxOf.has(model)) return maxOf.get(model)
+  let max = null
+  try {
+    const m = await json(t, `${t.http}/v1/models/${encodeURIComponent(model)}`, {headers: headers(key, version), signal})
+    if (Number.isInteger(m?.max_tokens) && m.max_tokens > 0) max = m.max_tokens
+  } catch (error) { if (signal?.aborted) throw error }
+  if (max) maxOf.set(model, max)
+  return max ?? MAX_FALLBACK
+}
+
 export async function text({t, key, model, system, messages, maxTokens, temperature, signal, onDelta, version}) {
+  if (!(maxTokens > 0)) maxTokens = await modelMax({t, key, model, signal, version})
   // Messages must alternate and start with the user.
   const turns = []
   for (const m of messages) {

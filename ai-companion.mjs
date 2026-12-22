@@ -11,16 +11,21 @@ import {setTimeout as delay} from 'node:timers/promises'
 export const AI_MARKER = 'soundstage-ai/1'
 const SETUP_BUDGET = 18000
 const FLOOD_MARGIN = 250
+// TeamSpeak takes at most 1024 bytes per chat message; a longer reply goes
+// out as several, paced by the flood bucket below (owner, 2026-12-21: no
+// output limits). CHAT_PARTS is a flood-safety bound (~32 KB), not a style cap.
 const CHAT_BYTES = 1024
-const CHAT_PARTS = 3
+const CHAT_PARTS = 32
 const FRAME_MS = 20
 // Voice-out clock (see queueFrame): 200 ms cushion at the start of a talk
 // spurt (or 350 ms after its first frame, whichever comes first), 60 ms after
 // a mid-reply underrun, at most 3 frames of catch-up after a stall.
-// Sends are at least MIN_GAP ms apart; the queue holds up to QUEUE_MAX
-// frames (fast engines such as SpicyAPI Live 2 deliver a 5 s answer in
-// ~0.6 s, and a long answer must never lose its start).
-const PRIME_FRAMES = 10, PRIME_MS = 350, REPRIME_FRAMES = 3, REPRIME_MS = 60, CATCHUP = 3, MIN_GAP = 5, QUEUE_MAX = 9000
+// Sends are at least MIN_GAP ms apart. Fast engines such as SpicyAPI Live 2
+// deliver a 5 s answer in ~0.6 s, so a long answer queues far ahead of the
+// clock: QUEUE_MAX is a memory bound only (60 min of speech, ~20 MB of Opus),
+// never a length limit (owner, 2026-12-21: "don't limit speech output"); if
+// it is ever reached the owner is told, it is never a silent cut.
+const PRIME_FRAMES = 10, PRIME_MS = 350, REPRIME_FRAMES = 3, REPRIME_MS = 60, CATCHUP = 3, MIN_GAP = 5, QUEUE_MAX = 180000
 
 // Plain messages for the renderer (plan §3.7).
 export function joinError(error, what = 'join') {
@@ -250,8 +255,12 @@ export class Companion {
   queueFrame(frame, rms = 0) {
     if (!this.live || !(frame instanceof Uint8Array) || !frame.length) return
     if (frame.length > MAX_VOICE_FRAME_SIZE) { this.oversize = (this.oversize ?? 0) + 1; return }
-    // ≤ 3 min buffered; beyond that the newest audio is refused (never the start of a reply).
-    if (this.queue.length >= QUEUE_MAX) { this.stats.overflow++; return }
+    // Memory bound (60 min ahead of the clock): beyond it the newest audio is
+    // refused (never the start of a reply), and the owner hears why.
+    if (this.queue.length >= QUEUE_MAX) {
+      if (!this.stats.overflow++) this.emit('notice', 'This answer is over an hour of speech ahead of playback, so the rest of it was not kept.')
+      return
+    }
     this.queue.push(frame)
     this.levels.push(rms)
     this.maxFrame = Math.max(this.maxFrame ?? 0, frame.length)

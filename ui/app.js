@@ -831,7 +831,7 @@ tally.micActions({toggle:()=>$('mic').click(),undeafen:()=>$('ears').click()})
 tally.followRecorder($('record'),node=>recorder.open(node))
 // BYOK AI agents (ui/ai-agents.js): Settings tab, channel Summon popover,
 // [AI] bugs and owner controls, tally 'ai' slot, Local Assistant drawer.
-const aiAgents=createAiAgents({api,warn,state:()=>state,voice:()=>voice,whisperKey:()=>whisper.key,
+const aiAgents=createAiAgents({api,warn,state:()=>state,voice:()=>voice,whisperKey:()=>whisper.key,askLink:href=>extras.askLink(href),
   openSettings:()=>{ if(!$('settings').open) $('prefs').click(); settingsTab($('settingsTabAgents')) }})
 // Local soundboard (ui/soundboard.js): the Sounds right column, the rack's
 // Board bug, Ctrl+Shift+B and Settings > Soundboard. It asks for the column

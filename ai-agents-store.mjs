@@ -56,6 +56,27 @@ function label(value, fallback) {
 }
 const pick = (value, list, fallback) => list.includes(value) ? value : fallback
 const num = (value, min, max, fallback) => Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback
+// A limit the user may set; none (null, '', 0) means no limit (owner,
+// 2026-12-21: no default caps that pause the agent; budgets only when set).
+const optional = (value, min, max, round = false) => {
+  if (value === null || value === undefined || value === '' || value === 0 || !Number.isFinite(value) || value < 0) return null
+  const n = Math.min(max, Math.max(min, value))
+  return round ? Math.round(n) : n
+}
+// The defaults before alpha.12 (limits) and 400 (text tokens): a value
+// still equal to them was never chosen, so it becomes "no limit" once.
+const OLD_DEFAULTS = Object.freeze({sessionUSD: 1, dailyUSD: 2, sessionMinutes: 15, repliesPerMin: 6, idleMinutes: 10})
+function migrateLimits(a) {
+  if (a.limitsV === 2) return
+  a.limits ??= {}
+  for (const [k, v] of Object.entries(OLD_DEFAULTS)) if (a.limits[k] === v) a.limits[k] = null
+  if (a.text && a.text.maxTokens === 400) a.text.maxTokens = null
+  a.answers ??= 'full'
+  a.limitsV = 2
+}
+export const ANSWERS = Object.freeze(['full', 'groupShort', 'short'])
+// Hands-free quiet hang-up, minutes (0 = never, the default).
+export const QUIET_HANGUP = Object.freeze([0, 2, 5, 15])
 const bool = (value, fallback) => typeof value === 'boolean' ? value : fallback
 function model(value, fallback = '') {
   if (value === undefined || value === null || value === '') return fallback
@@ -83,7 +104,7 @@ export function createAgentStore() {
   const file = () => join(app.getPath('userData'), 'ai-agents.bin')
   // bots: TeamSpeak UIDs the owner marked "Treat as bot" (never counted as a
   // listener for the empty-channel rule). Local only, never sent anywhere.
-  function empty() { return {v: 1, credentials: [], agents: [], globalLimits: {monthlyUSD: 20, maxCompanions: 3}, usage: {}, bots: []} }
+  function empty() { return {v: 1, credentials: [], agents: [], globalLimits: {monthlyUSD: null, maxCompanions: 3, v: 2}, usage: {}, bots: []} }
   function storage() {
     const available = safeStorage.isEncryptionAvailable()
     if (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text') return ['memory-only', 'basic']
@@ -118,7 +139,9 @@ export function createAgentStore() {
     if (d?.v !== 1 || !Array.isArray(d.credentials) || !Array.isArray(d.agents)) throw Error('format')
     for (const a of d.agents) { if (!ID.test(a?.id) || typeof a.companion?.identity !== 'string') throw Error('agent'); parseIdentity(a.companion.identity) }
     for (const c of d.credentials) if (!ID.test(c?.id) || !PROVIDERS.includes(c.provider) || typeof c.key !== 'string') throw Error('credential')
-    d.globalLimits ??= {monthlyUSD: 20, maxCompanions: 3}
+    d.globalLimits ??= {monthlyUSD: null, maxCompanions: 3, v: 2}
+    if (d.globalLimits.v !== 2) { if (d.globalLimits.monthlyUSD === 20) d.globalLimits.monthlyUSD = null; d.globalLimits.v = 2 }
+    for (const a of d.agents) migrateLimits(a)
     d.usage ??= {}
     d.bots = Array.isArray(d.bots) ? d.bots.filter(u => typeof u === 'string' && UID.test(u)).slice(0, MAX_BOTS) : []
     return d
@@ -243,11 +266,17 @@ export function createAgentStore() {
     return {
       id: before?.id ?? newId('a'), name: name(input.name ?? before?.name), color, mode,
       engine: mode === 'text' ? 'text' : vp === 'pipeline' ? 'pipeline' : 'realtime',
-      text: {credentialId: textCred, model: textModel, maxTokens: Math.round(num(t.maxTokens, 16, 4000, 400)), temperature: num(t.temperature, 0, 2, 0.7), api: pick(t.api, ['responses', 'chat'], tp === 'compat' || tp === 'google' || tp === 'spicyapi' ? 'chat' : 'responses')},
+      // maxTokens null (default): the model's own maximum output.
+      text: {credentialId: textCred, model: textModel, maxTokens: optional(t.maxTokens, 16, 1000000, true), temperature: num(t.temperature, 0, 2, 0.7), api: pick(t.api, ['responses', 'chat'], tp === 'compat' || tp === 'google' || tp === 'spicyapi' ? 'chat' : 'responses')},
       voice: {provider: vp, credentialId: voiceCred, model: voiceModel, voice: voiceId(v.voice, DEFAULTS[vp]?.voice ?? ''),
         elevenAgentId: before?.voice?.elevenAgentId ?? null, elevenSynced: before?.voice?.elevenSynced ?? null,
         stt: {credentialId: sttCred, model: model(stt.model, '')}, tts: {credentialId: ttsCred, voice: voiceId(tts.voice, ''), model: model(tts.model, '')}},
-      instructions, verbosity: pick(input.verbosity, ['short', 'normal', 'detailed'], before?.verbosity ?? 'short'),
+      // Answers (owner, 2026-12-21): 'full' (default, no length rule at all),
+      // 'groupShort' (about 12 s when 2+ people are here) or 'short' (one
+      // to three sentences). Instructions only, never a token cap.
+      instructions, answers: pick(input.answers, ANSWERS, before?.answers ?? 'full'),
+      // Hands-free: hang up after this many quiet minutes (0 = never).
+      quietHangup: pick(input.quietHangup, QUIET_HANGUP, before?.quietHangup ?? 0),
       triggers: {mention: bool(triggers.mention, true), wakeWord: wake, pushToAsk: bool(triggers.pushToAsk, true), open: bool(triggers.open, false)},
       audience: pick(input.audience, ['owner', 'everyone', 'allowlist'], before?.audience ?? 'owner'), allowUIDs: [...new Set(allow)],
       aiToAi: {enabled: bool(ai.enabled, false), turnCap: Math.round(num(ai.turnCap, 1, 10, 4))},
@@ -263,8 +292,10 @@ export function createAgentStore() {
       groupGate: pick(input.groupGate, ['provider', 'hybrid'], before?.groupGate ?? 'provider'),
       followUpSec: Number.isFinite(follow) ? Math.round(follow * 2) / 2 : 4,
       allowLinks: bool(input.allowLinks, before?.allowLinks ?? false),
-      limits: {sessionUSD: num(limits.sessionUSD, 0.01, 100, 1), dailyUSD: num(limits.dailyUSD, 0.01, 500, 2), sessionMinutes: Math.round(num(limits.sessionMinutes, 1, 60, 15)),
-        repliesPerMin: Math.round(num(limits.repliesPerMin, 1, 30, 6)), idleMinutes: Math.round(num(limits.idleMinutes, 1, 120, 10))},
+      // Every limit is the user's own choice: null = no limit.
+      limits: {sessionUSD: optional(limits.sessionUSD, 0.01, 1000), dailyUSD: optional(limits.dailyUSD, 0.01, 1000), sessionMinutes: optional(limits.sessionMinutes, 1, 1440, true),
+        repliesPerMin: optional(limits.repliesPerMin, 1, 60, true), idleMinutes: optional(limits.idleMinutes, 1, 1440, true)},
+      limitsV: 2,
       companion: {identity: before?.companion?.identity, nickFormat: pick(input.nickFormat ?? input.companion?.nickFormat, ['suffix', 'prefix'], before?.companion?.nickFormat ?? 'suffix')},
       updatedAt: Date.now(),
     }
@@ -405,7 +436,9 @@ export function createAgentStore() {
   async function setLimits(arg) {
     return exclusive(async () => {
       const next = clone()
-      next.globalLimits = {monthlyUSD: num(arg?.monthlyUSD, 0.01, 1000, data.globalLimits.monthlyUSD), maxCompanions: Math.round(num(arg?.maxCompanions, 1, 5, data.globalLimits.maxCompanions))}
+      // monthlyUSD: null/0 = no monthly limit; left out = unchanged.
+      const monthly = arg && Object.prototype.hasOwnProperty.call(arg, 'monthlyUSD') ? optional(arg.monthlyUSD, 0.01, 10000) : data.globalLimits.monthlyUSD
+      next.globalLimits = {monthlyUSD: monthly, maxCompanions: Math.round(num(arg?.maxCompanions, 1, 5, data.globalLimits.maxCompanions)), v: 2}
       await commit(next)
       return {globalLimits: next.globalLimits}
     })

@@ -45,18 +45,40 @@ import {ProviderError, closeKind, socket} from './endpoints.mjs'
 import {frames, looksJson, rateOf} from './pcm.mjs'
 
 const b64 = int16 => Buffer.from(int16.buffer, int16.byteOffset, int16.byteLength).toString('base64')
-// A group reply stays short: ~12 s of speech is ~240 audio tokens out (1 per
-// 50 ms) plus its transcript; this hard cap sits above the spoken target.
-export const GROUP_MAX_OUTPUT = 400
+// No output cap is sent (owner, 2026-12-21: "don't limit speech output"):
+// a reply runs as long as the provider lets it. Length is the agent's
+// Answers setting, in its instructions only.
 const READY_MS = 2500
+// A provider error that ends the call (the server closes right after it):
+// the close reports this kind instead of a plain end.
+//   screened  a content filter ended it (SpicyAPI content_blocked)
+//   balance   the account ran out (SpicyAPI payment_required)
+//   down      the provider's own service failed (moderation_unavailable,
+//             upstream_unavailable): transient
+const FATAL = [[/payment_required|insufficient_(balance|funds|quota)/i, 'balance'], [/content_blocked/i, 'screened'], [/moderation_unavailable|upstream_unavailable/i, 'down']]
+const fatalKind = code => FATAL.find(([re]) => re.test(code))?.[1] ?? null
+// A fatal error the server does not follow with a close: we close after this.
+const FATAL_CLOSE_MS = 1500
+// What one transcript may hold (display and context; never what is spoken).
+const MAX_TRANSCRIPT = 100000
 // A reply with no event for this long is over (it must not hold the floor).
 const STALL_MS = 30000
 // How long a cancelled reply may take to report its own end (spicy-live-1
 // ignores the cancel and finishes sending it). The next reply's own
 // response.created ends the wait sooner.
 const CANCEL_MS = 3000
-// A server that takes turns itself and stays silent this long gets a notice.
-const SILENT_MS = 15000
+// Servers that take turns themselves (spicy-live-2), after a speaker's turn:
+//  KEEP_MS   real-time silence keeps flowing until the server ends the turn
+//            (speech_stopped / committed) or answers. A 0.8 s burst alone
+//            sometimes left its VAD waiting (QA alpha.12 H1).
+//  NUDGE_MS  no answer yet: 'unanswered' stage 1 (the runtime re-asks the
+//            transcribed question as text, which spicy-live-2 answers;
+//            response.create is accepted and ignored there).
+//  SILENT_MS still none: stage 2 (the runtime opens a fresh session).
+// While a reply is playing, the stage waits for it.
+const KEEP_MS = 5000, NUDGE_MS = 8000, SILENT_MS = 15000
+// How long after a reply's last audio (once its done came) the reply ends.
+const DRAIN_MS = 1500
 // The output rate the server says it uses (session.updated), or null.
 export const sessionRate = session => rateOf(session?.audio?.output?.format?.rate)
 
@@ -78,8 +100,17 @@ export const errorKind = code => /blocked|content_(filter|policy)/i.test(code) ?
 export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}) {
   const ws = await openWithProbe(t, desc.url, {headers: desc.headers, signal}, desc.probe, desc.model)
   let closed = false, responding = false, pending = false, itemId = null, inSamples = 0, outSeconds = 0, transcript = '', configured = false
-  let conversationId = null, resumeChecked = false, seeded = false, expired = false
-  let rateOut = desc.rateOut, spoke = false, itemSeconds = 0, stall, unanswered, told = false
+  let conversationId = null, resumeChecked = false, seeded = false, expired = false, fatal = null, fatalTimer
+  let rateOut = desc.rateOut, spoke = false, itemSeconds = 0, stall, unanswered
+  // autoTurns: the silence keeper and how much speech the last turn held.
+  let keeper = null, keepUntil = 0, turnSamples = 0
+  const stopKeeper = () => { clearInterval(keeper); keeper = null }
+  // awaiting: a turn asked for an answer that hasn't started (the runtime
+  // must not hang up or rotate then). reasked: 0 | 1 a re-ask is out | 2 one
+  // reply came after it; a second one before anyone talks again is the slow
+  // original AND the re-ask both answering: it is muted.
+  let awaiting = false, reasked = 0
+  const userTurn = () => { reasked = 0 }
   const carry = frames()
   const tags = [], items = new Map()
   // spicy-live-2 sends a reply's audio BEFORE its response.created, and with
@@ -99,9 +130,22 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
     clearTimeout(stall)
     if (responding || pending) stall = setTimeout(() => { if (closed) return; end('failed'); onEvent('error', new ProviderError(t.provider, 'down').message) }, STALL_MS)
   }
-  const begin = () => { if (!responding) { responding = true; pending = false; transcript = ''; spoke = false; carry.reset(); clearTimeout(unanswered); told = false } alive() }
+  const begin = () => { if (!responding) { responding = true; pending = false; transcript = ''; spoke = false; carry.reset(); clearTimeout(unanswered); stopKeeper(); awaiting = false; if (reasked === 1) reasked = 2 } alive() }
+  // A new reply that would be the second answer to one re-asked question.
+  const duplicate = () => { if (responding || reasked !== 2) return false; muted = true; reasked = 0; return true }
+  // spicy-live-2 (autoTurns) often sends response.done BEFORE most of the
+  // reply's audio (live: 9.5-12 s of audio after it, QA alpha.12 H1-b). Its
+  // done only arms the end: the reply ends when no audio came for DRAIN_MS.
+  // Ending at the done made that audio a new reply with no done of its own:
+  // busy for STALL_MS (30 s), the room locked, the next questions unheard.
+  let drain = null
+  let drainedAt = 0
+  const drained = () => { if (!drain) return; const {status} = drain; clearTimeout(drain.timer); drain = null; drainedAt = Date.now(); if (responding) end(status) }
+  // Audio while it drains: still speaking, so nothing waits for an answer now.
+  const holdDrain = () => { if (drain) { clearTimeout(drain.timer); drain.timer = setTimeout(drained, DRAIN_MS); clearTimeout(unanswered); stopKeeper(); awaiting = false } }
   // The reply is over: what was handed up is played out whatever the server calls it.
   const end = status => {
+    if (drain) { clearTimeout(drain.timer); drain = null }
     responding = false; pending = false
     clearTimeout(stall); carry.reset()
     const played = spoke
@@ -120,7 +164,7 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
   const close = (code = 1000) => {
     if (closed) return
     closed = true; closedByUs = true
-    clearTimeout(stall); clearTimeout(unanswered); settled()
+    clearTimeout(stall); clearTimeout(unanswered); clearTimeout(drain?.timer); drain = null; stopKeeper(); settled()
     try { ws.close(code) } catch {}
   }
   let settle
@@ -132,13 +176,17 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
   ready.catch(() => {})
   signal?.addEventListener('abort', () => close(), {once: true})
   ws.addEventListener('close', event => {
-    // The provider's time limit (not ours, not a Pause): one fresh session.
-    const kind = expired && !closedByUs ? 'down' : closeKind(event.code)
+    // Why it ended: a fatal provider error first (the server closes 1000
+    // right after content_blocked), then the provider's time limit (not ours,
+    // not a Pause: one fresh session), then the close code.
+    const kind = fatal && !closedByUs ? fatal : expired && !closedByUs ? 'down' : closeKind(event.code)
     closed = true
-    clearTimeout(stall); clearTimeout(unanswered); settled()
-    // Refused before the session was configured: a bad model, key or quota.
-    settle(new ProviderError(t.provider, kind === 'refused' ? 'refused' : kind === 'rate' ? 'rate' : kind ? 'down' : 'request'))
-    onEvent('closed', kind)
+    clearTimeout(stall); clearTimeout(unanswered); clearTimeout(fatalTimer); clearTimeout(drain?.timer); drain = null; stopKeeper(); settled()
+    // Closed before the session was configured: refused (bad model, key or
+    // quota), else a dropped connection (transient; the runtime retries).
+    settle(new ProviderError(t.provider, kind === 'refused' || kind === 'rate' || kind === 'screened' || kind === 'balance' ? kind : 'down'))
+    // A clean close nobody asked for is not a normal end: 'dropped'.
+    onEvent('closed', kind ?? (closedByUs ? null : 'dropped'))
   })
   ws.addEventListener('message', ({data}) => {
     let event
@@ -174,12 +222,30 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
       case 'response.created':
         if (stale && !stale.created) { stale.created = true; break }
         if (stale) settled()
+        // The next reply while the last one drains: one continuous reply on
+        // our side (its audio may already be flowing), with its own transcript.
+        // (The second answer to one re-asked question ends the first and is muted.)
+        if (drain && !muted && reasked === 2) drained()
+        if (drain && !muted) { clearTimeout(drain.timer); drain = null; transcript = ''; created = true; clearTimeout(unanswered); stopKeeper(); awaiting = false; if (reasked === 1) reasked = 2; alive(); break }
+        duplicate()
         if (!muted) { created = true; begin() }
         break
-      case 'input_audio_buffer.speech_started': muted = false; break
+      case 'input_audio_buffer.speech_started': muted = false; userTurn(); break
+      // The server ended the turn: the silence keeper's job is done.
+      case 'input_audio_buffer.speech_stopped': stopKeeper(); break
       case 'response.output_item.added': if (typeof event.item?.id === 'string' && !dropped()) { itemId = event.item.id; itemSeconds = 0 } break
       case 'response.output_audio.delta': case 'response.audio.delta':
-        if (!dropped() && typeof event.delta === 'string') { begin(); play(carry.base64(event.delta)) }
+        duplicate()
+        if (!dropped() && typeof event.delta === 'string') {
+          // More audio within 5 s of a reply that ended by draining (a gap in
+          // its late audio, or the next reply's audio before its created):
+          // it ends the same way, never waiting STALL_MS for a done.
+          const tail = desc.autoTurns && !responding && Date.now() - drainedAt < 5000
+          begin()
+          if (tail && !drain) drain = {status: 'completed', timer: setTimeout(drained, DRAIN_MS)}
+          else holdDrain()
+          play(carry.base64(event.delta))
+        }
         break
       // One audio part is over: the next starts on a whole sample.
       case 'response.output_audio.done': case 'response.audio.done': if (!dropped()) carry.reset(); break
@@ -188,10 +254,12 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
         break
       // spicy-live-2 sends the whole transcript once, with no deltas before it.
       case 'response.output_audio_transcript.done': case 'response.audio_transcript.done':
-        if (!dropped() && !transcript && typeof event.transcript === 'string') { transcript = event.transcript.slice(0, 8000); onText(transcript, false) }
+        if (!dropped() && !transcript && typeof event.transcript === 'string') { transcript = event.transcript.slice(0, MAX_TRANSCRIPT); onText(transcript, false) }
         break
       case 'input_audio_buffer.committed':
         muted = false
+        stopKeeper()
+        userTurn()
         // Which committed turn became which item (for its transcript below).
         if (typeof event.item_id === 'string' && tags.length) items.set(event.item_id, tags.shift())
         break
@@ -220,7 +288,11 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
         if (dropped()) { settled(); if (!pending) transcript = ''; break }
         if (transcript) onText(transcript, true)
         if (status === 'failed') onEvent('error', new ProviderError(t.provider, errorKind(String(event.response?.status_details?.error?.code ?? event.response?.status_details?.error?.type ?? ''))).message)
-        if (responding || (pending && status === 'failed')) end(status)
+        if (responding && desc.autoTurns && status !== 'failed') {
+          // Its transcript is final now; the next reply's starts empty.
+          transcript = ''
+          clearTimeout(drain?.timer); drain = {status, timer: setTimeout(drained, DRAIN_MS)}
+        } else if (responding || (pending && status === 'failed')) end(status)
         else pending = false
         break
       }
@@ -239,6 +311,22 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
         if (/already[_ ]has[_ ](an[_ ])?active[_ ]response/i.test(said)) break
         // The provider's session time limit: the close that follows reconnects.
         if (configured && /expired|session_timeout/i.test(code)) { expired = true; break }
+        // A call-ending error (content filter, balance, provider outage): the
+        // runtime acts on the close, which reports this kind. No message here
+        // (the old "declined to say part of that reply" was wrong: the call ended).
+        const ends = fatalKind(code)
+        if (ends) {
+          // A refusal outranks an earlier outage report.
+          if (ends !== 'down') fatal = ends; else fatal ??= ends
+          if (!configured) settle(new ProviderError(t.provider, ends))
+          // Only a filter or balance refusal ends the call on our side; a
+          // provider outage ('down') is acted on only if the server closes.
+          if (ends !== 'down' || !configured) {
+            clearTimeout(fatalTimer)
+            fatalTimer = setTimeout(() => { if (!closed) try { ws.close(4000) } catch {} }, FATAL_CLOSE_MS)
+          }
+          break
+        }
         // The turn held no usable audio. An answer now would repeat the last
         // one: take the question back, quietly (a cough, a click).
         if (/commit/i.test(said)) {
@@ -262,10 +350,10 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
     }
   })
   if (desc.session) send(desc.session); else if (!desc.manual) settle()
-  const reply = group => {
-    pending = true; muted = false; created = false; spoke = false; itemId = null
+  const reply = () => {
+    pending = true; muted = false; created = false; spoke = false; itemId = null; reasked = 0
     alive()
-    send(group && desc.maxOutput ? {type: 'response.create', response: {max_output_tokens: GROUP_MAX_OUTPUT}} : {type: 'response.create'})
+    send({type: 'response.create'})
   }
   await ready
   if (desc.resume?.id && !resumeChecked) seedNow()
@@ -274,6 +362,23 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
   const tail = () => {
     const chunk = Math.round(desc.rateIn / 10)
     for (let i = 0; i < 8; i++) send({type: 'input_audio_buffer.append', audio: b64(new Int16Array(chunk))})
+    // Then real-time silence (100 ms every 100 ms) until the server ends the
+    // turn or answers, at most KEEP_MS: like an open mic in a quiet room.
+    if (!desc.autoTurns) return
+    stopKeeper(); keepUntil = Date.now() + KEEP_MS
+    keeper = setInterval(() => { if (closed || Date.now() > keepUntil) return stopKeeper(); send({type: 'input_audio_buffer.append', audio: b64(new Int16Array(chunk))}) }, 100)
+  }
+  // No answer after a turn: stage 1 at NUDGE_MS, stage 2 at SILENT_MS. A
+  // reply that is still playing (an earlier question's) holds the stage.
+  const arm = (stage, ms, speechMs) => {
+    clearTimeout(unanswered)
+    unanswered = setTimeout(() => {
+      if (closed) return
+      if (responding || pending) return arm(stage, 2000, speechMs)
+      if (stage === 2) awaiting = false
+      onEvent('unanswered', {stage, speechMs})
+      if (stage === 1) arm(2, SILENT_MS - NUDGE_MS, speechMs)
+    }, ms)
   }
   return {
     rateIn: desc.rateIn, get rateOut() { return rateOut },
@@ -285,11 +390,17 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
     // needs a fresh session.
     fixedInstructions: !desc.update,
     get resume() { return conversationId ? {kind: 'xai', id: conversationId} : null },
+    // The call's own time limit in seconds (SpicyAPI max_seconds), or null.
+    maxSeconds: desc.maxSeconds ?? null,
     get speaking() { return responding },
     get busy() { return responding || pending },
+    // A question is waiting for its answer (server turns only).
+    get awaiting() { return awaiting },
     append(int16) {
       if (!int16.length) return
-      inSamples += int16.length
+      inSamples += int16.length; turnSamples += int16.length
+      // Real speech again: it replaces the keeper's silence.
+      stopKeeper()
       send({type: 'input_audio_buffer.append', audio: b64(int16)})
     },
     commit({speaker, respond = true, group = false, tag} = {}) {
@@ -297,10 +408,17 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
         // Transcript lines still map to the asker; respond:false is not
         // possible here (the runtime gates by name on this PC instead).
         tags.push(tag ?? null); if (tags.length > 32) tags.shift()
+        // A new spoken turn: its reply is a real answer, never a re-ask duplicate
+        // (live spicy-live-2 sends no speech_started / committed).
+        userTurn()
         if (respond) {
+          const speechMs = Math.round(turnSamples * 1000 / desc.rateIn)
+          turnSamples = 0
           tail()
-          clearTimeout(unanswered)
-          if (!told) unanswered = setTimeout(() => { if (closed || responding) return; told = true; onEvent('error', new ProviderError(t.provider, 'silent').message) }, SILENT_MS)
+          // A question already waiting keeps its clock: in a lively room new
+          // turns every few seconds must not push the 8 s / 15 s stages away (QA H1-c).
+          if (!awaiting) arm(1, NUDGE_MS, speechMs)
+          awaiting = true
         }
         return
       }
@@ -311,6 +429,18 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
     },
     respond({group = false} = {}) { if (desc.autoTurns) return tail(); if (!responding && !pending) reply(group) },
     discard() { if (!desc.autoTurns) send({type: 'input_audio_buffer.clear'}) },
+    // autoTurns recovery: ask a question that went unanswered again, as text
+    // (spicy-live-2 answers a user text item; response.create is ignored
+    // there). Not a pending reply: stage 2 still follows if nothing comes.
+    reask(text, speaker) {
+      if (!desc.autoTurns || closed || typeof text !== 'string' || !text.trim()) return false
+      muted = false
+      send({type: 'conversation.item.create', item: {type: 'message', role: 'user', content: [{type: 'input_text', text: speaker ? `${speaker}: ${text}` : text}]}})
+      // On a fresh call (stage 2) nothing waits yet: start the clock, so a
+      // deaf fresh call still reaches stage 2 and, in the end, Offline.
+      reasked = 1; if (!awaiting) arm(1, NUDGE_MS, 0); awaiting = true
+      return true
+    },
     ask(text, {speaker, group = false} = {}) {
       send({type: 'conversation.item.create', item: {type: 'message', role: 'user', content: [{type: 'input_text', text: speaker ? `${speaker}: ${text}` : text}]}})
       reply(group)
@@ -323,8 +453,8 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
         muted = true
         if (!desc.autoTurns) { settled(); stale = {created, timer: setTimeout(settled, CANCEL_MS)} }
       }
-      responding = false; pending = false; spoke = false
-      clearTimeout(stall); clearTimeout(unanswered); carry.reset()
+      responding = false; pending = false; spoke = false; clearTimeout(drain?.timer); drain = null
+      clearTimeout(stall); clearTimeout(unanswered); awaiting = false; carry.reset()
       if (!desc.autoTurns) send({type: 'response.cancel'})
       // Past its own length the server refuses the cut (nothing to cut then).
       if (itemId && desc.truncate !== false && playedMs < itemSeconds * 1000) send({type: 'conversation.item.truncate', item_id: itemId, content_index: 0, audio_end_ms: Math.max(0, Math.round(playedMs))})
