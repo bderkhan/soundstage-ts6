@@ -1,7 +1,12 @@
 // The deck itself, drawn the same way in the deck window, Settings and the
 // docked column. port: ui/deck/port.js. controls: actions.js list.
 //   host: 'window' | 'setup' | 'column'
-//   onselect: {pad:id, field?} | {cell:{tab,col,row}} | null (Settings only)
+//   onselect: {pad:id, field?, by?:'click'} | {cell:{tab,col,row}} | null
+//             (Settings only). by: a left click on the square itself, the one
+//             way in where the details start listening for a key.
+//   onnote:   {words, icon, tone:'attn'|'info', button?, run?, sticky?} | null.
+//             Settings shows the view's messages in its own strip, so there the
+//             view draws none. null: the last one no longer applies.
 //
 // Every position in view is one lasting button; what it shows is repainted
 // when that position's own content changes. So a press or the keyboard focus
@@ -13,9 +18,9 @@ import {beginDrag,cancelDrag,dragging,dropZone,retarget} from './drag.js'
 import {PRESETS,waveform} from './art.js'
 import {icon} from '../icons.js'
 import {tip} from '../tooltip.js'
-import {bindFromEvent,bindLabel} from '../hotkeys.js'
+import {bindFromEvent,bindLabel,conflictText,typingNote} from '../hotkeys.js'
 
-const BIG=96, FLOOR=56, FLOOR_SETUP=48, BAR=44, PAD=12, STRIP=52
+const BIG=96, FLOOR=56, FLOOR_SETUP=48, BAR=44, PAD=12
 const NOTE_MS=6000, TAB_HOLD_MS=500, FLICK_MS=400, MOVING_MAX=25
 const gapOf=k=>k<72 ? 6 : 8
 
@@ -72,9 +77,6 @@ function spoken(ms){
 
 // ---------- keys ----------
 const keyName=bind=>bind ? bindLabel(bind) : ''
-// Keys that also type something. The numpad is left out on purpose.
-const TYPES=/^(Key[A-Z]|Digit\d|Space|Enter|Tab|Backspace|Semicolon|Equal|Comma|Minus|Period|Slash|Backquote|BracketLeft|Backslash|BracketRight|Quote)$/
-const typesToo=bind=>bind?.type==='key' && TYPES.test(bind.code) && !bind.mods?.some(m=>m!=='shift')
 
 // ---------- sizes ----------
 // The largest square at which n of them, with their gaps, fit in `room`.
@@ -117,9 +119,10 @@ const REASONS={
 }
 const PAUSED=new Set(['deafened','whispering'])
 const PICTURES_ONE='Drop pictures one at a time, on a sound.'
-const REBUILT='Your deck couldn’t be read, so it was rebuilt from your sounds. The old file is kept.'
+const REBUILT={deck:'Your deck couldn’t be read, so it was rebuilt from your sounds. The old file is kept.',
+  library:'Your sound list couldn’t be read, so it was rebuilt from your files. Some names may be missing.'}
 
-export function createDeckView({root,host,port,controls=[],onselect=()=>{}}){
+export function createDeckView({root,host,port,controls=[],onselect=()=>{},onnote=()=>{}}){
   const windowed=host==='window', setup=host==='setup', column=host==='column'
   const off=[]
   const listen=(node,type,fn,options)=>{ node.addEventListener(type,fn,options); off.push(()=>node.removeEventListener(type,fn,options)) }
@@ -224,7 +227,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{}}){
     }
     const k=win.k || squareSize(own,screen.availWidth,screen.availHeight), g=gapOf(k)
     // .06: at 125 and 150 % a window can come out a fraction of a pixel short.
-    const cols=Math.floor((root.clientWidth-2*PAD+g)/(k+g)+.06), rows=Math.floor((root.clientHeight-BAR-PAD-(stripRoom ? STRIP : 0)+g)/(k+g)+.06)
+    const cols=Math.floor((root.clientWidth-2*PAD+g)/(k+g)+.06), rows=Math.floor((root.clientHeight-BAR-PAD-stripRoom+g)/(k+g)+.06)
     return {k,...own,see:{cols:clamp(cols,1,own.cols),rows:clamp(rows,1,own.rows)}}
   }
   function limits(){
@@ -263,7 +266,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{}}){
   // ---------- squares ----------
   function makeCell(){
     const btn=h('button',{class:'sd-k',tabindex:'-1'}), box=h('div',{role:'gridcell',class:'sd-cell'},btn)
-    const cell={btn,box,col:0,row:0,pad:null,sig:'',msgSig:'',nm:null,play:null,img:null,art:null}
+    const cell={btn,box,col:0,row:0,pad:null,sig:'',msgSig:'',nm:null,chip:null,play:null,img:null,art:null}
     btn.sdCell=cell
     return cell
   }
@@ -373,7 +376,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{}}){
           if(img) img.src=art.still
           return [img ?? h('span',{class:'art'},art?.wait ? null : waveform(info?.peaks ?? [])),
             h('span',{class:'tx',text:art ? '' : name}), cell.nm=h('span',{class:'nm'},h('span')),
-            chip && h('span',{class:'kc',text:chip}), gif && h('span',{class:'gif',text:'GIF'})]
+            cell.chip=chip ? h('span',{class:'kc',text:chip}) : null, gif && h('span',{class:'gif',text:'GIF'})]
         }
         plate=waitWords(pad) || name
         disabled=!setup && !play && PAUSED.has(live?.reason)
@@ -401,7 +404,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{}}){
     }
     if(stretch && (x>=stretch.cols || y>=stretch.rows)) cls.push('going')
     if(cell.sig!==sig){
-      cell.sig=sig; cell.nm=cell.img=cell.art=cell.play=null; cell.msgSig=''
+      cell.sig=sig; cell.nm=cell.img=cell.art=cell.play=cell.chip=null; cell.msgSig=''
       btn.replaceChildren(...build().filter(Boolean))
     }
     if(cell.nm) text(cell.nm.firstChild,plate)
@@ -431,9 +434,11 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{}}){
     const key=play ? `${play.sound}:${play.startedAt}:${play.durationMs}` : ''
     if((cell.play?.key ?? '')===key) return
     cell.play?.bar.remove(); cell.play?.time.remove(); cell.play=null
+    // The time left takes the key label's place, so it never cuts the name.
+    if(cell.chip) cell.chip.hidden=!!play
     if(!play) return
-    const bar=h('i',{class:'pg'}), time=h('time',{'aria-hidden':'true'}), ends=play.startedAt+play.durationMs
-    cell.btn.append(bar); cell.nm?.append(time)
+    const bar=h('i',{class:'pg'}), time=h('time',{class:'kc','aria-hidden':'true'}), ends=play.startedAt+play.durationMs
+    cell.btn.append(time,bar)
     cell.play={key,bar,time,ends}
     const run=bar.animate([{transform:'scaleX(0)'},{transform:'scaleX(1)'}],{duration:Math.max(1,play.durationMs),fill:'both'})
     run.currentTime=clamp(Date.now()-play.startedAt,0,play.durationMs)
@@ -754,15 +759,16 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{}}){
     node.querySelector('input').focus()
   }
   function refusedPanel(refused){
+    const box=frame.getBoundingClientRect()
     const node=h('div',{class:'sd-menu sd-refused',role:'dialog','aria-label':'Sounds that weren’t added',tabindex:'-1'},
       h('ul',{},...refused.map(r=>h('li',{},h('b',{text:r.name}),h('span',{text:r.reason})))))
-    openLayer(node,strip)
+    openLayer(node,setup ? {x:box.left+PAD,y:Math.min(box.bottom,innerHeight)-PAD} : strip)
     node.focus()
   }
 
   // ---------- what a square offers ----------
   const details=(pad,field)=>{
-    if(setup) return choose({pad:pad.id},field)
+    if(setup) return choose({pad:pad.id},field ? {field} : {})
     void port.open('setup',{...(pad.kind==='sound' ? {sound:pad.sound} : {}),pad:pad.id,...(field ? {field} : {})}).then(trouble)
   }
   const cellArg=cell=>({tab:tab()?.id ?? null,...(column || !cell ? {} : {col:cell.col,row:cell.row})})
@@ -789,10 +795,10 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{}}){
     {words:'Remove',run:()=>void remove(pad)},
   ],where,`${nameOf(pad)}, file missing`)
   const addFiles=cell=>void port.import(cellArg(cell)).then(added)
-  function choose(next,field){
+  function choose(next,more={}){
     selected=next
     paintAll()
-    onselect(next && field ? {...next,field} : next)
+    onselect(next && {...next,...more})
   }
 
   // ---------- edits ----------
@@ -800,11 +806,20 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{}}){
   async function edit(op,arg,{words='',spoke=''}={}){
     const r=await port.do(op,arg).catch(()=>({error:'Something went wrong. Try again.'}))
     if(destroyed) return r
-    if(r?.error) note({icon:'circle-alert',words:r.error,...(r.unsaved ? {button:'Try again',run:()=>{ clearNote(); void edit(op,arg,{words,spoke}) }} : {})})
+    if(r?.value?.here?.length) alreadyHere(r.value.here[0])
+    else if(r?.error) note({icon:'circle-alert',words:r.error,...(r.unsaved ? {button:'Try again',run:()=>{ clearNote(); void edit(op,arg,{words,spoke}) }} : {})})
     else if(words) undoable(words,r)
     else if(spoke) say(spoke)
     return r
   }
+  // A tab holds each sound once: nothing changed, and this is where it is.
+  const alreadyHere=({sound,pad},more='')=>note({icon:'info',info:true,words:`${soundName(sound)} is already on this tab.${more}`,button:'Show',run:()=>{
+    const t=tabs().find(t=>t.pads.some(p=>p.id===pad))
+    if(!t) return
+    show(t.id)
+    const p=byId.get(pad), i=pads.indexOf(p)
+    if(column) focusCell(i%3,Math.floor(i/3)); else focusCell(p.col,p.row)
+  }})
   const undoable=(words,r)=>note({icon:'undo-2',info:true,words,rev:r?.value?.rev ?? deck.rev,button:'Undo',run:()=>void undo(r?.value?.rev)})
   const trouble=r=>{ if(r?.error && !destroyed) note({icon:'circle-alert',words:r.error}); return r }
   // Only the last change, from whichever view made it. When something else has
@@ -835,7 +850,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{}}){
     // here: sounds that already have a square on that tab. One of them alone
     // gets its own sentence; otherwise they count as not added.
     const here=got.here ?? [], alone=here.length===1 && !got.added.length && !got.refused?.length
-    if(alone) return note({icon:'info',info:true,words:`${soundName(here[0].sound)} is already on this tab.`,button:'Show',run:()=>{ const p=byId.get(here[0].pad); if(p) focusCell(p.col,p.row) }})
+    if(alone) return alreadyHere(here[0],got.pictures ? ' '+PICTURES_ONE : '')
     const refused=[...(got.refused ?? []),...here.map(x=>({name:soundName(x.sound),reason:'Already on this tab.'}))]
     const n=got.added.length, no=refused.length, below=got.outOfSight ?? 0, one=got.added[0], extra=got.pictures ? ' '+PICTURES_ONE : ''
     if(!n && !no){ if(extra) note({icon:'image',words:PICTURES_ONE}); return }
@@ -853,9 +868,11 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{}}){
   }
 
   // ---------- the strip ----------
-  let shown=null, noteTimer=0, stripRoom=false, stripSig='', stripRun=null, roomTimer=0
+  let shown=null, noteTimer=0, stripSig='', stripRun=null, kept=false
+  let stripTall=0, stripRoom=0, roomTimer=0        // its height as main has it, and the room it takes here
   function note(next){
     shown=next
+    if(setup) return onnote({words:next.words,icon:next.icon,tone:next.info ? 'info' : 'attn',...(next.button ? {button:next.button,run:next.run} : {})})
     stop(noteTimer)
     // Nothing disappears from under the keyboard, or while its list is open.
     const end=()=>{ if(strip.contains(document.activeElement) || layers[0]?.where===strip) noteTimer=after(1000,end); else clearNote() }
@@ -863,42 +880,54 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{}}){
     say(next.words)
     paintStrip()
   }
-  function clearNote(){ stop(noteTimer); if(shown){ shown=null; paintStrip() } }
+  function clearNote(){
+    stop(noteTimer)
+    if(!shown) return
+    shown=null
+    if(setup) onnote(null); else paintStrip()
+  }
+  const rebuilt=()=>deck.rebuilt && !deck.rebuilt.seen ? {icon:'circle-alert',words:REBUILT[deck.rebuilt.kind] ?? REBUILT.deck,button:'OK',run:()=>void port.do('seen').then(trouble)} : null
   function stripNow(){
     if(shown) return shown
-    if(deck.rebuilt && !deck.rebuilt.seen && deck.rebuilt.kind!=='library') return {icon:'circle-alert',words:REBUILT,button:'OK',run:()=>void port.do('seen').then(trouble)}
+    const old=rebuilt()
+    if(old) return old
     if(windowed && win.mode==='popout' && !Object.keys(lib).length) return {first:true}
-    const why=!setup && REASONS[live?.reason]
+    const why=REASONS[live?.reason]
     if(why) return {icon:why[0],words:why[1],button:why[2],run:()=>void port.strip(why[3]).then(trouble)}
     if(!pads.length) return {icon:'info',info:true,words:'Drop sounds here, or add them from the library.'}
     return null
   }
   function paintStrip(){
     if(!deck || destroyed) return
-    const now=stripNow(), sig=now ? JSON.stringify([now.first,now.icon,now.words,now.button,now.info,root.clientWidth]) : ''
+    if(setup){
+      const old=rebuilt()
+      if(!!old!==kept){ kept=!!old; onnote(old && {...old,tone:'attn',sticky:true}) }
+      return
+    }
+    const now=stripNow(), sig=now ? JSON.stringify([now.first,now.icon,now.words,now.button,now.info]) : ''
     stripRun=now?.run ?? null
-    if(sig===stripSig) return
-    const was=!!stripSig, focused=strip.contains(document.activeElement)
-    stripSig=sig
-    strip.hidden=!now
-    strip.className='sd-nbar'+(now?.info ? ' info' : '')+(now?.first ? ' first' : '')
-    if(!now) strip.replaceChildren()
-    else if(now.first) strip.replaceChildren(h('span',{},'Drop sound files on any square.',h('br'),'Drop a picture or GIF on a sound to dress it up.'),h('button',{class:'oa-btn oa-btn--primary',onclick:()=>addFiles(null)},glyph('plus'),h('span',{text:'Add sounds'})))
-    else strip.replaceChildren(glyph(now.icon),h('span',{text:now.words}),...(now.button ? [h('button',{class:'oa-btn oa-btn--sm oa-btn--outline',text:now.button,onclick:()=>stripRun?.()})] : []))
-    if(now){
-      // One line where it fits, else two, else two in the narrow cut.
-      const words=strip.querySelector('span'), cut=()=>words.scrollWidth>words.clientWidth+1 || words.scrollHeight>words.clientHeight+1
-      for(const step of ['two','slim']) if(cut()) strip.classList.add(step)
-      if(cut()) attr(words,'title',now.words ?? null)
+    if(sig!==stripSig){
+      const focused=strip.contains(document.activeElement)
+      stripSig=sig
+      strip.hidden=!now
+      strip.className='sd-nbar'+(now?.info ? ' info' : '')+(now?.first ? ' first' : '')
+      if(!now) strip.replaceChildren()
+      else if(now.first) strip.replaceChildren(h('span',{},'Drop sound files on any square.',h('br'),'Drop a picture or GIF on a sound to dress it up.'),h('button',{class:'oa-btn oa-btn--primary',onclick:()=>addFiles(null)},glyph('plus'),h('span',{text:'Add sounds'})))
+      else strip.replaceChildren(glyph(now.icon),h('span',{text:now.words}),...(now.button ? [h('button',{class:'oa-btn oa-btn--sm oa-btn--outline',text:now.button,onclick:()=>stripRun?.()})] : []))
+      if(focused) (strip.querySelector('button') ?? home()?.btn)?.focus()
     }
-    if(focused) (strip.querySelector('button') ?? home()?.btn)?.focus()
-    if(windowed && was!==!!now){
-      // The window grows down for the strip. Until it has, nothing moves; if
-      // there was no room below, the squares scroll instead.
-      void port.window('strip',{on:!!now})
-      stop(roomTimer)
-      if(now) roomTimer=after(200,()=>{ stripRoom=true; draw() }); else { stripRoom=false; draw() }
-    }
+    if(windowed && !stretch) makeRoom()
+  }
+  // The window grows down for the strip, whose text wraps. Until it has,
+  // nothing moves; if there was no room below, the squares scroll instead.
+  function makeRoom(){
+    const tall=Math.ceil(strip.getBoundingClientRect().height)
+    if(tall===stripTall) return
+    stripTall=tall
+    void port.window('strip',tall ? {on:true,height:tall} : {on:false})
+    stop(roomTimer)
+    const room=tall && tall+PAD
+    if(room>stripRoom) roomTimer=after(200,()=>{ stripRoom=room; draw() }); else { stripRoom=room; draw() }
   }
 
   // ---------- pressing ----------
@@ -932,10 +961,10 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{}}){
   }
   const why=(pad,words=stateOf(pad)?.why)=>{ if(words) note({icon:'circle-alert',words}) }
   // A click, Enter or Space on a square, or on an empty one.
-  function use(pad,cell){
+  function use(pad,cell,clicked=false){
     if(!pad) return setup ? choose({cell:cellArg(cell)}) : emptyMenu(cell,cell.btn)
     if(pad.kind==='sound' && lib[pad.sound]?.missing) return missingMenu(pad,cell.btn)
-    if(setup) return choose({pad:pad.id})
+    if(setup) return choose({pad:pad.id},clicked ? {by:'click'} : {})
     if(pad.kind==='sound') return pressSound(pad)
     if(stateOf(pad)?.disabled) return why(pad)
     void sent(pad.id,true).then(r=>answered(pad,r))
@@ -990,7 +1019,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{}}){
     // Another view may have moved the square meanwhile. The press is for the
     // one that was under the pointer when it went down.
     const pad=anyPad(was.pad)
-    if(pad && (onIt || !column)) use(pad,cellOfPad(pad.id) ?? cell)
+    if(pad && (onIt || !column)) use(pad,cellOfPad(pad.id) ?? cell,true)
   },true)
   listen(window,'pointercancel',e=>{ if(pressed?.pointer===e.pointerId) release() },true)
   listen(window,'blur',e=>{ if(e.target!==window) return; release(); if(recorder?.phase==='listen') stopRecording(); closeLayers(false) })
@@ -1052,18 +1081,13 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{}}){
       now.timer=after(NOTE_MS,stopRecording)
     }else stopRecording()
     if(r?.error) trouble(r)
-    else if(!move && typesToo(bind)) note({icon:'triangle-alert',words:`${key} also plays this while you type.`})
+    else if(!move && typingNote(bind)) note({icon:'triangle-alert',words:typingNote(bind)})
     else undoable(`${key} now plays ${name}.${r?.value?.first ? ' Sound keys are now on.' : ''}`,r)
   }
   // The key belongs to something else: say who has it, then offer a way on.
   function taken(now,pad,bind,held){
-    const key=keyName(bind), sound=held.kind==='sound', full={
-      sound:`${key} plays ${held.name}`, action:`${key} is ${held.name}.`, system:`${key} belongs to your system.`,
-      needsMods:'Use an F-key, or add Ctrl or Alt.',
-      waylandLetter:`On Wayland, ${key} would stop typing everywhere. Use an F-key or numpad key, or add Ctrl or Alt.`,
-      waylandMouse:'Mouse buttons don’t work on Wayland. Use a key.',
-    }[held.kind] ?? `${key} is taken.`
-    now.phase='taken'; now.words=sound ? full : `${key}: Not saved`
+    const key=keyName(bind), sound=held.kind==='sound', full=conflictText(bind,held) || `${key} is taken.`
+    now.phase='taken'; now.words=sound ? full.replace(/\.$/,'') : `${key}: Not saved`
     repaint(pad.id)
     if(sound) say(full); else note({icon:'triangle-alert',words:full})
     const cell=cellOfPad(pad.id)
@@ -1130,7 +1154,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{}}){
       if(e.altKey){
         if(!pad || column || moving || !inside) return true
         moving=true
-        void movePad(pad,col,row).then(r=>{ moving=false; if(!r?.error && !destroyed && view.contains(document.activeElement)) focusCell(col,row) })
+        void movePad(pad,col,row).then(r=>{ moving=false; if(!r?.error && !r?.value?.here && !destroyed && view.contains(document.activeElement)) focusCell(col,row) })
       }else if(column){ const i=clamp(cell.row*3+cell.col+step[0]+3*step[1],0,size.rows*3-1); focusCell(i%3,Math.floor(i/3)) }
       else if(inside) focusCell(col,row)
       return true
@@ -1292,7 +1316,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{}}){
     if(item.kind==='square'){
       if(from && to){ at={col:to.cell.col,row:to.cell.row}; landing=movePad(from,to.cell.col,to.cell.row) }
       // A quick flick that ends on its own square was meant as a press.
-      else if(from && lifted && performance.now()-lifted.at<FLICK_MS && nearest(x,y)?.pad===from){ lifted=null; use(from,nearest(x,y)) }
+      else if(from && lifted && performance.now()-lifted.at<FLICK_MS && nearest(x,y)?.pad===from){ lifted=null; use(from,nearest(x,y),true) }
       return
     }
     if(!to) return
@@ -1346,19 +1370,22 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{}}){
   // new size is only shown; main settles it on whole squares.
   function windowResized(){
     if(!win.sizing) return endStretch()
-    const w=root.clientWidth, room=root.clientHeight-BAR-PAD-(stripRoom ? STRIP : 0)
+    const w=root.clientWidth, room=root.clientHeight-BAR-PAD-stripRoom
     stretch={...countIn(w,room),w,h:room}
     draw()
   }
   let lastWidth=0, lastHeight=0
-  const watcher=new ResizeObserver(()=>{
+  function sized(){
+    if(destroyed) return
     const w=root.clientWidth, tall=windowed ? root.clientHeight : 0
     if(w===lastWidth && tall===lastHeight) return
     lastWidth=w; lastHeight=tall
     if(!w || !deck) return
     if(windowed) windowResized(); else draw()
     for(const l of layers) place(l.node,l.where)
-  })
+  }
+  // In a frame of its own: what it draws may change the size again.
+  const watcher=new ResizeObserver(()=>requestAnimationFrame(sized))
   watcher.observe(root)
   off.push(()=>watcher.disconnect())
   // In Settings the deck has edges of its own.
@@ -1416,7 +1443,7 @@ export function createDeckView({root,host,port,controls=[],onselect=()=>{}}){
       if(!deck.tabs.some(t=>t.id===openTab)) openTab=deck.tabs[clamp(order.indexOf(openTab),0,Math.max(0,deck.tabs.length-1))]?.id ?? null
       if(was && tab()?.id!==was) at={col:0,row:0}
       index()
-      if(shown?.rev!==undefined && deck.rev>shown.rev) shown={...shown,button:'',run:null}
+      if(shown?.rev!==undefined && deck.rev>shown.rev){ if(setup) clearNote(); else shown={...shown,button:'',run:null} }
       if(selected?.pad && !byId.has(selected.pad)){ const gone=!anyPad(selected.pad); selected=null; if(gone) onselect(null) }
       if(selected?.cell && byCell.has(cellKey(selected.cell.col,selected.cell.row))) selected=null
       if(recorder && !anyPad(recorder.pad)) stopRecording()

@@ -77,9 +77,13 @@ input.sd-tab.name,input.sd-tab.name:hover{display:block;width:auto;min-width:64p
 .sd-k:has(>img),.sd-k:has(>img):hover{background:var(--oa-wall)}
 .sd-k .nm{position:absolute;left:0;right:0;bottom:0;height:24px;padding:0 8px;display:flex;align-items:center;justify-content:space-between;gap:4px;background:var(--oa-wall);color:var(--oa-wall-ink);font-stretch:82%;font-size:13px;font-weight:650;white-space:nowrap}
 .sd-k .nm>span{overflow:hidden;text-overflow:ellipsis;min-width:0}
-.sd-k .nm time{flex:none;font-stretch:var(--oa-w-cnd);font-weight:700;font-size:15px;font-variant-numeric:tabular-nums}
 .sd-k.util .nm{background:none;color:var(--oa-ink2)}
 .sd-k .kc{position:absolute;right:6px;top:6px;max-width:calc(100% - 12px);height:18px;padding:0 6px;overflow:hidden;text-overflow:ellipsis;border-radius:5px;background:var(--oa-wall);color:var(--oa-wall-ink);font-size:12px;font-weight:650;line-height:18px;white-space:nowrap}
+/* The time left takes the key label's place while a sound plays. */
+.sd-k time.kc{font-stretch:var(--oa-w-cnd);font-weight:700;font-size:15px;font-variant-numeric:tabular-nums}
+.sd-k.air time.kc{background:var(--oa-rec);color:var(--oa-rec-ink)}
+.sd-k.local time.kc{background:var(--oa-plate);color:var(--oa-plate-ink)}
+.sd-sm .sd-k time.kc{display:none}
 .sd-k .gif{position:absolute;left:6px;top:6px;height:18px;padding:0 5px;border-radius:5px;background:var(--oa-wall);color:var(--oa-wall-ink2);font-size:12px;font-weight:700;font-stretch:var(--oa-w-cnd);line-height:18px}
 .sd-k .pg{position:absolute;left:0;bottom:0;z-index:2;width:100%;height:4px;background:var(--oa-rec-ink);transform-origin:0 50%}
 .sd-k .tx{display:none}
@@ -126,7 +130,6 @@ input.sd-tab.name,input.sd-tab.name:hover{display:block;width:auto;min-width:64p
 
 /* 72 to 88 px */
 .sd-md .sd-k .nm{padding:0 6px;font-size:12px;font-stretch:70%}
-.sd-md .sd-k .nm time{font-size:14px}
 .sd-md .sd-k .kc{right:4px;top:4px;max-width:calc(100% - 8px);padding:0 5px}
 .sd-md .sd-k .msg{padding:5px;font-size:12px}
 /* Under 72 px the picture is the label; a sound without one shows its name. */
@@ -147,17 +150,15 @@ input.sd-tab.name,input.sd-tab.name:hover{display:block;width:auto;min-width:64p
 :root[data-theme=ash] .sd-win .sd-tab[aria-selected=true]{background:var(--oa-s2)}
 
 /* ---------- the strip: one place under the squares ---------- */
-.sd-nbar{flex:none;height:40px;margin:0 12px 12px;padding:0 6px 0 10px;display:flex;align-items:center;gap:8px;border-radius:7px;background:var(--oa-s3);font-size:12.5px;font-weight:600;line-height:1.25;white-space:nowrap}
-.sd-nbar>span{flex:1;min-width:0;overflow:hidden}
+.sd-nbar{flex:none;width:0;min-width:calc(100% - 24px);min-height:40px;margin:0 12px 12px;padding:6px 6px 6px 10px;display:flex;align-items:center;gap:8px;border-radius:7px;background:var(--oa-s3);font-size:12.5px;font-weight:600;line-height:1.35}
+/* As wide as the squares, however long the text: it wraps instead. */
+.sd-nbar>span{flex:1;min-width:0;overflow-wrap:anywhere}
 .sd-nbar .sd-ic{color:var(--oa-attn-text)}.sd-nbar.info .sd-ic{color:var(--oa-ink2)}
 .sd-nbar .oa-btn{flex:none;color:var(--oa-ink)}
 .sd-nbar .oa-btn:hover{background:var(--oa-s4)}
-.sd-nbar.two>span{white-space:normal;max-height:32px;text-wrap:pretty}
-.sd-nbar.slim>span{font-size:12px;font-stretch:72%;max-height:32px}
 .sd-nbar.first{padding:0;background:none;gap:16px;font-size:13.5px;font-weight:400;line-height:1.4;color:var(--oa-ink2)}
-.sd-nbar.first>span,.sd-nbar.first.two>span{max-height:40px}
 .sd-nbar.first .oa-btn{color:var(--oa-plate-ink)}.sd-nbar.first .sd-ic{color:inherit}
-.sd-column .sd-nbar{margin:0 13px 12px;position:sticky;bottom:8px;z-index:3}
+.sd-column .sd-nbar{min-width:calc(100% - 26px);margin:0 13px 12px;position:sticky;bottom:8px;z-index:3}
 
 /* ---------- resizing ---------- */
 .sd-size{position:absolute;right:18px;bottom:18px;z-index:5;height:30px;padding:0 10px;border-radius:7px;background:var(--oa-plate);color:var(--oa-plate-ink);font-stretch:var(--oa-w-cnd);font-weight:700;font-size:17px;line-height:30px;white-space:nowrap;font-variant-numeric:tabular-nums}
