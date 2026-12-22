@@ -131,7 +131,7 @@ async function remake({bytes,type,width:fileWidth,height:fileHeight}){
         if(clear>pixels.length*.005) seeThrough=true
         const file=new Uint8Array(await (await canvas.convertToBlob({type:'image/webp',quality:QUALITY})).arrayBuffer())
         const parts=[...webpChunks(file)].filter(c=>['ALPH','VP8 ','VP8L'].includes(c.id))
-        kept.push({at:time,empty,alpha:clear>0,data:join(parts.map(c=>file.subarray(c.at,c.end)))})
+        kept.push({at:time,empty,alpha:parts.some(c=>c.id!=='VP8 '),data:join(parts.map(c=>file.subarray(c.at,c.end)))})
         before=pixels
       }
     }
