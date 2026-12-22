@@ -139,7 +139,7 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
     voiceName: inst.agent.voice.voice || null, providerName: inst.providerName ?? providerNameOf(inst.agent), followUpSec: inst.agent.followUpSec, resumed: inst.resumedHow ?? null,
     // alpha.12: price of a connected minute (0 = billed only for what is said
     // and heard), the running answer, a fresh start, a reconnect in progress.
-    perMinute: perMinuteOf(inst), answerSince: inst.outActive ? inst.answerSince ?? null : null, answerUSD: +(inst.answerUSD ?? 0).toFixed(4),
+    perMinute: perMinuteOf(inst), answerSince: speakingNow(inst) ? inst.answerSince ?? null : null, answerUSD: +(inst.answerUSD ?? 0).toFixed(4),
     fresh: inst.fresh ? {at: inst.fresh.at, category: inst.fresh.category} : null, retry: inst.retry ?? null, report: !!(inst.moderation && !inst.moderation.reported && !inst.paused), reported: !!inst.moderation?.reported,
     retires: providers.retires(providerKindOf(inst.agent), inst.voice && voiceKind(inst) !== 'pipeline' ? inst.agent.voice.model : inst.agent.text.model)})
 

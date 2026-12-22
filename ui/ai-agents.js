@@ -197,6 +197,9 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
   const MODE_TEXT={'voice+text':'Voice and text',voice:'Voice only',text:'Text only'}
   // Spend today for one agent (engine usage ledger).
   const todayUSD=id=>+(agentById(id)?.usage?.todayUSD ?? 0) || 0
+  // "Raise limit": $1 above the higher of the limit and today's spend (QA L2: a
+  // limit far below the spend was raised to a value still below it).
+  const raisedDaily=a=>Math.round((Math.max(+a?.limits?.dailyUSD||0,todayUSD(a?.id))+1)*100)/100
   // A date-only string ("2027-06-01") is a calendar day: shown as-is (UTC),
   // not shifted into the previous day west of Greenwich.
   const dateText=v=>{
@@ -1840,7 +1843,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
   async function raiseAndPlay(agentId){
     const a=agentById(agentId)
     if(!a) return
-    const d=fromAgent(a); d.limits.dailyUSD=Math.round(((+d.limits.dailyUSD||0)+1)*100)/100
+    const d=fromAgent(a); d.limits.dailyUSD=raisedDaily(a)
     const s=await call('save',payload(d))
     if(s?.error) return warn(s.error)
     await refresh()
@@ -2022,7 +2025,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       if(v.why==='balance' && DASHBOARD[a.voice?.provider]) return {icon:'external-link',stroke:true,label:`Open ${p} dashboard`,sub:`Add credit there, then play ${n}.`}
       if(v.why==='key') return {icon:'key-round',stroke:true,label:'Fix the key…',sub:'Opens your saved keys.'}
       if(v.why==='offline') return {icon:'play',label:'Reconnect',sub:'Keeps the conversation.'}
-      if(more){ const raised=money((+a.limits.dailyUSD||0)+1); return {icon:'play',label:`Play, raise the daily limit to ${raised}`,sub:`Saves ${n}'s daily limit as ${raised}. Change it in Settings.`} }
+      if(more){ const raised=money(raisedDaily(a)); return {icon:'play',label:`Play, raise the daily limit to ${raised}`,sub:`Saves ${n}'s daily limit as ${raised}. Change it in Settings.`} }
     }
     if(playing) return {icon:'pause',label:'Pause',sub:v.state==='speaking'?'Stops talking and closes the connection.':'Stops listening, even for its name, and closes the connection. Costs nothing.'}
     return {icon:'play',label:'Play',sub:v.state==='switching'?'Wait a moment.':v.why==='moved'?'Brings it back to your channel and opens the connection again.':'Opens the connection again and keeps the conversation.'}
@@ -2401,7 +2404,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       const a=agentById(id), n=a?.name||'Your agent'
       toasts.show({key:'held-'+id,attn:true,ic:'circle-alert',title:`${n} paused: today's limit`,
         body:`${n} reached ${money(a?.limits?.dailyUSD ?? 0)}, your daily limit, and closed its connection. Nothing is sent until you play it again.`,
-        actions:[[`Raise limit to ${money((+a?.limits?.dailyUSD||0)+1)} and play`,()=>void raiseAndPlay(id),true],['Change limit',()=>openStudio(id,'#aiLimdailyUSD')]]})
+        actions:[[`Raise limit to ${money(raisedDaily(a))} and play`,()=>void raiseAndPlay(id),true],['Change limit',()=>openStudio(id,'#aiLimdailyUSD')]]})
     }
     // Dismissed or left: its held toast goes with it.
     for(const id of [...heldSeen.keys()]) if(!live.has(id)){ heldSeen.delete(id); toasts.drop('held-'+id) }
