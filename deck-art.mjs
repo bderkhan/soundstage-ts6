@@ -72,7 +72,21 @@ export function installDeckArt({win,userData,remake}) {
   const oneImport=job=>{ const next=importing.then(job); importing=next.catch(()=>{}); return next }
   const onDisk=job=>{ const next=disk.then(job); disk=next.catch(()=>{}); return next }
 
+  // {value:{anim?,still}} as data: URLs.
+  async function read(ref) {
+    if (!REF.test(ref ?? '')) return {error:SAY.gone}
+    const file=names(ref)
+    try {
+      const still=await readFile(file.still,MAX_OUT)
+      const anim=await readFile(file.anim,MAX_OUT).catch(err=>{ if (err.code==='ENOENT') return null; throw err })
+      if (refOf(still,anim)!==ref) return {error:SAY.gone}
+      const url=b=>`data:image/webp;base64,${Buffer.from(b.buffer).toString('base64')}`
+      return {value:{still:url(still),...(anim ? {anim:url(anim)} : {})}}
+    } catch { return {error:SAY.gone} }
+  }
   async function save(ref,still,anim) {
+    // Already here: Windows can't replace a file that a view is reading.
+    if ((await read(ref)).value) { fresh.set(ref,Date.now()); return }
     for (const d of [root,dir]) {
       await mkdir(d,{recursive:true,mode:0o700})
       if (process.platform!=='win32') await chmod(d,0o700).catch(()=>{})
@@ -132,18 +146,7 @@ export function installDeckArt({win,userData,remake}) {
       try { return await oneImport(()=>take(path)) }
       catch (err) { if (!err?.say) console.error('Deck picture',err?.message); return {error:err?.say ?? SAY.save} }
     },
-    // {value:{anim?,still}} as data: URLs.
-    async read(ref) {
-      if (!REF.test(ref ?? '')) return {error:SAY.gone}
-      const file=names(ref)
-      try {
-        const still=await readFile(file.still,MAX_OUT)
-        const anim=await readFile(file.anim,MAX_OUT).catch(err=>{ if (err.code==='ENOENT') return null; throw err })
-        if (refOf(still,anim)!==ref) return {error:SAY.gone}
-        const url=b=>`data:image/webp;base64,${Buffer.from(b.buffer).toString('base64')}`
-        return {value:{still:url(still),...(anim ? {anim:url(anim)} : {})}}
-      } catch { return {error:SAY.gone} }
-    },
+    read,
     // Removes every picture that isn't in refs, and what a crash left behind.
     sweep(refs) {
       if (!Array.isArray(refs)) return Promise.resolve()
