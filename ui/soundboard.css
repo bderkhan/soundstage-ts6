@@ -24,7 +24,9 @@ input.sbRange{display:block;flex:none;width:108px;height:16px;min-height:0;margi
 #settingsSlotSoundboard{flex:1;min-height:0;display:flex;flex-direction:column;gap:12px}
 #settingsSoundboard .oa-btn .icon{width:16px;height:16px;flex:none}
 #settingsSoundboard .oa-btn[hidden]{display:none}
-.sbSplit{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 284px;gap:20px}
+/* A deck of five keeps squares of 72 px, where names and keys still show: that
+   takes 416 px, and up to 12 for the scrollbar. The side panel gives way first. */
+.sbSplit{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) clamp(140px,100% - 448px,284px);gap:20px}
 .sbMain{display:flex;flex-direction:column;min-width:0;min-height:0}
 .sbLeft{flex:1;scrollbar-gutter:stable;display:flex;flex-direction:column;gap:14px;min-width:0;min-height:0;overflow-y:auto;margin:-4px;padding:4px;scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent}
 .sbLeft>*{flex:none}
@@ -51,7 +53,7 @@ input.sbRange{display:block;flex:none;width:108px;height:16px;min-height:0;margi
 #settingsSoundboard :is(.oa-switch,.sbSeg>button):focus-visible{outline:var(--oa-focus-w) solid var(--oa-focus);outline-offset:1px}
 
 /* ---------- the side panel ---------- */
-.sbSide{position:relative;display:flex;flex-direction:column;gap:10px;min-width:0;min-height:0;background:none}
+.sbSide{container:sb-side / inline-size;position:relative;display:flex;flex-direction:column;gap:10px;min-width:0;min-height:0;background:none}
 .sbSide.is-drop{outline:2px solid var(--oa-focus);outline-offset:6px;border-radius:var(--oa-r-ctl)}
 .sbLib{flex:1;display:flex;flex-direction:column;gap:10px;min-width:0;min-height:0}
 #settings .sbSearch{flex:none;height:34px;margin:0;font-weight:400;cursor:text}
@@ -244,9 +246,50 @@ dialog.sbAsk{width:min(400px,100vw - 32px);padding:20px 22px}
   #settingsSoundboard .sbPopOut{right:58px}
 }
 @media (max-width:1000px){
-  .sbSplit{grid-template-columns:minmax(0,1fr) 220px;gap:14px}
+  /* The scrollbar's room is most of the gap; the edge lines up with Esc. */
+  .sbSplit{grid-template-columns:minmax(0,1fr) clamp(140px,100% - 434px,220px);gap:6px;margin-inline-end:-6px}
   .sbOpts{grid-template-columns:minmax(0,1fr)}
   .sbTop{grid-template-columns:72px minmax(0,1fr)}
   .sbSq{width:72px;height:72px}
   .sbKeyField.is-compact{max-width:70%}
+}
+@container sb-side (width<240px){
+  #settings .sbFoot .oa-btn{padding-inline:8px}
+  .sbFoot>span{gap:0}
+}
+/* Beside a deck of five in the smallest windows */
+@container sb-side (width<200px){
+  #settings .sbSearch{padding-inline:8px}
+  .sbSearch .icon{display:none}
+  #settings .sbSearch input{font-stretch:88%;text-overflow:ellipsis}
+  #settingsSoundboard .sbLib>.sbSeg>button{padding:4px 0;font-stretch:75%}
+  /* The key goes under the name, in place of the length. */
+  .sbLi{grid-template-columns:32px minmax(0,1fr);gap:8px;padding-inline:4px}
+  .sbTh,#settings .sbLi .sbLiPlay,.sbLiPlay .icon.sbPlayIc{width:32px;height:32px}
+  .sbLiPlay .icon.sbPlayIc{padding:8px}
+  .sbLiMain>b{font-stretch:85%}
+  .sbLiEnd{display:contents}
+  .sbKey,.sbLi:is(:hover,:focus-within) .sbKey{position:absolute;left:44px;bottom:4px;max-width:calc(100% - 48px);height:16px;padding:0 5px;font-stretch:85%;line-height:16px;overflow:hidden;text-overflow:ellipsis;visibility:visible;pointer-events:none;grid-area:auto}
+  .sbLi:is(:hover,:focus-within) .sbKey{background:var(--oa-s4);max-width:calc(100% - 78px)}
+  .sbLi:has(.sbKey:not([hidden])) .sbLiMain>small:not(.is-attn){visibility:hidden}
+  .sbLi:has(.sbLiMain>small.is-attn) .sbKey{display:none}
+  #settings .sbLi .sbLiAdd{grid-area:auto;position:absolute;right:2px;top:9px;background:var(--oa-s4)}
+  /* What a control does: two short lines. */
+  .sbLi:has(.sbTh.is-control) .sbLiMain>small{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;font-size:11.5px;font-stretch:75%;line-height:13px}
+  .sbPicGrid{grid-template-columns:repeat(3,minmax(0,1fr))}
+  /* Details: the deck beside it shows the square already. */
+  .sbTop{grid-template-columns:minmax(0,1fr)}
+  .sbTop>.sbSq{display:none}
+  #settings .sbRec{flex-direction:column;align-items:flex-start;justify-content:center;gap:1px;line-height:1.2}
+  .sbRec>b{max-width:100%}
+  .sbPicRow{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .sbPicGrid.is-row{display:contents}
+  #settings .sbInsBody>.oa-btn{padding-inline:6px;gap:6px;font-stretch:80%}
+  .sbColors{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .sbVolRow{flex-wrap:wrap;gap:4px}
+  .sbVolRow input.sbRange{width:100%}
+  .sbLost,.sbFoot{flex-wrap:wrap}
+  .sbFoot>.sbPlay,.sbFoot>span:not(:empty){flex:1 1 100%}
+  .sbFoot>span:not(:empty){justify-content:space-between}
+  .sbFoot>span:empty{display:none}
 }
