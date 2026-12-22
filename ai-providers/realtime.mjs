@@ -139,7 +139,8 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
   // Ending at the done made that audio a new reply with no done of its own:
   // busy for STALL_MS (30 s), the room locked, the next questions unheard.
   let drain = null
-  const drained = () => { if (!drain) return; const {status} = drain; clearTimeout(drain.timer); drain = null; if (responding) end(status) }
+  let drainedAt = 0
+  const drained = () => { if (!drain) return; const {status} = drain; clearTimeout(drain.timer); drain = null; drainedAt = Date.now(); if (responding) end(status) }
   // Audio while it drains: still speaking, so nothing waits for an answer now.
   const holdDrain = () => { if (drain) { clearTimeout(drain.timer); drain.timer = setTimeout(drained, DRAIN_MS); clearTimeout(unanswered); stopKeeper(); awaiting = false } }
   // The reply is over: what was handed up is played out whatever the server calls it.
@@ -235,7 +236,16 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
       case 'response.output_item.added': if (typeof event.item?.id === 'string' && !dropped()) { itemId = event.item.id; itemSeconds = 0 } break
       case 'response.output_audio.delta': case 'response.audio.delta':
         duplicate()
-        if (!dropped() && typeof event.delta === 'string') { begin(); holdDrain(); play(carry.base64(event.delta)) }
+        if (!dropped() && typeof event.delta === 'string') {
+          // More audio within 5 s of a reply that ended by draining (a gap in
+          // its late audio, or the next reply's audio before its created):
+          // it ends the same way, never waiting STALL_MS for a done.
+          const tail = desc.autoTurns && !responding && Date.now() - drainedAt < 5000
+          begin()
+          if (tail && !drain) drain = {status: 'completed', timer: setTimeout(drained, DRAIN_MS)}
+          else holdDrain()
+          play(carry.base64(event.delta))
+        }
         break
       // One audio part is over: the next starts on a whole sample.
       case 'response.output_audio.done': case 'response.audio.done': if (!dropped()) carry.reset(); break
@@ -426,7 +436,9 @@ export async function createRealtime({t, desc, signal, onAudio, onText, onEvent}
       if (!desc.autoTurns || closed || typeof text !== 'string' || !text.trim()) return false
       muted = false
       send({type: 'conversation.item.create', item: {type: 'message', role: 'user', content: [{type: 'input_text', text: speaker ? `${speaker}: ${text}` : text}]}})
-      reasked = 1; awaiting = true
+      // On a fresh call (stage 2) nothing waits yet: start the clock, so a
+      // deaf fresh call still reaches stage 2 and, in the end, Offline.
+      reasked = 1; if (!awaiting) arm(1, NUDGE_MS, 0); awaiting = true
       return true
     },
     ask(text, {speaker, group = false} = {}) {
