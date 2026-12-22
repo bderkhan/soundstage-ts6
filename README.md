@@ -133,7 +133,7 @@ All screenshots come from the real packaged app on Linux connected to a disposab
 
 ### Sound Deck
 - **Square buttons for your sounds:** Tabs, colours and pictures (PNG, JPG, WebP, moving GIFs or 16 built-in ones). Drag squares where you want them, pull the edge for more, or pick a size such as 5 × 5 or 10 × 10.
-- **Over your game or on another screen:** One key opens the deck over a borderless game; click a sound and it closes again. Pin it, or pop it out to a second monitor. The same deck is in the side panel (`Ctrl+Shift+B`) and in Settings.
+- **Over your game or on another screen:** One key opens the deck over a borderless game; click a sound and it closes again. Pin it, or pop it out to a second monitor. The same deck is in the side panel (`Ctrl+Shift+B`) and in Settings. On Windows, Soundstage briefly presses a spare key (normally F22) to come in front of a game, so don't use that key for something in another app.
 - **One key per sound:** Click a sound, press a key. Conflicts name what has the key. Sound keys have their own switch and never wake your other global keys.
 - **Controls next to sounds:** Mute, Deafen, Away, Stop all, Clip That, Record, AI agents, push-to-whisper, whisper sets and channels, each showing its live state.
 - **Your sounds, on your PC:** Add as many .wav, .ogg, .opus, .mp3, .flac or .m4a files as your disk holds, up to 24 MB each, by picker or drag and drop. Give each one its own key, colour, volume and trim.
