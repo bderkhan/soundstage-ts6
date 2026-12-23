@@ -903,7 +903,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
   // The voice field: the current voice, opening an inline list of the voices
   // the chosen model speaks, with Refresh and one box that narrows the list
   // or takes a voice ID that isn't on it.
-  function voicePick({id,cid,model,get,set}){
+  function voicePick({id,cid,model,get,set,providerDefault=true}){
     const title=h('b'), sub=h('small'), chev=icon('chevron-down')
     const pick=h('button',{type:'button',class:'av-pick',id,'aria-haspopup':'listbox','aria-expanded':'false'},h('span',null,title,sub),h('span'),chev)
     const head=h('b'), when=h('small',{role:'status'}), rows=h('div',{class:'av-rows',role:'listbox','aria-label':'Voices'}), shared=h('p',{class:'oa-hint'})
@@ -940,7 +940,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
         h('span',{class:'av-mark','aria-hidden':'true'},icon('check')),h('span',{class:'av-opt-t'},h('b',{text:voiceLabel(v)}),small?h('small',{class:attn?'is-attn':'',text:small}):null))
       rows.replaceChildren(...[
         // Where the provider has its own default (Gemini, ElevenLabs): the way back to it.
-        !q && c && !perModel(c) && !defaultVoiceOf(c,m)?opt({id:'',name:'Default voice'},"The provider's own choice"):null,
+        providerDefault && !q && c && !perModel(c) && !defaultVoiceOf(c,m)?opt({id:'',name:'Default voice'},"The provider's own choice"):null,
         !q && current && all.length && !all.some(v=>v.id===current)?opt({id:current},unlisted(c,m),perModel(c)):null,
         ...found.slice(0,VOICE_ROWS).map(v=>opt(v,voiceFact(v))),
         found.length>VOICE_ROWS?h('p',{class:'oa-hint',text:`${found.length-VOICE_ROWS} more. Type part of a name to narrow the list.`}):null,
@@ -1093,7 +1093,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     const ttsModelNow=()=>speechModelOf(d.voice.tts)
     const ttsModel=modelPick({id:'aiSpeechModel',label:'Speech models',what:'speech',cid:()=>d.voice.tts.credentialId,kinds:['tts'],
       get:()=>d.voice.tts.model,fallback:()=>speechModelOf({credentialId:d.voice.tts.credentialId}),set:on(v=>{ d.voice.tts.model=v; refit(d.voice.tts,ttsModelNow(),ttsNote) })})
-    const ttsVoice=voicePick({id:'aiSpeechVoice',cid:()=>d.voice.tts.credentialId,model:ttsModelNow,get:()=>d.voice.tts.voice,set:on(v=>{ d.voice.tts.voice=v; ttsNote.replaceChildren() })})
+    const ttsVoice=voicePick({id:'aiSpeechVoice',providerDefault:false,cid:()=>d.voice.tts.credentialId,model:ttsModelNow,get:()=>d.voice.tts.voice,set:on(v=>{ d.voice.tts.voice=v; ttsNote.replaceChildren() })})
     // Text replies
     const tkey=keyPicker(TEXT_KINDS,()=>d.text.credentialId,on(v=>{ d.text.credentialId=v }),'Text API key')
     const tmodelList=h('datalist',{id:nextId('tmodels')})
@@ -1278,7 +1278,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
         if(r.warning || newer()) d.dirty=true
         else Object.assign(d,fromAgent(agentById(d.id)))
         studio.drafts.set(d.id,d); sync()
-      }
+      } else if(!r.warning && !newer()) studio.drafts.delete(d.id)   // left for API keys meanwhile: nothing unsaved
       // Saved, but the running agent refused it and went back: say so, and
       // keep what was entered here to change it.
       if(r.warning) return refused(r.warning)

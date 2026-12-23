@@ -1740,7 +1740,7 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
         const spoken = a => a.voice.provider === 'pipeline' ? a.voice.tts.voice : a.voice.voice, model = prev.voice.provider === 'pipeline' ? '' : prev.voice.model
         const [what, stays] = prev.voice.model !== fresh.voice.model ? [`the model ${fresh.voice.model}`, model] : spoken(prev) !== spoken(fresh) ? [`the voice ${spoken(fresh)}`, spoken(prev)] : ['that setting', model]
         // Settings saved meanwhile stay; only what this change opened goes back.
-        const now = store.agent(prev.id), back = now && now.updatedAt !== fresh.updatedAt ? {...now, mode: prev.mode, voice: prev.voice, text: prev.text} : prev
+        const now = store.agent(prev.id), back = now && now.updatedAt !== fresh.updatedAt ? {...now, mode: prev.mode, voice: prev.voice, ...([prev, fresh].some(a => a.voice.provider === 'pipeline') ? {text: prev.text} : {})} : prev
         await store.saveAgent({...back, id: prev.id, nickFormat: back.companion?.nickFormat}).catch(() => {})
         inst.agent = store.agent(prev.id) ?? prev
         inst.voice = inst.agent.mode !== 'text'
