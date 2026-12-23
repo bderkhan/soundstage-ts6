@@ -15,6 +15,8 @@
 //
 // Live calls: 16 kHz PCM16 mono in (input_audio_buffer.append), 24 kHz out
 // (response.audio.delta). The persona and voice are fixed by the session.
+// Voices belong to models (GET /v1/models names each model's own): a voice of
+// another model is a 400 everywhere, so it is never sent or swapped in silence.
 // spicy-live-1 is push-to-talk (TeamSpeak's own talk edges commit and ask for
 // each reply, like every other engine here). It ignores `turn_detection: null`
 // when the session is created and takes it only over the socket (live check
@@ -59,45 +61,54 @@ export async function catalog({t, key, signal}) {
     const c = classify(m.id, typeof m.raw?.kind === 'string' ? m.raw.kind : '')
     // Live calls billed per connected minute (spicy-live-2: pricing.usd_per_minute).
     const perMinute = Number(m.raw?.pricing?.usd_per_minute)
+    // The voices it speaks ([] with ownVoices: only the ones made with this key).
+    const spoken = m.raw?.realtime?.voices ?? m.raw?.speech?.voices
+    if (c && Array.isArray(spoken)) {
+      c.voices = spoken.map(cleanVoice).filter(v => VOICE_NAME.test(v)).slice(0, 300)
+      if (m.raw?.speech?.custom_voices === true) c.ownVoices = true
+      else c.voice = defaultVoice(m.id, c.voices)
+    }
     if (c) out.push({id: m.id, ...c, ...(c.kind === 'realtime' && Number.isFinite(perMinute) && perMinute > 0 && perMinute < 10 ? {usdPerMinute: perMinute} : {})})
   }
   return out
 }
 
 const cleanVoice = v => typeof v === 'string' ? v.trim().slice(0, 64) : ''
-// Preset and own voices (GET /v1/voices) plus the live-call voices from the
-// model list. Fallback: the Spicy Voice 3 presets, Bella Bright first.
+// The voice a model starts with: the first of these it speaks.
+const FIRST = ['Bella Bright', 'Tina', 'Eva', 'Cherry']
+export function defaultVoice(model, offered) {
+  if (offered) return FIRST.find(v => offered.includes(v)) ?? offered[0] ?? ''
+  return /^spicy-live-1/i.test(model) ? 'Tina' : /^spicy-voice-2-flash/i.test(model) ? 'Eva' : /^spicy-voice-1/i.test(model) ? 'Cherry' : VOICE
+}
+// Before alpha.14 a live call left out a voice of the other live model, so
+// SpicyAPI's own default spoke while the saved name said otherwise. The voice
+// that was really heard (ai-agents-store.mjs renames it once).
+export const heardVoice = (model, voice) => isLive2(model || LIVE) ? (LIVE1.includes(voice) ? 'Sarah' : voice) : VOICE3.includes(voice) ? 'Tina' : voice
+// Every voice this key can use, each with the models that speak it: presets
+// and own voices (GET /v1/voices) plus the live-call voices of the model list.
+// Fails when either list does: half a list would look like a refreshed one.
 export async function voices({t, key, signal}) {
   const seen = new Map()
-  const add = (id, name, models) => {
+  const add = (id, name, models, own) => {
     id = cleanVoice(id)
     const known = seen.get(id.toLowerCase())
     // One voice listed twice works with the models of both lists.
     if (known) { if (known.models && models?.length) known.models = [...new Set([...known.models, ...models.filter(x => typeof x === 'string')])].slice(0, 16); return }
     if (!id || !VOICE_NAME.test(id) || seen.size >= 300) return
-    seen.set(id.toLowerCase(), {id, name: cleanVoice(name) || id, ...(models?.length ? {models: models.filter(x => typeof x === 'string').slice(0, 16)} : {})})
+    seen.set(id.toLowerCase(), {id, name: cleanVoice(name) || id, ...(models?.length ? {models: models.filter(x => typeof x === 'string').slice(0, 16)} : {}), ...(own ? {own: true} : {})})
   }
-  const [listedVoices, live] = await Promise.allSettled([
+  const [body, live] = await Promise.all([
     json(t, `${t.http}/v1/voices`, {headers: auth(key), signal}),
     listed({t, key, signal}),
   ])
-  if (listedVoices.status === 'rejected' && live.status === 'rejected') {
-    const e = listedVoices.reason
-    if (e?.kind === 'auth' || e?.kind === 'rate' || e?.kind === 'balance' || signal?.aborted) throw e
+  // Spicy Voice 3 voices first (Bella Bright leads), then the rest.
+  const list = Array.isArray(body?.data) ? body.data.filter(v => v && typeof v.id === 'string') : fail(t.provider, 'bad')
+  const rank = v => VOICE3.includes(v.id) ? VOICE3.indexOf(v.id) : 100
+  for (const v of [...list].sort((a, b) => rank(a) - rank(b))) add(v.id, v.name, Array.isArray(v.models) ? v.models : null, v.kind === 'cloned' || v.kind === 'designed')
+  for (const m of live) {
+    const r = m.raw?.realtime
+    if (r && Array.isArray(r.voices)) for (const v of r.voices) add(v, v, [m.id])
   }
-  if (listedVoices.status === 'fulfilled' && Array.isArray(listedVoices.value?.data)) {
-    // Spicy Voice 3 voices first (Bella Bright leads), then the rest.
-    const list = listedVoices.value.data.filter(v => v && typeof v.id === 'string')
-    const rank = v => VOICE3.includes(v.id) ? VOICE3.indexOf(v.id) : 100
-    for (const v of [...list].sort((a, b) => rank(a) - rank(b))) add(v.id, v.name, Array.isArray(v.models) ? v.models : null)
-  }
-  if (live.status === 'fulfilled') {
-    for (const m of live.value) {
-      const r = m.raw?.realtime
-      if (r && Array.isArray(r.voices)) for (const v of r.voices) add(v, v, [m.id])
-    }
-  }
-  if (!seen.size) for (const v of VOICE3) add(v, v, ['spicy-voice-3', 'spicy-voice-3-flash', 'spicy-live-2'])
   return [...seen.values()]
 }
 
@@ -120,7 +131,7 @@ export const streams = model => !/^spicy-voice-1/i.test(model ?? '')
 export async function speech({t, key, model, voice, input, signal, onPcm}) {
   model ||= TTS
   const stream = streams(model)
-  const body = {model, input: String(input).slice(0, /^spicy-voice-1/i.test(model) ? 600 : 5000), voice: voice || VOICE, ...(stream ? {stream: true, response_format: 'pcm'} : {response_format: 'wav'})}
+  const body = {model, input: String(input).slice(0, /^spicy-voice-1/i.test(model) ? 600 : 5000), voice: voice || defaultVoice(model), ...(stream ? {stream: true, response_format: 'pcm'} : {response_format: 'wav'})}
   const response = await request(t, `${t.http}/v1/audio/speech`, {method: 'POST', headers: {...auth(key), 'Content-Type': 'application/json'}, body: JSON.stringify(body), signal, timeoutMs: 30000})
   const type = String(response.headers.get('content-type') ?? '').toLowerCase()
   if (type.includes('json') || !stream) {
@@ -153,11 +164,7 @@ const isLive2 = model => /^spicy-live-2/i.test(model ?? '')
 export async function realtime({t, key, model, voice, instructions, signal}) {
   model ||= LIVE
   const live2 = isLive2(model)
-  let v = cleanVoice(voice)
-  // A Spicy Voice 3 name on spicy-live-1 (or the reverse) is a 400: leave it
-  // to the model's own default instead.
-  if (v && (live2 ? LIVE1.includes(v) : VOICE3.includes(v))) v = ''
-  const body = {model, ...(v ? {voice: v} : {}), ...(instructions ? {instructions: String(instructions).slice(0, MAX_INSTRUCTIONS)} : {}),
+  const body = {model, voice: cleanVoice(voice) || defaultVoice(model), ...(instructions ? {instructions: String(instructions).slice(0, MAX_INSTRUCTIONS)} : {}),
     ...(live2 ? {} : {turn_detection: null})}
   const session = await json(t, `${t.http}/v1/realtime/sessions`, {method: 'POST', headers: {...auth(key), 'Content-Type': 'application/json'}, body: JSON.stringify(body), signal})
   const ticket = session?.client_secret?.value

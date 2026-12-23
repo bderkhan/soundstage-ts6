@@ -248,6 +248,11 @@
 .av-list .av-opt{display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-items:start;column-gap:10px;padding:6px 9px;border-radius:var(--oa-r-ctl);text-align:start;font-size:14px;color:var(--oa-ink);background:transparent;width:100%}
 .av-list .av-opt:hover,.av-list .av-opt.is-hover{background:var(--oa-s3)}
 .av-list [role=separator]{height:1px;background:var(--oa-rule);margin:4px 6px}
+/* The voice list: its rows scroll, the count, Refresh and the search box stay. */
+.av-list.is-voices{max-height:none;overflow:visible}
+.av-list.is-voices>.oa-hint,.av-rows>.oa-hint,.av-list.is-voices>.oa-err{margin:0;padding:4px 9px}
+.av-rows{display:flex;flex-direction:column;gap:1px;max-height:240px;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--oa-s4) transparent}
+.av-rows>*{flex:none}
 .av-custom{display:flex;gap:6px;align-items:center;padding:4px 6px 2px}
 .av-custom>.oa-input,.av-custom>input{flex:1;min-width:0;height:32px}
 /* Group chat and cost-saver option lists: rows, not cards. */

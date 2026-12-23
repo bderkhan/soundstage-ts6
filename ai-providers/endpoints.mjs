@@ -60,6 +60,7 @@ export class ProviderError extends Error {
       // same request is refused again.
       screened: `${name}'s content filter refused it.`,
       balance: `${name} says the account balance is too low.`,
+      voice: `${name} doesn't have that voice for this model. Choose another voice.`,
     }[kind] ?? `${name} is unavailable.`
     super(text)
     this.name = 'ProviderError'
@@ -77,7 +78,9 @@ export function refusalFacts(body) {
   if (!e) return null
   const word = v => typeof v === 'string' && CODE_WORD.test(v) ? v : null
   const id = e.moderation_id ?? body.moderation_id
-  return {type: word(e.type), code: word(e.code), moderationId: typeof id === 'string' && MODERATION_ID.test(id) ? id : null}
+  return {type: word(e.type), code: word(e.code), moderationId: typeof id === 'string' && MODERATION_ID.test(id) ? id : null,
+    // SpicyAPI 400: "Unknown voice \"X\" for <model>. Available: ..." (it has no code).
+    badVoice: /^unknown voice\b/i.test(typeof e.message === 'string' ? e.message : '')}
 }
 export const fail = (provider, kind, status) => { throw new ProviderError(provider, kind, status) }
 
@@ -192,6 +195,7 @@ function statusError(provider, status, facts = null) {
   if (status === 422 && (facts?.type === 'moderation_blocked' || facts?.moderationId)) {
     return Object.assign(new ProviderError(provider, 'screened', status), {category: facts.type === 'moderation_blocked' ? facts.code : null, moderationId: facts.moderationId})
   }
+  if (facts?.badVoice) return new ProviderError(provider, 'voice', status)
   return Object.assign(new ProviderError(provider, 'request', status), facts?.code ? {code: facts.code} : {})
 }
 // The JSON error body of a refused request (bounded; never logged or shown).

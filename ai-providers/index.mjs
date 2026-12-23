@@ -56,6 +56,10 @@ export const DEFAULTS = Object.freeze({
   compat: {stt: compat.GROQ_STT},
   'custom-realtime': {},
 })
+// The voice a model starts with. SpicyAPI's differ per model (`offered`: the
+// voices the live list gives it); elsewhere it is the provider's.
+export const defaultVoice = (provider, model, offered) => provider === 'spicyapi' ? spicyapi.defaultVoice(model || spicyapi.LIVE, offered) : DEFAULTS[provider]?.voice ?? ''
+export const heardVoice = spicyapi.heardVoice
 // When several keys could drive voice, OpenAI is the default (owner, 2026-12-14).
 export const VOICE_PREFERENCE = Object.freeze(['openai', 'google', 'xai', 'elevenlabs', 'spicyapi', 'compat'])
 // USD estimates (Dec 2026 list prices). Text: per 1M tokens in/out.

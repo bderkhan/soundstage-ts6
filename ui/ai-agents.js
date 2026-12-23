@@ -36,9 +36,12 @@ const TEXT_KINDS=['openai','google','xai','anthropic','spicyapi','compat'], STT_
 // Shown when an agent leaves its model empty (the engine fills the same; no
 // gpt-4o anything: those shut down in January 2027).
 const DEFAULT_MODEL={text:{openai:'gpt-6-luna',xai:'grok-4.7',anthropic:'claude-haiku-5-5',spicyapi:'spicy-companion-1'},
-  realtime:{openai:'gpt-realtime-2.1-mini',google:'gemini-4-live',xai:'grok-voice-latest',elevenlabs:'eleven_realtime_v1_mini',spicyapi:'spicy-live-2'},voice:{openai:'marin',xai:'eve',spicyapi:'Bella Bright'}}
+  realtime:{openai:'gpt-realtime-2.1-mini',google:'gemini-4-live',xai:'grok-voice-latest',elevenlabs:'eleven_realtime_v1_mini',spicyapi:'spicy-live-2'},tts:{spicyapi:'spicy-voice-3-flash'},voice:{openai:'marin',xai:'eve',spicyapi:'Bella Bright'}}
 // SpicyAPI preset voices (Spicy Voice 3 and spicy-live-2) until the live list loads.
 const SPICY_VOICES=['Bella Bright','Sarah','Laura','Alice','Matilda','Jessica','Lily','River','Roger','Charlie','George','Callum','Harry','Liam','Will','Eric Smooth','Chris','Brian','Daniel','Adam','Bill']
+// Rows a voice list draws at once (Gemini has thousands; the search box
+// reaches the rest), and how long a loaded list counts as current (ms).
+const VOICE_ROWS=300, VOICES_FRESH=600000
 // Settings -> AI agents, Voice engine: one row per preset (design §7).
 const PRESETS=[
   {id:'openai',name:'OpenAI',provider:'openai'},
@@ -485,6 +488,10 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     // The keys view and the locked state have no preview: the main column widens.
     studio.root.classList.toggle('is-wide',studio.view==='keys' || !!snap.locked)
     studio.root.classList.toggle('is-locked',!!snap.locked)
+    // Changed elsewhere (the right-click menu): an editor without edits of its
+    // own starts over from what is saved, or the next Save would undo it.
+    const kept=agentById(studio.built), was=kept && studio.drafts.get(kept.id)
+    if(kept && kept.updatedAt!==studio.builtAt && !studio.saving && !(was && edited(kept.id,was))){ studio.drafts.delete(kept.id); studio.built=null }
     if(studio.view==='keys') paintKeysView()
     else if(!studio.built || studio.built!==studio.selected) buildEditor()
     else studio.sync?.()
@@ -600,7 +607,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     if(!studio.drafts.has(key)) studio.drafts.set(key,key==='new'?fresh():fromAgent(agentById(key)))
     return studio.drafts.get(key)
   }
-  function keepDraft(){ const k=studio.selected; if(k && studio.drafts.get(k) && !studio.drafts.get(k).dirty) studio.drafts.delete(k) }
+  function keepDraft(){ studio.done=null; const k=studio.selected; if(k && studio.drafts.get(k) && !studio.drafts.get(k).dirty) studio.drafts.delete(k) }
 
   // ---------- leaving the editor with something unsaved (Wave 029) ----------
   // Design SPEC 3.3: every way out of the editor (Esc key, the Esc button,
@@ -699,7 +706,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     // New agent still goes; typed-in changes stay for next time.
     // Any open question goes with it (never a modal inside a closed dialog).
     dialog.addEventListener('close',()=>{
-      leaveDlg?.close('parent-closed')
+      leaveDlg?.close('parent-closed'); studio.done=null
       const d=studio.drafts.get('new'); if(studio.selected==='new' && d && !edited('new',d)) discardDraft('new')
     })
   }
@@ -796,7 +803,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       const c=credById(get()); if(!c) return
       const r=await call('pasteKey',{provider:c.provider,label:c.label,credentialId:c.id,baseURL:c.baseURL??undefined,region:c.region??undefined,version:c.version??undefined})
       if(r?.error) result(status,'err',r.error)
-      else { result(status,'ok',`Replaced from the clipboard. Saved, ends in ${r.hint}.`); await refresh() }
+      else { forget(c.id); result(status,'ok',`Replaced from the clipboard. Saved, ends in ${r.hint}.`); await refresh() }
     },{title:'Replace this key with the one on your clipboard'})
     sel.addEventListener('change',()=>{
       if(sel.value==='__add'){ sel.value=get()??''; return showKeys(kinds()[0]) }
@@ -824,13 +831,13 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
   }
   // The model field (design §7): the current ID and what it is, opening an
   // inline listbox with the menu's groups, Refresh, and a custom model ID.
-  function modelPick({id,label,cid,kinds,get,fallback,set}){
+  function modelPick({id,label,cid,kinds,get,fallback,set,what='voice'}){
     const title=h('b'), sub=h('small'), chev=icon('chevron-down')
     const pick=h('button',{type:'button',class:'av-pick',id,'aria-haspopup':'listbox','aria-expanded':'false'},h('span',null,title,sub),h('span'),chev)
     const list=h('div',{class:'av-list',role:'listbox','aria-label':label,hidden:true,tabIndex:-1})
     const head=h('b'), when=h('small')
-    const refresh=btn('Refresh','oa-btn--sm oa-btn--quiet',async()=>{ const c=cid(); if(!c) return; refresh.disabled=true; await loadCatalog(c,{refresh:true}); refresh.disabled=false; paintList() },{ic:'refresh-cw'})
-    const custom=h('input',{type:'text',class:'oa-input',maxlength:'128',autocomplete:'off',spellcheck:'false',placeholder:'Custom model ID, e.g. gpt-realtime-3','aria-label':'Custom model ID'})
+    const refresh=btn('Refresh','oa-btn--sm oa-btn--quiet',async()=>{ const c=cid(); if(!c) return; refresh.disabled=true; await Promise.all([loadCatalog(c,{refresh:true}),perModel(c)?loadVoices(c):null]); refresh.disabled=false; box.sync() },{ic:'refresh-cw'})
+    const custom=h('input',{type:'text',class:'oa-input',maxlength:'128',autocomplete:'off',spellcheck:'false',placeholder:what==='voice'?'Custom model ID, e.g. gpt-realtime-3':'Custom model ID','aria-label':'Custom model ID'})
     const customErr=h('div',{class:'oa-err',role:'alert',hidden:true})
     const use=btn('Use','oa-btn--sm',()=>{
       const v=custom.value.trim()
@@ -853,10 +860,10 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     function paintList(){
       const c=cid(), cat=c && catalogs.get(c), key=credById(c)
       const current=get()||fallback()
-      setText(head,!c?'Choose an API key first':cat?.at?`${(cat.models||[]).filter(m=>kinds.includes(m.kind)).length} voice models on ${key?.label||'this key'}`:`Voice models on ${key?.label||'this key'}`)
+      setText(head,!c?'Choose an API key first':cat?.at?`${(cat.models||[]).filter(m=>kinds.includes(m.kind)).length} ${what} models on ${key?.label||'this key'}`:`${cap(what)} models on ${key?.label||'this key'}`)
       setText(when,!c?'':catalogLine(c,kinds))
       refresh.disabled=!c
-      const rows=c?modelRows(c,kinds,current,()=>{},{allTitle:'All voice models'}):[]
+      const rows=c?modelRows(c,kinds,current,()=>{},{allTitle:`All ${what} models`}):[]
       list.replaceChildren(h('div',{class:'av-subhd'},head,h('div',{class:'av-refresh'},when,refresh)),
         ...rows.map(r=>{
           if(r.node) return r.node
@@ -893,6 +900,84 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     box.sync()
     return box
   }
+  // The voice field: the current voice, opening an inline list of the voices
+  // the chosen model speaks, with Refresh and one box that narrows the list
+  // or takes a voice ID that isn't on it.
+  function voicePick({id,cid,model,get,set,providerDefault=true}){
+    const title=h('b'), sub=h('small'), chev=icon('chevron-down')
+    const pick=h('button',{type:'button',class:'av-pick',id,'aria-haspopup':'listbox','aria-expanded':'false'},h('span',null,title,sub),h('span'),chev)
+    const head=h('b'), when=h('small',{role:'status'}), rows=h('div',{class:'av-rows',role:'listbox','aria-label':'Voices'}), shared=h('p',{class:'oa-hint'})
+    const load=async()=>{ const c=cid(); if(!c) return; refresh.disabled=true; const job=loadVoices(c); paintList(); await job; refresh.disabled=false; box.sync() }
+    const refresh=btn('Refresh','oa-btn--sm oa-btn--quiet',load,{ic:'refresh-cw'})
+    const find=h('input',{type:'text',class:'oa-input',maxlength:'64',autocomplete:'off',spellcheck:'false',placeholder:'Find a voice or type a voice ID','aria-label':'Find a voice or type a voice ID'})
+    const err=h('div',{class:'oa-err',role:'alert',hidden:true})
+    const choose=v=>{ set(v); close(); pick.focus() }
+    const matches=q=>voicesFor(cid(),model()).filter(v=>!q || v.id.toLowerCase().includes(q) || voiceLabel(v).toLowerCase().includes(q))
+    // Enter takes the voice meant: the one of that name, else the only match;
+    // with several it goes to them. Use takes what is typed as an ID.
+    const use=enter=>{
+      const v=find.value.trim(), q=v.toLowerCase(), found=matches(q)
+      if(!v) return find.focus()
+      const known=found.find(x=>[x.id,voiceLabel(x)].some(s=>s.toLowerCase()===q)) ?? (enter && found.length===1?found[0]:null)
+      if(enter && !known && found.length) return rows.querySelector('.av-opt')?.focus()
+      if(!known && !VOICE_ID.test(v)){ err.hidden=false; err.replaceChildren(icon('circle-alert'),h('span',{text:'Voice IDs use letters, digits, single spaces and . _ - only.'})); return }
+      choose(known?known.id:v)
+    }
+    const list=h('div',{class:'av-list is-voices',hidden:true},h('div',{class:'av-subhd'},head,h('div',{class:'av-refresh'},when,refresh)),
+      h('div',{class:'av-custom'},find,btn('Use','oa-btn--sm',()=>use(false))),err,rows,shared)
+    const box=h('div',{class:'aiModelPick'},pick,list)
+    box.control=pick
+    const open=()=>!list.hidden
+    function close(){ list.hidden=true; find.value=''; err.hidden=true; pick.setAttribute('aria-expanded','false'); retarget(chev,'chevron-down') }
+    function paintList(){
+      const c=cid(), m=model(), current=voiceNow(c,m,get()), all=voicesFor(c,m), q=find.value.trim().toLowerCase()
+      const found=matches(q), focused=rows.contains(document.activeElement) && document.activeElement.dataset.voice
+      setText(head,!c?'Choose an API key first':voicesTitle(c,m,all.length))
+      setText(when,!c?'':voicesLine(c))
+      setText(shared,sharedVoices(c,m)); shared.hidden=!shared.textContent
+      if(!catalogs.get(c)?.voicesLoading) refresh.disabled=!c
+      const opt=(v,small,attn)=>h('button',{type:'button',class:'av-opt',role:'option','aria-selected':String(v.id===current),'aria-checked':String(v.id===current),tabIndex:-1,'data-voice':v.id,on:{click:()=>choose(v.id)}},
+        h('span',{class:'av-mark','aria-hidden':'true'},icon('check')),h('span',{class:'av-opt-t'},h('b',{text:voiceLabel(v)}),small?h('small',{class:attn?'is-attn':'',text:small}):null))
+      rows.replaceChildren(...[
+        // Where the provider has its own default (Gemini, ElevenLabs): the way back to it.
+        providerDefault && !q && c && !perModel(c) && !defaultVoiceOf(c,m)?opt({id:'',name:'Default voice'},"The provider's own choice"):null,
+        !q && current && all.length && !all.some(v=>v.id===current)?opt({id:current},unlisted(c,m),perModel(c)):null,
+        ...found.slice(0,VOICE_ROWS).map(v=>opt(v,voiceFact(v))),
+        found.length>VOICE_ROWS?h('p',{class:'oa-hint',text:`${found.length-VOICE_ROWS} more. Type part of a name to narrow the list.`}):null,
+        q && !found.length?h('p',{class:'oa-hint',text:'No voice by that name here. Use takes it as a voice ID.'}):null].filter(Boolean))
+      if(focused) [...rows.children].find(n=>n.dataset.voice===focused)?.focus()
+    }
+    find.addEventListener('input',()=>{ err.hidden=true; paintList() })
+    pick.addEventListener('click',()=>{
+      if(open()) return close()
+      list.hidden=false; pick.setAttribute('aria-expanded','true'); retarget(chev,'chevron-up')
+      paintList()
+      if(cid() && !(Date.now()-(catalogs.get(cid())?.voicesAt||0)<VOICES_FRESH)) void load()
+      ;(rows.querySelector('.av-opt[aria-selected=true]') ?? find).focus()
+      list.scrollIntoView({block:'nearest'})
+    })
+    list.addEventListener('keydown',e=>{
+      const opts=[...rows.querySelectorAll('.av-opt')], i=opts.indexOf(document.activeElement)
+      if(e.key==='Escape'){ e.preventDefault(); e.stopPropagation(); close(); pick.focus(); return }
+      if(e.target===find){ if(e.key==='Enter'){ e.preventDefault(); use(true) } else if(e.key==='ArrowDown'){ e.preventDefault(); opts[0]?.focus() } return }
+      if(i<0) return
+      // Typing on the list goes to the box.
+      if(e.key.length===1 && e.key!==' ' && !e.ctrlKey && !e.metaKey && !e.altKey) return find.focus()
+      if(e.key==='ArrowUp' && !i){ e.preventDefault(); return find.focus() }
+      const next={ArrowDown:i+1,ArrowUp:i-1,Home:0,End:opts.length-1}[e.key]
+      if(next===undefined) return
+      e.preventDefault(); opts[Math.min(opts.length-1,next)]?.focus()
+    })
+    box.sync=()=>{
+      const c=cid(), m=model(), all=voicesFor(c,m), current=voiceNow(c,m,get()), v=all.find(x=>x.id===current), gone=!!current && all.length>0 && !v
+      setText(title,current?voiceLabel(v||{id:current}):'Default voice')
+      setText(sub,gone?unlisted(c,m):all.length?`${all.length} to choose from`:'Open to see the list')
+      sub.classList.toggle('is-attn',gone && perModel(c))
+      if(open()) paintList()
+    }
+    box.sync()
+    return box
+  }
   function result(node,tone,text){
     node.replaceChildren()
     if(tone==='testing') node.append(h('div',{class:'oa-load'},h('i',{style:{width:'40%'}})),h('div',{class:'oa-hint',text}))
@@ -911,7 +996,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
   // ---------- the editor ----------
   function buildEditor(){
     const main=studio.main
-    studio.built=studio.selected
+    studio.built=studio.selected; studio.builtAt=agentById(studio.selected)?.updatedAt
     studio.sync=null; studio.save=null
     if(snap.locked){ main.replaceChildren(); return }
     if(!studio.selected){
@@ -923,7 +1008,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     const d=draft()
     const agent=studio.selected==='new'?null:agentById(studio.selected)
     const syncers=[]
-    const changed=()=>{ d.dirty=true; sync(); paintPreview() }
+    const changed=()=>{ d.dirty=true; studio.done=null; sync(); paintPreview() }
     const on=(fn)=>(...a)=>{ fn(...a); changed() }
 
     // Identity: name + nickname format
@@ -978,9 +1063,18 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     // Model: a field that opens the live list (Newest / All / Retiring),
     // Refresh, and a custom model ID (any ID the provider accepts).
     const vmodel=modelPick({id:'aiVoiceModel',label:'Voice models',cid:()=>d.voice.credentialId,kinds:['realtime','live'],
-      get:()=>d.voice.model,fallback:()=>DEFAULT_MODEL.realtime[d.voice.provider]||'',set:on(v=>{ d.voice.model=v })})
-    const vvoiceList=h('datalist',{id:nextId('voices')})
-    const vvoice=input({id:'aiVoiceVoice',list:vvoiceList.id,placeholder:'Default voice'},()=>d.voice.voice,on(v=>{ d.voice.voice=v }))
+      get:()=>d.voice.model,fallback:()=>DEFAULT_MODEL.realtime[d.voice.provider]||'',set:on(v=>{ d.voice.model=v; refit(d.voice,vmodelNow(),vnote) })})
+    const vmodelNow=()=>d.voice.model||DEFAULT_MODEL.realtime[d.voice.provider]||''
+    const vvoice=voicePick({id:'aiVoiceVoice',cid:()=>d.voice.credentialId,model:vmodelNow,get:()=>d.voice.voice,set:on(v=>{ d.voice.voice=v; vnote.replaceChildren() })})
+    // Another model may not have the chosen voice (SpicyAPI): its own first
+    // voice takes over, and the line under the fields says so.
+    const refit=(slot,model,note)=>{
+      note.replaceChildren()
+      const all=voicesFor(slot.credentialId,model), old=slot.voice
+      if(!old || !perModel(slot.credentialId) || !(all.length || modelIn(slot.credentialId,model)?.voices) || all.some(v=>v.id===old)) return
+      slot.voice=defaultVoiceOf(slot.credentialId,model) || all[0]?.id || ''
+      result(note,'ok',`${model} doesn't have ${old}, so the voice is now ${slot.voice?voiceLabel(all.find(v=>v.id===slot.voice)||{id:slot.voice}):'unset'}.`)
+    }
     const fetchModels=(credId,list,note)=>async()=>{
       if(!credId()) return result(note,'err','Choose a saved key first.')
       result(note,'testing','Fetching models')
@@ -989,25 +1083,17 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       list.replaceChildren(...(r.models||[]).slice(0,500).map(m=>h('option',{value:m})))
       result(note,'ok',`${(r.models||[]).length} models listed. Pick one or type a model ID.`)
     }
-    const fetchVoices=(credId,list,note)=>async()=>{
-      if(!credId()) return result(note,'err','Choose a saved key first.')
-      result(note,'testing','Fetching voices')
-      const r=await call('voices',{credentialId:credId()})
-      if(r?.error) return result(note,'err',r.error)
-      list.replaceChildren(...(r.voices||[]).slice(0,300).map(v=>h('option',{value:v.id,text:v.name&&v.name!==v.id?v.name:undefined})))
-      result(note,'ok',`${(r.voices||[]).length} voices listed.`)
-    }
     const vnote=h('div',{class:'aiNote',role:'status'})
-    const vvoiceBtn=btn('Fetch voices','oa-btn--sm',fetchVoices(()=>d.voice.credentialId,vvoiceList,vnote))
     // ElevenLabs is a plain Realtime connection now (no hosted agent to sync).
     // Pipeline: speech recognition and speech keys
     const sttKey=keyPicker(STT_KINDS,()=>d.voice.stt.credentialId,on(v=>{ d.voice.stt.credentialId=v }),'Speech recognition key')
     const sttModel=input({placeholder:'Default'},()=>d.voice.stt.model,on(v=>{ d.voice.stt.model=v }))
-    const ttsKey=keyPicker(TTS_KINDS,()=>d.voice.tts.credentialId,on(v=>{ d.voice.tts.credentialId=v }),'Speech key')
-    const ttsVoiceList=h('datalist',{id:nextId('ttsv')})
-    const ttsVoice=input({list:ttsVoiceList.id,placeholder:'Default voice'},()=>d.voice.tts.voice,on(v=>{ d.voice.tts.voice=v }))
+    const ttsKey=keyPicker(TTS_KINDS,()=>d.voice.tts.credentialId,on(v=>{ if(credById(v)?.provider!==credById(d.voice.tts.credentialId)?.provider){ d.voice.tts.model=''; d.voice.tts.voice='' } d.voice.tts.credentialId=v }),'Speech key')
     const ttsNote=h('div',{class:'aiNote',role:'status'})
-    const ttsVoiceBtn=btn('Fetch voices','oa-btn--sm',fetchVoices(()=>d.voice.tts.credentialId,ttsVoiceList,ttsNote))
+    const ttsModelNow=()=>speechModelOf(d.voice.tts)
+    const ttsModel=modelPick({id:'aiSpeechModel',label:'Speech models',what:'speech',cid:()=>d.voice.tts.credentialId,kinds:['tts'],
+      get:()=>d.voice.tts.model,fallback:()=>speechModelOf({credentialId:d.voice.tts.credentialId}),set:on(v=>{ d.voice.tts.model=v; refit(d.voice.tts,ttsModelNow(),ttsNote) })})
+    const ttsVoice=voicePick({id:'aiSpeechVoice',providerDefault:false,cid:()=>d.voice.tts.credentialId,model:ttsModelNow,get:()=>d.voice.tts.voice,set:on(v=>{ d.voice.tts.voice=v; ttsNote.replaceChildren() })})
     // Text replies
     const tkey=keyPicker(TEXT_KINDS,()=>d.text.credentialId,on(v=>{ d.text.credentialId=v }),'Text API key')
     const tmodelList=h('datalist',{id:nextId('tmodels')})
@@ -1172,16 +1258,30 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     async function doSave(){
       const problem=validate()
       if(problem){ err.hidden=false; err.replaceChildren(icon('circle-alert'),h('span',{text:problem})); return problem }
-      save.disabled=true
-      const r=await call('save',payload(d))
-      save.disabled=false
-      if(r?.error){ err.hidden=false; err.replaceChildren(icon('circle-alert'),h('span',{text:r.error})); err.scrollIntoView?.({block:'nearest'}); return r.error }
+      const refused=text=>{ err.hidden=false; err.replaceChildren(icon('circle-alert'),h('span',{text})); err.scrollIntoView?.({block:'nearest'}); return text }
+      save.disabled=true; studio.saving=true
+      const sent=payload(d), r=await call('save',sent)
+      // Typed while it was saving (a running agent reconnects first): unsaved.
+      const newer=()=>JSON.stringify({...payload(d),id:0})!==JSON.stringify({...sent,id:0})
+      if(r?.error){ save.disabled=false; studio.saving=false; return refused(r.error) }
       err.hidden=true
-      d.dirty=false
-      if(studio.selected==='new'){ studio.drafts.delete('new'); studio.selected=r.id; studio.built=null }
-      else studio.drafts.delete(r.id)
+      if(!r.warning) studio.done={id:r.id,text:r.note?`Saved. ${r.note}`:'Saved.'}
+      if(studio.selected==='new'){
+        studio.drafts.delete('new'); studio.selected=r.id; studio.built=null
+        if(newer()){ d.id=r.id; studio.drafts.set(r.id,d) }
+      }
       await refresh()
-      setText(studio.main.querySelector('.aiSaved')||saved,'Saved.')
+      save.disabled=false; studio.saving=false
+      if(studio.built===d.id && agentById(d.id)){
+        // This editor stays open on what is saved now (its draft with it).
+        studio.builtAt=agentById(d.id).updatedAt
+        if(r.warning || newer()) d.dirty=true
+        else Object.assign(d,fromAgent(agentById(d.id)))
+        studio.drafts.set(d.id,d); sync()
+      } else if(!r.warning && !newer()) studio.drafts.delete(d.id)   // left for API keys meanwhile: nothing unsaved
+      // Saved, but the running agent refused it and went back: say so, and
+      // keep what was entered here to change it.
+      if(r.warning) return refused(r.warning)
       return true
     }
     function validate(){
@@ -1227,9 +1327,9 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     const provField=h('div',{class:'is-wide'},h('span',{class:'av-flabel',text:'Provider'}),prov,
       h('p',{class:'oa-hint',text:'About what an hour costs with four people and ten questions. xAI, ElevenLabs and SpicyAPI’s spicy-live-2 bill every connected minute, so they cost more.'}))
     const voiceRealtime=h('div',{class:'aiGrid'},vkeyField,
-      field('Model',vmodel,{wide:true}),field('Voice',h('div',{class:'aiInline'},vvoice,vvoiceBtn,vvoiceList)))
+      field('Model',vmodel,{wide:true}),field('Voice',vvoice,{wide:true}))
     const voicePipeline=h('div',{class:'aiGrid'},field('Speech recognition key',sttKey),field('Speech recognition model',sttModel),
-      field('Speech key',ttsKey),field('Speech voice',h('div',{class:'aiInline'},ttsVoice,ttsVoiceBtn,ttsVoiceList)),h('div',{class:'is-wide'},ttsNote))
+      field('Speech key',ttsKey),field('Speech model',ttsModel,{wide:true}),field('Speech voice',ttsVoice,{wide:true}),h('div',{class:'is-wide'},ttsNote))
     const textBlock=h('div',{class:'aiGrid'},field('Text API key',tkey),field('Text model',h('div',{class:'aiInline'},tmodel,tmodelBtn,tmodelList)),h('div',{class:'is-wide'},tnote))
     const v2sec=(id,title,small,...kids)=>h('section',{class:'aiSec av-sec',id},h('h4',null,title,h('small',{text:small})),...kids)
     const voiceSec=v2sec('secEngine','Voice engine','Your key, the provider you choose',provField,voiceRealtime,h('div',{class:'is-wide'},vnote),voicePipeline)
@@ -1265,30 +1365,22 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
 
     function sync(){
       const a=agentById(d.id), l=live.get(d.id)
-      for(const n of [name,vmodel,vvoice,sttModel,ttsVoice,tmodel,wake]) n.sync?.()
+      for(const n of [name,vmodel,vvoice,sttModel,ttsModel,ttsVoice,tmodel,wake]) n.sync?.()
       for(const s of [nick,mode,engine,verbosity,audience,sw,follow,listens]) s.paint()
       for(const t of [tMention,tWake,tAsk,tOpen,ai2ai,links]) t.sw.paint()
       for(const k of [vkey,sttKey,ttsKey,tkey,wakeKey]) k.paint()
-      // SpicyAPI presets (Bella Bright first) until Fetch voices loads the live list.
-      const seedVoices=(list,cid)=>{
-        const spicy=credById(cid)?.provider==='spicyapi'
-        if(spicy && !list.childElementCount){ list.replaceChildren(...SPICY_VOICES.map(v=>h('option',{value:v}))); list.dataset.seed='spicyapi' }
-        else if(!spicy && list.dataset.seed){ list.replaceChildren(); delete list.dataset.seed }
-      }
-      seedVoices(vvoiceList,d.voice.credentialId); seedVoices(ttsVoiceList,d.voice.tts.credentialId)
       // The chosen keys' live lists, fetched as soon as a key is chosen.
-      const fill=(list,cid,voices)=>{
-        const c=catalogs.get(cid), all=voices?c?.voices:c?.models
-        const items=voices?all:all?.some(m=>m.kind==='text')?all.filter(m=>m.kind==='text'):all
+      const fill=(list,cid)=>{
+        const c=catalogs.get(cid), all=c?.models, items=all?.some(m=>m.kind==='text')?all.filter(m=>m.kind==='text'):all
         const tag=`${cid}:${c?.at||0}:${items?.length||0}`
         if(!items?.length || list.dataset.from===tag) return
-        list.replaceChildren(...items.map(x=>voices?h('option',{value:x.id,text:x.name&&x.name!==x.id?x.name:undefined}):h('option',{value:x.id})))
-        list.dataset.from=tag; delete list.dataset.seed
+        list.replaceChildren(...items.map(x=>h('option',{value:x.id})))
+        list.dataset.from=tag
       }
       const voiceOnNow=d.mode!=='text', vpNow=d.voice.provider
-      if(voiceOnNow && vpNow!=='pipeline'){ prefetch(d.voice.credentialId); fill(vvoiceList,d.voice.credentialId,true) }
-      if(voiceOnNow && vpNow==='pipeline'){ prefetch(d.voice.tts.credentialId); fill(ttsVoiceList,d.voice.tts.credentialId,true) }
-      if(d.mode!=='voice' || vpNow==='pipeline'){ prefetch(d.text.credentialId); fill(tmodelList,d.text.credentialId,false) }
+      if(voiceOnNow && vpNow!=='pipeline')prefetch(d.voice.credentialId)
+      if(voiceOnNow && vpNow==='pipeline')prefetch(d.voice.tts.credentialId)
+      if(d.mode!=='voice' || vpNow==='pipeline'){ prefetch(d.text.credentialId); fill(tmodelList,d.text.credentialId) }
       const vp=d.voice.provider
       setText(vkeyField.label,vp==='custom-realtime'?'Realtime address key':`${PROVIDER_NAME[vp]||'Voice'} API key`)
       for(const r of provRows) r.paint()
@@ -1330,7 +1422,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       if(l) dismiss.replaceChildren(icon('log-out'),h('span',{text:l.mode==='local'?'Dismiss':`Dismiss from ${channelName()||'channel'}`}))
       del.hidden=!a && studio.selected!=='new'
       setText(del.lastChild,a?'Delete agent':'Discard')
-      setText(saved,d.dirty?'Unsaved changes.':'')
+      setText(saved,d.dirty?'Unsaved changes.':d.id && studio.done?.id===d.id?studio.done.text:'')
       askKeyPaint()
       paintAllow()
     }
@@ -1367,7 +1459,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
           users.length?h('span',{class:'oa-hint',text:`Used by ${users.join(', ')}`}):null),
         h('div',{class:'aiKeyBtns'},
           btn('Test','oa-btn--sm',async()=>{ result(note,'testing',`Testing key with ${PROVIDER_NAME[c.provider]}`); const t=performance.now(), r=await call('test',{credentialId:c.id}); if(r?.ok) result(note,'ok',`Key works. Answered in ${Math.max(1,Math.round(performance.now()-t))} ms.`); else result(note,'err',keyError(c,r?.error)) }),
-          btn('Replace','oa-btn--sm',async()=>{ const r=await call('pasteKey',{provider:c.provider,label:c.label,credentialId:c.id,baseURL:c.baseURL??undefined,region:c.region??undefined,version:c.version??undefined}); if(r?.error) result(note,'err',r.error); else { await refresh() } },{title:'Replace with the key on your clipboard'}),
+          btn('Replace','oa-btn--sm',async()=>{ const r=await call('pasteKey',{provider:c.provider,label:c.label,credentialId:c.id,baseURL:c.baseURL??undefined,region:c.region??undefined,version:c.version??undefined}); if(r?.error) result(note,'err',r.error); else { forget(c.id); await refresh() } },{title:'Replace with the key on your clipboard'}),
           btn('Remove','oa-btn--sm oa-btn--quiet',async e=>{
             const b=e.currentTarget
             if(b.dataset.confirm!=='1'){ b.dataset.confirm='1'; setText(b.lastChild,'Confirm remove'); return }
@@ -1835,7 +1927,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       r=await call('save',payload(d))
       if(r?.warning) warn(r.warning)
     }
-    if(r?.error) warn(r.error)
+    if(r?.error || r?.note) warn(r.error || r.note)
     refreshSoon()
     return r
   }
@@ -2069,12 +2161,50 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       }
       if(r?.error) return {error:r.error}
       return {at:Number.isFinite(r.checkedAt)?r.checkedAt:Date.now(),error:null,defaults:r.defaults && typeof r.defaults==='object'?r.defaults:null,
-        models:(Array.isArray(r.models)?r.models:[]).filter(m=>m && typeof m.id==='string' && MODEL_ID.test(m.id)).map(m=>({...m,kind:m.kind||guessKind(m.id)})).slice(0,500),
-        voices:Array.isArray(r.voices)?r.voices.filter(x=>x && typeof x.id==='string' && VOICE_ID.test(x.id)).slice(0,300):have?.voices ?? null}
+        models:(Array.isArray(r.models)?r.models:[]).filter(m=>m && typeof m.id==='string' && MODEL_ID.test(m.id)).map(m=>({...m,kind:m.kind||guessKind(m.id)})).slice(0,500)}
     })().then(v=>{ catalogs.set(cid,{...catalogs.get(cid),...v,loading:null}); return v },()=>{ catalogs.set(cid,{...catalogs.get(cid),loading:null}); return {error:'The list could not be loaded.'} })
     catalogs.set(cid,{...have,loading:job})
     return job
   }
+  // The voices of one key, asked for anew each time. If that fails, the list
+  // it had stays and the reason is shown.
+  function loadVoices(cid){
+    const have=catalogs.get(cid)
+    if(have?.voicesLoading) return have.voicesLoading
+    const job=call('voices',{credentialId:cid}).then(r=>{
+      const v=r?.error?{voicesError:r.error}:{voicesAt:Date.now(),voicesError:null,voices:(r?.voices||[]).filter(x=>x && typeof x.id==='string' && VOICE_ID.test(x.id))}
+      catalogs.set(cid,{...catalogs.get(cid),...v,voicesLoading:null}); return v
+    })
+    catalogs.set(cid,{...have,voicesLoading:job})
+    return job
+  }
+  const modelIn=(cid,model)=>(catalogs.get(cid)?.models||[]).find(m=>m.id===model)
+  // Only SpicyAPI ties voices to models.
+  const perModel=cid=>credById(cid)?.provider==='spicyapi'
+  // What can be chosen: the voices `model` speaks, on this key.
+  function voicesFor(cid,model){
+    const all=catalogs.get(cid)?.voices, p=credById(cid)?.provider
+    if(all?.length) return all.filter(v=>!v.models || v.models.includes(model))
+    return p==='openai'?OPENAI_VOICES.map(id=>({id})):p==='spicyapi' && /^spicy-(live-2|voice-3)/.test(model)?SPICY_VOICES.map(id=>({id})):[]
+  }
+  const speechModelOf=tts=>tts?.model || catalogs.get(tts?.credentialId)?.defaults?.tts || DEFAULT_MODEL.tts[credById(tts?.credentialId)?.provider] || ''
+  function defaultVoiceOf(cid,model){
+    const c=catalogs.get(cid), m=modelIn(cid,model)
+    if(m?.ownVoices) return ''   // your own voices: none is a default
+    return m?.voice || (m?.kind==='tts'?c?.defaults?.ttsVoice:'') || DEFAULT_MODEL.voice[credById(cid)?.provider] || ''
+  }
+  const voiceNow=(cid,model,voice)=>voice || defaultVoiceOf(cid,model)
+  const voiceLabel=v=>v.name && v.name!==v.id?v.name:cap(v.id)
+  const voiceFact=v=>[v.own?'Your voice':'',v.name && v.name.toLowerCase()!==v.id.toLowerCase()?v.id:''].filter(Boolean).join(' · ')
+  // Elsewhere a voice ID of your own needn't be on the list to work.
+  const unlisted=(cid,model)=>perModel(cid)?`Not on ${model}`:'Your own voice ID'
+  const voicesTitle=(cid,model,n)=>`${n} voice${n===1?'':'s'} on ${perModel(cid)?model:credById(cid)?.label||'this key'}`
+  const voicesLine=cid=>{ const c=catalogs.get(cid); return c?.voicesLoading?'Loading the list…':c?.voicesError?`${c.voicesError}${c.voices?' This is the list from before.':''}`:c?.voicesAt?`Checked ${ago(c.voicesAt)}`:'Not loaded yet' }
+  // SpicyAPI's own note on Spicy Voice 1 (heard 2026-12-22: Marcus, Peter and
+  // Ryan are one voice), which looks like a change that did nothing.
+  const sharedVoices=(cid,model)=>perModel(cid) && model==='spicy-voice-1'?'SpicyAPI speaks several of these names with the same voice.':''
+  // A replaced key may belong to another account: its lists go.
+  const forget=cid=>{ catalogs.delete(cid); prefetched.delete(cid) }
   // Owner direction (2026-12-19): a key that is saved, or chosen in the
   // editor, brings its live models AND voices at once (no Fetch / Load
   // voices click). Once per key per session; Refresh asks again.
@@ -2084,11 +2214,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     prefetched.add(cid)
     void (async()=>{
       const cat=await loadCatalog(cid)
-      if(!cat?.error && !catalogs.get(cid)?.voices){
-        const r=await call('voices',{credentialId:cid})
-        // A key without voices (text-only engines) just has none.
-        catalogs.set(cid,{...catalogs.get(cid),voices:r?.error?[]:(r?.voices||[]).filter(x=>x && VOICE_ID.test(x.id||'')).slice(0,300)})
-      }
+      if(!cat?.error && !catalogs.get(cid)?.voicesAt) await loadVoices(cid)
       studio.sync?.()
     })()
   }
@@ -2198,24 +2324,22 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     if(!a) return {items:[]}
     const pipeline=a.voice?.provider==='pipeline', cid=pipeline?a.voice?.tts?.credentialId:a.voice?.credentialId, n=a.name
     const build=()=>{
-      const b=agentById(agentId) || a, current=voiceOf(b)
-      const known=catalogs.get(cid)?.voices
-      const spicy=credById(cid)?.provider==='spicyapi'
-      const list=known?.length?known.map(x=>({id:x.id,name:x.name||cap(x.id)})):b.voice?.provider==='openai'?OPENAI_VOICES.map(id=>({id,name:cap(id)})):spicy?SPICY_VOICES.map(id=>({id,name:id})):[]
-      if(current && !list.some(x=>x.id===current)) list.unshift({id:current,name:cap(current)})
+      const b=agentById(agentId) || a, model=pipeline?speechModelOf(b.voice.tts):modelOf(b), current=voiceNow(cid,model,voiceOf(b))
+      const all=voicesFor(cid,model), list=all.slice(0,VOICE_ROWS)
+      if(current && !list.some(x=>x.id===current)) list.unshift(all.find(x=>x.id===current) ?? {id:current})
       const set=id=>void choose(agentId,{action:'voice',voice:id},d=>{ if(pipeline) d.voice.tts.voice=id; else d.voice.voice=id })
-      const items=[...list.map(x=>radio(x.name,x.name.toLowerCase()!==x.id.toLowerCase()?x.id:'',x.id===current,()=>set(x.id)))]
-      if(!known && cid && b.voice?.provider!=='openai') items.push({icon:'refresh-cw',label:'Load voices',keep:true,run:async()=>{
-        const r=await call('voices',{credentialId:cid})
-        if(r?.error) warn(r.error)
-        else catalogs.set(cid,{...catalogs.get(cid),voices:(r.voices||[]).filter(x=>x && VOICE_ID.test(x.id||'')).slice(0,300)})
-        ctx.rebuild(build())
-      }})
-      items.push({separator:true},{icon:'text-cursor-input',label:'Custom voice ID…',run:()=>promptText({title:'Custom voice ID',lead:'A voice ID from your provider, for example a cloned voice.',label:'Voice ID',submit:'Use this voice',
+      const items=[subhd(voicesTitle(cid,model,all.length),cid?voicesLine(cid):'Choose an API key first'),...list.map(x=>radio(voiceLabel(x),voiceFact(x),x.id===current,()=>set(x.id)))]
+      if(all.length>VOICE_ROWS) items.push(hint(`${all.length-VOICE_ROWS} more in Settings, with a search box.`))
+      if(sharedVoices(cid,model)) items.push(hint(sharedVoices(cid,model)))
+      items.push({separator:true})
+      if(cid) items.push({icon:'refresh-cw',label:'Refresh list',keep:true,run:()=>void load()})
+      items.push({icon:'text-cursor-input',label:'Custom voice ID…',run:()=>promptText({title:'Custom voice ID',lead:'A voice ID from your provider, for example a cloned voice.',label:'Voice ID',submit:'Use this voice',
         run:async id=>{ id=String(id??'').trim(); if(!VOICE_ID.test(id)) return {error:'Voice IDs use letters, digits, single spaces and . _ - only.'}; const r=await choose(agentId,{action:'voice',voice:id},d=>{ if(pipeline) d.voice.tts.voice=id; else d.voice.voice=id }); return r?.error?{error:r.error}:{done:`${n} uses the voice ${id}.`} }})},
         hint(pipeline?'Applies to the next answer.':`Changing voice reconnects ${n} (about 1–2 s).`))
       return {label:'Voice',className:'is-narrow',items}
     }
+    const load=async()=>{ const job=loadVoices(cid); ctx.rebuild(build()); await job; ctx.rebuild(build()) }
+    if(cid && !(Date.now()-(catalogs.get(cid)?.voicesAt||0)<VOICES_FRESH)) void loadVoices(cid).then(()=>ctx.rebuild(build()))
     return build()
   }
   function groupMenu(agentId){

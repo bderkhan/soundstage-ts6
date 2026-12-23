@@ -14,7 +14,7 @@ import {constants, promises as fs} from 'node:fs'
 import {randomBytes} from 'node:crypto'
 import {basename, dirname, join} from 'node:path'
 import {customBase, customRealtime} from './ai-providers/endpoints.mjs'
-import {DEFAULTS, PROVIDERS, ROLES, VOICE_PREFERENCE, VOICE_PROVIDERS} from './ai-providers/index.mjs'
+import {DEFAULTS, PROVIDERS, ROLES, VOICE_PREFERENCE, VOICE_PROVIDERS, defaultVoice, heardVoice} from './ai-providers/index.mjs'
 
 const MAX_FILE = 1024 * 1024
 const MAX_AGENTS = 64, MAX_CREDENTIALS = 32, MAX_INSTRUCTIONS = 8000, MAX_BOTS = 256
@@ -73,6 +73,12 @@ function migrateLimits(a) {
   if (a.text && a.text.maxTokens === 400) a.text.maxTokens = null
   a.answers ??= 'full'
   a.limitsV = 2
+}
+// Once, for agents saved before alpha.14: the SpicyAPI voice they really spoke with.
+function migrateVoice(a) {
+  if (a.voicesV === 1) return
+  if (a.voice?.provider === 'spicyapi') a.voice.voice = heardVoice(a.voice.model, a.voice.voice)
+  a.voicesV = 1
 }
 export const ANSWERS = Object.freeze(['full', 'groupShort', 'short'])
 // Hands-free quiet hang-up, minutes (0 = never, the default).
@@ -141,7 +147,7 @@ export function createAgentStore() {
     for (const c of d.credentials) if (!ID.test(c?.id) || !PROVIDERS.includes(c.provider) || typeof c.key !== 'string') throw Error('credential')
     d.globalLimits ??= {monthlyUSD: null, maxCompanions: 3, v: 2}
     if (d.globalLimits.v !== 2) { if (d.globalLimits.monthlyUSD === 20) d.globalLimits.monthlyUSD = null; d.globalLimits.v = 2 }
-    for (const a of d.agents) migrateLimits(a)
+    for (const a of d.agents) { migrateLimits(a); migrateVoice(a) }
     d.usage ??= {}
     d.bots = Array.isArray(d.bots) ? d.bots.filter(u => typeof u === 'string' && UID.test(u)).slice(0, MAX_BOTS) : []
     return d
@@ -268,7 +274,7 @@ export function createAgentStore() {
       engine: mode === 'text' ? 'text' : vp === 'pipeline' ? 'pipeline' : 'realtime',
       // maxTokens null (default): the model's own maximum output.
       text: {credentialId: textCred, model: textModel, maxTokens: optional(t.maxTokens, 16, 1000000, true), temperature: num(t.temperature, 0, 2, 0.7), api: pick(t.api, ['responses', 'chat'], tp === 'compat' || tp === 'google' || tp === 'spicyapi' ? 'chat' : 'responses')},
-      voice: {provider: vp, credentialId: voiceCred, model: voiceModel, voice: voiceId(v.voice, DEFAULTS[vp]?.voice ?? ''),
+      voice: {provider: vp, credentialId: voiceCred, model: voiceModel, voice: voiceId(v.voice, defaultVoice(vp, voiceModel)),
         elevenAgentId: before?.voice?.elevenAgentId ?? null, elevenSynced: before?.voice?.elevenSynced ?? null,
         stt: {credentialId: sttCred, model: model(stt.model, '')}, tts: {credentialId: ttsCred, voice: voiceId(tts.voice, ''), model: model(tts.model, '')}},
       // Answers (owner, 2026-12-21): 'full' (default, no length rule at all),
@@ -295,7 +301,7 @@ export function createAgentStore() {
       // Every limit is the user's own choice: null = no limit.
       limits: {sessionUSD: optional(limits.sessionUSD, 0.01, 1000), dailyUSD: optional(limits.dailyUSD, 0.01, 1000), sessionMinutes: optional(limits.sessionMinutes, 1, 1440, true),
         repliesPerMin: optional(limits.repliesPerMin, 1, 60, true), idleMinutes: optional(limits.idleMinutes, 1, 1440, true)},
-      limitsV: 2,
+      limitsV: 2, voicesV: 1,
       companion: {identity: before?.companion?.identity, nickFormat: pick(input.nickFormat ?? input.companion?.nickFormat, ['suffix', 'prefix'], before?.companion?.nickFormat ?? 'suffix')},
       updatedAt: Date.now(),
     }
