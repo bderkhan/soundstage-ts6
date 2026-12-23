@@ -18,7 +18,7 @@
       "fixes": [
         "A voice you pick on SpicyAPI is the voice you hear, in Settings and in the right-click menu, while the agent talks, while it's paused or before you add it.",
         "Both lists only show voices the agent's model can speak. If you change the model and it doesn't have your voice, Soundstage says which voice it uses now.",
-        "If a voice can't be used, you're told so and the agent keeps talking as it was. Settings used to say Saved while the old voice came back.",
+        "If a voice can't be used, Settings tells you why. It used to say Saved while the old voice came back.",
         "Settings always shows what you last chose in the right-click menu, so saving there no longer brings back an earlier voice.",
         "Pipeline agents can choose their speech model in Settings."
       ]

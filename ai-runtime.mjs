@@ -1631,18 +1631,22 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
   // voice/model/key change swaps the provider session in place (no channel
   // re-join); a refused model rolls back to the previous one and pauses.
   // `what`: the patch, or a function making it from what is saved by then.
-  // Changes are saved in the order they were made, so quick clicks add up and
-  // the last one counts; a session still opening for an earlier one is dropped.
+  // Voice, model and mode changes are saved in the order they were made (the
+  // voice check may wait for a list), so quick clicks add up and the last one
+  // counts. Nothing else waits for them.
   async function change(inst, what) {
-    const id = inst.agent.id, before = inst.changing
+    const id = inst.agent.id
+    const save = async patch => { const prev = store.agent(id); await store.patchAgent(id, patch); return prev }
+    if (typeof what !== 'function' && !what.voice && !what.mode) return applySaved(inst, await save(what))
+    const before = inst.changing
     let next, prev, note
     inst.changing = new Promise(resolve => { next = resolve })
     try {
       await before
-      prev = store.agent(id) ?? inst.agent
-      let patch = typeof what === 'function' ? what(prev) : what
-      if (patch.voice || patch.mode) { const fit = await fitVoice({...prev, ...patch}, prev); note = fit.note; patch = {...patch, voice: fit.next.voice} }
-      await store.patchAgent(id, patch)
+      const saved = store.agent(id) ?? inst.agent
+      let patch = typeof what === 'function' ? what(saved) : what
+      if (patch.voice || patch.mode) { const fit = await fitVoice({...saved, ...patch}, saved); note = fit.note; patch = {...patch, voice: fit.next.voice} }
+      prev = await save(patch)
     } finally { next() }
     const r = await applySaved(inst, prev)
     return note && !r?.error ? {...r, note} : r
@@ -1704,7 +1708,7 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
       emit('agents', snapshot())
       return {ok: true}
     }
-    const newName = providerNameOf(fresh)
+    const newName = providerNameOf(fresh), turn = inst.swaps = (inst.swaps ?? 0) + 1
     // Stop what it is saying, close the old session ($0), keep the seat.
     stopActivity(inst)
     closeVoice(inst)
@@ -1723,8 +1727,8 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
         if (inst.voice) await openVoice(inst)
         else maybeCloseBridge()
       } catch (error) {
-        // Something newer was chosen while this was opening: that one counts.
-        if (inst.agent !== fresh || inst.left) return {ok: true}
+        // A newer voice, model or key is opening instead: that one counts.
+        if (inst.swaps !== turn || inst.left) return {ok: true}
         // The content filter refused the new instructions (A5): keep what the
         // user wrote (so "Edit instructions…" shows it) and hold as Filtered.
         if (error?.kind === 'screened') {
@@ -1735,7 +1739,9 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
         // Roll back to the previous settings and stay paused, plainly.
         const spoken = a => a.voice.provider === 'pipeline' ? a.voice.tts.voice : a.voice.voice, model = prev.voice.provider === 'pipeline' ? '' : prev.voice.model
         const [what, stays] = prev.voice.model !== fresh.voice.model ? [`the model ${fresh.voice.model}`, model] : spoken(prev) !== spoken(fresh) ? [`the voice ${spoken(fresh)}`, spoken(prev)] : ['that setting', model]
-        await store.saveAgent({...prev, id: prev.id, nickFormat: prev.companion?.nickFormat}).catch(() => {})
+        // Settings saved meanwhile stay; only what this change opened goes back.
+        const now = store.agent(prev.id), back = now && now.updatedAt !== fresh.updatedAt ? {...now, mode: prev.mode, voice: prev.voice, text: prev.text} : prev
+        await store.saveAgent({...back, id: prev.id, nickFormat: back.companion?.nickFormat}).catch(() => {})
         inst.agent = store.agent(prev.id) ?? prev
         inst.voice = inst.agent.mode !== 'text'
         inst.companion?.setVoice(inst.voice)

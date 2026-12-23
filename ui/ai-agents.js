@@ -607,7 +607,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     if(!studio.drafts.has(key)) studio.drafts.set(key,key==='new'?fresh():fromAgent(agentById(key)))
     return studio.drafts.get(key)
   }
-  function keepDraft(){ const k=studio.selected; if(k && studio.drafts.get(k) && !studio.drafts.get(k).dirty) studio.drafts.delete(k) }
+  function keepDraft(){ studio.done=null; const k=studio.selected; if(k && studio.drafts.get(k) && !studio.drafts.get(k).dirty) studio.drafts.delete(k) }
 
   // ---------- leaving the editor with something unsaved (Wave 029) ----------
   // Design SPEC 3.3: every way out of the editor (Esc key, the Esc button,
@@ -706,7 +706,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     // New agent still goes; typed-in changes stay for next time.
     // Any open question goes with it (never a modal inside a closed dialog).
     dialog.addEventListener('close',()=>{
-      leaveDlg?.close('parent-closed')
+      leaveDlg?.close('parent-closed'); studio.done=null
       const d=studio.drafts.get('new'); if(studio.selected==='new' && d && !edited('new',d)) discardDraft('new')
     })
   }
@@ -912,20 +912,26 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     const find=h('input',{type:'text',class:'oa-input',maxlength:'64',autocomplete:'off',spellcheck:'false',placeholder:'Find a voice or type a voice ID','aria-label':'Find a voice or type a voice ID'})
     const err=h('div',{class:'oa-err',role:'alert',hidden:true})
     const choose=v=>{ set(v); close(); pick.focus() }
-    const use=()=>{
-      const v=find.value.trim(), known=voicesFor(cid(),model()).find(x=>[x.id,voiceLabel(x)].some(s=>s.toLowerCase()===v.toLowerCase()))
+    const matches=q=>voicesFor(cid(),model()).filter(v=>!q || v.id.toLowerCase().includes(q) || voiceLabel(v).toLowerCase().includes(q))
+    // Enter takes the voice meant: the one of that name, else the only match;
+    // with several it goes to them. Use takes what is typed as an ID.
+    const use=enter=>{
+      const v=find.value.trim(), q=v.toLowerCase(), found=matches(q)
+      if(!v) return find.focus()
+      const known=found.find(x=>[x.id,voiceLabel(x)].some(s=>s.toLowerCase()===q)) ?? (enter && found.length===1?found[0]:null)
+      if(enter && !known && found.length) return rows.querySelector('.av-opt')?.focus()
       if(!known && !VOICE_ID.test(v)){ err.hidden=false; err.replaceChildren(icon('circle-alert'),h('span',{text:'Voice IDs use letters, digits, single spaces and . _ - only.'})); return }
       choose(known?known.id:v)
     }
     const list=h('div',{class:'av-list is-voices',hidden:true},h('div',{class:'av-subhd'},head,h('div',{class:'av-refresh'},when,refresh)),
-      h('div',{class:'av-custom'},find,btn('Use','oa-btn--sm',use)),err,rows,shared)
+      h('div',{class:'av-custom'},find,btn('Use','oa-btn--sm',()=>use(false))),err,rows,shared)
     const box=h('div',{class:'aiModelPick'},pick,list)
     box.control=pick
     const open=()=>!list.hidden
     function close(){ list.hidden=true; find.value=''; err.hidden=true; pick.setAttribute('aria-expanded','false'); retarget(chev,'chevron-down') }
     function paintList(){
       const c=cid(), m=model(), current=voiceNow(c,m,get()), all=voicesFor(c,m), q=find.value.trim().toLowerCase()
-      const found=all.filter(v=>!q || v.id.toLowerCase().includes(q) || voiceLabel(v).toLowerCase().includes(q)), focused=rows.contains(document.activeElement) && document.activeElement.dataset.voice
+      const found=matches(q), focused=rows.contains(document.activeElement) && document.activeElement.dataset.voice
       setText(head,!c?'Choose an API key first':voicesTitle(c,m,all.length))
       setText(when,!c?'':voicesLine(c))
       setText(shared,sharedVoices(c,m)); shared.hidden=!shared.textContent
@@ -933,7 +939,9 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       const opt=(v,small,attn)=>h('button',{type:'button',class:'av-opt',role:'option','aria-selected':String(v.id===current),'aria-checked':String(v.id===current),tabIndex:-1,'data-voice':v.id,on:{click:()=>choose(v.id)}},
         h('span',{class:'av-mark','aria-hidden':'true'},icon('check')),h('span',{class:'av-opt-t'},h('b',{text:voiceLabel(v)}),small?h('small',{class:attn?'is-attn':'',text:small}):null))
       rows.replaceChildren(...[
-        !q && current && all.length && !all.some(v=>v.id===current)?opt({id:current},`Not on ${m||'this key'}`,true):null,
+        // Where the provider has its own default (Gemini, ElevenLabs): the way back to it.
+        !q && c && !perModel(c) && !defaultVoiceOf(c,m)?opt({id:'',name:'Default voice'},"The provider's own choice"):null,
+        !q && current && all.length && !all.some(v=>v.id===current)?opt({id:current},unlisted(c,m),perModel(c)):null,
         ...found.slice(0,VOICE_ROWS).map(v=>opt(v,voiceFact(v))),
         found.length>VOICE_ROWS?h('p',{class:'oa-hint',text:`${found.length-VOICE_ROWS} more. Type part of a name to narrow the list.`}):null,
         q && !found.length?h('p',{class:'oa-hint',text:'No voice by that name here. Use takes it as a voice ID.'}):null].filter(Boolean))
@@ -951,7 +959,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     list.addEventListener('keydown',e=>{
       const opts=[...rows.querySelectorAll('.av-opt')], i=opts.indexOf(document.activeElement)
       if(e.key==='Escape'){ e.preventDefault(); e.stopPropagation(); close(); pick.focus(); return }
-      if(e.target===find){ if(e.key==='Enter'){ e.preventDefault(); use() } else if(e.key==='ArrowDown'){ e.preventDefault(); opts[0]?.focus() } return }
+      if(e.target===find){ if(e.key==='Enter'){ e.preventDefault(); use(true) } else if(e.key==='ArrowDown'){ e.preventDefault(); opts[0]?.focus() } return }
       if(i<0) return
       // Typing on the list goes to the box.
       if(e.key.length===1 && e.key!==' ' && !e.ctrlKey && !e.metaKey && !e.altKey) return find.focus()
@@ -963,8 +971,8 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     box.sync=()=>{
       const c=cid(), m=model(), all=voicesFor(c,m), current=voiceNow(c,m,get()), v=all.find(x=>x.id===current), gone=!!current && all.length>0 && !v
       setText(title,current?voiceLabel(v||{id:current}):'Default voice')
-      setText(sub,gone?`Not on ${m||'this key'}`:all.length?`${all.length} to choose from`:'Open to see the list')
-      sub.classList.toggle('is-attn',gone)
+      setText(sub,gone?unlisted(c,m):all.length?`${all.length} to choose from`:'Open to see the list')
+      sub.classList.toggle('is-attn',gone && perModel(c))
       if(open()) paintList()
     }
     box.sync()
@@ -1000,7 +1008,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
     const d=draft()
     const agent=studio.selected==='new'?null:agentById(studio.selected)
     const syncers=[]
-    const changed=()=>{ d.dirty=true; sync(); paintPreview() }
+    const changed=()=>{ d.dirty=true; studio.done=null; sync(); paintPreview() }
     const on=(fn)=>(...a)=>{ fn(...a); changed() }
 
     // Identity: name + nickname format
@@ -1252,23 +1260,28 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       if(problem){ err.hidden=false; err.replaceChildren(icon('circle-alert'),h('span',{text:problem})); return problem }
       const refused=text=>{ err.hidden=false; err.replaceChildren(icon('circle-alert'),h('span',{text})); err.scrollIntoView?.({block:'nearest'}); return text }
       save.disabled=true; studio.saving=true
-      const r=await call('save',payload(d))
+      const sent=payload(d), r=await call('save',sent)
+      // Typed while it was saving (a running agent reconnects first): unsaved.
+      const newer=()=>JSON.stringify({...payload(d),id:0})!==JSON.stringify({...sent,id:0})
       if(r?.error){ save.disabled=false; studio.saving=false; return refused(r.error) }
       err.hidden=true
-      d.dirty=!!r.warning
-      if(studio.selected==='new'){ studio.drafts.delete('new'); studio.selected=r.id; studio.built=null }
+      if(!r.warning) studio.done={id:r.id,text:r.note?`Saved. ${r.note}`:'Saved.'}
+      if(studio.selected==='new'){
+        studio.drafts.delete('new'); studio.selected=r.id; studio.built=null
+        if(newer()){ d.id=r.id; studio.drafts.set(r.id,d) }
+      }
       await refresh()
       save.disabled=false; studio.saving=false
       if(studio.built===d.id && agentById(d.id)){
         // This editor stays open on what is saved now (its draft with it).
         studio.builtAt=agentById(d.id).updatedAt
-        if(!r.warning) Object.assign(d,fromAgent(agentById(d.id)))
+        if(r.warning || newer()) d.dirty=true
+        else Object.assign(d,fromAgent(agentById(d.id)))
         studio.drafts.set(d.id,d); sync()
       }
       // Saved, but the running agent refused it and went back: say so, and
       // keep what was entered here to change it.
       if(r.warning) return refused(r.warning)
-      setText(studio.main.querySelector('#aiEditor>.aiSaved')||saved,r.note?`Saved. ${r.note}`:'Saved.')
       return true
     }
     function validate(){
@@ -1409,7 +1422,7 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
       if(l) dismiss.replaceChildren(icon('log-out'),h('span',{text:l.mode==='local'?'Dismiss':`Dismiss from ${channelName()||'channel'}`}))
       del.hidden=!a && studio.selected!=='new'
       setText(del.lastChild,a?'Delete agent':'Discard')
-      setText(saved,d.dirty?'Unsaved changes.':'')
+      setText(saved,d.dirty?'Unsaved changes.':d.id && studio.done?.id===d.id?studio.done.text:'')
       askKeyPaint()
       paintAllow()
     }
@@ -2183,6 +2196,8 @@ export function createAiAgents({api,warn,state,voice,openSettings,whisperKey=()=
   const voiceNow=(cid,model,voice)=>voice || defaultVoiceOf(cid,model)
   const voiceLabel=v=>v.name && v.name!==v.id?v.name:cap(v.id)
   const voiceFact=v=>[v.own?'Your voice':'',v.name && v.name.toLowerCase()!==v.id.toLowerCase()?v.id:''].filter(Boolean).join(' · ')
+  // Elsewhere a voice ID of your own needn't be on the list to work.
+  const unlisted=(cid,model)=>perModel(cid)?`Not on ${model}`:'Your own voice ID'
   const voicesTitle=(cid,model,n)=>`${n} voice${n===1?'':'s'} on ${perModel(cid)?model:credById(cid)?.label||'this key'}`
   const voicesLine=cid=>{ const c=catalogs.get(cid); return c?.voicesLoading?'Loading the list…':c?.voicesError?`${c.voicesError}${c.voices?' This is the list from before.':''}`:c?.voicesAt?`Checked ${ago(c.voicesAt)}`:'Not loaded yet' }
   // SpicyAPI's own note on Spicy Voice 1 (heard 2026-12-22: Marcus, Peter and
