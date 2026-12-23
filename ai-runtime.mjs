@@ -1098,6 +1098,7 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
     if (k === 'balance') return ['balance', sentence(`${p} says the account balance is too low`)]
     if (k === 'auth') return ['key', sentence(`${p} rejected the ${store.credential(inst.agent.voice.credentialId)?.label ?? 'saved'} API key`), {workedAt: inst.workedAt ?? null}]
     if (k === 'notFound') return ['model', sentence(`${p} does not offer ${inst.agent.voice.model || 'that model'}`), {workedAt: inst.workedAt ?? null}]
+    if (k === 'voice') return ['error', sentence(`${p} doesn't have the voice ${inst.agent.voice.voice} for ${inst.agent.voice.model}`, `Choose another voice for ${n}`)]
     // "Check the model name and settings" only when this setup never worked
     // in this session (design A3); otherwise it's not the user's settings.
     if (k === 'request' || k === 'refused') return ['error', inst.workedAt ? sentence(`${p} refused the connection`) : sentence(`${p} refused the request`, 'Check the model name and settings')]
@@ -1280,7 +1281,7 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
       const sp = store.credential(a.voice.stt.credentialId)?.provider, op = store.credential(a.voice.tts.credentialId)?.provider
       parts.text = {...await lend(a.text.credentialId), model: a.text.model, api: a.text.api, temperature: a.text.temperature}
       parts.stt = {...await lend(a.voice.stt.credentialId), model: a.voice.stt.model || providers.DEFAULTS[sp]?.stt || providers.DEFAULTS.openai.stt}
-      parts.tts = {...await lend(a.voice.tts.credentialId), voice: a.voice.tts.voice || providers.DEFAULTS[op]?.ttsVoice || providers.DEFAULTS.openai.ttsVoice, model: a.voice.tts.model || providers.DEFAULTS[op]?.tts || ''}
+      parts.tts = {...await lend(a.voice.tts.credentialId), voice: a.voice.tts.voice || (op === 'spicyapi' ? providers.defaultVoice(op, a.voice.tts.model || providers.DEFAULTS.spicyapi.tts) : providers.DEFAULTS[op]?.ttsVoice) || providers.DEFAULTS.openai.ttsVoice, model: a.voice.tts.model || providers.DEFAULTS[op]?.tts || ''}
     } else parts.voice = await lend(a.voice.credentialId)
     const gen = inst.voiceGen = (inst.voiceGen ?? 0) + 1
     const seed = fresh ? '' : seedText(inst, seedBudget(inst))
@@ -1629,10 +1630,62 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
   // Saves `patch` (validated like a full save), then applies it live: a
   // voice/model/key change swaps the provider session in place (no channel
   // re-join); a refused model rolls back to the previous one and pauses.
-  async function change(inst, patch) {
-    const prev = store.agent(inst.agent.id)
-    await store.patchAgent(inst.agent.id, patch)
-    return applySaved(inst, prev)
+  // `what`: the patch, or a function making it from what is saved by then.
+  // Changes are saved in the order they were made, so quick clicks add up and
+  // the last one counts; a session still opening for an earlier one is dropped.
+  async function change(inst, what) {
+    const id = inst.agent.id, before = inst.changing
+    let next, prev, note
+    inst.changing = new Promise(resolve => { next = resolve })
+    try {
+      await before
+      prev = store.agent(id) ?? inst.agent
+      let patch = typeof what === 'function' ? what(prev) : what
+      if (patch.voice || patch.mode) { const fit = await fitVoice({...prev, ...patch}, prev); note = fit.note; patch = {...patch, voice: fit.next.voice} }
+      await store.patchAgent(id, patch)
+    } finally { next() }
+    const r = await applySaved(inst, prev)
+    return note && !r?.error ? {...r, note} : r
+  }
+  // A SpicyAPI model speaks only its own voices and refuses every other. So
+  // before anything is saved or a call is closed: a voice the user chose that
+  // the model lacks is refused (what runs goes on), and one that merely came
+  // along to another model gives way to that model's default, with a note.
+  // When the lists can't be read, SpicyAPI's own answer decides.
+  async function fitVoice(next, prev) {
+    const pipe = next?.voice?.provider === 'pipeline', slot = pipe ? next.voice.tts : next?.voice
+    if (!slot || next.mode === 'text' || (!pipe && next.voice.provider !== 'spicyapi') || store.credential(slot.credentialId)?.provider !== 'spicyapi') return {next}
+    const modelOf = s => s?.model || providers.DEFAULTS.spicyapi[pipe ? 'tts' : 'realtime']
+    const model = modelOf(slot), same = v => String(v).toLowerCase() === String(slot.voice).toLowerCase()
+    const before = prev?.voice?.provider === next.voice.provider ? (pipe ? prev.voice.tts : prev.voice) : null
+    if (before && before.voice === slot.voice && modelOf(before) === model && before.credentialId === slot.credentialId) return {next}
+    const offered = await spicyVoices(slot.credentialId, model, slot.voice && same)
+    if (!offered) return {next}
+    const use = voice => ({...next, voice: pipe ? {...next.voice, tts: {...slot, voice}} : {...slot, voice}})
+    const hit = slot.voice && offered.find(same)
+    if (hit) return {next: hit === slot.voice ? next : use(hit)}
+    if (slot.voice && !(before?.voice === slot.voice && modelOf(before) !== model)) throw new Refusal(`${model} doesn't have a voice called ${slot.voice}. Choose one from its list.`)
+    const voice = providers.defaultVoice('spicyapi', model, offered)
+    if (!voice) throw new Refusal(`${model} speaks only voices you made on SpicyAPI, and this key has none yet.`)
+    return {next: use(voice), note: slot.voice ? `${model} doesn't have ${slot.voice}, so the voice is now ${voice}.` : undefined}
+  }
+  // The voice IDs `model` speaks for this key, or null when that isn't known.
+  // The lists in memory first; asked again when they lack the wanted voice.
+  async function spicyVoices(cid, model, wanted) {
+    for (const again of [false, true]) {
+      const m = (await catalogOf(cid, again))?.models?.find(x => x.id === model)
+      if (!m?.voices) return null
+      const offered = m.ownVoices ? (await network(cid, async (cred, key, signal) => ({voices: await providers.voices(cred, key, signal)}))).voices?.filter(v => v.models?.includes(model)).map(v => v.id) : m.voices
+      if (!offered) return null
+      if (!wanted || again || offered.some(wanted)) return offered
+    }
+  }
+  async function catalogOf(cid, refresh = false) {
+    const hit = catalogs.get(cid)
+    if (hit && !refresh) return hit.value
+    const r = await network(cid, async (cred, key, signal) => providers.catalog(cred, key, signal))
+    if (!r.error) catalogs.set(cid, {at: Date.now(), value: r})
+    return r
   }
   async function applySaved(inst, prev) {
     const fresh = store.agent(inst.agent.id)
@@ -1670,6 +1723,8 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
         if (inst.voice) await openVoice(inst)
         else maybeCloseBridge()
       } catch (error) {
+        // Something newer was chosen while this was opening: that one counts.
+        if (inst.agent !== fresh || inst.left) return {ok: true}
         // The content filter refused the new instructions (A5): keep what the
         // user wrote (so "Edit instructions…" shows it) and hold as Filtered.
         if (error?.kind === 'screened') {
@@ -1678,13 +1733,14 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
           return {error: inst.paused?.message ?? whyOf(inst, error)[1]}
         }
         // Roll back to the previous settings and stay paused, plainly.
-        const what = prev.voice.model !== fresh.voice.model ? `the model ${fresh.voice.model}` : 'that setting'
+        const spoken = a => a.voice.provider === 'pipeline' ? a.voice.tts.voice : a.voice.voice, model = prev.voice.provider === 'pipeline' ? '' : prev.voice.model
+        const [what, stays] = prev.voice.model !== fresh.voice.model ? [`the model ${fresh.voice.model}`, model] : spoken(prev) !== spoken(fresh) ? [`the voice ${spoken(fresh)}`, spoken(prev)] : ['that setting', model]
         await store.saveAgent({...prev, id: prev.id, nickFormat: prev.companion?.nickFormat}).catch(() => {})
         inst.agent = store.agent(prev.id) ?? prev
         inst.voice = inst.agent.mode !== 'text'
         inst.companion?.setVoice(inst.voice)
         const reason = error instanceof providers.ProviderError || error instanceof Refusal ? ` (${error.message})` : ''
-        await pause(inst, 'error', `${fresh.name} could not use ${what}${reason}, so it stays on ${prev.voice.provider === 'pipeline' ? 'its previous voice' : prev.voice.model}. Press play to continue.`)
+        await pause(inst, 'error', `${fresh.name} could not use ${what}${reason}, so it stays on ${stays || 'its previous voice'}. Press play to continue.`)
         emit('agents', snapshot())
         return {error: `That change was refused${reason}. ${fresh.name} went back to its previous settings.`}
       }
@@ -1753,17 +1809,17 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
       }
       case 'model':
         if (typeof arg.model !== 'string' || !arg.model) return {error: 'Choose a model.'}
-        return arg.target === 'text' ? change(inst, {text: {...a.text, model: arg.model}}) : change(inst, {voice: {...a.voice, model: arg.model}})
+        return arg.target === 'text' ? change(inst, a => ({text: {...a.text, model: arg.model}})) : change(inst, a => ({voice: {...a.voice, model: arg.model}}))
       case 'voice':
         if (typeof arg.voice !== 'string') return {error: 'Choose a voice.'}
-        return a.voice.provider === 'pipeline' ? change(inst, {voice: {...a.voice, tts: {...a.voice.tts, voice: arg.voice}}}) : change(inst, {voice: {...a.voice, voice: arg.voice}})
+        return change(inst, a => ({voice: a.voice.provider === 'pipeline' ? {...a.voice, tts: {...a.voice.tts, voice: arg.voice}} : {...a.voice, voice: arg.voice}}))
       case 'credential': {
         const cred = typeof arg.credentialId === 'string' ? store.credential(arg.credentialId) : null
         if (!cred) return {error: 'Choose a saved API key.'}
         if (arg.target === 'text') return change(inst, {text: {...a.text, credentialId: cred.id, model: typeof arg.model === 'string' && arg.model ? arg.model : providers.DEFAULTS[cred.provider]?.text ?? ''}})
         const kind = cred.provider === 'compat' ? 'custom-realtime' : cred.provider
         if (!providers.VOICE_PROVIDERS.includes(kind)) return {error: 'That key cannot drive voice. Use it for text or as part of a pipeline.'}
-        return change(inst, {voice: {...a.voice, provider: kind, credentialId: cred.id, model: typeof arg.model === 'string' && arg.model ? arg.model : providers.DEFAULTS[kind]?.realtime ?? '', voice: typeof arg.voice === 'string' ? arg.voice : providers.DEFAULTS[kind]?.voice ?? ''}})
+        return change(inst, {voice: {...a.voice, provider: kind, credentialId: cred.id, model: typeof arg.model === 'string' && arg.model ? arg.model : providers.DEFAULTS[kind]?.realtime ?? '', voice: typeof arg.voice === 'string' ? arg.voice : ''}})
       }
       case 'triggers': return change(inst, {triggers: {...a.triggers, ...(arg.triggers && typeof arg.triggers === 'object' ? arg.triggers : {})}})
       case 'audience': return change(inst, {audience: arg.audience, ...(Array.isArray(arg.allowUIDs) ? {allowUIDs: arg.allowUIDs} : {})})
@@ -1866,7 +1922,8 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
           return {globalLimits: store.globalLimits(), monthUSD: store.monthUSD()}
         case 'save': {
           const prev = typeof arg?.id === 'string' ? store.agent(arg.id) : null
-          const r = await store.saveAgent(arg)
+          const {next, note} = await fitVoice(arg, prev)
+          const r = {...await store.saveAgent(next), ...(note ? {note} : {})}
           // A summoned agent takes the new settings at once; a voice, model
           // or key change swaps its provider session in place.
           const inst = live.get(r.id)
@@ -1903,11 +1960,7 @@ export function installAiRuntime({win, page, trusted, session: activeSession}) {
           // Classified models for one key (voice/live/text/stt/tts), cached
           // in RAM for 10 min unless {refresh:true}.
           const cid = id(arg?.credentialId, 'c')
-          const hit = cid && catalogs.get(cid)
-          if (hit && arg?.refresh !== true && Date.now() - hit.at < 600000) return hit.value
-          const r = await network(cid, async (cred, key, signal) => providers.catalog(cred, key, signal))
-          if (!r.error && cid) catalogs.set(cid, {at: Date.now(), value: r})
-          return r
+          return catalogOf(cid, arg?.refresh === true || !(Date.now() - (catalogs.get(cid)?.at ?? 0) < 600000))
         }
         case 'syncEleven': {
           const aid = id(arg?.agentId, 'a'), a = aid && store.agent(aid)

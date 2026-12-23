@@ -2,6 +2,28 @@
   "v": 1,
   "releases": [
     {
+      "version": "0.1.2-alpha.14",
+      "date": "2026-12-22",
+      "title": "Pick your AI agent's voice, and hear it",
+      "highlights": [
+        {
+          "title": "A real list of voices",
+          "body": "Open Voice in your agent's settings to see every voice its model has, find one by name and ask for the newest list with Refresh. The old box only suggested the voice you already had.",
+          "action": {
+            "label": "AI agent settings",
+            "target": "agents"
+          }
+        }
+      ],
+      "fixes": [
+        "A voice you pick on SpicyAPI is the voice you hear, in Settings and in the right-click menu, while the agent talks, while it's paused or before you add it.",
+        "Both lists only show voices the agent's model can speak. If you change the model and it doesn't have your voice, Soundstage says which voice it uses now.",
+        "If a voice can't be used, you're told so and the agent keeps talking as it was. Settings used to say Saved while the old voice came back.",
+        "Settings always shows what you last chose in the right-click menu, so saving there no longer brings back an earlier voice.",
+        "Pipeline agents can choose their speech model in Settings."
+      ]
+    },
+    {
       "version": "0.1.2-alpha.13",
       "date": "2026-12-22",
       "title": "Sound Deck: your sounds, one press away",
